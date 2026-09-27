@@ -491,7 +491,7 @@ export function useTerrainEngine({
         const lz = pz - oz;
 
         const emitStats = () => {
-          if (now - statsAt > 200) {
+          if (now - statsAt > 250) {
             statsAt = now;
             setStats({
               fps: Math.round(fpsEma),
@@ -583,6 +583,13 @@ export function useTerrainEngine({
 
         if (now - t0 > 2000 && now - auto.at > 1500 && fpsEma < 14 && auto.scale > 0.07) {
           auto.scale *= 0.5;
+          auto.at = now;
+          fpsEma = 30;
+          applySize();
+        }
+
+        if (now - t0 > 5000 && now - auto.at > 3000 && fpsEma > 50 && auto.scale < 0.95) {
+          auto.scale = Math.min(auto.scale * 1.5, 1.0);
           auto.at = now;
           fpsEma = 30;
           applySize();

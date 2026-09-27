@@ -96,6 +96,7 @@ const float CLOUD_PLANE = 1500.0;
 const int   CLOUD_OCT = 4;
 const float SIGMA_FOG = 9.0e-4;   // 1/m extinction at sea level (§19)
 const float FOG_H     = 900.0;    // fog scale height (§19)
+const vec3  GAMMA_VEC = vec3(1.0 / 2.2);
 
 // ---------------------------------------------------------------------------
 // §4 — deterministic hashing (uint32, Murmur3 finalizer) — mirrors terrainMath
@@ -140,12 +141,15 @@ float vnoise(float x, float y, int seed) {
   uint h0 = uy0 ^ s_term;
   uint h1 = uy1 ^ s_term;
 
-  float a = float(hashU(ux0 ^ h0)) * INV_U32_X2;
-  float b = float(hashU(ux1 ^ h0)) * INV_U32_X2;
-  float c = float(hashU(ux0 ^ h1)) * INV_U32_X2;
-  float d = float(hashU(ux1 ^ h1)) * INV_U32_X2;
+  uvec4 in_h = uvec4(ux0 ^ h0, ux1 ^ h0, ux0 ^ h1, ux1 ^ h1);
+  in_h ^= in_h >> 16u;
+  in_h *= 0x85ebca6bu;
+  in_h ^= in_h >> 13u;
+  in_h *= 0xc2b2ae35u;
+  in_h ^= in_h >> 16u;
 
-  vec2 ab_cd = mix(vec2(a, c), vec2(b, d), u.x);
+  vec4 abcd = vec4(in_h) * INV_U32_X2;
+  vec2 ab_cd = mix(abcd.xz, abcd.yw, u.x);
   return mix(ab_cd.x, ab_cd.y, u.y) - 1.0;
 }
 
@@ -190,13 +194,8 @@ float ridged(float x, float y, int seed, int oct, float lac, float gain, float d
 }
 
 // ---------------------------------------------------------------------------
-// §7/§12/§13 — cellular (Worley) fields (orthogonal-first distance pruning)
+// §7/§12/§13 — cellular (Worley) fields (unrolled branch-free distance pruning)
 // ---------------------------------------------------------------------------
-const ivec2 VOR_OFFSETS[8] = ivec2[8](
-  ivec2( 1,  0), ivec2( 0,  1), ivec2(-1,  0), ivec2( 0, -1),
-  ivec2( 1,  1), ivec2(-1,  1), ivec2( 1, -1), ivec2(-1, -1)
-);
-
 float voronoiEdge(vec2 p_in, int seed) {
   vec2 ip = floor(p_in);
   vec2 f = p_in - ip;
@@ -208,23 +207,66 @@ float voronoiEdge(vec2 p_in, int seed) {
   float f1_sq = dot(d0, d0);
   float f2_sq = 64.0;
 
-  for (int k = 0; k < 8; k++) {
-    ivec2 off = VOR_OFFSETS[k];
-    float minDx = off.x == 1 ? (1.0 - f.x) : (off.x == -1 ? f.x : 0.0);
-    float minDy = off.y == 1 ? (1.0 - f.y) : (off.y == -1 ? f.y : 0.0);
-    if (minDx * minDx + minDy * minDy >= f2_sq) continue;
+  float fx0_2 = f.x * f.x;
+  float fx1_2 = (1.0 - f.x) * (1.0 - f.x);
+  float fy0_2 = f.y * f.y;
+  float fy1_2 = (1.0 - f.y) * (1.0 - f.y);
 
-    int cxi = cxi0 + off.x;
-    int cyi = cyi0 + off.y;
-    uint h = hash3(cxi, cyi, seed);
+  if (fx1_2 < f2_sq) {
+    uint h = hash3(cxi0 + 1, cyi0, seed);
     vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
-    vec2 d = vec2(float(off.x), float(off.y)) + p - f;
+    vec2 d = vec2(1.0, 0.0) + p - f;
     float d2 = dot(d, d);
-    if (d2 < f1_sq) {
-      f2_sq = f1_sq; f1_sq = d2;
-    } else if (d2 < f2_sq) {
-      f2_sq = d2;
-    }
+    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; } else if (d2 < f2_sq) { f2_sq = d2; }
+  }
+  if (fy1_2 < f2_sq) {
+    uint h = hash3(cxi0, cyi0 + 1, seed);
+    vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
+    vec2 d = vec2(0.0, 1.0) + p - f;
+    float d2 = dot(d, d);
+    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; } else if (d2 < f2_sq) { f2_sq = d2; }
+  }
+  if (fx0_2 < f2_sq) {
+    uint h = hash3(cxi0 - 1, cyi0, seed);
+    vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
+    vec2 d = vec2(-1.0, 0.0) + p - f;
+    float d2 = dot(d, d);
+    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; } else if (d2 < f2_sq) { f2_sq = d2; }
+  }
+  if (fy0_2 < f2_sq) {
+    uint h = hash3(cxi0, cyi0 - 1, seed);
+    vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
+    vec2 d = vec2(0.0, -1.0) + p - f;
+    float d2 = dot(d, d);
+    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; } else if (d2 < f2_sq) { f2_sq = d2; }
+  }
+  if (fx1_2 + fy1_2 < f2_sq) {
+    uint h = hash3(cxi0 + 1, cyi0 + 1, seed);
+    vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
+    vec2 d = vec2(1.0, 1.0) + p - f;
+    float d2 = dot(d, d);
+    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; } else if (d2 < f2_sq) { f2_sq = d2; }
+  }
+  if (fx0_2 + fy1_2 < f2_sq) {
+    uint h = hash3(cxi0 - 1, cyi0 + 1, seed);
+    vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
+    vec2 d = vec2(-1.0, 1.0) + p - f;
+    float d2 = dot(d, d);
+    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; } else if (d2 < f2_sq) { f2_sq = d2; }
+  }
+  if (fx1_2 + fy0_2 < f2_sq) {
+    uint h = hash3(cxi0 + 1, cyi0 - 1, seed);
+    vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
+    vec2 d = vec2(1.0, -1.0) + p - f;
+    float d2 = dot(d, d);
+    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; } else if (d2 < f2_sq) { f2_sq = d2; }
+  }
+  if (fx0_2 + fy0_2 < f2_sq) {
+    uint h = hash3(cxi0 - 1, cyi0 - 1, seed);
+    vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
+    vec2 d = vec2(-1.0, -1.0) + p - f;
+    float d2 = dot(d, d);
+    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; } else if (d2 < f2_sq) { f2_sq = d2; }
   }
   return sqrt(f2_sq) - sqrt(f1_sq);
 }
@@ -255,24 +297,68 @@ float anomalyE(vec2 g, int seed) {
   vec2 bc = vec2(float(cxi0), float(cyi0)) + p0;
   float btype = float(h0 >> 24u) * (1.0 / 255.0);
 
-  for (int k = 0; k < 8; k++) {
-    ivec2 off = VOR_OFFSETS[k];
-    float minDx = off.x == 1 ? (1.0 - f.x) : (off.x == -1 ? f.x : 0.0);
-    float minDy = off.y == 1 ? (1.0 - f.y) : (off.y == -1 ? f.y : 0.0);
-    if (minDx * minDx + minDy * minDy >= f1_sq) continue;
+  float fx0_2 = f.x * f.x;
+  float fx1_2 = (1.0 - f.x) * (1.0 - f.x);
+  float fy0_2 = f.y * f.y;
+  float fy1_2 = (1.0 - f.y) * (1.0 - f.y);
 
-    int cxi = cxi0 + off.x;
-    int cyi = cyi0 + off.y;
-    uint h = hash3(cxi, cyi, seed + 400);
+  if (fx1_2 < f1_sq) {
+    uint h = hash3(cxi0 + 1, cyi0, seed + 400);
     vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
-    vec2 d = vec2(float(off.x), float(off.y)) + p - f;
+    vec2 d = vec2(1.0, 0.0) + p - f;
     float d2 = dot(d, d);
-    if (d2 < f1_sq) {
-      f1_sq = d2;
-      bc = vec2(float(cxi), float(cyi)) + p;
-      btype = float(h >> 24u) * (1.0 / 255.0);
-    }
+    if (d2 < f1_sq) { f1_sq = d2; bc = vec2(float(cxi0 + 1), float(cyi0)) + p; btype = float(h >> 24u) * (1.0 / 255.0); }
   }
+  if (fy1_2 < f1_sq) {
+    uint h = hash3(cxi0, cyi0 + 1, seed + 400);
+    vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
+    vec2 d = vec2(0.0, 1.0) + p - f;
+    float d2 = dot(d, d);
+    if (d2 < f1_sq) { f1_sq = d2; bc = vec2(float(cxi0), float(cyi0 + 1)) + p; btype = float(h >> 24u) * (1.0 / 255.0); }
+  }
+  if (fx0_2 < f1_sq) {
+    uint h = hash3(cxi0 - 1, cyi0, seed + 400);
+    vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
+    vec2 d = vec2(-1.0, 0.0) + p - f;
+    float d2 = dot(d, d);
+    if (d2 < f1_sq) { f1_sq = d2; bc = vec2(float(cxi0 - 1), float(cyi0)) + p; btype = float(h >> 24u) * (1.0 / 255.0); }
+  }
+  if (fy0_2 < f1_sq) {
+    uint h = hash3(cxi0, cyi0 - 1, seed + 400);
+    vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
+    vec2 d = vec2(0.0, -1.0) + p - f;
+    float d2 = dot(d, d);
+    if (d2 < f1_sq) { f1_sq = d2; bc = vec2(float(cxi0), float(cyi0 - 1)) + p; btype = float(h >> 24u) * (1.0 / 255.0); }
+  }
+  if (fx1_2 + fy1_2 < f1_sq) {
+    uint h = hash3(cxi0 + 1, cyi0 + 1, seed + 400);
+    vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
+    vec2 d = vec2(1.0, 1.0) + p - f;
+    float d2 = dot(d, d);
+    if (d2 < f1_sq) { f1_sq = d2; bc = vec2(float(cxi0 + 1), float(cyi0 + 1)) + p; btype = float(h >> 24u) * (1.0 / 255.0); }
+  }
+  if (fx0_2 + fy1_2 < f1_sq) {
+    uint h = hash3(cxi0 - 1, cyi0 + 1, seed + 400);
+    vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
+    vec2 d = vec2(-1.0, 1.0) + p - f;
+    float d2 = dot(d, d);
+    if (d2 < f1_sq) { f1_sq = d2; bc = vec2(float(cxi0 - 1), float(cyi0 + 1)) + p; btype = float(h >> 24u) * (1.0 / 255.0); }
+  }
+  if (fx1_2 + fy0_2 < f1_sq) {
+    uint h = hash3(cxi0 + 1, cyi0 - 1, seed + 400);
+    vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
+    vec2 d = vec2(1.0, -1.0) + p - f;
+    float d2 = dot(d, d);
+    if (d2 < f1_sq) { f1_sq = d2; bc = vec2(float(cxi0 + 1), float(cyi0 - 1)) + p; btype = float(h >> 24u) * (1.0 / 255.0); }
+  }
+  if (fx0_2 + fy0_2 < f1_sq) {
+    uint h = hash3(cxi0 - 1, cyi0 - 1, seed + 400);
+    vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
+    vec2 d = vec2(-1.0, -1.0) + p - f;
+    float d2 = dot(d, d);
+    if (d2 < f1_sq) { f1_sq = d2; bc = vec2(float(cxi0 - 1), float(cyi0 - 1)) + p; btype = float(h >> 24u) * (1.0 / 255.0); }
+  }
+
   if (btype >= P_ANOM) return 0.0;
   vec2 c = bc * ANOM_CELL;
   vec2 delta = g - c;
@@ -307,25 +393,68 @@ Reg regionField(vec2 g, int seed) {
   float f2_sq = 64.0;
   float btype = float(h0 >> 24u) * (1.0 / 255.0);
 
-  for (int k = 0; k < 8; k++) {
-    ivec2 off = VOR_OFFSETS[k];
-    float minDx = off.x == 1 ? (1.0 - f.x) : (off.x == -1 ? f.x : 0.0);
-    float minDy = off.y == 1 ? (1.0 - f.y) : (off.y == -1 ? f.y : 0.0);
-    if (minDx * minDx + minDy * minDy >= f2_sq) continue;
+  float fx0_2 = f.x * f.x;
+  float fx1_2 = (1.0 - f.x) * (1.0 - f.x);
+  float fy0_2 = f.y * f.y;
+  float fy1_2 = (1.0 - f.y) * (1.0 - f.y);
 
-    int cxi = cxi0 + off.x;
-    int cyi = cyi0 + off.y;
-    uint h = hash3(cxi, cyi, seed + 900);
+  if (fx1_2 < f2_sq) {
+    uint h = hash3(cxi0 + 1, cyi0, seed + 900);
     vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
-    vec2 d = vec2(float(off.x), float(off.y)) + p - f;
+    vec2 d = vec2(1.0, 0.0) + p - f;
     float d2 = dot(d, d);
-    if (d2 < f1_sq) {
-      f2_sq = f1_sq; f1_sq = d2;
-      btype = float(h >> 24u) * (1.0 / 255.0);
-    } else if (d2 < f2_sq) {
-      f2_sq = d2;
-    }
+    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; btype = float(h >> 24u) * (1.0 / 255.0); } else if (d2 < f2_sq) { f2_sq = d2; }
   }
+  if (fy1_2 < f2_sq) {
+    uint h = hash3(cxi0, cyi0 + 1, seed + 900);
+    vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
+    vec2 d = vec2(0.0, 1.0) + p - f;
+    float d2 = dot(d, d);
+    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; btype = float(h >> 24u) * (1.0 / 255.0); } else if (d2 < f2_sq) { f2_sq = d2; }
+  }
+  if (fx0_2 < f2_sq) {
+    uint h = hash3(cxi0 - 1, cyi0, seed + 900);
+    vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
+    vec2 d = vec2(-1.0, 0.0) + p - f;
+    float d2 = dot(d, d);
+    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; btype = float(h >> 24u) * (1.0 / 255.0); } else if (d2 < f2_sq) { f2_sq = d2; }
+  }
+  if (fy0_2 < f2_sq) {
+    uint h = hash3(cxi0, cyi0 - 1, seed + 900);
+    vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
+    vec2 d = vec2(0.0, -1.0) + p - f;
+    float d2 = dot(d, d);
+    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; btype = float(h >> 24u) * (1.0 / 255.0); } else if (d2 < f2_sq) { f2_sq = d2; }
+  }
+  if (fx1_2 + fy1_2 < f2_sq) {
+    uint h = hash3(cxi0 + 1, cyi0 + 1, seed + 900);
+    vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
+    vec2 d = vec2(1.0, 1.0) + p - f;
+    float d2 = dot(d, d);
+    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; btype = float(h >> 24u) * (1.0 / 255.0); } else if (d2 < f2_sq) { f2_sq = d2; }
+  }
+  if (fx0_2 + fy1_2 < f2_sq) {
+    uint h = hash3(cxi0 - 1, cyi0 + 1, seed + 900);
+    vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
+    vec2 d = vec2(-1.0, 1.0) + p - f;
+    float d2 = dot(d, d);
+    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; btype = float(h >> 24u) * (1.0 / 255.0); } else if (d2 < f2_sq) { f2_sq = d2; }
+  }
+  if (fx1_2 + fy0_2 < f2_sq) {
+    uint h = hash3(cxi0 + 1, cyi0 - 1, seed + 900);
+    vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
+    vec2 d = vec2(1.0, -1.0) + p - f;
+    float d2 = dot(d, d);
+    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; btype = float(h >> 24u) * (1.0 / 255.0); } else if (d2 < f2_sq) { f2_sq = d2; }
+  }
+  if (fx0_2 + fy0_2 < f2_sq) {
+    uint h = hash3(cxi0 - 1, cyi0 - 1, seed + 900);
+    vec2 p = vec2(float(h & 0xfffu), float((h >> 12u) & 0xfffu)) * (1.0 / 4095.0);
+    vec2 d = vec2(-1.0, -1.0) + p - f;
+    float d2 = dot(d, d);
+    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; btype = float(h >> 24u) * (1.0 / 255.0); } else if (d2 < f2_sq) { f2_sq = d2; }
+  }
+
   float edge = sqrt(f2_sq) - sqrt(f1_sq);
   Reg r;
   r.wRegion = smoothstep(REG_BLEND_LO, REG_BLEND_HI, edge);
@@ -506,7 +635,10 @@ vec3 skyColor(vec3 rd) {
   float sd2 = sd * sd;
   float sd4 = sd2 * sd2;
   float sd8 = sd4 * sd4;
-  float sd90 = sd > 0.8 ? pow(sd, 90.0) : 0.0;
+  float sd16 = sd8 * sd8;
+  float sd32 = sd16 * sd16;
+  float sd64 = sd32 * sd32;
+  float sd90 = sd > 0.8 ? sd64 * sd16 * sd8 * sd2 : 0.0;
   sky += SUN_COL_010 * sd8 + SUN_COL_030 * sd90;
   sky += SUN_COL_600 * smoothstep(0.99955, 0.99985, sd); // disc
   return sky;
@@ -537,14 +669,14 @@ void main() {
   // Underwater camera: cheap depth fog (rare gameplay state).
   if (ro.y < W_LEVEL) {
     vec3 deep = vec3(0.012, 0.055, 0.075);
-    fragColor = vec4(pow(deep * (0.6 + 0.4 * max(rd.y, 0.0)), vec3(1.0 / 2.2)), 1.0);
+    fragColor = vec4(pow(deep * (0.6 + 0.4 * max(rd.y, 0.0)), GAMMA_VEC), 1.0);
     return;
   }
 
   // §26 early exit: above the ceiling and climbing → pure sky
   if (ro.y > MAXH && rd.y >= 0.0) {
     vec3 col = skyColor(rd);
-    fragColor = vec4(pow(col, vec3(1.0 / 2.2)), 1.0);
+    fragColor = vec4(pow(col, GAMMA_VEC), 1.0);
     return;
   }
 
@@ -630,7 +762,9 @@ void main() {
     float dp = max(tHit * u_footprint, 1e-4);
 
     vec2 grad2 = gradient(g, dp, dp, u_seed);   // §17: ε = pixel footprint
-    vec3 n = normalize(vec3(-grad2.x, 1.0, -grad2.y));
+    float gradLenSq = dot(grad2, grad2);
+    float invGradLen = inversesqrt(gradLenSq + 1.0);
+    vec3 n = vec3(-grad2.x * invGradLen, invGradLen, -grad2.y * invGradLen);
 
     float e = p.y; // bisection-converged surface hit point elevation (§16/§30)
     float T = temperature(g, e, u_seed);
@@ -638,11 +772,11 @@ void main() {
 
     float vegNoise = vnoise(g.x / VEG_WL, g.y / VEG_WL, u_seed + 171);
     float veg;
-    vec3 albedo = biomeColor(T, M, e, length(grad2), vegNoise, veg);
+    vec3 albedo = biomeColor(T, M, e, sqrt(gradLenSq), vegNoise, veg);
 
     float ndl = max(dot(n, SUN), 0.0);
     float sh = 0.0;
-    if (ndl > 0.0) {
+    if (ndl > 0.001) {
       sh = softShadow(p + n * 0.15, u_seed, u_footprint);
     }
 
@@ -673,8 +807,18 @@ void main() {
     body += vec3(0.9) * (1.0 - smoothstep(0.05, 0.6, depth)) * (0.25 + 0.35 * foamN);
 
     vec3 refl = skyColor(reflect(rd, n));
-    float fres = 0.02 + 0.98 * pow(1.0 - max(dot(-rd, n), 0.0), 5.0);
-    float spec = pow(max(dot(reflect(rd, n), SUN), 0.0), 240.0) * 3.0;
+    float oneMinusDot = 1.0 - max(dot(-rd, n), 0.0);
+    float om2 = oneMinusDot * oneMinusDot;
+    float fres = 0.02 + 0.98 * (om2 * om2 * oneMinusDot);
+    float specBase = max(dot(reflect(rd, n), SUN), 0.0);
+    float sb2 = specBase * specBase;
+    float sb4 = sb2 * sb2;
+    float sb8 = sb4 * sb4;
+    float sb16 = sb8 * sb8;
+    float sb32 = sb16 * sb16;
+    float sb64 = sb32 * sb32;
+    float sb128 = sb64 * sb64;
+    float spec = (sb128 * sb64 * sb32 * sb16) * 3.0;
 
     col = mix(body, refl, fres) + SUN_COL * spec / 3.4;
     col = applyFog(col, tWater, W_LEVEL, rd);
@@ -697,6 +841,6 @@ void main() {
   }
 
   // output transform (gamma correction for sRGB display)
-  fragColor = vec4(pow(max(col, 0.0), vec3(1.0 / 2.2)), 1.0);
+  fragColor = vec4(pow(max(col, 0.0), GAMMA_VEC), 1.0);
 }
 `;
