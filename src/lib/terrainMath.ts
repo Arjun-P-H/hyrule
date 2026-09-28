@@ -107,7 +107,9 @@ export function vnoise(x: number, y: number, seed: number): number {
   hd ^= hd >>> 16; hd = Math.imul(hd, 0x85ebca6b); hd ^= hd >>> 13; hd = Math.imul(hd, 0xc2b2ae35); hd ^= hd >>> 16;
   const d = (hd >>> 0) * INV_U32_X2;
 
-  return (a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy) - 1.0;
+  const ab = a + (b - a) * ux;
+  const cd = c + (d - c) * ux;
+  return (ab + (cd - ab) * uy) - 1.0;
 }
 
 /**
@@ -175,27 +177,63 @@ function fbm(
   const f0_dp_2 = f0 * dp * 2.0;
 
   if (octaves === 9 && lacunarity === 2.0 && gain === 0.5) {
-    let sum = 0.0, wsum = 0.0;
-    for (let i = 0; i < 9; i++) {
-      const freq = MACRO_FREQ[i];
-      const w = Math.min(1, Math.max(0, 2.0 - freq * f0_dp_2));
-      if (w <= 0.0) break;
-      const amp = MACRO_AMP[i];
-      sum += amp * w * vnoise(x * freq, y * freq, seed + i * 0x9e37);
-      wsum += amp * w;
+    const w0 = Math.min(1, Math.max(0, 2.0 - f0_dp_2));
+    if (w0 <= 0.0) return 0.0;
+    let sum = w0 * vnoise(x, y, seed);
+    let wsum = w0;
+
+    const w1 = Math.min(1, Math.max(0, 2.0 - 2.0 * f0_dp_2));
+    if (w1 > 0.0) {
+      sum += 0.5 * w1 * vnoise(x * 2.0, y * 2.0, seed + 40503);
+      wsum += 0.5 * w1;
+      const w2 = Math.min(1, Math.max(0, 2.0 - 4.0 * f0_dp_2));
+      if (w2 > 0.0) {
+        sum += 0.25 * w2 * vnoise(x * 4.0, y * 4.0, seed + 81006);
+        wsum += 0.25 * w2;
+        const w3 = Math.min(1, Math.max(0, 2.0 - 8.0 * f0_dp_2));
+        if (w3 > 0.0) {
+          sum += 0.125 * w3 * vnoise(x * 8.0, y * 8.0, seed + 121509);
+          wsum += 0.125 * w3;
+          const w4 = Math.min(1, Math.max(0, 2.0 - 16.0 * f0_dp_2));
+          if (w4 > 0.0) {
+            sum += 0.0625 * w4 * vnoise(x * 16.0, y * 16.0, seed + 162012);
+            wsum += 0.0625 * w4;
+            const w5 = Math.min(1, Math.max(0, 2.0 - 32.0 * f0_dp_2));
+            if (w5 > 0.0) {
+              sum += 0.03125 * w5 * vnoise(x * 32.0, y * 32.0, seed + 202515);
+              wsum += 0.03125 * w5;
+              const w6 = Math.min(1, Math.max(0, 2.0 - 64.0 * f0_dp_2));
+              if (w6 > 0.0) {
+                sum += 0.015625 * w6 * vnoise(x * 64.0, y * 64.0, seed + 243018);
+                wsum += 0.015625 * w6;
+                const w7 = Math.min(1, Math.max(0, 2.0 - 128.0 * f0_dp_2));
+                if (w7 > 0.0) {
+                  sum += 0.0078125 * w7 * vnoise(x * 128.0, y * 128.0, seed + 283521);
+                  wsum += 0.0078125 * w7;
+                  const w8 = Math.min(1, Math.max(0, 2.0 - 256.0 * f0_dp_2));
+                  if (w8 > 0.0) {
+                    sum += 0.00390625 * w8 * vnoise(x * 256.0, y * 256.0, seed + 324024);
+                    wsum += 0.00390625 * w8;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
     return sum * (totalAsum / Math.max(wsum, 1e-6));
   }
 
   if (octaves === 2 && lacunarity === 2.0 && gain === 0.5) {
-    let sum = 0.0, wsum = 0.0;
-    for (let i = 0; i < 2; i++) {
-      const freq = WARP_FREQ[i];
-      const w = Math.min(1, Math.max(0, 2.0 - freq * f0_dp_2));
-      if (w <= 0.0) break;
-      const amp = WARP_AMP[i];
-      sum += amp * w * vnoise(x * freq, y * freq, seed + i * 0x9e37);
-      wsum += amp * w;
+    const w0 = Math.min(1, Math.max(0, 2.0 - f0_dp_2));
+    if (w0 <= 0.0) return 0.0;
+    let sum = w0 * vnoise(x, y, seed);
+    let wsum = w0;
+    const w1 = Math.min(1, Math.max(0, 2.0 - 2.0 * f0_dp_2));
+    if (w1 > 0.0) {
+      sum += 0.5 * w1 * vnoise(x * 2.0, y * 2.0, seed + 40503);
+      wsum += 0.5 * w1;
     }
     return sum * (totalAsum / Math.max(wsum, 1e-6));
   }
@@ -247,15 +285,38 @@ function ridged(
   const f0_dp_4 = 4.0 * f0 * dp;
 
   if (octaves === 5 && lacunarity === 2.17 && gain === 0.48) {
-    let sum = 0.0, wsum = 0.0;
-    for (let i = 0; i < 5; i++) {
-      const freq = RIDGE_FREQ[i];
-      const w = Math.min(1, Math.max(0, 2.0 - freq * f0_dp_4));
-      if (w <= 0.0) break;
-      const n = 1.0 - Math.abs(vnoise(x * freq, y * freq, seed + i * 0x85eb));
-      const amp = RIDGE_AMP[i];
-      sum += amp * w * (n * n);
-      wsum += amp * w;
+    const w0 = Math.min(1, Math.max(0, 2.0 - f0_dp_4));
+    if (w0 <= 0.0) return 0.0;
+    const n0 = 1.0 - Math.abs(vnoise(x, y, seed));
+    let sum = 0.5 * w0 * (n0 * n0);
+    let wsum = 0.5 * w0;
+
+    const w1 = Math.min(1, Math.max(0, 2.0 - 2.17 * f0_dp_4));
+    if (w1 > 0.0) {
+      const n1 = 1.0 - Math.abs(vnoise(x * 2.17, y * 2.17, seed + 34283));
+      sum += 0.24 * w1 * (n1 * n1);
+      wsum += 0.24 * w1;
+
+      const w2 = Math.min(1, Math.max(0, 2.0 - 4.7089 * f0_dp_4));
+      if (w2 > 0.0) {
+        const n2 = 1.0 - Math.abs(vnoise(x * 4.7089, y * 4.7089, seed + 68566));
+        sum += 0.1152 * w2 * (n2 * n2);
+        wsum += 0.1152 * w2;
+
+        const w3 = Math.min(1, Math.max(0, 2.0 - 10.218313 * f0_dp_4));
+        if (w3 > 0.0) {
+          const n3 = 1.0 - Math.abs(vnoise(x * 10.218313, y * 10.218313, seed + 102849));
+          sum += 0.055296 * w3 * (n3 * n3);
+          wsum += 0.055296 * w3;
+
+          const w4 = Math.min(1, Math.max(0, 2.0 - 22.17373921 * f0_dp_4));
+          if (w4 > 0.0) {
+            const n4 = 1.0 - Math.abs(vnoise(x * 22.17373921, y * 22.17373921, seed + 137132));
+            sum += 0.02654208 * w4 * (n4 * n4);
+            wsum += 0.02654208 * w4;
+          }
+        }
+      }
     }
     return sum * (totalAsum / Math.max(wsum, 1e-6));
   }
@@ -342,8 +403,17 @@ export function worleyEdge(x: number, y: number, seed: number): number {
   const sTerm = Math.imul(seed | 0, 0x9e3779b9);
 
   // Cell (0, 0)
-  const cy0Term = Math.imul(ipy, 0x27d4eb2f);
-  let h0 = (ipx ^ cy0Term ^ sTerm) | 0;
+  const cy_term = Math.imul(ipy, 0x27d4eb2f);
+  const row0  = (cy_term ^ sTerm) | 0;
+  const rowP1 = ((cy_term + 0x27d4eb2f) ^ sTerm) | 0;
+  const rowM1 = ((cy_term - 0x27d4eb2f) ^ sTerm) | 0;
+
+  const cx0 = ipx;
+  const cxP1 = (cx0 + 1) | 0;
+  const cxM1 = (cx0 - 1) | 0;
+
+  // Cell (0, 0)
+  let h0 = (cx0 ^ row0) | 0;
   h0 ^= h0 >>> 16; h0 = Math.imul(h0, 0x85ebca6b); h0 ^= h0 >>> 13; h0 = Math.imul(h0, 0xc2b2ae35); h0 ^= h0 >>> 16;
   const dx0 = (h0 & 0xfff) * INV_4095 - fx;
   const dy0 = ((h0 >>> 12) & 0xfff) * INV_4095 - fy;
@@ -357,16 +427,9 @@ export function worleyEdge(x: number, y: number, seed: number): number {
   const fy1 = 1.0 - fy;
   const fy1_2 = fy1 * fy1;
 
-  const ipx_p1 = (ipx + 1) | 0;
-  const ipx_m1 = (ipx - 1) | 0;
-  const ipy_p1 = (ipy + 1) | 0;
-  const ipy_m1 = (ipy - 1) | 0;
-  const cyp1Term = Math.imul(ipy_p1, 0x27d4eb2f);
-  const cym1Term = Math.imul(ipy_m1, 0x27d4eb2f);
-
   // 4 Orthogonal neighbors
   if (fx1_2 < f2_sq) {
-    let hn = (ipx_p1 ^ cy0Term ^ sTerm) | 0;
+    let hn = (cxP1 ^ row0) | 0;
     hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
     const dx = 1.0 + (hn & 0xfff) * INV_4095 - fx;
     const dy = ((hn >>> 12) & 0xfff) * INV_4095 - fy;
@@ -374,7 +437,7 @@ export function worleyEdge(x: number, y: number, seed: number): number {
     if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; } else if (d2 < f2_sq) { f2_sq = d2; }
   }
   if (fy1_2 < f2_sq) {
-    let hn = (ipx ^ cyp1Term ^ sTerm) | 0;
+    let hn = (cx0 ^ rowP1) | 0;
     hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
     const dx = (hn & 0xfff) * INV_4095 - fx;
     const dy = 1.0 + ((hn >>> 12) & 0xfff) * INV_4095 - fy;
@@ -382,7 +445,7 @@ export function worleyEdge(x: number, y: number, seed: number): number {
     if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; } else if (d2 < f2_sq) { f2_sq = d2; }
   }
   if (fx0_2 < f2_sq) {
-    let hn = (ipx_m1 ^ cy0Term ^ sTerm) | 0;
+    let hn = (cxM1 ^ row0) | 0;
     hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
     const dx = -1.0 + (hn & 0xfff) * INV_4095 - fx;
     const dy = ((hn >>> 12) & 0xfff) * INV_4095 - fy;
@@ -390,7 +453,7 @@ export function worleyEdge(x: number, y: number, seed: number): number {
     if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; } else if (d2 < f2_sq) { f2_sq = d2; }
   }
   if (fy0_2 < f2_sq) {
-    let hn = (ipx ^ cym1Term ^ sTerm) | 0;
+    let hn = (cx0 ^ rowM1) | 0;
     hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
     const dx = (hn & 0xfff) * INV_4095 - fx;
     const dy = -1.0 + ((hn >>> 12) & 0xfff) * INV_4095 - fy;
@@ -399,37 +462,40 @@ export function worleyEdge(x: number, y: number, seed: number): number {
   }
 
   // 4 Diagonal corners
-  if (fx1_2 + fy1_2 < f2_sq) {
-    let hn = (ipx_p1 ^ cyp1Term ^ sTerm) | 0;
-    hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
-    const dx = 1.0 + (hn & 0xfff) * INV_4095 - fx;
-    const dy = 1.0 + ((hn >>> 12) & 0xfff) * INV_4095 - fy;
-    const d2 = dx * dx + dy * dy;
-    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; } else if (d2 < f2_sq) { f2_sq = d2; }
-  }
-  if (fx0_2 + fy1_2 < f2_sq) {
-    let hn = (ipx_m1 ^ cyp1Term ^ sTerm) | 0;
-    hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
-    const dx = -1.0 + (hn & 0xfff) * INV_4095 - fx;
-    const dy = 1.0 + ((hn >>> 12) & 0xfff) * INV_4095 - fy;
-    const d2 = dx * dx + dy * dy;
-    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; } else if (d2 < f2_sq) { f2_sq = d2; }
-  }
-  if (fx1_2 + fy0_2 < f2_sq) {
-    let hn = (ipx_p1 ^ cym1Term ^ sTerm) | 0;
-    hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
-    const dx = 1.0 + (hn & 0xfff) * INV_4095 - fx;
-    const dy = -1.0 + ((hn >>> 12) & 0xfff) * INV_4095 - fy;
-    const d2 = dx * dx + dy * dy;
-    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; } else if (d2 < f2_sq) { f2_sq = d2; }
-  }
-  if (fx0_2 + fy0_2 < f2_sq) {
-    let hn = (ipx_m1 ^ cym1Term ^ sTerm) | 0;
-    hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
-    const dx = -1.0 + (hn & 0xfff) * INV_4095 - fx;
-    const dy = -1.0 + ((hn >>> 12) & 0xfff) * INV_4095 - fy;
-    const d2 = dx * dx + dy * dy;
-    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; } else if (d2 < f2_sq) { f2_sq = d2; }
+  const minDiag = Math.min(fx1_2 + fy1_2, fx0_2 + fy1_2, fx1_2 + fy0_2, fx0_2 + fy0_2);
+  if (minDiag < f2_sq) {
+    if (fx1_2 + fy1_2 < f2_sq) {
+      let hn = (cxP1 ^ rowP1) | 0;
+      hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
+      const dx = 1.0 + (hn & 0xfff) * INV_4095 - fx;
+      const dy = 1.0 + ((hn >>> 12) & 0xfff) * INV_4095 - fy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; } else if (d2 < f2_sq) { f2_sq = d2; }
+    }
+    if (fx0_2 + fy1_2 < f2_sq) {
+      let hn = (cxM1 ^ rowP1) | 0;
+      hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
+      const dx = -1.0 + (hn & 0xfff) * INV_4095 - fx;
+      const dy = 1.0 + ((hn >>> 12) & 0xfff) * INV_4095 - fy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; } else if (d2 < f2_sq) { f2_sq = d2; }
+    }
+    if (fx1_2 + fy0_2 < f2_sq) {
+      let hn = (cxP1 ^ rowM1) | 0;
+      hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
+      const dx = 1.0 + (hn & 0xfff) * INV_4095 - fx;
+      const dy = -1.0 + ((hn >>> 12) & 0xfff) * INV_4095 - fy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; } else if (d2 < f2_sq) { f2_sq = d2; }
+    }
+    if (fx0_2 + fy0_2 < f2_sq) {
+      let hn = (cxM1 ^ rowM1) | 0;
+      hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
+      const dx = -1.0 + (hn & 0xfff) * INV_4095 - fx;
+      const dy = -1.0 + ((hn >>> 12) & 0xfff) * INV_4095 - fy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; } else if (d2 < f2_sq) { f2_sq = d2; }
+    }
   }
 
   return Math.sqrt(f2_sq) - Math.sqrt(f1_sq);
@@ -460,9 +526,19 @@ export function anomalyE(x: number, y: number, seed: number): number {
   const fx = ax - ipx, fy = ay - ipy;
   const sTerm = Math.imul((seed + 400) | 0, 0x9e3779b9);
 
+  const cy_term = Math.imul(ipy, 0x27d4eb2f);
+  const row0  = (cy_term ^ sTerm) | 0;
+  const rowP1 = ((cy_term + 0x27d4eb2f) ^ sTerm) | 0;
+  const rowM1 = ((cy_term - 0x27d4eb2f) ^ sTerm) | 0;
+
+  const cx0 = ipx;
+  const cxP1 = (cx0 + 1) | 0;
+  const cxM1 = (cx0 - 1) | 0;
+  const ipy_p1 = (ipy + 1) | 0;
+  const ipy_m1 = (ipy - 1) | 0;
+
   // Cell (0, 0)
-  const cy0Term = Math.imul(ipy, 0x27d4eb2f);
-  let h0 = (ipx ^ cy0Term ^ sTerm) | 0;
+  let h0 = (cx0 ^ row0) | 0;
   h0 ^= h0 >>> 16; h0 = Math.imul(h0, 0x85ebca6b); h0 ^= h0 >>> 13; h0 = Math.imul(h0, 0xc2b2ae35); h0 ^= h0 >>> 16;
   const px0 = (h0 & 0xfff) * INV_4095;
   const py0 = ((h0 >>> 12) & 0xfff) * INV_4095;
@@ -500,84 +576,81 @@ export function anomalyE(x: number, y: number, seed: number): number {
   const fy1 = 1.0 - fy;
   const fy1_2 = fy1 * fy1;
 
-  const ipx_p1 = (ipx + 1) | 0;
-  const ipx_m1 = (ipx - 1) | 0;
-  const ipy_p1 = (ipy + 1) | 0;
-  const ipy_m1 = (ipy - 1) | 0;
-  const cyp1Term = Math.imul(ipy_p1, 0x27d4eb2f);
-  const cym1Term = Math.imul(ipy_m1, 0x27d4eb2f);
-
   if (fx1_2 < f1_sq) {
-    let hn = (ipx_p1 ^ cy0Term ^ sTerm) | 0;
+    let hn = (cxP1 ^ row0) | 0;
     hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
     const px = (hn & 0xfff) * INV_4095;
     const py = ((hn >>> 12) & 0xfff) * INV_4095;
     const dx = 1.0 + px - fx, dy = py - fy;
     const d2 = dx * dx + dy * dy;
-    if (d2 < f1_sq) { f1_sq = d2; bcx = ipx_p1 + px; bcy = ipy + py; btype = (hn >>> 24) * INV_255; }
+    if (d2 < f1_sq) { f1_sq = d2; bcx = cxP1 + px; bcy = ipy + py; btype = (hn >>> 24) * INV_255; }
   }
   if (fy1_2 < f1_sq) {
-    let hn = (ipx ^ cyp1Term ^ sTerm) | 0;
+    let hn = (cx0 ^ rowP1) | 0;
     hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
     const px = (hn & 0xfff) * INV_4095;
     const py = ((hn >>> 12) & 0xfff) * INV_4095;
     const dx = px - fx, dy = 1.0 + py - fy;
     const d2 = dx * dx + dy * dy;
-    if (d2 < f1_sq) { f1_sq = d2; bcx = ipx + px; bcy = ipy_p1 + py; btype = (hn >>> 24) * INV_255; }
+    if (d2 < f1_sq) { f1_sq = d2; bcx = cx0 + px; bcy = ipy_p1 + py; btype = (hn >>> 24) * INV_255; }
   }
   if (fx0_2 < f1_sq) {
-    let hn = (ipx_m1 ^ cy0Term ^ sTerm) | 0;
+    let hn = (cxM1 ^ row0) | 0;
     hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
     const px = (hn & 0xfff) * INV_4095;
     const py = ((hn >>> 12) & 0xfff) * INV_4095;
     const dx = -1.0 + px - fx, dy = py - fy;
     const d2 = dx * dx + dy * dy;
-    if (d2 < f1_sq) { f1_sq = d2; bcx = ipx_m1 + px; bcy = ipy + py; btype = (hn >>> 24) * INV_255; }
+    if (d2 < f1_sq) { f1_sq = d2; bcx = cxM1 + px; bcy = ipy + py; btype = (hn >>> 24) * INV_255; }
   }
   if (fy0_2 < f1_sq) {
-    let hn = (ipx ^ cym1Term ^ sTerm) | 0;
+    let hn = (cx0 ^ rowM1) | 0;
     hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
     const px = (hn & 0xfff) * INV_4095;
     const py = ((hn >>> 12) & 0xfff) * INV_4095;
     const dx = px - fx, dy = -1.0 + py - fy;
     const d2 = dx * dx + dy * dy;
-    if (d2 < f1_sq) { f1_sq = d2; bcx = ipx + px; bcy = ipy_m1 + py; btype = (hn >>> 24) * INV_255; }
+    if (d2 < f1_sq) { f1_sq = d2; bcx = cx0 + px; bcy = ipy_m1 + py; btype = (hn >>> 24) * INV_255; }
   }
-  if (fx1_2 + fy1_2 < f1_sq) {
-    let hn = (ipx_p1 ^ cyp1Term ^ sTerm) | 0;
-    hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
-    const px = (hn & 0xfff) * INV_4095;
-    const py = ((hn >>> 12) & 0xfff) * INV_4095;
-    const dx = 1.0 + px - fx, dy = 1.0 + py - fy;
-    const d2 = dx * dx + dy * dy;
-    if (d2 < f1_sq) { f1_sq = d2; bcx = ipx_p1 + px; bcy = ipy_p1 + py; btype = (hn >>> 24) * INV_255; }
-  }
-  if (fx0_2 + fy1_2 < f1_sq) {
-    let hn = (ipx_m1 ^ cyp1Term ^ sTerm) | 0;
-    hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
-    const px = (hn & 0xfff) * INV_4095;
-    const py = ((hn >>> 12) & 0xfff) * INV_4095;
-    const dx = -1.0 + px - fx, dy = 1.0 + py - fy;
-    const d2 = dx * dx + dy * dy;
-    if (d2 < f1_sq) { f1_sq = d2; bcx = ipx_m1 + px; bcy = ipy_p1 + py; btype = (hn >>> 24) * INV_255; }
-  }
-  if (fx1_2 + fy0_2 < f1_sq) {
-    let hn = (ipx_p1 ^ cym1Term ^ sTerm) | 0;
-    hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
-    const px = (hn & 0xfff) * INV_4095;
-    const py = ((hn >>> 12) & 0xfff) * INV_4095;
-    const dx = 1.0 + px - fx, dy = -1.0 + py - fy;
-    const d2 = dx * dx + dy * dy;
-    if (d2 < f1_sq) { f1_sq = d2; bcx = ipx_p1 + px; bcy = ipy_m1 + py; btype = (hn >>> 24) * INV_255; }
-  }
-  if (fx0_2 + fy0_2 < f1_sq) {
-    let hn = (ipx_m1 ^ cym1Term ^ sTerm) | 0;
-    hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
-    const px = (hn & 0xfff) * INV_4095;
-    const py = ((hn >>> 12) & 0xfff) * INV_4095;
-    const dx = -1.0 + px - fx, dy = -1.0 + py - fy;
-    const d2 = dx * dx + dy * dy;
-    if (d2 < f1_sq) { f1_sq = d2; bcx = ipx_m1 + px; bcy = ipy_m1 + py; btype = (hn >>> 24) * INV_255; }
+
+  const minDiag = Math.min(fx1_2 + fy1_2, fx0_2 + fy1_2, fx1_2 + fy0_2, fx0_2 + fy0_2);
+  if (minDiag < f1_sq) {
+    if (fx1_2 + fy1_2 < f1_sq) {
+      let hn = (cxP1 ^ rowP1) | 0;
+      hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
+      const px = (hn & 0xfff) * INV_4095;
+      const py = ((hn >>> 12) & 0xfff) * INV_4095;
+      const dx = 1.0 + px - fx, dy = 1.0 + py - fy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < f1_sq) { f1_sq = d2; bcx = cxP1 + px; bcy = ipy_p1 + py; btype = (hn >>> 24) * INV_255; }
+    }
+    if (fx0_2 + fy1_2 < f1_sq) {
+      let hn = (cxM1 ^ rowP1) | 0;
+      hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
+      const px = (hn & 0xfff) * INV_4095;
+      const py = ((hn >>> 12) & 0xfff) * INV_4095;
+      const dx = -1.0 + px - fx, dy = 1.0 + py - fy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < f1_sq) { f1_sq = d2; bcx = cxM1 + px; bcy = ipy_p1 + py; btype = (hn >>> 24) * INV_255; }
+    }
+    if (fx1_2 + fy0_2 < f1_sq) {
+      let hn = (cxP1 ^ rowM1) | 0;
+      hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
+      const px = (hn & 0xfff) * INV_4095;
+      const py = ((hn >>> 12) & 0xfff) * INV_4095;
+      const dx = 1.0 + px - fx, dy = -1.0 + py - fy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < f1_sq) { f1_sq = d2; bcx = cxP1 + px; bcy = ipy_m1 + py; btype = (hn >>> 24) * INV_255; }
+    }
+    if (fx0_2 + fy0_2 < f1_sq) {
+      let hn = (cxM1 ^ rowM1) | 0;
+      hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
+      const px = (hn & 0xfff) * INV_4095;
+      const py = ((hn >>> 12) & 0xfff) * INV_4095;
+      const dx = -1.0 + px - fx, dy = -1.0 + py - fy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < f1_sq) { f1_sq = d2; bcx = cxM1 + px; bcy = ipy_m1 + py; btype = (hn >>> 24) * INV_255; }
+    }
   }
 
   if (btype >= ANOMALY.probability) return 0.0;
@@ -617,9 +690,17 @@ function evalRegionInternal(x: number, y: number, seed: number): void {
   let btype = 0;
   const sTerm = Math.imul((seed + 900) | 0, 0x9e3779b9);
 
+  const cy_term = Math.imul(ipy | 0, 0x27d4eb2f);
+  const row0  = (cy_term ^ sTerm) | 0;
+  const rowP1 = ((cy_term + 0x27d4eb2f) ^ sTerm) | 0;
+  const rowM1 = ((cy_term - 0x27d4eb2f) ^ sTerm) | 0;
+
+  const cx0 = ipx | 0;
+  const cxP1 = (cx0 + 1) | 0;
+  const cxM1 = (cx0 - 1) | 0;
+
   // Center (0, 0)
-  const cyTerm = Math.imul(ipy | 0, 0x27d4eb2f);
-  let h0 = (ipx ^ cyTerm ^ sTerm) | 0;
+  let h0 = (cx0 ^ row0) | 0;
   h0 ^= h0 >>> 16; h0 = Math.imul(h0, 0x85ebca6b); h0 ^= h0 >>> 13; h0 = Math.imul(h0, 0xc2b2ae35); h0 ^= h0 >>> 16;
   const px0 = (h0 & 0xfff) * INV_4095;
   const py0 = ((h0 >>> 12) & 0xfff) * INV_4095;
@@ -632,16 +713,9 @@ function evalRegionInternal(x: number, y: number, seed: number): void {
   const fy0_2 = fy * fy;
   const fy1_2 = (1.0 - fy) * (1.0 - fy);
 
-  const ipx_p1 = (ipx + 1) | 0;
-  const ipx_m1 = (ipx - 1) | 0;
-  const ipy_p1 = (ipy + 1) | 0;
-  const ipy_m1 = (ipy - 1) | 0;
-  const cyp1Term = Math.imul(ipy_p1, 0x27d4eb2f);
-  const cym1Term = Math.imul(ipy_m1, 0x27d4eb2f);
-
   // (+1, 0)
   if (fx1_2 < f2_sq) {
-    let hn = (ipx_p1 ^ cyTerm ^ sTerm) | 0;
+    let hn = (cxP1 ^ row0) | 0;
     hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
     const px = (hn & 0xfff) * INV_4095;
     const py = ((hn >>> 12) & 0xfff) * INV_4095;
@@ -651,7 +725,7 @@ function evalRegionInternal(x: number, y: number, seed: number): void {
   }
   // (0, +1)
   if (fy1_2 < f2_sq) {
-    let hn = (ipx ^ cyp1Term ^ sTerm) | 0;
+    let hn = (cx0 ^ rowP1) | 0;
     hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
     const px = (hn & 0xfff) * INV_4095;
     const py = ((hn >>> 12) & 0xfff) * INV_4095;
@@ -661,7 +735,7 @@ function evalRegionInternal(x: number, y: number, seed: number): void {
   }
   // (-1, 0)
   if (fx0_2 < f2_sq) {
-    let hn = (ipx_m1 ^ cyTerm ^ sTerm) | 0;
+    let hn = (cxM1 ^ row0) | 0;
     hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
     const px = (hn & 0xfff) * INV_4095;
     const py = ((hn >>> 12) & 0xfff) * INV_4095;
@@ -671,7 +745,7 @@ function evalRegionInternal(x: number, y: number, seed: number): void {
   }
   // (0, -1)
   if (fy0_2 < f2_sq) {
-    let hn = (ipx ^ cym1Term ^ sTerm) | 0;
+    let hn = (cx0 ^ rowM1) | 0;
     hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
     const px = (hn & 0xfff) * INV_4095;
     const py = ((hn >>> 12) & 0xfff) * INV_4095;
@@ -679,45 +753,49 @@ function evalRegionInternal(x: number, y: number, seed: number): void {
     const d2 = dx * dx + dy * dy;
     if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; btype = (hn >>> 24) * INV_255; } else if (d2 < f2_sq) { f2_sq = d2; }
   }
-  // (+1, +1)
-  if (fx1_2 + fy1_2 < f2_sq) {
-    let hn = (ipx_p1 ^ cyp1Term ^ sTerm) | 0;
-    hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
-    const px = (hn & 0xfff) * INV_4095;
-    const py = ((hn >>> 12) & 0xfff) * INV_4095;
-    const dx = 1.0 + px - fx, dy = 1.0 + py - fy;
-    const d2 = dx * dx + dy * dy;
-    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; btype = (hn >>> 24) * INV_255; } else if (d2 < f2_sq) { f2_sq = d2; }
-  }
-  // (-1, +1)
-  if (fx0_2 + fy1_2 < f2_sq) {
-    let hn = (ipx_m1 ^ cyp1Term ^ sTerm) | 0;
-    hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
-    const px = (hn & 0xfff) * INV_4095;
-    const py = ((hn >>> 12) & 0xfff) * INV_4095;
-    const dx = -1.0 + px - fx, dy = 1.0 + py - fy;
-    const d2 = dx * dx + dy * dy;
-    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; btype = (hn >>> 24) * INV_255; } else if (d2 < f2_sq) { f2_sq = d2; }
-  }
-  // (+1, -1)
-  if (fx1_2 + fy0_2 < f2_sq) {
-    let hn = (ipx_p1 ^ cym1Term ^ sTerm) | 0;
-    hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
-    const px = (hn & 0xfff) * INV_4095;
-    const py = ((hn >>> 12) & 0xfff) * INV_4095;
-    const dx = 1.0 + px - fx, dy = -1.0 + py - fy;
-    const d2 = dx * dx + dy * dy;
-    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; btype = (hn >>> 24) * INV_255; } else if (d2 < f2_sq) { f2_sq = d2; }
-  }
-  // (-1, -1)
-  if (fx0_2 + fy0_2 < f2_sq) {
-    let hn = (ipx_m1 ^ cym1Term ^ sTerm) | 0;
-    hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
-    const px = (hn & 0xfff) * INV_4095;
-    const py = ((hn >>> 12) & 0xfff) * INV_4095;
-    const dx = -1.0 + px - fx, dy = -1.0 + py - fy;
-    const d2 = dx * dx + dy * dy;
-    if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; btype = (hn >>> 24) * INV_255; } else if (d2 < f2_sq) { f2_sq = d2; }
+
+  const minDiag = Math.min(fx1_2 + fy1_2, fx0_2 + fy1_2, fx1_2 + fy0_2, fx0_2 + fy0_2);
+  if (minDiag < f2_sq) {
+    // (+1, +1)
+    if (fx1_2 + fy1_2 < f2_sq) {
+      let hn = (cxP1 ^ rowP1) | 0;
+      hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
+      const px = (hn & 0xfff) * INV_4095;
+      const py = ((hn >>> 12) & 0xfff) * INV_4095;
+      const dx = 1.0 + px - fx, dy = 1.0 + py - fy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; btype = (hn >>> 24) * INV_255; } else if (d2 < f2_sq) { f2_sq = d2; }
+    }
+    // (-1, +1)
+    if (fx0_2 + fy1_2 < f2_sq) {
+      let hn = (cxM1 ^ rowP1) | 0;
+      hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
+      const px = (hn & 0xfff) * INV_4095;
+      const py = ((hn >>> 12) & 0xfff) * INV_4095;
+      const dx = -1.0 + px - fx, dy = 1.0 + py - fy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; btype = (hn >>> 24) * INV_255; } else if (d2 < f2_sq) { f2_sq = d2; }
+    }
+    // (+1, -1)
+    if (fx1_2 + fy0_2 < f2_sq) {
+      let hn = (cxP1 ^ rowM1) | 0;
+      hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
+      const px = (hn & 0xfff) * INV_4095;
+      const py = ((hn >>> 12) & 0xfff) * INV_4095;
+      const dx = 1.0 + px - fx, dy = -1.0 + py - fy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; btype = (hn >>> 24) * INV_255; } else if (d2 < f2_sq) { f2_sq = d2; }
+    }
+    // (-1, -1)
+    if (fx0_2 + fy0_2 < f2_sq) {
+      let hn = (cxM1 ^ rowM1) | 0;
+      hn ^= hn >>> 16; hn = Math.imul(hn, 0x85ebca6b); hn ^= hn >>> 13; hn = Math.imul(hn, 0xc2b2ae35); hn ^= hn >>> 16;
+      const px = (hn & 0xfff) * INV_4095;
+      const py = ((hn >>> 12) & 0xfff) * INV_4095;
+      const dx = -1.0 + px - fx, dy = -1.0 + py - fy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < f1_sq) { f2_sq = f1_sq; f1_sq = d2; btype = (hn >>> 24) * INV_255; } else if (d2 < f2_sq) { f2_sq = d2; }
+    }
   }
 
   const edge = Math.sqrt(f2_sq) - Math.sqrt(f1_sq);
