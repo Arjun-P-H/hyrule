@@ -6,7 +6,7 @@ differed from `TASKS.md`.
 ## Before implementation (planning session, 2026-11-12)
 
 - Evaluation: `docs/physics-evaluation.md`. Verdict: Jolt (`jolt-physics` 1.1.1), rocks first, behind `?physics=jolt`.
-- Harness and raw results: branch `physics/harness` (`f76f51b`, `4e386bd`, `5de1039`).
+- Harness and raw results: branch `physics/harness` (`f76f51b`, `4e386bd`, `b7362eb`).
 - Reference code: `docs/physics-plan/reference/`, 27 tests passing in the harness against the game at `36c9bca` plus
   the owner's working tree of that day.
 - Baselines of that day: `bun test` 639 pass / 0 fail; quality gate fails on 14 existing dead exports (0 type errors,
