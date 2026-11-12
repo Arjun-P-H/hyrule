@@ -1,6 +1,5 @@
 /**
  * The reference layer against answers worked out by hand and against the land's own function.
- * `bun test ref/` from physics-harness/. The plan ports these as tests/physics.test.ts.
  */
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { elevation } from '../../src/lib/terrainMath';

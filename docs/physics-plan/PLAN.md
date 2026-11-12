@@ -71,7 +71,7 @@ The renderer needs no change: a `RockBody` already carries a position and a quat
 
 The reference files were run against this repository's real land, rocks and trees (27 tests, all passing under bun 1.3.14). **Port
 them; do not rewrite them.** The only edits a port needs are the import paths (the references sit two folders away
-from `src/`) and the header comment (drop "REFERENCE (throwaway harness)" and "the plan ports this as").
+from `src/`) and the header comment (reword it so it no longer mentions the harness or the plan).
 
 ## Existing files that change
 
@@ -94,7 +94,12 @@ Nothing else. In particular: no change to `next.config.ts`, `server.mjs`, `terra
   uncommitted files stay uncommitted. Where a task edits a file that already has uncommitted changes
   (`src/lib/combat/world.ts`, `src/lib/engine/engineCore.ts`, `src/lib/rocks/field.ts` are likely), do not commit that
   file: leave the edit in the working tree and list it in `PROGRESS.md` under "Edits left uncommitted". Check with
-  `git status --short <file>` before each such task.
+  `git status --short <file>` before each such task. On the planning day `src/lib/combat/world.ts`,
+  `src/lib/engine/engineCore.ts` and `PROJECT.md` were modified; `src/lib/rocks/field.ts`, `package.json`, `bun.lock`
+  and `tsconfig.json` were clean.
+- **A consequence, accepted:** with those edits uncommitted, the commits on `physics/jolt` do not build or pass tests
+  in a clean checkout (a committed test will use `rockPhysics`, which lives in an uncommitted edit). The branch is
+  only whole together with the owner's working tree. Say so in the final report; do not try to work round it.
 - **Ask first, then wait:** push or any remote operation; merging; `reset --hard`, `clean -fd`, `branch -D`, force
   push, rebasing; deleting existing files; changing assets or data files; global installs.
 - **This is not the Next.js you may know** (`AGENTS.md`). The docs folder that file points at does not exist in this

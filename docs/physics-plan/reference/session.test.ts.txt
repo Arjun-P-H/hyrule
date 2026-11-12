@@ -71,7 +71,8 @@ test('a hero sprinting 500 m throws a rock again and again: within 20 m of the h
 test('a session far out moves its origin with the hero and keeps a rock at rest where it lay', async () => {
   resetRocks();
   const near: RockBody[] = [];
-  let hx = SPAWN.x, hz = SPAWN.z;
+  let hx = SPAWN.x;
+  const hz = SPAWN.z;
   const rock = rockBodiesNear(hx, hz, SEED, 60, near).find((r) => r.state === 'ground')!;
   takeRock(rock);
   const s = lateSampler(0), ses = new PhysicsSession(J, SEED, s.sample, hx, E(hx, hz), hz);

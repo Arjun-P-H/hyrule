@@ -6,8 +6,9 @@ tick it in `PROGRESS.md` with the commit hash and anything that differed from th
 Conventions used below:
 
 - `REF/` means `docs/physics-plan/reference/`. Files there end in `.ts.txt` so the repo's tools ignore them.
-- "Port" means: copy the file to the target path, fix the import paths as the task lists, change the header comment
-  (drop "REFERENCE (throwaway harness)" and the sentence "The plan ports this as …"), change nothing else.
+- "Port" means: copy the file to the target path, fix the import paths as the task lists, reword the header comment
+  so it no longer mentions the harness or the plan ("REFERENCE (throwaway harness)", "The plan ports this as …",
+  "the reference layer"), change nothing else. All eight reference files pass this repo's eslint as they are.
 - The Jolt names a task mentions can be checked in `node_modules/jolt-physics/dist/types.d.ts` (for example
   `grep -n "class HeightFieldShapeSettings" -A30 node_modules/jolt-physics/dist/types.d.ts`).
 - Staging: `git add <the files the task lists>` only. A listed file that already had uncommitted changes before the
@@ -107,8 +108,8 @@ family for `rayDown`.
 
 **Done when.** `bun test tests/physics.test.ts` prints `17 pass, 0 fail`; tsc prints nothing; eslint prints nothing.
 
-**If a timing test fails** (three tests assert milliseconds: the window swap, the 100-body step, and nothing else):
-run it again alone on an idle machine. If it still fails, record the numbers and stop. Do not raise the limit.
+**If a timing test fails** (two tests here assert milliseconds: the window swap and the 100-body step): run it again
+alone on an idle machine. If it still fails, record the numbers and stop. Do not raise the limit.
 
 **Commit.** `feat(physics): the physics world over Jolt, with the land's window`
 
@@ -137,6 +138,9 @@ by the window, and sets a lying rock rolling again when something knocked it awa
 
 **If a test cannot find its rock, tree or water:** the owner's working tree may have changed where things are. The
 tests search outward from `SPAWN`; widen the search range in the test (not the assertions) and note it.
+
+**If the timing test fails** ("every kind of rock makes a hull, in under 1 ms each"): as in T3, run it again alone;
+if it still fails, record the numbers and stop.
 
 **Commit.** `feat(physics): rocks as bodies; trunks and boulders as obstacles`
 
@@ -196,9 +200,12 @@ day's baseline, plus 27); the gate shows no new dead export.
 5. Add to `tests/physicsSession.test.ts` one test that drives a real throw through combat with a session attached.
    Use the harness already in `tests/stones.test.ts` as the pattern (its helpers `rocksOfClass`, `before`, `press`,
    `run`, and the test "throws a stone at a foe ahead" at about line 173). Copy the few helpers you need into the new
-   test rather than exporting them. The test: build the session with a sampler that answers at once
-   (`async (x0, z0, n, s, oy) => sampleWindow(E, x0, z0, n, s, oy)`), call `ses.frame` a few times with `await
-   Promise.resolve()` between so the first window lands, set `t.w.rockPhysics = ses`, lift and throw as that test
+   test rather than exporting them (`tests/stones.test.ts` uses `describe`/`it`, the ported file uses `test`; both
+   work in bun, keep `test`). The test: after `before(...)` has given you `t`, build the session round the hero with
+   a sampler that answers at once:
+   `const ses = new PhysicsSession(J, SEED, async (x0, z0, n, s, oy) => sampleWindow(E, x0, z0, n, s, oy), t.hero.x, t.hero.y, t.hero.z);`
+   (`J` comes from `loadJolt()` in the file's `beforeAll`). Call `ses.frame(DT, t.hero.x, t.hero.y, t.hero.z)` a few
+   times with `await Promise.resolve()` between so the first window lands, set `t.w.rockPhysics = ses`, lift and throw as that test
    does, run 8 s, and assert: the rock was `'flying'` at some point; it ends `'loose'` or `'rolling'`; its origin is
    not under the land (`b.y - elevation(b.x, b.z, SEED, 0) > -0.05`); `ses.bodies` is at least 2 while it flew (the
    window and the rock). `run` in that harness is synchronous, which is fine once the window is there.
@@ -244,7 +251,8 @@ every frame. Keep the change to the four places below.
        physicsWanted = false;
        const h = cam.hero;
        void import('@/lib/physics/session').then((m) => m.startPhysics(s, h.x, h.y, h.z)).then((p) => {
-         if (physicsGone || physics || seedNow() !== p.seed) { p.dispose(); return; }
+         // (the world changed while it loaded: this one goes, and the next frame asks again for the new one)
+         if (physicsGone || physics || seedNow() !== p.seed) { p.dispose(); if (!physicsGone && !physics) physicsWanted = true; return; }
          physics = p;
          combat.rockPhysics = p;
          canvas.dataset.physics = 'jolt';
@@ -283,9 +291,17 @@ no commit, and note it in `PROGRESS.md`).
 
 **Steps.**
 1. Create `bench/physics.ts`. Model it on `bench/play.ts` (how it builds the URL `/game?solo=1&…`, launches Chrome
-   with `launchChrome` and `connectToPage` from `bench/lib/chrome.ts`, and waits for `[data-engine-mode]`). Build and
-   serve the production build the way `bench.ts` does for `runPlaySession` (read how it gets its `base` URL, about
-   line 270-285), but with `NEXT_DIST_DIR=.next/verify-build` so the owner's `.next` is not emptied.
+   with `launchChrome` and `connectToPage` from `bench/lib/chrome.ts`, and waits for `[data-engine-mode]`).
+   **Do not use `buildProduction` or the server helper in `bench/lib/server.ts`:** they build into `.next` and serve
+   `.next/standalone`, which would empty the owner's previews or serve a stale build. The script builds and serves
+   itself, with `Bun.spawn`, both with the environment `NEXT_DIST_DIR=.next/verify-build NODE_ENV=production`:
+   - build: `./node_modules/.bin/next build` (wait for exit code 0);
+   - serve: `./node_modules/.bin/next start -p 3491`. It prints a warning that `next start` does not work with
+     `output: standalone`; on this Next version it serves the pages and their chunks correctly all the same (this is
+     how the evaluation's probe page was served). Wait until `http://localhost:3491/game` answers 200.
+   `base` is `http://localhost:3491`. At the end, in a `finally`: kill the server, run `git checkout -- tsconfig.json`,
+   remove `.next/verify-build`. A `--no-build` flag that reuses an existing `.next/verify-build` saves time when
+   iterating.
 2. The script opens the game in hero mode twice, 20 s each, with WebGPU if the machine has it and WebGL2 otherwise:
    - **Off:** `/game?solo=1&foes=0`. Assert: no request URL's response body contains `HeightFieldShapeSettings`
      (list script URLs through the DevTools `Network` domain and fetch each; or simpler, assert
@@ -317,10 +333,11 @@ run again. Three failures in a row with the same error is a real failure.
 **Goal.** A measured answer to "what does the switch cost a frame", in `PROGRESS.md`.
 
 **Steps.**
-1. Extend `bench/physics.ts` with a `--cost` mode that calls `runPlaySession(base, { seconds: 30, mode: 'hero',
-   uncapped: true, renderer: 'auto', query: … })` from `bench/play.ts` four times in the order off, on, on, off
-   (`query` is `'foes=0'` and `'foes=0&physics=jolt'`), with a 20 s pause between runs so the machine cools. It reads
-   `result.cpuMs` (`p50`, `p95`).
+1. Extend `bench/physics.ts` with a `--cost` mode that, against the same server as T8, calls
+   `runPlaySession(base, { seconds: 30, mode: 'hero', uncapped: true, renderer: 'auto', query: … })` from
+   `bench/play.ts` four times in the order off, on, on, off (`query` is left out for off and is `'physics=jolt'` for
+   on; `runPlaySession` already adds `solo=1` and `foes=0`), with a 20 s pause between runs so the machine cools. It
+   reads `result.cpuMs` (`p50`, `p95`), which is only filled in when `uncapped` is true.
 2. Before running: close other GPU users (the owner's browser windows, dev servers). If you cannot, say so next to
    the numbers.
 3. Record the four results. The cost is mean(on p50) − mean(off p50).
@@ -360,7 +377,10 @@ found in `PROGRESS.md`, and ask the owner whether to defer.** The rest of the pl
   another player owns harms no foe here), and remember it as a puppet. Between messages the puppet is simulated
   locally like any rock; each message corrects it. `RockBodies.step` already passes a changed place or speed on to
   the engine (that is what its `wrote` array is for; tested as "moved by the game").
-- A puppet not heard of for 1 s becomes an ordinary local rock.
+- A puppet not heard of for 1 s becomes an ordinary local rock. The session keeps its own clock for this: add the
+  `dt` of each `frame()` call to a running total and stamp each puppet with it on `receive`.
+- `st` to `RockBody.state`: 0 is `'flying'`, 1 is `'rolling'`, 2 is `'loose'` (with zero velocity), 3 means call
+  `dropRock(b)` and forget the puppet.
 - shortcut: corrections snap (no smoothing), upgrade if rocks visibly jump at 100 ms steps.
 
 **Steps.**
@@ -373,7 +393,9 @@ found in `PROGRESS.md`, and ask the owner whether to defer.** The rest of the pl
    export function rockOfCell(tier: number, ix: number, iz: number, seed: number): RockBody | null
    ```
    built from the file's own `cellKey`, `free` list (match on `key`) and `bodyInCell`. Call `follow(seed)` first, as
-   `rockBodiesNear` does.
+   `rockBodiesNear` does. Order: a free rock with that key wins; else if `takenKeys` has the key return `null` (the
+   rock was taken and later dropped from the free list: `bodyInCell` would hand back a stale cached body); else
+   `bodyInCell(...)`.
 3. `src/lib/physics/session.ts`: add to `PhysicsSession`
    - `outgoing(now: number): readonly number[][]`: at most every 100 ms, one message per owned moving rock, plus the
      final message for each owned rock that stopped since the last call. A rock is owned if it is flying or rolling,
@@ -381,6 +403,7 @@ found in `PROGRESS.md`, and ask the owner whether to defer.** The rest of the pl
    - `receive(d: readonly number[]): void`: as "Others" above. Validate first: `d.length === 18`, `tier`, `ix`, `iz`
      integers, `st` in 0-3, the quaternion's length within 0.01 of 1. Drop anything else silently.
 4. `src/lib/engine/engineCore.ts`:
+   - add `ROCK_MSG` to the existing import from `'@/lib/rocks/field'` (about line 54);
    - in `takeCombat`, before the final `else`: `else if (d[0] === ROCK_MSG.state) { if (physics) physics.receive(d); }`
      (this also keeps rock messages out of `combat.receive`, switch on or off);
    - in the send block, after the colossi's lines:
@@ -431,9 +454,12 @@ by running it).
 ## T12. Review and final verification
 
 **Steps.**
-1. Review the whole diff (`git diff physics/plan --stat`, then the diff of `src/`) for: an engine object created with
-   `new` and not destroyed; an export nothing imports; a comment that says what instead of why; anything outside
-   `PLAN.md`'s "Existing files that change". Fix what you find.
+1. Review **your own** changes only. `git diff physics/plan` on its own would also show the owner's uncommitted work
+   in some 45 files: do not review or touch that. Use
+   `git diff physics/plan -- src/lib/physics tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts bench/physics.ts docs/PHYSICS.md THIRD_PARTY_LICENSES.md package.json bun.lock src/lib/rocks/field.ts`
+   and, in `src/lib/combat/world.ts`, `src/lib/engine/engineCore.ts` and `PROJECT.md`, read only the hunks you added.
+   Look for: an engine object created with `new` and not destroyed; an export nothing imports; a comment that says
+   what instead of why; a change of yours in a file `PLAN.md` does not list. Fix what you find.
 2. Run, and paste the last lines of each into `PROGRESS.md`:
    - `bun test`
    - `bun bench/quality-gate.ts` (same dead-export list as T1)
@@ -443,7 +469,8 @@ by running it).
    left uncommitted". `tsconfig.json` is unmodified. `.next/verify-build` is gone.
 4. Final report, about 300 words, for a reader who has seen none of this: what now works and how to try it; each
    check and its result; what was not verified; the frame cost measured; whether T10 was done or deferred; the files
-   left uncommitted and why; what to decide next (turn the switch on by default or not; ragdolls or loose objects
+   left uncommitted and why (and that, because of them, the branch's commits do not build without the owner's
+   working tree); what to decide next (turn the switch on by default or not; ragdolls or loose objects
    first).
 
 **Done when.** The four commands' results are in `PROGRESS.md` and the report is written.
