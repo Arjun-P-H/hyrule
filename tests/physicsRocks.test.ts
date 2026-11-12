@@ -1,0 +1,183 @@
+/** The rocks' adapter against the game's own rocks, trees and land (seed 193 round the spawn). */
+import { beforeAll, describe, expect, test } from 'bun:test';
+import { elevation, surfaceAt } from '../src/lib/terrainMath';
+import { DEFAULT_SEED as SEED, PLAYER, SPAWN } from '../src/lib/constants';
+import { freeRocks, resetRocks, rockBodiesNear, stepRock, takeRock, type RockBody } from '../src/lib/rocks/field';
+import { trunksNear, type Trunk } from '../src/lib/forest/collision';
+import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModule } from '../src/lib/physics/world';
+import { Obstacles, RockBodies, rockHull } from '../src/lib/physics/rocks';
+
+const DT = PHYS.dt, E = (x: number, z: number) => elevation(x, z, SEED, 0);
+let J: JoltModule;
+beforeAll(async () => { J = await loadJolt(); });
+
+function landAt(x: number, z: number): PhysicsWorld {
+  const w = new PhysicsWorld(J, PLAYER.gravity, Math.round(x / 64) * 64, Math.round(E(x, z)), Math.round(z / 64) * 64);
+  const [x0, z0] = windowOrigin(x, z, PHYS.windowN, PHYS.spacing, PHYS.snap, [0, 0]);
+  w.setWindow(x0, z0, PHYS.windowN, PHYS.spacing, sampleWindow(E, x0, z0, PHYS.windowN, PHYS.spacing, w.oy));
+  return w;
+}
+/** Rocks on their cells within r of the spawn, by tier. */
+function rocksRound(r: number): RockBody[] {
+  const seen = new Map<number, RockBody>(), out: RockBody[] = [];
+  for (let dx = -r; dx <= r; dx += 6) for (let dz = -r; dz <= r; dz += 6) for (const b of rockBodiesNear(SPAWN.x + dx, SPAWN.z + dz, SEED, 1, out)) if (b.state === 'ground') seen.set(b.key, b);
+  return [...seen.values()];
+}
+/** Throw rock b as combat does (world.ts throwStone): free, flying, with a speed. */
+function throwRock(b: RockBody, vx: number, vy: number, vz: number, up = 1.5): void {
+  takeRock(b);
+  b.state = 'flying'; b.y += up;
+  b.vx = vx; b.vy = vy; b.vz = vz; b.wx = 4; b.wy = 0; b.wz = 0;
+  b.struck = 0; b.still = 0; b.age = 0;
+}
+/** One frame as combat/world.ts stepStones() will run it. */
+function frame(w: PhysicsWorld, rocks: RockBodies, obstacles: Obstacles | null, log: string[]): void {
+  w.advance(DT);
+  rocks.sweep(freeRocks());
+  for (const b of freeRocks()) {
+    if (b.state !== 'flying' && b.state !== 'rolling') continue;
+    if (obstacles) obstacles.near(b.x, b.z);
+    const what = rocks.step(b, DT);
+    if (what) log.push(what);
+  }
+  if (obstacles) obstacles.sweep(DT);
+}
+
+describe('rocks as bodies', () => {
+  test('every kind of rock makes a hull, in under 1 ms each', () => {
+    resetRocks();
+    const all = rocksRound(60), kinds = new Set(all.map((b) => b.kind));
+    expect(all.length).toBeGreaterThan(5);
+    const w = new PhysicsWorld(J, PLAYER.gravity);
+    const t: number[] = [];
+    for (const b of all.slice(0, 60)) { const a = performance.now(); const h = w.addHull(rockHull(b), 0, 0, 0, 0, 0, 0, 1); t.push(performance.now() - a); w.remove(h); }
+    t.sort((a, b) => a - b);
+    console.log(`hulls: ${all.length} rocks, kinds ${[...kinds].join(',')}, points ${rockHull(all[0]).length / 3}, build p50 ${t[t.length >> 1].toFixed(3)} ms max ${t[t.length - 1].toFixed(3)} ms`);
+    expect(t[t.length >> 1]).toBeLessThan(1);
+    w.dispose();
+  });
+
+  test('a thrown rock flies, thuds, rolls and comes to rest on the land, tumbling as a solid', () => {
+    resetRocks();
+    const b = rocksRound(40).filter((r) => r.size < 0.8 && r.tier >= 2)[0] ?? rocksRound(40)[0];
+    const w = landAt(b.x, b.z), rocks = new RockBodies(w, SEED), log: string[] = [];
+    const from = [b.x, b.z];
+    throwRock(b, 6, 5, 2);
+    let frames = 0;
+    while (b.state !== 'loose' && frames < 1200) { frame(w, rocks, null, log); frames++; }
+    console.log(`thrown rock: size ${b.size.toFixed(2)} reach ${b.reach.toFixed(2)} at rest after ${frames} frames, ${Math.hypot(b.x - from[0], b.z - from[1]).toFixed(2)} m away, origin ${(b.y - E(b.x, b.z)).toFixed(2)} m over the land (roll ${b.roll.toFixed(2)}), events ${log.join(' ')}`);
+    expect(b.state).toBe('loose');
+    expect(log).toContain('ground');
+    expect(log[log.length - 1]).toBe('rest');
+    expect(Math.hypot(b.x - from[0], b.z - from[1])).toBeGreaterThan(2);
+    expect(b.y - E(b.x, b.z)).toBeGreaterThan(-0.05);
+    expect(b.y - E(b.x, b.z)).toBeLessThan(b.reach + b.height);
+    expect(Math.abs(Math.hypot(b.qx, b.qy, b.qz, b.qw) - 1)).toBeLessThan(1e-4);
+    expect(rocks.has(b)).toBe(true); // (asleep, still solid to the next rock)
+    // a second rock dropped on it knocks it awake: it rolls again
+    const c = rocksRound(40).filter((r) => r !== b)[0];
+    takeRock(c);
+    c.state = 'flying'; c.x = b.x + 0.05; c.z = b.z; c.y = b.y + b.height + c.height + 1.5;
+    c.vx = 0; c.vy = -6; c.vz = 0; c.wx = 0; c.wy = 0; c.wz = 0;
+    let woke = false;
+    for (let i = 0; i < 240; i++) { frame(w, rocks, null, log); if (b.state === 'rolling') woke = true; }
+    expect(woke).toBe(true);
+    // shoved as it lies (combat's shove: a speed on a rock at rest): it rolls off
+    for (let i = 0; i < 600 && (b.state as string) !== 'loose'; i++) frame(w, rocks, null, log);
+    expect(b.state as string).toBe('loose');
+    const lay = [b.x, b.z];
+    b.state = 'rolling'; b.vx = 5; b.vy = 0; b.vz = 0; b.still = 0;
+    for (let i = 0; i < 60; i++) frame(w, rocks, null, log);
+    expect(Math.hypot(b.x - lay[0], b.z - lay[1])).toBeGreaterThan(0.5);
+    // moved by the game (a puppet's place from another player): the body follows
+    b.x += 3; b.y += 2;
+    const put = [b.x, b.y];
+    frame(w, rocks, null, log);
+    expect(Math.abs(b.x - put[0])).toBeLessThan(0.3);
+    expect(Math.abs(b.y - put[1])).toBeLessThan(0.3);
+    // thuds are not a drum roll: fewer than four a second over the whole of it
+    expect(log.filter((e) => e === 'ground').length).toBeLessThan(4 * 20);
+    // taken up: its body is given back
+    b.state = 'carried';
+    rocks.sweep(freeRocks());
+    expect(rocks.has(b)).toBe(false);
+    w.dispose();
+  });
+
+  test('a rock the window does not hold is still stepRock()’s, to the same place', () => {
+    resetRocks();
+    const [b] = rocksRound(40);
+    const w = landAt(b.x + 500, b.z), rocks = new RockBodies(w, SEED);
+    throwRock(b, 4, 4, 0);
+    const twin = { ...b };
+    for (let i = 0; i < 30; i++) { rocks.step(b, DT); stepRock(twin as RockBody, DT, SEED); }
+    expect(rocks.count).toBe(0);
+    expect([b.x, b.y, b.z]).toEqual([twin.x, twin.y, twin.z]);
+    w.dispose();
+  });
+
+  test('a rock thrown into water is told so', () => {
+    resetRocks();
+    const S: [number, number] = [0, 0];
+    let wx = NaN, wz = NaN;
+    find: for (let r = 50; r < 3000; r += 50) for (let a = 0; a < 16; a++) {
+      const x = SPAWN.x + r * Math.cos(a * 0.3927), z = SPAWN.z + r * Math.sin(a * 0.3927), [land, water] = surfaceAt(x, z, SEED, S);
+      if (water > land + 1) { wx = x; wz = z; break find; }
+    }
+    expect(wx).not.toBeNaN();
+    const [b] = rocksRound(40), [land, water] = surfaceAt(wx, wz, SEED, S);
+    const w = landAt(wx, wz), rocks = new RockBodies(w, SEED), log: string[] = [];
+    takeRock(b);
+    b.state = 'flying'; b.x = wx; b.z = wz; b.y = water + 3; b.vx = 0; b.vy = 0; b.vz = 0; b.wx = 0; b.wy = 0; b.wz = 0;
+    for (let i = 0; i < 120 && !log.length; i++) { w.advance(DT); const what = rocks.step(b, DT); if (what) log.push(what); }
+    expect(log).toEqual(['water']);
+    expect(b.y).toBeGreaterThan(land);
+    expect(rocks.has(b)).toBe(false);
+    w.dispose();
+  });
+});
+
+describe('obstacles', () => {
+  test('a rock thrown at a tree is stopped by its trunk; the trunks go when nothing is near', () => {
+    resetRocks();
+    const T: Trunk[] = [];
+    let tree: Trunk | null = null;
+    find: for (let r = 10; r < 1500; r += 15) for (let a = 0; a < 12; a++) {
+      const x = SPAWN.x + r * Math.cos(a * 0.5236), z = SPAWN.z + r * Math.sin(a * 0.5236);
+      for (const t of trunksNear(x, z, SEED, T, false)) if (t.r > 0.2 && t.top > 3 && Math.abs(t.y - E(t.x, t.z)) < 1) { tree = { ...t }; break find; }
+    }
+    expect(tree).not.toBeNull();
+    const t = tree!;
+    const w = landAt(t.x, t.z), rocks = new RockBodies(w, SEED), obstacles = new Obstacles(w, SEED), log: string[] = [];
+    const b = rocksRound(40).filter((r) => r.reach < 0.6)[0] ?? rocksRound(40)[0];
+    takeRock(b);
+    // from 4 m west of the trunk, straight at it, 1.2 m up
+    b.state = 'flying'; b.x = t.x - 4; b.z = t.z; b.y = Math.max(E(b.x, b.z), t.y) + 1.2;
+    b.vx = 14; b.vy = 1.5; b.vz = 0; b.wx = 0; b.wy = 0; b.wz = 0;
+    let far = -Infinity;
+    for (let i = 0; i < 180; i++) { frame(w, rocks, obstacles, log); far = Math.max(far, b.x - t.x); }
+    console.log(`tree r ${t.r.toFixed(2)} top ${t.top.toFixed(1)}: rock (reach ${b.reach.toFixed(2)}) got to ${far.toFixed(2)} m past the trunk's middle; obstacles ${obstacles.count}`);
+    expect(far).toBeLessThan(0.5);
+    expect(obstacles.count).toBeGreaterThan(0);
+    b.state = 'carried';
+    for (let i = 0; i < 150; i++) frame(w, rocks, obstacles, log);
+    expect(obstacles.count).toBe(0);
+    expect(w.count).toBe(1); // (the land's window alone)
+    w.dispose();
+  });
+
+  test('a boulder on its cell is a solid where it is drawn', () => {
+    resetRocks();
+    const big = rocksRound(80).filter((r) => r.tier >= 2).sort((a, b) => b.size - a.size)[0];
+    expect(big).toBeDefined();
+    const w = landAt(big.x, big.z), obstacles = new Obstacles(w, SEED);
+    const bare = w.rayDown(big.x, big.y + 30, big.z, 60);
+    obstacles.near(big.x, big.z);
+    w.advance(DT);
+    const top = w.rayDown(big.x, big.y + 30, big.z, 60);
+    console.log(`boulder size ${big.size.toFixed(2)} height ${big.height.toFixed(2)}: origin ${(big.y - E(big.x, big.z)).toFixed(2)} m over the land; ray meets it ${(top - bare).toFixed(2)} m over the bare land`);
+    expect(top - bare).toBeGreaterThan(0.2 * big.height);
+    expect(top - bare).toBeLessThan(1.5 * big.height + 0.5);
+    w.dispose();
+  });
+});
