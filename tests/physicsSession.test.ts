@@ -3,8 +3,12 @@
  * worker's heights: the main thread's, sample for sample.
  */
 import { beforeAll, expect, test } from 'bun:test';
-import { elevation } from '../src/lib/terrainMath';
+import { elevation, slope } from '../src/lib/terrainMath';
 import { DEFAULT_SEED as SEED, SPAWN } from '../src/lib/constants';
+import { createHeroState } from '../src/lib/hero/locomotion';
+import { createHeroRig, heroLocalToWorld, updateHeroRig } from '../src/lib/hero/rig';
+import { CombatWorld, createCombatInput } from '../src/lib/combat/world';
+import { STONE, stoneClass } from '../src/lib/combat/stones';
 import { freeRocks, resetRocks, rockBodiesNear, takeRock, type RockBody } from '../src/lib/rocks/field';
 import { PHYS, loadJolt, sampleWindow, windowOrigin, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession, startPhysics, type Sampler } from '../src/lib/physics/session';
@@ -102,6 +106,64 @@ test('startPhysics() loads the engine, samples its first window on the worker an
   expect(Math.abs(ses.world.rayDown(hx + 3, E(hx + 3, hz) + 20, hz, 40) - E(hx + 3, hz))).toBeLessThan(0.05);
   ses.dispose();
 }, 30000);
+
+test('combat throws a stone with a session attached: it flies as a body of the engine and comes to rest on the land', async () => {
+  resetRocks();
+  // (tests/stones.test.ts's harness, as far as a throw needs it: a small stone alone on gentle ground, the hero before it)
+  const seen = new Map<number, RockBody>(), out: RockBody[] = [];
+  for (let dx = -300; dx <= 300; dx += 6) for (let dz = -300; dz <= 300; dz += 6) for (const r of rockBodiesNear(SPAWN.x + dx, SPAWN.z + dz, SEED, 1, out)) seen.set(r.key, r);
+  const all = [...seen.values()];
+  const b0 = all
+    .filter((r) => stoneClass(r) === 1 && slope(r.x, r.z, SEED) < 0.25 && all.every((o) => o === r || Math.hypot(o.x - r.x, o.z - r.z) > 4 + o.reach))
+    .sort((p, q) => Math.hypot(p.x - SPAWN.x, p.z - SPAWN.z) - Math.hypot(q.x - SPAWN.x, q.z - SPAWN.z))[0];
+  expect(b0).toBeDefined();
+  const back = b0.reach + 0.6;
+  let yaw = 0, bm = Infinity;
+  for (let k = 0; k < 16; k++) {
+    const a = (k / 16) * Math.PI * 2;
+    const m = slope(b0.x - Math.sin(a) * (back + 3), b0.z - Math.cos(a) * (back + 3), SEED) + slope(b0.x + Math.sin(a) * 9, b0.z + Math.cos(a) * 9, SEED);
+    if (m < bm) { bm = m; yaw = a; }
+  }
+  const hero = createHeroState(b0.x - Math.sin(yaw) * back, b0.z - Math.cos(yaw) * back, yaw, SEED);
+  hero.yaw = yaw;
+  const w = new CombatWorld(hero, SEED), inp = createCombatInput(), rig = createHeroRig(), RK = new Float64Array(3);
+  w.campsOn = false;
+  inp.camYaw = yaw; inp.camPitch = 0.1;
+  inp.eyeX = hero.x - Math.sin(yaw) * 4; inp.eyeY = hero.y + 1.8; inp.eyeZ = hero.z - Math.cos(yaw) * 4;
+  inp.dirX = Math.sin(yaw) * Math.cos(0.1); inp.dirY = Math.sin(0.1); inp.dirZ = Math.cos(yaw) * Math.cos(0.1);
+  const run = (seconds: number, each?: () => void) => {
+    for (let i = 0; i < Math.round(seconds / DT); i++) {
+      each?.();
+      w.step(DT, inp);
+      updateHeroRig(rig, w.hero, w.heroDt, w.pose);
+      if (w.stone && rig.rockAt[0] === rig.rockAt[0]) {
+        heroLocalToWorld(rig, w.hero, rig.rockAt[0], rig.rockAt[1], rig.rockAt[2], RK);
+        w.holdStone(RK[0], RK[1], RK[2]);
+      }
+    }
+  };
+  const press = (key: 'action' | 'attack') => { inp[key] = true; run(2 * DT); inp[key] = false; };
+
+  const ses = new PhysicsSession(J, SEED, async (x0, z0, n, s, oy) => sampleWindow(E, x0, z0, n, s, oy), hero.x, hero.y, hero.z);
+  for (let i = 0; i < 4; i++) { ses.frame(DT, hero.x, hero.y, hero.z); await Promise.resolve(); }
+  expect(ses.world.windowHolds(hero.x, hero.z)).toBe(true);
+  w.rockPhysics = ses;
+
+  press('action');
+  run(STONE.liftTime[0] + 0.2);
+  expect(w.act).toBe('carry');
+  const b = w.stone!;
+  expect(b.key).toBe(b0.key);
+  press('attack');
+  expect(w.act).toBe('hurl');
+  let flew = false, bodies = 0;
+  run(8, () => { if (b.state === 'flying') { flew = true; bodies = Math.max(bodies, ses.bodies); } });
+  expect(flew).toBe(true);
+  expect(bodies).toBeGreaterThanOrEqual(2); // (the land's window and the rock)
+  expect(['loose', 'rolling']).toContain(b.state);
+  expect(b.y - E(b.x, b.z)).toBeGreaterThan(-0.05);
+  ses.dispose();
+});
 
 test('the window worker returns the heights sampleWindow() makes on the main thread', async () => {
   const [x0, z0] = windowOrigin(SPAWN.x, SPAWN.z, PHYS.windowN, PHYS.spacing, PHYS.snap, [0, 0]);
