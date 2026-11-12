@@ -82,6 +82,21 @@ describe('rocks as bodies', () => {
     let woke = false;
     for (let i = 0; i < 240; i++) { frame(w, rocks, null, log); if (b.state === 'rolling') woke = true; }
     expect(woke).toBe(true);
+    // shoved as it lies (combat's shove: a speed on a rock at rest): it rolls off
+    for (let i = 0; i < 600 && (b.state as string) !== 'loose'; i++) frame(w, rocks, null, log);
+    expect(b.state as string).toBe('loose');
+    const lay = [b.x, b.z];
+    b.state = 'rolling'; b.vx = 5; b.vy = 0; b.vz = 0; b.still = 0;
+    for (let i = 0; i < 60; i++) frame(w, rocks, null, log);
+    expect(Math.hypot(b.x - lay[0], b.z - lay[1])).toBeGreaterThan(0.5);
+    // moved by the game (a puppet's place from another player): the body follows
+    b.x += 3; b.y += 2;
+    const put = [b.x, b.y];
+    frame(w, rocks, null, log);
+    expect(Math.abs(b.x - put[0])).toBeLessThan(0.3);
+    expect(Math.abs(b.y - put[1])).toBeLessThan(0.3);
+    // thuds are not a drum roll: fewer than four a second over the whole of it
+    expect(log.filter((e) => e === 'ground').length).toBeLessThan(4 * 20);
     // taken up: its body is given back
     b.state = 'carried';
     rocks.sweep(freeRocks());

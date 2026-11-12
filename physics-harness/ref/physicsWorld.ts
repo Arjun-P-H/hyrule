@@ -27,9 +27,10 @@ export const PHYS = {
   /** The land's window: samples a side, m between them (the renderer's finest clipmap spacing), */
   windowN: 128,
   spacing: 0.5,
-  /** … re-centred once the player is this far (m) from its middle, on a lattice of `snap` m; */
-  recenter: 12,
-  snap: 8,
+  /** … re-centred once the player is this far (m) from its middle, on a lattice of `snap` m: with a sampler 150 ms
+   *  late and a hero at a sprint (8.6 m/s), everything within 20 m of the hero is on the window; */
+  recenter: 6,
+  snap: 4,
   /** … and a body within `edge` m of its rim is no longer the window's to hold. */
   edge: 2,
   /** The origin moves once the player is this far from it (m, across and up). */
@@ -129,7 +130,7 @@ export class PhysicsWorld {
   }
 
   // ---- bodies -----------------------------------------------------------------------------------------------
-  private add(shape: Jolt.Shape, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number, kind: BodyKind): number {
+  private add(shape: Jolt.Shape, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number, kind: BodyKind, turnDamping = 0.05): number {
     const J = this.J;
     this.rv.Set(x - this.ox, y - this.oy, z - this.oz);
     this.q.Set(qx, qy, qz, qw);
@@ -140,7 +141,7 @@ export class PhysicsWorld {
     cs.mRestitution = 0;
     if (kind === 'dynamic') {
       cs.mLinearDamping = 0.05;
-      cs.mAngularDamping = 0.05;
+      cs.mAngularDamping = turnDamping;
       cs.mMotionQuality = J.EMotionQuality_LinearCast;
       cs.mEnhancedInternalEdgeRemoval = true;
     }
@@ -177,13 +178,13 @@ export class PhysicsWorld {
     return this.add(new this.J.CylinderShape(halfHeight, radius, Math.min(0.05, 0.5 * radius), undefined), x, y, z, 0, 0, 0, 1, kind);
   }
 
-  /** The convex hull of `points` (x, y, z triples about the body's origin): a rock. */
-  addHull(points: Float32Array, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number, kind: BodyKind = 'dynamic'): number {
+  /** The convex hull of `points` (x, y, z triples about the body's origin): a rock. `turnDamping` (1/s) slows its rolling. */
+  addHull(points: Float32Array, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number, kind: BodyKind = 'dynamic', turnDamping = 0.05): number {
     const J = this.J, st = new J.ConvexHullShapeSettings();
     for (let i = 0; i < points.length; i += 3) { this.v.Set(points[i], points[i + 1], points[i + 2]); st.mPoints.push_back(this.v); }
     const res = st.Create();
     if (res.HasError()) { const msg = res.GetError().c_str(); J.destroy(st); throw new Error(`hull: ${msg}`); }
-    const h = this.add(res.Get(), x, y, z, qx, qy, qz, qw, kind);
+    const h = this.add(res.Get(), x, y, z, qx, qy, qz, qw, kind, turnDamping);
     J.destroy(st); // (it held a reference to the shape it made: the body holds its own now)
     return h;
   }

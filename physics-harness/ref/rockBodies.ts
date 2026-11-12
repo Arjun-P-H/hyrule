@@ -38,11 +38,16 @@ export function rockHull(b: RockBody): Float32Array {
 }
 
 const S = new Float64Array(13), SURF: [number, number] = [0, 0];
+/** What is remembered of each rock's body: the place and velocity last written to the rock, its age at its last thud. */
+const KEPT = 7;
+
+/** How fast a rock's rolling dies away (1/s): the engine has no rolling resistance, and a hull on a slope rolls on and on. */
+const ROCK_TURN_DAMPING = 0.05; // (measured: 20 throws go 0.85 × as far as stepRock's on average, and rest as soon)
 
 export class RockBodies {
   private of = new Map<RockBody, number>();
-  /** The velocity last written to each rock (3 a body handle): combat changing it (a foe struck) is seen and passed on. */
-  private wrote = new Float64Array(64 * 3);
+  /** Per body handle (KEPT numbers): the game changing a rock's place or speed (a throw, a shove, a foe struck) is seen and passed on. */
+  private wrote = new Float64Array(64 * KEPT);
   constructor(private world: PhysicsWorld, private seed: number) {}
 
   get count(): number { return this.of.size; }
@@ -54,15 +59,17 @@ export class RockBodies {
     if (!w.windowHolds(b.x, b.z)) { this.release(b); return stepRock(b, dt, this.seed); }
     let h = this.of.get(b);
     if (h === undefined) {
-      h = w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw);
+      h = w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCK_TURN_DAMPING);
       w.setVelocity(h, b.vx, b.vy, b.vz, b.wx, b.wy, b.wz);
       this.of.set(b, h);
       this.remember(h, b);
+      this.wrote[h * KEPT + 6] = -1;
       return null;
     }
-    const o = h * 3, k = this.wrote;
-    if (b.vx !== k[o] || b.vy !== k[o + 1] || b.vz !== k[o + 2]) w.setVelocity(h, b.vx, b.vy, b.vz, b.wx, b.wy, b.wz);
-    const vy0 = k[o + 1];
+    const o = h * KEPT, k = this.wrote;
+    if (b.x !== k[o] || b.y !== k[o + 1] || b.z !== k[o + 2]) w.teleport(h, b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw);
+    if (b.vx !== k[o + 3] || b.vy !== k[o + 4] || b.vz !== k[o + 5]) w.setVelocity(h, b.vx, b.vy, b.vz, b.wx, b.wy, b.wz);
+    const vy0 = b.vy;
     w.read(h, S);
     b.age += dt;
     b.x = S[0]; b.y = S[1]; b.z = S[2];
@@ -74,22 +81,33 @@ export class RockBodies {
     const [land, water] = surfaceAt(b.x, b.z, this.seed, SURF);
     if (b.y - b.roll < water && water > land + 0.3) { this.release(b); return 'water'; }
     // (pressed under the land by a pile, measured at 2 in 1,000: back on top of it)
-    if (b.y + b.reach < land - 0.5) { w.teleport(h, b.x, land + b.roll, b.z, b.qx, b.qy, b.qz, b.qw); w.setVelocity(h, 0, 0, 0); return null; }
+    if (b.y + b.reach < land - 0.5) {
+      b.y = land + b.roll; b.vx = 0; b.vy = 0; b.vz = 0;
+      w.teleport(h, b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw);
+      w.setVelocity(h, 0, 0, 0);
+      this.remember(h, b);
+      return null;
+    }
     if (!w.isActive(h)) {
       b.state = 'loose';
       b.vx = 0; b.vy = 0; b.vz = 0; b.wx = 0; b.wy = 0; b.wz = 0;
       this.remember(h, b);
       return 'rest';
     }
-    // a thud: it was coming down and was stopped this step
-    if (vy0 < -1.5 && b.vy - vy0 > 1.5) { b.state = 'rolling'; return 'ground'; }
+    // a thud: it was coming down and was stopped this step (as stepRock: over 1.5 m/s; and not twice in 0.3 s)
+    if (vy0 < -1.5 && b.vy - vy0 > 1.5) {
+      b.state = 'rolling';
+      if (b.age - k[o + 6] > 0.3) { k[o + 6] = b.age; return 'ground'; }
+    }
     return null;
   }
 
   /** Once a frame: a rock taken up, sunk or forgotten gives its body back; one lying still that was knocked rolls again. */
   sweep(free: readonly RockBody[]): void {
     for (const [b, h] of this.of) {
-      if (b.state === 'carried' || b.state === 'ground' || !free.includes(b)) this.release(b);
+      // shortcut: a rock lying still that the window leaves loses its body for good (it is solid to other rocks again
+      // only once it is thrown or pushed), upgrade when piles of rocks should survive the player walking away and back.
+      if (b.state === 'carried' || b.state === 'ground' || !free.includes(b) || !this.world.windowHolds(b.x, b.z)) this.release(b);
       else if (b.state === 'loose' && this.world.isActive(h)) { b.state = 'rolling'; b.still = 0; }
     }
   }
@@ -102,8 +120,9 @@ export class RockBodies {
   }
 
   private remember(h: number, b: RockBody): void {
-    if ((h + 1) * 3 > this.wrote.length) { const g = new Float64Array(Math.max(this.wrote.length * 2, (h + 1) * 3)); g.set(this.wrote); this.wrote = g; }
-    this.wrote[h * 3] = b.vx; this.wrote[h * 3 + 1] = b.vy; this.wrote[h * 3 + 2] = b.vz;
+    if ((h + 1) * KEPT > this.wrote.length) { const g = new Float64Array(Math.max(this.wrote.length * 2, (h + 1) * KEPT)); g.set(this.wrote); this.wrote = g; }
+    const o = h * KEPT, k = this.wrote;
+    k[o] = b.x; k[o + 1] = b.y; k[o + 2] = b.z; k[o + 3] = b.vx; k[o + 4] = b.vy; k[o + 5] = b.vz;
   }
 }
 
