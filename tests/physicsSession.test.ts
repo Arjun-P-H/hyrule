@@ -9,7 +9,7 @@ import { createHeroState } from '../src/lib/hero/locomotion';
 import { createHeroRig, heroLocalToWorld, updateHeroRig } from '../src/lib/hero/rig';
 import { CombatWorld, createCombatInput } from '../src/lib/combat/world';
 import { STONE, stoneClass } from '../src/lib/combat/stones';
-import { freeRocks, resetRocks, rockBodiesNear, takeRock, type RockBody } from '../src/lib/rocks/field';
+import { ROCK_MSG, freeRocks, resetRocks, rockBodiesNear, rockOfCell, takeRock, type RockBody } from '../src/lib/rocks/field';
 import { PHYS, loadJolt, sampleWindow, windowOrigin, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession, startPhysics, type Sampler } from '../src/lib/physics/session';
 import type { WindowReply, WindowRequest } from '../src/lib/physics/windowWorker';
@@ -162,6 +162,83 @@ test('combat throws a stone with a session attached: it flies as a body of the e
   expect(bodies).toBeGreaterThanOrEqual(2); // (the land's window and the rock)
   expect(['loose', 'rolling']).toContain(b.state);
   expect(b.y - E(b.x, b.z)).toBeGreaterThan(-0.05);
+  ses.dispose();
+});
+
+/** A session round the spawn with its window there, and a small rock on its cell near by. */
+async function sessionAndRock(): Promise<{ ses: PhysicsSession; b: RockBody; y: number }> {
+  resetRocks();
+  const near: RockBody[] = [];
+  let b: RockBody | undefined;
+  for (let d = 0; d < 60 && !b; d += 6) b = rockBodiesNear(SPAWN.x + d, SPAWN.z, SEED, 1, near).find((r) => r.state === 'ground' && r.size < 0.8);
+  expect(b).toBeDefined();
+  const y = E(SPAWN.x, SPAWN.z);
+  const ses = new PhysicsSession(J, SEED, async (x0, z0, n, s, oy) => sampleWindow(E, x0, z0, n, s, oy), SPAWN.x, y, SPAWN.z);
+  for (let i = 0; i < 4; i++) { ses.frame(DT, SPAWN.x, y, SPAWN.z); await Promise.resolve(); }
+  return { ses, b: b!, y };
+}
+const msg = (b: RockBody, st: number, x: number, y: number, z: number, v = [3, 4, 1, 2, 0, 1]) =>
+  [ROCK_MSG.state, b.tier, b.ix, b.iz, st, x, y, z, 0, 0.6, 0, 0.8, ...v];
+
+test('another player’s rock: a message takes the rock from its cell and puts it where its owner has it', async () => {
+  const { ses, b } = await sessionAndRock();
+  expect(rockOfCell(b.tier, b.ix, b.iz, SEED)).toBe(b);
+  ses.receive(msg(b, 0, b.x + 2, b.y + 3, b.z + 1));
+  expect(b.state).toBe('flying');
+  expect(freeRocks()).toContain(b);
+  expect(rockOfCell(b.tier, b.ix, b.iz, SEED)).toBe(b);
+  expect([b.qy, b.qw, b.vx, b.vy, b.vz, b.wx]).toEqual([0.6, 0.8, 3, 4, 1, 2]);
+  expect(b.struck).toBe(0xffffffff);
+  // (a puppet is not sent back)
+  expect(ses.outgoing(0)).toHaveLength(0);
+  // at rest where its owner says, then sunk
+  ses.receive(msg(b, 2, b.x + 5, b.y, b.z));
+  expect(b.state).toBe('loose');
+  expect(Math.hypot(b.vx, b.vy, b.vz, b.wx, b.wy, b.wz)).toBe(0);
+  ses.receive(msg(b, 3, b.x, b.y, b.z));
+  expect(freeRocks()).not.toContain(b);
+  expect(rockOfCell(b.tier, b.ix, b.iz, SEED)).toBeNull();
+  ses.dispose();
+});
+
+test('a rock’s own message applied to it changes nothing; one that stopped is sent once more; a malformed message is dropped', async () => {
+  const { ses, b } = await sessionAndRock();
+  takeRock(b);
+  b.state = 'flying'; b.y += 2; b.vx = 5; b.vy = 6; b.vz = -2; b.wx = 3;
+  const sent = ses.outgoing(1000);
+  expect(sent).toHaveLength(1);
+  const m = [...sent[0]];
+  expect(m).toHaveLength(18);
+  expect(ses.outgoing(1050)).toHaveLength(0); // (ten times a second)
+  const was = [b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, b.vx, b.vy, b.vz, b.wx, b.wy, b.wz];
+  // malformed: short, not a cell, no such state, not a turn, not a number
+  for (const bad of [m.slice(0, 17), m.with(2, 0.5), m.with(4, 4), m.with(11, 3), m.with(5, NaN)]) {
+    ses.receive(bad.with(6, b.y + 50));
+    expect(b.y).toBe(was[1]);
+  }
+  b.state = 'loose';
+  const last = ses.outgoing(1200);
+  expect(last).toHaveLength(1);
+  expect(last[0][4]).toBe(2);
+  expect(ses.outgoing(1400)).toHaveLength(0);
+  ses.receive(m);
+  const now = [b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, b.vx, b.vy, b.vz, b.wx, b.wy, b.wz];
+  for (let i = 0; i < 13; i++) expect(Math.abs(now[i] - was[i])).toBeLessThan(1e-6);
+  expect(b.state as string).toBe('flying'); // (as string: the compiler still holds it to be 'loose')
+  ses.dispose();
+});
+
+test('a puppet not heard of for a second is this game’s own rock again', async () => {
+  const { ses, b, y } = await sessionAndRock();
+  ses.receive(msg(b, 1, b.x, b.y, b.z, [0, 0, 0, 0, 0, 0]));
+  for (let f = 0; f < 30; f++) ses.frame(DT, SPAWN.x, y, SPAWN.z);
+  b.state = 'rolling';
+  expect(ses.outgoing(0)).toHaveLength(0);
+  for (let f = 0; f < 32; f++) ses.frame(DT, SPAWN.x, y, SPAWN.z);
+  b.state = 'rolling';
+  const sent = ses.outgoing(200);
+  expect(sent).toHaveLength(1);
+  expect(sent[0].slice(1, 4)).toEqual([b.tier, b.ix, b.iz]);
   ses.dispose();
 });
 

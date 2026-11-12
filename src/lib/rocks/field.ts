@@ -209,6 +209,20 @@ export function setRocksOn(on: boolean): void {
   rocksOn = on;
 }
 
+/** What the players send each other of the rocks (the combat channel's first number; physics/session.ts). */
+export const ROCK_MSG = { state: 30 } as const;
+
+/** The rock of cell (tier, ix, iz): free if it was taken from it, else on it; null if the cell has none. */
+export function rockOfCell(tier: number, ix: number, iz: number, seed: number): RockBody | null {
+  follow(seed);
+  const k = cellKey(tier, ix, iz);
+  const f = free.find((b) => b.key === k);
+  if (f) return f;
+  // (taken, and since dropped from the free list: the cell's cached body is stale)
+  if (takenKeys.has(k) || tier < ROCK_SOLID_FROM || tier >= ROCK_TIERS.length) return null;
+  return bodyInCell(tier, ix, iz, seed);
+}
+
 /** Forget every rock moved and every cell made (a new world; tests). */
 export function resetRocks(): void {
   fieldSeed = NaN;

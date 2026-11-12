@@ -1,0 +1,122 @@
+/**
+ * Two players and one thrown rock, with ?physics=jolt (docs/PHYSICS.md, multiplayer).
+ * ---------------------------------------------------------------------------
+ * Needs the game server running in development (node server.mjs: the page sets window.__hyrule there).
+ * Two headless Chrome clients enter one world through the lobby. The first is stood before a small stone, lifts it
+ * (E) and throws it (J), three stones in turn; when each has come to rest, the second client's rock of the same cell
+ * must lie within 0.5 m of the first's.
+ *
+ *   bun bench/physicsSync.ts --base=http://localhost:3100
+ */
+import { launchChrome, connectToPage, type CDPSession, type ChromeHandle } from './lib/chrome';
+import { CHARACTERS } from '../src/lib/hero/characters';
+import { PLAYER } from '../src/lib/constants';
+import { elevation, slope } from '../src/lib/terrainMath';
+import { stoneClass } from '../src/lib/combat/stones';
+import { rockBodiesNear, type RockBody } from '../src/lib/rocks/field';
+
+const BASE = process.argv.slice(2).find((a) => a.startsWith('--base='))?.split('=')[1] ?? 'http://localhost:3100';
+
+async function evalIn<T>(cdp: CDPSession, expression: string): Promise<T> {
+  const r = await cdp.send<{ result: { value: T }; exceptionDetails?: { text: string } }>('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(`page: ${r.exceptionDetails.text}`);
+  return r.result.value;
+}
+async function waitFor(cdp: CDPSession, expression: string, what: string, ms: number): Promise<void> {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (await evalIn<boolean>(cdp, `!!(${expression})`)) return;
+    await Bun.sleep(100);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+async function tap(cdp: CDPSession, code: string, key: string, vk: number): Promise<void> {
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', code, key, windowsVirtualKeyCode: vk });
+  await Bun.sleep(80);
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', code, key, windowsVirtualKeyCode: vk });
+}
+
+const LOBBY_INPUT = `document.querySelector('input[placeholder$=" hero"]')`;
+const LOBBY_ENTER = `${LOBBY_INPUT}?.closest('form')?.querySelector('button[type=submit]')`;
+
+/** One client through the lobby into the world, its physics session running. */
+async function join(name: string, char: number): Promise<{ chrome: ChromeHandle; cdp: CDPSession }> {
+  const chrome = await launchChrome({ url: 'about:blank', remoteDebugging: true, width: 1280, height: 720 });
+  const cdp = await connectToPage(chrome.wsEndpoint!);
+  await cdp.send('Page.enable');
+  const loaded = new Promise<void>((r) => cdp.on('Page.loadEventFired', () => r()));
+  await cdp.send('Page.navigate', { url: `${BASE}/game?renderer=webgpu&foes=0&physics=jolt` });
+  await loaded;
+  await waitFor(cdp, LOBBY_INPUT, 'the lobby', 120_000);
+  await evalIn(cdp, `(() => {
+    const input = ${LOBBY_INPUT};
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(name)});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    [...document.querySelectorAll('button')].find((b) => b.type !== 'submit' && b.textContent.includes(${JSON.stringify(CHARACTERS[char].name)}))?.click();
+  })()`);
+  await waitFor(cdp, `${LOBBY_ENTER} && !${LOBBY_ENTER}.disabled`, 'the enter button', 30_000);
+  await evalIn(cdp, `${LOBBY_ENTER}.click()`);
+  await waitFor(cdp, `!${LOBBY_INPUT}`, `${name} entering the world`, 60_000);
+  await waitFor(cdp, `document.querySelector('canvas')?.dataset.physics === 'jolt'`, `${name}'s physics session`, 60_000);
+  return { chrome, cdp };
+}
+
+type Seen = { state: string; x: number; y: number; z: number } | null;
+const rockIn = (cdp: CDPSession, b: RockBody) => evalIn<Seen>(cdp, `(() => {
+  const r = window.__hyrule.freeRocks().find((r) => r.tier === ${b.tier} && r.ix === ${b.ix} && r.iz === ${b.iz});
+  return r ? { state: r.state, x: r.x, y: r.y, z: r.z } : null;
+})()`);
+
+const a = await join('Alpha', 0);
+const b = await join('Bravo', 1);
+let ok = true;
+try {
+  await waitFor(b.cdp, `window.__hyrule.seed === ${await evalIn<number>(a.cdp, `window.__hyrule.seed`)}`, 'one seed', 40_000);
+  const seed = await evalIn<number>(a.cdp, `window.__hyrule.seed`);
+  const [hx, hz] = await evalIn<[number, number]>(a.cdp, `[window.__hyrule.cam.hero.x, window.__hyrule.cam.hero.z]`);
+  // (as tests/stones.test.ts picks them: small stones alone on gentle ground, nearest first)
+  const seen = new Map<number, RockBody>(), out: RockBody[] = [];
+  for (let dx = -150; dx <= 150; dx += 6) for (let dz = -150; dz <= 150; dz += 6) for (const r of rockBodiesNear(hx + dx, hz + dz, seed, 1, out)) seen.set(r.key, r);
+  const all = [...seen.values()];
+  const stones = all
+    .filter((r) => stoneClass(r) === 1 && slope(r.x, r.z, seed) < 0.25 && all.every((o) => o === r || Math.hypot(o.x - r.x, o.z - r.z) > 4 + o.reach))
+    .sort((p, q) => Math.hypot(p.x - hx, p.z - hz) - Math.hypot(q.x - hx, q.z - hz))
+    .slice(0, 3);
+  if (stones.length < 3) throw new Error(`only ${stones.length} stones to throw within 150 m`);
+
+  for (const [i, r] of stones.entries()) {
+    const back = r.reach + 0.6;
+    let yaw = 0, bm = Infinity;
+    for (let k = 0; k < 16; k++) {
+      const t = (k / 16) * Math.PI * 2;
+      const m = slope(r.x - Math.sin(t) * (back + 3), r.z - Math.cos(t) * (back + 3), seed) + slope(r.x + Math.sin(t) * 9, r.z + Math.cos(t) * 9, seed);
+      if (m < bm) { bm = m; yaw = t; }
+    }
+    const x = r.x - Math.sin(yaw) * back, z = r.z - Math.cos(yaw) * back, y = elevation(x, z, seed, 0) + PLAYER.groundBias;
+    await evalIn(a.cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${x}; h.y = ${y}; h.z = ${z}; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = ${yaw}; c.yaw = ${yaw}; c.pitch = 0.1; })()`);
+    await Bun.sleep(500);
+    await tap(a.cdp, 'KeyE', 'e', 69);
+    await waitFor(a.cdp, `window.__hyrule.combat.act === 'carry'`, `throw ${i + 1}: the stone in hand`, 5000);
+    await tap(a.cdp, 'KeyJ', 'j', 74);
+    let flew = false, mine: Seen = null;
+    const until = Date.now() + 15_000;
+    while (Date.now() < until) {
+      mine = await rockIn(a.cdp, r);
+      if (mine?.state === 'flying' || mine?.state === 'rolling') flew = true;
+      if (flew && (!mine || mine.state === 'loose')) break;
+      await Bun.sleep(50);
+    }
+    await Bun.sleep(1000); // (its last message, and nothing after it)
+    mine = await rockIn(a.cdp, r);
+    const theirs = await rockIn(b.cdp, r);
+    const gap = mine && theirs ? Math.hypot(mine.x - theirs.x, mine.y - theirs.y, mine.z - theirs.z) : mine || theirs ? Infinity : 0;
+    const flown = mine ? Math.hypot(mine.x - r.x, mine.z - r.z) : NaN;
+    const good = flew && gap <= 0.5 && (!mine || mine.state === 'loose');
+    console.log(`throw ${i + 1}: ${good ? 'ok' : 'FAILED'}: thrower's ${mine ? `${mine.state}, ${flown.toFixed(2)} m from its cell` : 'sunk'}; the other player's ${theirs ? theirs.state : 'gone'}, ${gap.toFixed(3)} m from the thrower's`);
+    if (!good) ok = false;
+  }
+} finally {
+  await a.chrome.close();
+  await b.chrome.close();
+}
+process.exit(ok ? 0 : 1);
