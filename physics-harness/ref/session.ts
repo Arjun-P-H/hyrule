@@ -1,7 +1,7 @@
 /**
  * REFERENCE (throwaway harness): one physics world for the game, kept round the player. The plan ports this as
- * src/lib/physics/session.ts. The engine calls frame() once a frame ahead of combat's step, and hands stepRock to
- * combat (CombatWorld.rockStep) in place of rocks/field.ts stepRock().
+ * src/lib/physics/session.ts. It is CombatWorld.rockPhysics: combat's stepStones() calls frame() once, then stepRock()
+ * for each flying or rolling rock in place of rocks/field.ts stepRock().
  *
  * The land's window is sampled off the main thread (a full window is ~150 ms of elevation()): `sample` resolves with
  * its heights, and until it has, rocks the window does not hold are still the old stepRock()'s.
@@ -24,13 +24,13 @@ export class PhysicsSession {
   private pending = false;
   private live = true;
 
-  constructor(J: JoltModule, private seed: number, private sample: Sampler, x: number, y: number, z: number) {
+  constructor(J: JoltModule, readonly seed: number, private sample: Sampler, x: number, y: number, z: number) {
     this.world = new PhysicsWorld(J, PLAYER.gravity, near64(x), Math.round(y), near64(z));
     this.rocks = new RockBodies(this.world, seed);
     this.obstacles = new Obstacles(this.world, seed);
   }
 
-  /** Once a frame, ahead of combat's step: (x, y, z) the hero. */
+  /** Once a frame, ahead of the rocks' steps: (x, y, z) the hero. */
   frame(dt: number, x: number, y: number, z: number): void {
     const w = this.world;
     if (w.originStale(x, y, z)) w.rebase(near64(x), Math.round(y), near64(z));
@@ -52,7 +52,7 @@ export class PhysicsSession {
     this.obstacles.sweep(dt);
   }
 
-  /** CombatWorld.rockStep: one flying or rolling rock, after frame(). */
+  /** One flying or rolling rock, after frame(). */
   stepRock = (b: RockBody, dt: number): 'water' | 'ground' | 'rest' | null => this.rocks.step(b, dt);
 
   get bodies(): number { return this.world.count; }

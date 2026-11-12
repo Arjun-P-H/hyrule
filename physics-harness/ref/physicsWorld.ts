@@ -42,7 +42,7 @@ export const PHYS = {
  *  stand-ins of the hero, foes and beasts, which push MOVING bodies and touch nothing else. */
 export const LAYER = { STATIC: 0, MOVING: 1, ACTOR: 2 } as const;
 
-export type BodyKind = 'dynamic' | 'static' | 'actor';
+type BodyKind = 'dynamic' | 'static' | 'actor';
 
 /** Loads the engine (its own chunk: nothing of it is fetched until this is called). */
 export async function loadJolt(): Promise<JoltModule> {
