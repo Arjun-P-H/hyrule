@@ -1,5 +1,5 @@
 /**
- * The physics layer, as the plan would have it in src/lib/physics/world.ts: a thin wrapper over Jolt (jolt-physics
+ * The physics layer: a thin wrapper over Jolt (jolt-physics
  * 1.1.1, the single-threaded wasm-compat flavor) holding every decision the evaluation measured.
  * ---------------------------------------------------------------------------
  * - Positions outside are world fp64; Jolt's are fp32, so the world is simulated relative to an origin near the
