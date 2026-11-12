@@ -4,7 +4,7 @@ import { elevation } from '../../src/lib/terrainMath';
 import { DEFAULT_SEED as SEED, SPAWN } from '../../src/lib/constants';
 import { freeRocks, resetRocks, rockBodiesNear, takeRock, type RockBody } from '../../src/lib/rocks/field';
 import { PHYS, loadJolt, sampleWindow, type JoltModule } from './physicsWorld';
-import { PhysicsSession, type Sampler } from './session';
+import { PhysicsSession, startPhysics, type Sampler } from './session';
 
 const DT = PHYS.dt, E = (x: number, z: number) => elevation(x, z, SEED, 0);
 let J: JoltModule;
@@ -88,3 +88,12 @@ test('a session far out moves its origin with the hero and keeps a rock at rest 
   expect([rock.x, rock.y, rock.z]).toEqual(at);
   ses.dispose();
 }, 60000);
+
+test('startPhysics() loads the engine, samples its first window on the worker and holds the hero', async () => {
+  resetRocks();
+  const hx = SPAWN.x, hz = SPAWN.z, ses = await startPhysics(SEED, hx, E(hx, hz), hz);
+  for (let i = 0; i < 200 && !ses.world.windowHolds(hx, hz, 0); i++) { ses.frame(DT, hx, E(hx, hz), hz); await new Promise((ok) => setTimeout(ok, 10)); }
+  expect(ses.world.windowHolds(hx, hz, 0)).toBe(true);
+  expect(Math.abs(ses.world.rayDown(hx + 3, E(hx + 3, hz) + 20, hz, 40) - E(hx + 3, hz))).toBeLessThan(0.05);
+  ses.dispose();
+}, 30000);

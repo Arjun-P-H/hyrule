@@ -3,7 +3,7 @@
 - **Date:** 2026-11-12
 - **Measured against:** `chore/cleanup-gauntlet` at `36c9bca` plus the uncommitted working tree (diff hash `943cf2c732ac`)
 - **Machine:** Apple M1, 8 cores, 8 GB, macOS; bun 1.3.14, node 26.1.0, Chrome (see "In the browser")
-- **Harness:** branch `physics/harness`, commits `f76f51b` (thresholds and engine pins, made before any run) and `4e386bd` (everything else, with raw results in `physics-harness/out/raw.jsonl`)
+- **Harness:** branch `physics/harness`, commits `f76f51b` (thresholds and engine pins, made before any run), `4e386bd` (adapters, experiments, raw results in `physics-harness/out/raw.jsonl`) and `5de1039` (the reference code as ported by the plan)
 - **Status:** decided. The plan is in `docs/physics-plan/`.
 
 Every number below was measured here unless it is marked *inferred* or *unknown*.
@@ -196,8 +196,8 @@ have (a body the window no longer holds is taken out of the engine).
 
 ### The reference layer
 
-The code the plan ports was written and run in the harness (`physics-harness/ref/`, 25 tests, all passing, commit
-`f8cc8bf`), against the game's real rocks, trees and land:
+The code the plan ports was written and run in the harness (`physics-harness/ref/`, 27 tests, all passing, commit
+`5de1039`), against the game's real rocks, trees and land:
 
 - A real rock thrown as combat throws it flies, thuds, tumbles as a solid and rests on the land; a second rock
   dropped on it knocks it awake; shoved, it rolls; taken up, its body is freed.
@@ -282,5 +282,5 @@ cd ../hyrule-physics-harness
 rsync -a <your checkout>/src/ src/          # the harness reads the game's real elevation(), rocks and trees
 cd physics-harness && bun install
 ./runall.sh && node summarize.mjs           # every table above, into out/
-bun test ref/                               # the reference layer the plan ports: 25 tests
+bun test ref/                               # the reference layer the plan ports: 27 tests
 ```
