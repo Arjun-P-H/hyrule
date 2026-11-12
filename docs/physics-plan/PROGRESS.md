@@ -16,7 +16,7 @@ differed from `TASKS.md`.
 
 | ID | Task | Status | Commit | Notes |
 |---|---|---|---|---|
-| T1 | Branch and baselines | todo | | |
+| T1 | Branch and baselines | done | (this commit) | `bun test` is 638 pass / 1 fail today, not 639 / 0: see baselines |
 | T2 | Add the engine and prove it loads | todo | | |
 | T3 | Port the physics world | todo | | |
 | T4 | Port rocks and obstacles | todo | | |
@@ -31,7 +31,18 @@ differed from `TASKS.md`.
 
 ## Baselines on the day
 
-(T1 fills this in.)
+Taken 2026-11-13 on `physics/jolt`, before any change. `git status --short` showed the owner's 45 modified and 20
+untracked files, as expected.
+
+- `bun test`: **638 pass, 1 fail**, 639 tests in 37 files. The failure is the owner's working tree, not this work:
+  `tests/horse.test.ts:353` "a horse walking into a tree turns away and takes another way" (`far` 7.66, wants > 8).
+  That is the day's baseline. Under the gate's coverage run that test passed and the timing test "elevation function
+  evaluates in < 0.014 ms per point" failed instead (a known perf-under-coverage failure).
+- `bun bench/quality-gate.ts`: fails, `tsc 0 errors · madge 0 cycles · dead exports 31 (17 justified)`. The 14:
+  `combat/foes.ts` `unaware`, `FoeKind`, `FoeMind`; `combat/moves.ts` `Move`; `combat/projectiles.ts` `Landed`;
+  `combat/scene.ts` `packedGrip`; `combat/weapons.ts` `modelLength`, `WeaponKind`; `combat/world.ts` `HeroAct`,
+  `Outgoing`, `wrapAngle`; `hero/ragdoll.ts` `RAG_N`, `GroundPlane`; `skyworld/heights.ts` `IslandHeights`.
+- `./node_modules/.bin/eslint src tests bench server.mjs`: 4 problems (1 error, 3 warnings).
 
 ## Edits left uncommitted
 
