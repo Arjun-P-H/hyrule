@@ -1,8 +1,8 @@
 # Physics
 
-A rigid-body engine for the loose things of the world, behind a switch. With `?physics=jolt` in the URL
-(`/game?physics=jolt`), rocks that are thrown, pushed or rolling are bodies of [Jolt](https://github.com/jrouwe/JoltPhysics.js)
-(`jolt-physics` 1.1.1, MIT: [`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md)). Without the switch the game is
+A rigid-body engine for the loose things of the world. It is on by default since 2026-11-14; `?physics=off` in the URL
+(`/game?physics=off`) turns it off. With it on, rocks that are thrown, pushed or rolling are bodies of [Jolt](https://github.com/jrouwe/JoltPhysics.js)
+(`jolt-physics` 1.1.1, MIT: [`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md)). With `?physics=off` the game is
 what it was, and none of the engine is downloaded.
 
 The hero, the foes, the horses, the colossi and the arrows are not in the engine: they move by their own exact
@@ -10,7 +10,7 @@ code, as before. Why Jolt, why only loose bodies, and every number below: [`phys
 
 ## What changes for rocks
 
-| | Without the switch (`rocks/field.ts stepRock`) | With `?physics=jolt` |
+| | With `?physics=off` (`rocks/field.ts stepRock`) | With the engine (the default) |
 | :--- | :--- | :--- |
 | Shape | a sphere of its rolling radius | the convex hull of its coarsest mesh, scaled as drawn: it tumbles and lies as a solid |
 | Other rocks | pushed apart as circles | rest on and against each other |
@@ -23,7 +23,7 @@ Splashes, thuds and what a rock does to a foe are combat's, unchanged: it reads 
 ## How it is built
 
 ```
-engineCore.ts  ──(?physics=jolt, once the hero's world runs)──►  import('@/lib/physics/session') ──► startPhysics()
+engineCore.ts  ──(unless ?physics=off, once the hero's world runs)──►  import('@/lib/physics/session') ──► startPhysics()
 combat/world.ts stepStones(dt):  rockPhysics.frame(dt, hero)  once, then  rockPhysics.stepRock(b, dt)  per moving rock
 ```
 
@@ -46,8 +46,8 @@ The engine does not compute the same thing on two machines, so each moving rock 
 set it moving. The owner sends its place, turn and speed ten times a second on the combat channel (`ROCK_MSG.state`,
 18 numbers, the rock named by its cell), and once more when it stops or sinks. The others move their rock of that
 cell to it; between messages it is simulated like any rock. A rock not heard of for a second is the local game's
-again. A rock another player owns harms no foe here. A player without the switch ignores the messages: both players
-need `?physics=jolt` to see the same rocks. `bench/physicsSync.ts` throws three stones with two clients and compares
+again. A rock another player owns harms no foe here. A player with `?physics=off` ignores the messages: both players
+need the engine on to see the same rocks. `bench/physicsSync.ts` throws three stones with two clients and compares
 where they lie.
 
 ## Crates and barrels
@@ -92,7 +92,6 @@ Not done (the spec's "Not in this slice"):
 - Logs and planks: a rock's reach and height are measured without its turn, which is wrong for long thin things.
 - Objects anywhere but raider camps. Objects lighter than rock of the same size.
 - Another player seeing a crate while it is carried (rocks are the same: it shows again when thrown or put down).
-- The switch on by default: nobody has yet played with it on.
 - Saving objects' places between visits to the page.
 
 ## Hooks for what comes next

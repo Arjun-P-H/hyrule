@@ -1,5 +1,5 @@
 /**
- * The ?physics=jolt switch in the real game, in headless Chrome against a production build.
+ * The physics switch (on unless ?physics=off) in the real game, in headless Chrome against a production build.
  * ---------------------------------------------------------------------------
  *   bun bench/physics.ts             off: no engine code is fetched; on: the session is handed to combat, the page draws on
  *   bun bench/physics.ts --cost      the frame's CPU time, off / on / on / off (bench/play.ts, uncapped)
@@ -41,7 +41,7 @@ async function visit(on: boolean): Promise<{ ready: number; said: string[]; engi
     cdp.on('Runtime.exceptionThrown', (p) => said.push(`error: ${(p as { exceptionDetails: { text: string } }).exceptionDetails.text}`));
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.__raf = 0; (function tick() { window.__raf++; requestAnimationFrame(tick); })();` });
     const loaded = new Promise<void>((r) => cdp.on('Page.loadEventFired', () => r()));
-    await cdp.send('Page.navigate', { url: `${BASE}/game?solo=1&foes=0${on ? '&physics=jolt' : ''}` });
+    await cdp.send('Page.navigate', { url: `${BASE}/game?solo=1&foes=0${on ? '' : '&physics=off'}` });
     await loaded;
     const t0 = Date.now();
     let ready = -1, mode = '';
@@ -102,7 +102,7 @@ async function cost(): Promise<boolean> {
   for (let i = 0; i < order.length; i++) {
     if (i) await Bun.sleep(20000); // (the machine cools: a long A/B throttles)
     const on = order[i];
-    const r = await runPlaySession(BASE, { seconds: 30, mode: 'hero', uncapped: true, renderer: 'auto', ...(on ? { query: 'physics=jolt' } : {}) });
+    const r = await runPlaySession(BASE, { seconds: 30, mode: 'hero', uncapped: true, renderer: 'auto', ...(on ? {} : { query: 'physics=off' }) });
     if (!r.cpuMs) { console.log(`${on ? 'on' : 'off'}: no CPU times (not uncapped?)`); return false; }
     p50[+on].push(r.cpuMs.p50);
     console.log(`${on ? 'on ' : 'off'}: cpu p50 ${r.cpuMs.p50.toFixed(3)} ms, p95 ${r.cpuMs.p95.toFixed(3)} ms, ${r.rafPerSec.toFixed(0)} frames/s`);
