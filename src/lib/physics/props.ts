@@ -17,7 +17,7 @@ export const PROPS = { ring: 8.5, in: 96, out: 128 } as const;
 /** What object n of a camp is: [kind, size] (crate, crate, barrel, big crate). */
 const KIND: ReadonlyArray<readonly [number, number]> = [[8, 0.8], [8, 0.8], [9, 0.9], [8, 1.3]];
 
-type Known = { b: RockBody; out: boolean }; // out: taken out by near() (so near() brings it back)
+type Known = { b: RockBody; out: boolean; gone?: boolean }; // out: taken out by near() (so near() brings it back); gone: sunk, for good
 
 export class Props {
   private known = new Map<string, Known | null>();
@@ -37,21 +37,31 @@ export class Props {
     for (const k of this.known.values()) {
       if (!k) continue;
       const d = Math.hypot(k.b.x - x, k.b.z - z);
+      if (k.gone) continue;
       if (k.out) {
         if (d <= PROPS.in) { addFree(k.b, this.seed); k.out = false; }
-      } else if (k.b.state === 'loose' && !inPlay.includes(k.b)) {
-        // (the rocks' field was cleared under it, as a hero made with another seed does: lying still, so not sunk. In play again, or out until near)
-        if (d <= PROPS.in) addFree(k.b, this.seed); else k.out = true;
-      } else if (d > PROPS.out && k.b.state === 'loose' && inPlay.includes(k.b)) {
+      } else if (!inPlay.includes(k.b)) {
+        // Missing from play. Moving: the game dropped it in water, gone for good. Lying still: the rocks' field was cleared
+        // under it (a hero made with another seed does), so it is in play again, or out until near.
+        // (A stale Props cannot touch a new seed's list: engineCore disposes the session on the first frame that sees the seed differ.)
+        if (k.b.state !== 'loose') k.gone = true;
+        else if (d <= PROPS.in) addFree(k.b, this.seed);
+        else k.out = true;
+      } else if (d > PROPS.out && k.b.state === 'loose') {
         dropRock(k.b); k.out = true;
       }
     }
   }
 
-  /** The object named (ix, iz), made if this game has not met it, and in play; null if there is none. */
+  /** Another player says the named object sank: it is gone for good, here as there. */
+  sunk(b: RockBody): void {
+    for (const k of this.known.values()) if (k && k.b === b) k.gone = true;
+  }
+
+  /** The object named (ix, iz), made if this game has not met it, and in play; null if there is none or it sank. */
   ofCell(ix: number, iz: number): RockBody | null {
     const k = this.make(ix, iz, false);
-    if (!k) return null;
+    if (!k || k.gone) return null;
     addFree(k.b, this.seed);
     k.out = false;
     return k.b;

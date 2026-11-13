@@ -61,18 +61,32 @@ test('a moving object is not taken out, however far the hero is', () => {
   expect(freeRocks()).toContain(b);
 });
 
-test('one the game dropped (sunk) stays gone', () => {
+test('one the game dropped (sunk) stays gone, and is not brought back by name', () => {
   const p = new Props(SEED);
   p.near(camp.x, camp.z);
   const b = props()[0], n = props().length;
   b.state = 'rolling'; // (sunk while moving, as stepStones drops it)
   dropRock(b);
   p.near(camp.x, camp.z);
+  b.state = 'loose'; // (a later write from outside cannot undo it)
+  for (let i = 0; i < 20; i++) p.near(camp.x, camp.z);
   p.near(camp.x + 300, camp.z);
   p.near(camp.x, camp.z);
   expect(props().length).toBe(n - 1);
-  expect(p.ofCell(b.ix, b.iz)).toBe(b);
-  expect(freeRocks()).toContain(b); // (asked for by name, as a message does: it is in play again)
+  expect(p.ofCell(b.ix, b.iz)).toBeNull();
+  expect(freeRocks()).not.toContain(b);
+});
+
+test('sunk(b), as another player tells it: gone whatever its state', () => {
+  const p = new Props(SEED);
+  p.near(camp.x, camp.z);
+  const b = props()[0], n = props().length;
+  p.sunk(b);
+  dropRock(b);
+  for (let i = 0; i < 20; i++) p.near(camp.x, camp.z);
+  expect(b.state).toBe('loose');
+  expect(props().length).toBe(n - 1);
+  expect(p.ofCell(b.ix, b.iz)).toBeNull();
 });
 
 test('the field of rocks cleared under them (a hero made with another seed): they are back in play, where they lay', () => {

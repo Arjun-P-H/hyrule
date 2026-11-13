@@ -114,7 +114,7 @@ export class PhysicsSession {
     if (!b) return;
     if (b.state === 'ground') takeRock(b);
     if (b.state === 'carried') return;
-    if (st === 3) { this.puppets.delete(b); dropRock(b); return; }
+    if (st === 3) { this.puppets.delete(b); if (tier === PROP_TIER) this.props.sunk(b); dropRock(b); return; }
     // (the wake box goes where this game's body is, before it is moved to the sender's)
     if (st === 2) this.rocks.release(b);
     b.x = d[5]; b.y = d[6]; b.z = d[7];

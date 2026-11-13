@@ -57,7 +57,7 @@ pushed, struck by foes and sent to other players by the rock code as it stands. 
 8.5 m out in a row: crate (0.8 m), crate (0.8 m), barrel (0.72 m wide, 0.9 m tall), big crate (1.3 m). The small
 crates are lifted in both hands, the big one is pushed. `physics/props.ts` (`Props`, `PROPS`) makes them from the seed
 alone, so two games make the same ones. They come into play within 96 m of the hero and go out beyond 128 m, where
-they are left as they lie. One sunk in water stays gone until a message names it. With the switch off none exist.
+they are left as they lie. One sunk in water stays gone for good, here and, by the message that says it sank, for every player. With the switch off none exist.
 
 Three rules of bodies at rest (rocks have a body only while moving; these keep theirs lying still, so they stack and
 a stone or a shove wakes them):
@@ -82,7 +82,7 @@ during that run, and the bench's numbers are coarse.
 A crate sits in the field's free list, which the rocks module clears when anything asks it about another seed. A
 hero made with seed 0 does (`createHeroState`, called by `NetSession.drain` when another player appears): the objects
 in play were gone from the list while `Props` thought them in play. `Props.near` now puts a still object that is
-missing back (tested). The cause is not fixed: it is in net and hero code.
+missing back (tested); a moving one that is missing sank, and stays gone. The cause is not fixed: it is in net and hero code.
 
 Not done (the spec's "Not in this slice"):
 

@@ -8,7 +8,8 @@
  *
  *   bun bench/physicsSync.ts --base=http://localhost:3100
  *   bun bench/physicsSync.ts --base=http://localhost:3100 --prop    a crate or barrel of the spawn camp instead of stones;
- *                                                                   also saves bench/out/props.png (the first client at the camp)
+ *                                                                   also saves bench/out/props.png (the first client at the camp).
+ *                                                                   It stands the hero by writing `cam.hero`, not by walking.
  */
 import { launchChrome, connectToPage, type CDPSession, type ChromeHandle } from './lib/chrome';
 import { CHARACTERS } from '../src/lib/hero/characters';

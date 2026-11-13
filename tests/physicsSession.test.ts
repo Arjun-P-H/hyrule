@@ -298,6 +298,22 @@ test('another player’s crate: a game that never met the camp gets it where its
   ses.dispose();
 });
 
+test('a crate another player says sank stays gone for 120 frames, and a later message does not bring it back', async () => {
+  const { ses, camp } = await campSession(60);
+  const b = propsNow()[0], n = propsNow().length;
+  expect(b.state).toBe('loose');
+  const at = (st: number) => [ROCK_MSG.state, PROP_TIER, b.ix, b.iz, st, b.x, b.y, b.z, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+  ses.receive(at(3));
+  const y = E(camp.x, camp.z);
+  for (let i = 0; i < 120; i++) { ses.frame(DT, camp.x, y, camp.z); await Promise.resolve(); }
+  expect(freeRocks()).not.toContain(b);
+  expect(propsNow().length).toBe(n - 1);
+  ses.receive(at(2));
+  for (let i = 0; i < 30; i++) { ses.frame(DT, camp.x, y, camp.z); await Promise.resolve(); }
+  expect(freeRocks()).not.toContain(b);
+  ses.dispose();
+});
+
 test('a crate thrown by this game is sent by its name and, once at rest, once more', async () => {
   const { ses, camp, y } = await campSession(120);
   const b = propsNow()[0];
