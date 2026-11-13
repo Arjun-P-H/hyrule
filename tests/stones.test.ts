@@ -6,9 +6,10 @@ import { createHeroRig, heroLocalToWorld, updateHeroRig } from '../src/lib/hero/
 import { CombatWorld, createCombatInput, type CombatInput } from '../src/lib/combat/world';
 import { STONE, stoneClass, stoneNear } from '../src/lib/combat/stones';
 import {
-  createRockFrame, focusRocks, freeRocks, packRocks, resetRocks, rockBodiesNear, rockTopAt, type RockBody,
+  addFree, createRockFrame, focusRocks, freeRocks, looseBody, packRocks, resetRocks, rockBodiesNear, rockOfCell, rockTopAt, takeRock, type RockBody,
 } from '../src/lib/rocks/field';
-import { ROCK_TIERS } from '../src/lib/rocks/tiers';
+import { PROP_TIER, ROCK_TIERS } from '../src/lib/rocks/tiers';
+import { elevation } from '../src/lib/terrainMath';
 
 /**
  * Rocks as things (src/lib/rocks/field.ts, src/lib/combat/stones.ts): the CPU's rocks are solid by their own shape (a
@@ -214,5 +215,50 @@ describe('the hero and the stones', () => {
     expect(d).toBeGreaterThan(0.8);
     // away from the hero
     expect((b.x - x0) * Math.sin(t.yaw) + (b.z - z0) * Math.cos(t.yaw)).toBeGreaterThan(0);
+  });
+});
+
+describe('crates and barrels are rocks that never had a cell', () => {
+  const at = (b: RockBody, x: number, z: number) => { b.x = x; b.z = z; b.y = elevation(x, z, SEED, 0) + 0.5 * b.size; return b; };
+
+  it('a 0.8 m crate and a barrel are lifted in both hands, a 1.3 m crate is pushed', () => {
+    resetRocks();
+    expect(stoneClass(looseBody(PROP_TIER, 0, 0, 8, 0.8, 1))).toBe(2);
+    expect(stoneClass(looseBody(PROP_TIER, 0, 1, 9, 0.9, 1))).toBe(2);
+    expect(stoneClass(looseBody(PROP_TIER, 0, 2, 8, 1.3, 1))).toBe(3);
+  });
+
+  it('a crate is solid by its shape: its top is 0.8 m over its foot, and there is none off it', () => {
+    resetRocks();
+    const b = at(looseBody(PROP_TIER, 0, 0, 8, 0.8, 1), SPAWN.x + 3, SPAWN.z);
+    addFree(b, SEED);
+    expect(rockTopAt(b, b.x, b.z)).toBeCloseTo(b.y + 0.4, 1);
+    expect(rockTopAt(b, b.x + 0.3, b.z + 0.3)).toBeCloseTo(b.y + 0.4, 1);
+    expect(rockTopAt(b, b.x + 0.6, b.z)).toBe(-Infinity);
+    expect(rockBodiesNear(b.x, b.z, SEED, 1, [])).toContain(b);
+  });
+
+  it('it is drawn from the list as its kind, and found again by its name', () => {
+    resetRocks();
+    const b = at(looseBody(PROP_TIER, 5, 9, 9, 0.9, 77), SPAWN.x + 3, SPAWN.z);
+    addFree(b, SEED); addFree(b, SEED);
+    expect(freeRocks().filter((r) => r === b).length).toBe(1);
+    expect(rockOfCell(PROP_TIER, 5, 9, SEED)).toBe(b);
+    const f = packRocks(b.x, b.z, createRockFrame()), u = new Uint32Array(f.list);
+    const rows = Array.from({ length: f.nList }, (_, i) => [u[i * 16 + 12], u[i * 16 + 13], u[i * 16 + 15]]);
+    expect(rows).toContainEqual([PROP_TIER, 9, 0]);
+  });
+
+  it('seventy rocks taken up never push a crate out of the free list', () => {
+    resetRocks();
+    const b = at(looseBody(PROP_TIER, 0, 0, 8, 0.8, 1), SPAWN.x, SPAWN.z);
+    addFree(b, SEED);
+    let taken = 0;
+    for (let d = 0; d < 20000 && taken < 70; d += 4) { // (widen the walk if this land has fewer stones)
+      for (const r of rockBodiesNear(SPAWN.x + d, SPAWN.z, SEED, 1, [])) if (r.state === 'ground' && r.tier === 1 && taken < 70) { takeRock(r); taken++; }
+    }
+    expect(taken).toBe(70);
+    expect(freeRocks()).toContain(b);
+    expect(freeRocks().length).toBeLessThanOrEqual(65);
   });
 });

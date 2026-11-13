@@ -24,7 +24,7 @@ import { ruinSiteAt } from '../ruins';
 import { elevation, hash3, hashU, landRegions, surfaceAt, vnoise } from '../terrainMath';
 import { worldOf } from '../world';
 import { ROCK_KINDS, ROCK_LODS, ROCK_VERTEX_BYTES, buildRockModels } from './models';
-import { ROCK_EXTENT, ROCK_LIST_CAP, ROCK_SOLID_FROM, ROCK_TAKEN_CAP, ROCK_TIERS, ROCK_ZONE } from './tiers';
+import { ROCK_EXTENT, PROP_TIER, ROCK_LIST_CAP, ROCK_SOLID_FROM, ROCK_TAKEN_CAP, ROCK_TIERS, ROCK_ZONE } from './tiers';
 
 type RockState = 'ground' | 'loose' | 'carried' | 'flying' | 'rolling';
 
@@ -68,8 +68,8 @@ export type RockCircle = { x: number; z: number; y: number; r: number; top: numb
 const BODY_SHARE = 0.8;
 /** A rock lower than this (m) is no circle (it is walked over). */
 const WALK_OVER = 0.45;
-/** Free rocks kept (lying, rolling, flying, carried): past this the oldest lying farthest gives way. */
-const FREE_CAP = 48;
+/** Free rocks kept (lying, rolling, flying, carried): past this the oldest lying farthest gives way (never a prop). */
+const FREE_CAP = 64;
 
 const rocksOf = BIOMES.map((b) => GROUND_USE[b].rocks);
 /** The most a cell's chance can be over the tier's own: the rockiest land (1), a full drift (1.7) and the steepest slope the scatter keeps (2.6). */
@@ -515,9 +515,26 @@ export function takeRock(b: RockBody): void {
   if (free.length > FREE_CAP) {
     // (the oldest lying still gives way)
     let k = -1;
-    for (let i = 0; i < free.length; i++) if (free[i].state === 'loose' && free[i] !== b && (k < 0 || free[i].age > free[k].age)) k = i;
+    for (let i = 0; i < free.length; i++) if (free[i].state === 'loose' && free[i] !== b && free[i].tier !== PROP_TIER && (k < 0 || free[i].age > free[k].age)) k = i;
     if (k >= 0) free.splice(k, 1);
   }
+}
+
+/** A body named by the cell key (tier, ix, iz), made as it is drawn but not yet free (`addFree`): lying at the origin. */
+export function looseBody(tier: number, ix: number, iz: number, kind: number, size: number, rnd: number): RockBody {
+  const b = newBody();
+  b.key = cellKey(tier, ix, iz);
+  b.tier = tier; b.ix = ix; b.iz = iz; b.kind = kind; b.size = size; b.rnd = rnd;
+  b.state = 'loose';
+  b.struck = 0xffffffff;
+  measure(b);
+  return b;
+}
+
+/** Make b a free body (after following the seed: the field empties its free list when the seed changes). */
+export function addFree(b: RockBody, seed: number): void {
+  follow(seed);
+  if (!free.includes(b)) free.push(b);
 }
 
 /** The free rocks (carried, flying, rolling, lying where they came to rest). */

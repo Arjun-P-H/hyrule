@@ -5,13 +5,15 @@
  * carried at the shoulder and thrown overhand, far and fast; a rock (up to 0.6 m: a metre and a bit across) is heaved
  * up in both hands, carried overhead at a walk and hurled, short and hard, knocking a foe down; a boulder (the third
  * tier's, up to 1.7 m) is pushed with both hands into a roll that runs on down the slopes and through foes. Bigger
- * rocks — a broad slab, the landmarks' — do not move.
+ * rocks — a broad slab, the landmarks' — do not move. A crate or a barrel (a body that never had a cell) is lifted or pushed
+ * by the same sizes.
  * The rocks themselves (their places, solids, flight and rolling) are rocks/field.ts's; the combat world (world.ts)
  * runs the acts.
  */
 
 import type { HeroState } from '../hero/locomotion';
 import { rockBodiesNear, type RockBody } from '../rocks/field';
+import { PROP_TIER } from '../rocks/tiers';
 
 export const STONE = {
   /** m from the hero to a rock's edge within which it is lifted or pushed. */
@@ -53,6 +55,7 @@ export const STONE = {
 export function stoneClass(b: RockBody): 0 | 1 | 2 | 3 {
   if (b.state !== 'ground' && b.state !== 'loose') return 0;
   if (b.tier === 1) return b.reach <= STONE.handMax ? 1 : b.reach <= STONE.liftMax ? 2 : 0;
+  if (b.tier === PROP_TIER) return b.reach <= STONE.handMax ? 1 : b.reach <= STONE.liftMax ? 2 : b.reach <= STONE.rollMax && b.height <= STONE.rollTall ? 3 : 0;
   if (b.tier === 2) return b.reach <= STONE.rollMax && b.height <= STONE.rollTall ? 3 : 0;
   return 0;
 }
