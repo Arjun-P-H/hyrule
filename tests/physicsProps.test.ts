@@ -65,6 +65,7 @@ test('one the game dropped (sunk) stays gone', () => {
   const p = new Props(SEED);
   p.near(camp.x, camp.z);
   const b = props()[0], n = props().length;
+  b.state = 'rolling'; // (sunk while moving, as stepStones drops it)
   dropRock(b);
   p.near(camp.x, camp.z);
   p.near(camp.x + 300, camp.z);
@@ -72,6 +73,17 @@ test('one the game dropped (sunk) stays gone', () => {
   expect(props().length).toBe(n - 1);
   expect(p.ofCell(b.ix, b.iz)).toBe(b);
   expect(freeRocks()).toContain(b); // (asked for by name, as a message does: it is in play again)
+});
+
+test('the field of rocks cleared under them (a hero made with another seed): they are back in play, where they lay', () => {
+  const p = new Props(SEED);
+  p.near(camp.x, camp.z);
+  const got = [...props()], at = got.map((b) => [b.x, b.z]);
+  resetRocks();
+  expect(props().length).toBe(0);
+  p.near(camp.x, camp.z);
+  expect(props()).toEqual(got);
+  expect(props().map((b) => [b.x, b.z])).toEqual(at);
 });
 
 test('ofCell makes an object this game has not met, the same one near() would; a name with no camp is null', () => {

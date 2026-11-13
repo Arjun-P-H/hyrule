@@ -50,6 +50,50 @@ again. A rock another player owns harms no foe here. A player without the switch
 need `?physics=jolt` to see the same rocks. `bench/physicsSync.ts` throws three stones with two clients and compares
 where they lie.
 
+## Crates and barrels
+
+Rocks of two more kinds (8 a crate, 9 a barrel) in a tier of their own (`PROP_TIER`, 4), so they are lifted, thrown,
+pushed, struck by foes and sent to other players by the rock code as it stands. Four stand every raider camp's fire,
+8.5 m out in a row: crate (0.8 m), crate (0.8 m), barrel (0.72 m wide, 0.9 m tall), big crate (1.3 m). The small
+crates are lifted in both hands, the big one is pushed. `physics/props.ts` (`Props`, `PROPS`) makes them from the seed
+alone, so two games make the same ones. They come into play within 96 m of the hero and go out beyond 128 m, where
+they are left as they lie. One sunk in water stays gone until a message names it. With the switch off none exist.
+
+Three rules of bodies at rest (rocks have a body only while moving; these keep theirs lying still, so they stack and
+a stone or a shove wakes them):
+
+- taking a body out of the engine wakes what rested on it (without this the crate above hangs in the air);
+- one the land's window does not hold is frozen where it is, never handed to the rolling-ball step;
+- a message about one this game has not met makes it, where its owner has it.
+
+A body woken by a neighbour (not by this game's own throw, shove or put-down) is not claimed or sent until it has
+moved 0.25 m (`RockBodies.passive`), so a stack settling is not sent as if this game had thrown it.
+
+On the wire an object is named like a rock: `(tier, ix, iz)` with tier 4, `ix` its camp's cell and `iz` = camp cell z
+× 8 + its number (0-3 a camp of the land, 4-7 the spawn camp's). The same `ROCK_MSG.state` carries it.
+
+Measured with this task (headless Chrome, development server; `bun bench/physicsSync.ts --prop`, three throws of the
+camp's liftable objects): the other player's object lay 0.001, 0.000 and 0.000 m from the thrower's (limit 0.5 m);
+without `--prop`, three stones 0.000 m each. Frame CPU time, `bun bench/physics.ts --cost` in a production build
+(hero 40-75 m from the spawn camp, so its four objects are bodies), p50 off / on / on / off: 1.200 / 1.200 / 1.300 /
+1.200 ms, on minus off +0.050 ms (the bench's own limit is 0.3 ms). The GPU was 87-97 % busy from something else
+during that run, and the bench's numbers are coarse.
+
+A crate sits in the field's free list, which the rocks module clears when anything asks it about another seed. A
+hero made with seed 0 does (`createHeroState`, called by `NetSession.drain` when another player appears): the objects
+in play were gone from the list while `Props` thought them in play. `Props.near` now puts a still object that is
+missing back (tested). The cause is not fixed: it is in net and hero code.
+
+Not done (the spec's "Not in this slice"):
+
+- Walking into a crate does not move it: the hero is not a body of the engine, pushing is the push act.
+- Riding a moving object, grabbing and dragging, breaking crates open, loot inside.
+- Logs and planks: a rock's reach and height are measured without its turn, which is wrong for long thin things.
+- Objects anywhere but raider camps. Objects lighter than rock of the same size.
+- Another player seeing a crate while it is carried (rocks are the same: it shows again when thrown or put down).
+- The switch on by default: nobody has yet played with it on.
+- Saving objects' places between visits to the page.
+
 ## Hooks for what comes next
 
 Tested in `tests/physics.test.ts`, used by nothing yet.
@@ -71,6 +115,7 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 - A sphere rolls for ever (the engine has no rolling resistance): give round things angular damping.
 - Moving bodies keep `LinearCast` and the enhanced internal-edge removal that `world.ts` sets: without the first a
   fast ball passes through the land, without the second a rolling one is thrown sideways by the land's triangles.
+- A body taken out of the engine must wake what rested on it (`wakeBox`).
 - Nothing outside `world.ts` imports `jolt-physics`.
 
 ## Known limits
@@ -90,4 +135,5 @@ bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.t
 bun bench/physics.ts            # headless Chrome: off fetches no engine code, on starts the session
 bun bench/physics.ts --cost     # the frame's CPU time, off / on / on / off
 bun bench/physicsSync.ts        # two players, three throws (needs `node server.mjs` running)
+bun bench/physicsSync.ts --prop # the same with the spawn camp's crates and barrel; saves bench/out/props.png
 ```

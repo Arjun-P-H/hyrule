@@ -39,6 +39,9 @@ export class Props {
       const d = Math.hypot(k.b.x - x, k.b.z - z);
       if (k.out) {
         if (d <= PROPS.in) { addFree(k.b, this.seed); k.out = false; }
+      } else if (k.b.state === 'loose' && !inPlay.includes(k.b)) {
+        // (the rocks' field was cleared under it, as a hero made with another seed does: lying still, so not sunk. In play again, or out until near)
+        if (d <= PROPS.in) addFree(k.b, this.seed); else k.out = true;
       } else if (d > PROPS.out && k.b.state === 'loose' && inPlay.includes(k.b)) {
         dropRock(k.b); k.out = true;
       }

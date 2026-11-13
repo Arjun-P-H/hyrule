@@ -7,14 +7,20 @@
  * must lie within 0.5 m of the first's.
  *
  *   bun bench/physicsSync.ts --base=http://localhost:3100
+ *   bun bench/physicsSync.ts --base=http://localhost:3100 --prop    a crate or barrel of the spawn camp instead of stones;
+ *                                                                   also saves bench/out/props.png (the first client at the camp)
  */
 import { launchChrome, connectToPage, type CDPSession, type ChromeHandle } from './lib/chrome';
 import { CHARACTERS } from '../src/lib/hero/characters';
 import { PLAYER } from '../src/lib/constants';
 import { elevation, slope } from '../src/lib/terrainMath';
 import { stoneClass } from '../src/lib/combat/stones';
+import { spawnCamp } from '../src/lib/combat/foes';
+import { PROP_TIER } from '../src/lib/rocks/tiers';
+import { mkdirSync } from 'node:fs';
 import { rockBodiesNear, type RockBody } from '../src/lib/rocks/field';
 
+const PROP = process.argv.includes('--prop');
 const BASE = process.argv.slice(2).find((a) => a.startsWith('--base='))?.split('=')[1] ?? 'http://localhost:3100';
 
 async function evalIn<T>(cdp: CDPSession, expression: string): Promise<T> {
@@ -74,15 +80,37 @@ try {
   await waitFor(b.cdp, `window.__hyrule.seed === ${await evalIn<number>(a.cdp, `window.__hyrule.seed`)}`, 'one seed', 40_000);
   const seed = await evalIn<number>(a.cdp, `window.__hyrule.seed`);
   const [hx, hz] = await evalIn<[number, number]>(a.cdp, `[window.__hyrule.cam.hero.x, window.__hyrule.cam.hero.z]`);
-  // (as tests/stones.test.ts picks them: small stones alone on gentle ground, nearest first)
-  const seen = new Map<number, RockBody>(), out: RockBody[] = [];
-  for (let dx = -150; dx <= 150; dx += 6) for (let dz = -150; dz <= 150; dz += 6) for (const r of rockBodiesNear(hx + dx, hz + dz, seed, 1, out)) seen.set(r.key, r);
-  const all = [...seen.values()];
-  const stones = all
-    .filter((r) => stoneClass(r) === 1 && slope(r.x, r.z, seed) < 0.25 && all.every((o) => o === r || Math.hypot(o.x - r.x, o.z - r.z) > 4 + o.reach))
-    .sort((p, q) => Math.hypot(p.x - hx, p.z - hz) - Math.hypot(q.x - hx, q.z - hz))
-    .slice(0, 3);
-  if (stones.length < 3) throw new Error(`only ${stones.length} stones to throw within 150 m`);
+  let stones: RockBody[];
+  if (PROP) {
+    // stood at the spawn camp, the first client waits for its objects to have bodies, then reads them from the game
+    const camp = spawnCamp(seed);
+    if (!camp) throw new Error('no spawn camp');
+    const y0 = elevation(camp.x, camp.z + 5, seed, 0) + PLAYER.groundBias;
+    await evalIn(a.cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${camp.x}; h.y = ${y0}; h.z = ${camp.z + 5}; h.vx = 0; h.vy = 0; h.vz = 0; })()`);
+    await waitFor(a.cdp, `window.__hyrule.freeRocks().some((r) => r.tier === ${PROP_TIER})`, 'the camp\'s objects in play', 30_000);
+    await Bun.sleep(3000);
+    const free = await evalIn<RockBody[]>(a.cdp, `window.__hyrule.freeRocks().filter((r) => r.tier === ${PROP_TIER}).map((r) => ({ tier: r.tier, ix: r.ix, iz: r.iz, key: r.key, x: r.x, y: r.y, z: r.z, reach: r.reach, height: r.height, size: r.size, state: r.state }))`);
+    stones = free.filter((r) => stoneClass(r) === 2).sort((p, q) => Math.hypot(p.x - camp.x, p.z - camp.z) - Math.hypot(q.x - camp.x, q.z - camp.z)).slice(0, 3);
+    console.log(`camp at ${camp.x.toFixed(0)}, ${camp.z.toFixed(0)}: ${free.length} objects in play, ${stones.length} liftable`);
+    if (stones.length < 3) throw new Error(`only ${stones.length} liftable objects in play at the camp`);
+    // the camera turned to the objects, a few metres out from the fire, towards them
+    const yaw = Math.atan2(free.reduce((m, r) => m + r.x, 0) / free.length - camp.x, free.reduce((m, r) => m + r.z, 0) / free.length - camp.z);
+    await evalIn(a.cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${camp.x + Math.sin(yaw) * 3.5}; h.z = ${camp.z + Math.cos(yaw) * 3.5}; h.y = ${elevation(camp.x + Math.sin(yaw) * 3.5, camp.z + Math.cos(yaw) * 3.5, seed, 0) + PLAYER.groundBias}; h.yaw = ${yaw}; c.yaw = ${yaw}; c.pitch = 0.1; })()`);
+    await Bun.sleep(1500);
+    mkdirSync('bench/out', { recursive: true });
+    const shot = await a.cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
+    await Bun.write('bench/out/props.png', Buffer.from(shot.data, 'base64'));
+  } else {
+    // (as tests/stones.test.ts picks them: small stones alone on gentle ground, nearest first)
+    const seen = new Map<number, RockBody>(), out: RockBody[] = [];
+    for (let dx = -150; dx <= 150; dx += 6) for (let dz = -150; dz <= 150; dz += 6) for (const r of rockBodiesNear(hx + dx, hz + dz, seed, 1, out)) seen.set(r.key, r);
+    const all = [...seen.values()];
+    stones = all
+      .filter((r) => stoneClass(r) === 1 && slope(r.x, r.z, seed) < 0.25 && all.every((o) => o === r || Math.hypot(o.x - r.x, o.z - r.z) > 4 + o.reach))
+      .sort((p, q) => Math.hypot(p.x - hx, p.z - hz) - Math.hypot(q.x - hx, q.z - hz))
+      .slice(0, 3);
+    if (stones.length < 3) throw new Error(`only ${stones.length} stones to throw within 150 m`);
+  }
 
   for (const [i, r] of stones.entries()) {
     const back = r.reach + 0.6;
