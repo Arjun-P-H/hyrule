@@ -13,7 +13,7 @@
 import { ROCK_KINDS, ROCK_LODS, ROCK_VERTEX_BYTES } from '../rocks/models';
 import type { FrameParams } from './frame';
 import { stamped } from './profile';
-import { ROCK_BUCKETS, ROCK_CAP, ROCK_INSTANCE_BYTES, ROCK_LIST_CAP, ROCK_MESHES, ROCK_N, ROCK_PARAMS_VEC4, ROCK_TAKEN_CAP, ROCK_TIERS } from '../rocks/tiers';
+import { ROCK_BUCKETS, ROCK_CAP, ROCK_INSTANCE_BYTES, ROCK_LIST_CAP, ROCK_MESHES, ROCK_N, ROCK_PARAMS_VEC4, ROCK_PROP_KIND, ROCK_TAKEN_CAP, ROCK_TIERS } from '../rocks/tiers';
 import { rockModels } from './rocks.wgsl';
 
 export class Rocks {
@@ -24,6 +24,7 @@ export class Rocks {
   private params: GPUBuffer;
   private list: GPUBuffer;
   private nList = 0;
+  private hasProps = false;
   private argsTemplate = new Uint32Array(ROCK_BUCKETS * 4);
   private pdata = new ArrayBuffer(ROCK_PARAMS_VEC4 * 16);
   private pf32 = new Float32Array(this.pdata);
@@ -133,6 +134,7 @@ export class Rocks {
     const o = ROCK_TIERS.length * 12;
     const rf = fp.rocks;
     this.nList = rf ? Math.min(rf.nList, ROCK_LIST_CAP) : 0;
+    this.hasProps = !!rf && rf.nProps > 0;
     const nTaken = rf ? Math.min(rf.nTaken, ROCK_TAKEN_CAP) : 0;
     f[o] = this.density; f[o + 1] = nTaken; f[o + 2] = this.nList; f[o + 3] = 0;
     // the box of cells the CPU owns a tier (none without its frame: from > to), the cells taken
@@ -169,10 +171,15 @@ export class Rocks {
     pass.setPipeline(this.shadowPipe);
     pass.setVertexBuffer(0, this.vbuf);
     for (let b = ROCK_MESHES; b < ROCK_BUCKETS; b++) { // (the second set: the first is rocks too small to cast)
-      if (b % ROCK_LODS === ROCK_LODS - 1) continue;
+      if (b % ROCK_LODS === ROCK_LODS - 1 || this.skip(b)) continue;
       pass.setBindGroup(1, this.drawBind, this.offsets, b, 1);
       pass.drawIndirect(this.args, b * 16);
     }
+  }
+
+  /** Is bucket b a crate's or a barrel's on a frame with none (nothing to draw)? */
+  private skip(b: number): boolean {
+    return !this.hasProps && b % ROCK_MESHES >= ROCK_PROP_KIND * ROCK_LODS;
   }
 
   /** The rocks in the main pass (group 0 already set). */
@@ -180,6 +187,7 @@ export class Rocks {
     pass.setPipeline(this.drawPipe);
     pass.setVertexBuffer(0, this.vbuf);
     for (let b = 0; b < ROCK_BUCKETS; b++) {
+      if (this.skip(b)) continue;
       pass.setBindGroup(1, this.drawBind, this.offsets, b, 1);
       pass.drawIndirect(this.args, b * 16);
     }

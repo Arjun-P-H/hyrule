@@ -123,7 +123,7 @@ export class PhysicsSession {
       b.state = 'loose';
       b.vx = 0; b.vy = 0; b.vz = 0; b.wx = 0; b.wy = 0; b.wz = 0;
       // shortcut: a puppet at rest gives its body back (it lies exactly where its owner's does, but is solid to other
-      // rocks only once it moves again), upgrade when piles should agree between players.
+      // rocks only once it moves again; a prop gets a body again in ensure() the next frame), upgrade when piles should agree between players.
     } else {
       b.state = st === 0 ? 'flying' : 'rolling';
       b.vx = d[12]; b.vy = d[13]; b.vz = d[14]; b.wx = d[15]; b.wy = d[16]; b.wz = d[17];

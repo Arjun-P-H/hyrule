@@ -53,11 +53,11 @@ where they lie.
 ## Crates and barrels
 
 Rocks of two more kinds (8 a crate, 9 a barrel) in a tier of their own (`PROP_TIER`, 4), so they are lifted, thrown,
-pushed, struck by foes and sent to other players by the rock code as it stands. Four stand every raider camp's fire,
+pushed, struck by foes and sent to other players by the rock code as it stands. Up to four stand every raider camp's fire (a spot over water or steeper than 0.5 has none),
 8.5 m out in a row: crate (0.8 m), crate (0.8 m), barrel (0.72 m wide, 0.9 m tall), big crate (1.3 m). The small
 crates are lifted in both hands, the big one is pushed. `physics/props.ts` (`Props`, `PROPS`) makes them from the seed
 alone, so two games make the same ones. They come into play within 96 m of the hero and go out beyond 128 m, where
-they are left as they lie. One sunk in water stays gone for good, here and, by the message that says it sank, for every player. With the switch off none exist.
+they are left as they lie. One that sinks here stays out until its owner's message names it; one another player says sank is gone for good. With the switch off none exist.
 
 Three rules of bodies at rest (rocks have a body only while moving; these keep theirs lying still, so they stack and
 a stone or a shove wakes them):
@@ -77,12 +77,13 @@ camp's liftable objects): the other player's object lay 0.001, 0.000 and 0.000 m
 without `--prop`, three stones 0.000 m each. Frame CPU time, `bun bench/physics.ts --cost` in a production build
 (hero 40-75 m from the spawn camp, so its four objects are bodies), p50 off / on / on / off: 1.200 / 1.200 / 1.300 /
 1.200 ms, on minus off +0.050 ms (the bench's own limit is 0.3 ms). The GPU was 87-97 % busy from something else
-during that run, and the bench's numbers are coarse.
+during that run, and the bench's numbers are coarse. The GPU cost of the shader's extra value for stones was not
+measured (the cost bench measures CPU time only); the prop buckets are not drawn on frames without props.
 
 A crate sits in the field's free list, which the rocks module clears when anything asks it about another seed. A
 hero made with seed 0 does (`createHeroState`, called by `NetSession.drain` when another player appears): the objects
-in play were gone from the list while `Props` thought them in play. `Props.near` now puts a still object that is
-missing back (tested); a moving one that is missing sank, and stays gone. The cause is not fixed: it is in net and hero code.
+in play were gone from the list while `Props` thought them in play. `Props.near` now puts an object that is
+missing back in whatever state it has, unless its place is under water (it sank here; only its owner's message brings it back). The cause is not fixed: it is in net and hero code.
 
 Not done (the spec's "Not in this slice"):
 
@@ -124,7 +125,9 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 - No body spans a portal, and none follows the hero through one.
 - Not the same on two machines; see "Other players". Corrections snap, with no smoothing.
 - A rock lying still loses its body when the window leaves it (and a puppet's when it comes to rest): it is solid
-  to other rocks again once it moves.
+  to other rocks again once it moves (a prop gets a body again the next frame).
+- A crate that leaves the land's window while moving stops where it is, in the air if it was in the air, until the
+  player comes back near it.
 - The window lags a worker's reply behind the hero: a rock thrown in the first moments of a session, before the
   first window arrives, is the old rock.
 

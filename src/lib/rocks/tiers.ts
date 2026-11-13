@@ -24,6 +24,8 @@ export const ROCK_TIERS: RockTier[] = [
 ];
 /** The tier of a crate or a barrel: a body that never had a cell in any lattice. */
 export const PROP_TIER = ROCK_TIERS.length;
+/** The first kind of a crate or a barrel: the kinds from here up exist only as bodies the CPU lists, never in the scatter. */
+export const ROCK_PROP_KIND = ROCK_KINDS.indexOf('crate');
 /** The tiers from this one up are solid (rocks/field.ts makes them on the CPU too): the stones a hero lifts, the boulders it rolls, the landmarks. */
 export const ROCK_SOLID_FROM = 1;
 /** The tiers from this one up are big enough to stop an arrow or a foe as a circle (a boulder is over a metre across). */

@@ -24,7 +24,7 @@ import { ruinSiteAt } from '../ruins';
 import { elevation, hash3, hashU, landRegions, surfaceAt, vnoise } from '../terrainMath';
 import { worldOf } from '../world';
 import { ROCK_KINDS, ROCK_LODS, ROCK_VERTEX_BYTES, buildRockModels } from './models';
-import { ROCK_EXTENT, PROP_TIER, ROCK_LIST_CAP, ROCK_SOLID_FROM, ROCK_TAKEN_CAP, ROCK_TIERS, ROCK_ZONE } from './tiers';
+import { ROCK_EXTENT, PROP_TIER, ROCK_PROP_KIND, ROCK_LIST_CAP, ROCK_SOLID_FROM, ROCK_TAKEN_CAP, ROCK_TIERS, ROCK_ZONE } from './tiers';
 
 type RockState = 'ground' | 'loose' | 'carried' | 'flying' | 'rolling';
 
@@ -68,8 +68,8 @@ export type RockCircle = { x: number; z: number; y: number; r: number; top: numb
 const BODY_SHARE = 0.8;
 /** A rock lower than this (m) is no circle (it is walked over). */
 const WALK_OVER = 0.45;
-/** Free rocks kept (lying, rolling, flying, carried): past this the oldest lying farthest gives way (never a prop). */
-const FREE_CAP = 64;
+/** Free rocks kept (lying, rolling, flying, carried), props not counted: past this the oldest lying one gives way (never a prop). */
+const FREE_CAP = 48;
 
 const rocksOf = BIOMES.map((b) => GROUND_USE[b].rocks);
 /** The most a cell's chance can be over the tier's own: the rockiest land (1), a full drift (1.7) and the steepest slope the scatter keeps (2.6). */
@@ -512,7 +512,7 @@ export function takeRock(b: RockBody): void {
   b.age = 0;
   b.circle = null;
   free.push(b);
-  if (free.length > FREE_CAP) {
+  if (free.reduce((n, r) => n + (r.tier !== PROP_TIER ? 1 : 0), 0) > FREE_CAP) {
     // (the oldest lying still gives way)
     let k = -1;
     for (let i = 0; i < free.length; i++) if (free[i].state === 'loose' && free[i] !== b && free[i].tier !== PROP_TIER && (k < 0 || free[i].age > free[k].age)) k = i;
@@ -681,10 +681,10 @@ function bounceOff(b: RockBody, x: number, z: number, min: number): void {
  * (rocks.wgsl.ts RockSrc, 16 words each: chunk-local x, y or the lift over the land, z, size; the turn; the axes'
  * scale, 0; tier, kind, random number, 1: on its cell (the GPU sets it on its land) or 0: where it is).
  */
-export type RockFrame = { zone: Int32Array; taken: Int32Array; nTaken: number; list: ArrayBuffer; nList: number };
+export type RockFrame = { zone: Int32Array; taken: Int32Array; nTaken: number; list: ArrayBuffer; nList: number; nProps: number };
 
 export function createRockFrame(): RockFrame {
-  return { zone: new Int32Array(ROCK_TIERS.length * 4), taken: new Int32Array(ROCK_TAKEN_CAP * 4), nTaken: 0, list: new ArrayBuffer(ROCK_LIST_CAP * 64), nList: 0 };
+  return { zone: new Int32Array(ROCK_TIERS.length * 4), taken: new Int32Array(ROCK_TAKEN_CAP * 4), nTaken: 0, list: new ArrayBuffer(ROCK_LIST_CAP * 64), nList: 0, nProps: 0 };
 }
 
 /** The field's rocks for a frame drawn from camera (camX, camZ) (its chunk origin): into `out`. */
@@ -702,7 +702,7 @@ export function packRocks(camX: number, camZ: number, out: RockFrame): RockFrame
   }
   out.nTaken = n;
   const f = new Float32Array(out.list), u = new Uint32Array(out.list);
-  let m = 0;
+  let m = 0, props = 0;
   const put = (b: RockBody, onCell: boolean) => {
     if (m >= ROCK_LIST_CAP) return;
     const o = m * 16;
@@ -710,10 +710,12 @@ export function packRocks(camX: number, camZ: number, out: RockFrame): RockFrame
     f[o + 4] = b.qx; f[o + 5] = b.qy; f[o + 6] = b.qz; f[o + 7] = b.qw;
     f[o + 8] = b.ax; f[o + 9] = b.ay; f[o + 10] = b.az; f[o + 11] = 0;
     u[o + 12] = b.tier; u[o + 13] = b.kind; u[o + 14] = b.rnd; u[o + 15] = onCell ? 1 : 0;
+    if (b.kind >= ROCK_PROP_KIND) props++;
     m++;
   };
   for (const b of zone.list) if (!takenKeys.has(b.key)) put(b, true);
   for (const b of free) put(b, false);
   out.nList = m;
+  out.nProps = props;
   return out;
 }

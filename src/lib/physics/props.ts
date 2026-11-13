@@ -3,21 +3,23 @@
  *
  * Four stand a camp's fire at a time (crate, crate, barrel, big crate), 8.5 m out in a row, made from the seed alone so
  * two games make the same ones. They come into play within PROPS.in of the hero, and go out of it when they lie still
- * beyond PROPS.out, where they are left; what the game dropped (sunk) stays gone until asked for by name.
+ * beyond PROPS.out, where they are left. One missing from play that lies under water sank here: near() never brings it
+ * back, but a message from its owner (ofCell) does. One another player says sank (sunk) is gone for good.
  */
 import { FOE } from '../constants';
 import { campInCell, campsNear, spawnCamp, type Camp } from '../combat/foes';
 import { hash01 } from '../noise';
 import { addFree, dropRock, freeRocks, looseBody, movedRock, type RockBody } from '../rocks/field';
 import { PROP_TIER } from '../rocks/tiers';
-import { elevation, slope, waterLevel } from '../terrainMath';
+import { elevation, slope, surfaceAt, waterLevel } from '../terrainMath';
 
 export const PROPS = { ring: 8.5, in: 96, out: 128 } as const;
 
 /** What object n of a camp is: [kind, size] (crate, crate, barrel, big crate). */
 const KIND: ReadonlyArray<readonly [number, number]> = [[8, 0.8], [8, 0.8], [9, 0.9], [8, 1.3]];
 
-type Known = { b: RockBody; out: boolean; gone?: boolean }; // out: taken out by near() (so near() brings it back); gone: sunk, for good
+type Known = { b: RockBody; out: boolean; gone?: boolean; dropped?: boolean }; // out: taken out by near() (so near() brings it back); gone: sunk, for good; dropped: sank here, only its owner's word brings it back
+const SURF: [number, number] = [0, 0];
 
 export class Props {
   private known = new Map<string, Known | null>();
@@ -37,15 +39,16 @@ export class Props {
     for (const k of this.known.values()) {
       if (!k) continue;
       const d = Math.hypot(k.b.x - x, k.b.z - z);
-      if (k.gone) continue;
+      if (k.gone || k.dropped) continue;
       if (k.out) {
         if (d <= PROPS.in) { addFree(k.b, this.seed); k.out = false; }
       } else if (!inPlay.includes(k.b)) {
-        // Missing from play. Moving: the game dropped it in water, gone for good. Lying still: the rocks' field was cleared
-        // under it (a hero made with another seed does), so it is in play again, or out until near.
+        // Missing from play: it sank here (the same place test as RockBodies.step), or the rocks' field was cleared under it
+        // (a hero made with another seed does), so it is in play again whatever its state, or out until near.
         // (A stale Props cannot touch a new seed's list: engineCore disposes the session on the first frame that sees the seed differ.)
-        if (k.b.state !== 'loose') k.gone = true;
-        else if (d <= PROPS.in) addFree(k.b, this.seed);
+        const [land, water] = surfaceAt(k.b.x, k.b.z, this.seed, SURF);
+        if (k.b.y - k.b.roll < water && water > land + 0.3) k.dropped = true;
+        else if (d <= PROPS.in || k.b.state !== 'loose') addFree(k.b, this.seed);
         else k.out = true;
       } else if (d > PROPS.out && k.b.state === 'loose') {
         dropRock(k.b); k.out = true;
@@ -62,6 +65,7 @@ export class Props {
   ofCell(ix: number, iz: number): RockBody | null {
     const k = this.make(ix, iz, false);
     if (!k || k.gone) return null;
+    k.dropped = false;
     addFree(k.b, this.seed);
     k.out = false;
     return k.b;

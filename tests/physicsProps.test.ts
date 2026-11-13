@@ -1,9 +1,9 @@
 import { beforeEach, expect, test } from 'bun:test';
 import { DEFAULT_SEED as SEED, FOE } from '../src/lib/constants';
 import { spawnCamp } from '../src/lib/combat/foes';
-import { dropRock, freeRocks, resetRocks } from '../src/lib/rocks/field';
+import { dropRock, freeRocks, resetRocks, type RockBody } from '../src/lib/rocks/field';
 import { PROP_TIER } from '../src/lib/rocks/tiers';
-import { elevation } from '../src/lib/terrainMath';
+import { elevation, surfaceAt } from '../src/lib/terrainMath';
 import { worldOf, worldSeed } from '../src/lib/world';
 import { PROPS, Props } from '../src/lib/physics/props';
 
@@ -61,20 +61,48 @@ test('a moving object is not taken out, however far the hero is', () => {
   expect(freeRocks()).toContain(b);
 });
 
-test('one the game dropped (sunk) stays gone, and is not brought back by name', () => {
+// A place under water near the camp (found by a scan of the land's own numbers; it is the same every run).
+function lake(): [number, number, number] {
+  const out: [number, number] = [0, 0];
+  for (let r = 10; r <= 800; r += 10) for (let a = 0; a < 16; a++) {
+    const x = camp.x + r * Math.cos(a * Math.PI / 8), z = camp.z + r * Math.sin(a * Math.PI / 8);
+    const [land, water] = surfaceAt(x, z, SEED, out);
+    if (water > land + 0.5) return [x, z, water];
+  }
+  throw new Error('no water within 800 m of the camp');
+}
+const sink = (b: RockBody) => { const [x, z, w] = lake(); b.x = x; b.z = z; b.y = w - 1; };
+
+test('one that sank here (its place is under water), whatever its state, stays out of near(); its owner\'s word (ofCell) brings it back', () => {
   const p = new Props(SEED);
   p.near(camp.x, camp.z);
   const b = props()[0], n = props().length;
-  b.state = 'rolling'; // (sunk while moving, as stepStones drops it)
+  b.state = 'rolling';
+  sink(b);
   dropRock(b);
-  p.near(camp.x, camp.z);
-  b.state = 'loose'; // (a later write from outside cannot undo it)
   for (let i = 0; i < 20; i++) p.near(camp.x, camp.z);
   p.near(camp.x + 300, camp.z);
   p.near(camp.x, camp.z);
   expect(props().length).toBe(n - 1);
-  expect(p.ofCell(b.ix, b.iz)).toBeNull();
   expect(freeRocks()).not.toContain(b);
+  expect(p.ofCell(b.ix, b.iz)).toBe(b);
+  expect(freeRocks()).toContain(b);
+});
+
+test('carried or flying when the field is cleared: back in play, in the same state', () => {
+  const p = new Props(SEED);
+  p.near(camp.x, camp.z);
+  const b = props()[0];
+  b.state = 'carried';
+  resetRocks();
+  p.near(camp.x, camp.z);
+  expect(freeRocks()).toContain(b);
+  expect(b.state).toBe('carried');
+  b.state = 'flying';
+  resetRocks();
+  p.near(camp.x, camp.z);
+  expect(freeRocks()).toContain(b);
+  expect(b.state).toBe('flying');
 });
 
 test('sunk(b), as another player tells it: gone whatever its state', () => {

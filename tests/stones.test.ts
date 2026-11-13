@@ -259,6 +259,13 @@ describe('crates and barrels are rocks that never had a cell', () => {
     }
     expect(taken).toBe(70);
     expect(freeRocks()).toContain(b);
-    expect(freeRocks().length).toBeLessThanOrEqual(65);
+    expect(freeRocks().filter((r) => r.tier !== PROP_TIER).length).toBeLessThanOrEqual(48);
+  });
+
+  it('packRocks counts the props it lists: none for stones only, one with a crate', () => {
+    resetRocks();
+    expect(packRocks(SPAWN.x, SPAWN.z, createRockFrame()).nProps).toBe(0);
+    addFree(at(looseBody(PROP_TIER, 0, 0, 8, 0.8, 1), SPAWN.x, SPAWN.z), SEED);
+    expect(packRocks(SPAWN.x, SPAWN.z, createRockFrame()).nProps).toBe(1);
   });
 });
