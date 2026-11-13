@@ -13,12 +13,13 @@
  *   slab     flat and broad                  tall    a standing stone
  *   block    cut square                      shard   a tapering spike
  *   stone    a smooth river stone            cluster a handful of pebbles in one mesh
+ *   crate    a framed wooden cube            barrel  a hooped wooden drum (made by hand, not from the icosphere)
  */
 
-export const ROCK_KINDS = ['boulder', 'crag', 'slab', 'tall', 'block', 'shard', 'stone', 'cluster'] as const;
+export const ROCK_KINDS = ['boulder', 'crag', 'slab', 'tall', 'block', 'shard', 'stone', 'cluster', 'crate', 'barrel'] as const;
 export type RockKind = (typeof ROCK_KINDS)[number];
 export const ROCK_LODS = 3;
-/** Bytes a vertex takes: position (3 × f32), normal (4 × snorm8), attributes (4 × unorm8: occlusion, height, hollow, unused). */
+/** Bytes a vertex takes: position (3 × f32), normal (4 × snorm8), attributes (4 × unorm8: occlusion, height, hollow, material: 255 stone, 0 wood, 128 iron). */
 export const ROCK_VERTEX_BYTES = 20;
 
 type V3 = [number, number, number];
@@ -101,7 +102,9 @@ type Shape = {
   side: number;
 };
 
-const SHAPES: Record<Exclude<RockKind, 'cluster'>, Shape> = {
+type StoneKind = Exclude<RockKind, 'cluster' | 'crate' | 'barrel'>;
+
+const SHAPES: Record<StoneKind, Shape> = {
   boulder: { r: [1.0, 0.84, 0.95], cuts: 4, lo: 0.62, hi: 0.8, soft: 0.2, noise: [[0.9, 0.15], [2.3, 0.07]], base: 0.55, taper: 0, side: 0.2 },
   crag: { r: [1.0, 0.92, 0.86], cuts: 10, lo: 0.5, hi: 0.7, soft: 0.0, noise: [[1.2, 0.1], [3.1, 0.05]], base: 0.55, taper: 0, side: 0.3 },
   slab: { r: [1.4, 0.48, 1.08], cuts: 5, lo: 0.62, hi: 0.82, soft: 0.05, noise: [[1.1, 0.06], [2.8, 0.03]], base: 0.6, taper: 0, side: 0.7 },
@@ -160,7 +163,7 @@ function shapeVertex(dir: V3, shape: Shape, planes: Array<{ n: V3; c: number }>,
 }
 
 /** One level of a kind (sub = icosphere subdivisions), flat-shaded: three vertices a face. */
-function buildMesh(kind: Exclude<RockKind, 'cluster'>, sub: number, seed: number): Mesh {
+function buildMesh(kind: StoneKind, sub: number, seed: number): Mesh {
   const shape = SHAPES[kind];
   const rand = rng(seed * 7919 + 13);
   const planes = planesOf(shape, rand);
@@ -242,6 +245,76 @@ function buildCluster(sub: number, seed: number): Mesh {
   return { pos, nrm, attr, count };
 }
 
+/** A crate or a barrel, made by hand: every face three vertices of its own with the face's normal, no noise. */
+function buildProp(kind: 'crate' | 'barrel', lod: number): Mesh {
+  const pos: number[] = [], nrm: number[] = [], attr: number[] = [];
+  /** A triangle, wound to face `hint`, shaded by its own plane. */
+  const tri = (a: V3, b: V3, c: V3, hint: V3, ao: number, mat: number) => {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    let n: V3 = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+    const flip = n[0] * hint[0] + n[1] * hint[1] + n[2] * hint[2] < 0;
+    const l = Math.hypot(...n) || 1;
+    n = [n[0] / l, n[1] / l, n[2] / l];
+    if (flip) { n = [-n[0], -n[1], -n[2]]; [b, c] = [c, b]; }
+    for (const p of [a, b, c]) {
+      pos.push(...p);
+      nrm.push(Math.round(n[0] * 127), Math.round(n[1] * 127), Math.round(n[2] * 127), 0);
+      attr.push(ao, 255, 0, mat);
+    }
+  };
+  const quad = (a: V3, b: V3, c: V3, d: V3, hint: V3, ao: number, mat: number) => { tri(a, b, c, hint, ao, mat); tri(a, c, d, hint, ao, mat); };
+  if (kind === 'crate') {
+    // each of the six faces on its own axes: n the outward normal, u and v across it
+    const axes: Array<[V3, V3, V3]> = [[[1, 0, 0], [0, 1, 0], [0, 0, 1]], [[-1, 0, 0], [0, 1, 0], [0, 0, 1]], [[0, 1, 0], [1, 0, 0], [0, 0, 1]],
+      [[0, -1, 0], [1, 0, 0], [0, 0, 1]], [[0, 0, 1], [1, 0, 0], [0, 1, 0]], [[0, 0, -1], [1, 0, 0], [0, 1, 0]]];
+    for (const [n, u, v] of axes) {
+      /** The point at (a, b) across the face, `d` out from the middle along its normal. */
+      const at = (a: number, b: number, d: number): V3 => [n[0] * d + u[0] * a + v[0] * b, n[1] * d + u[1] * a + v[1] * b, n[2] * d + u[2] * a + v[2] * b];
+      if (lod > 0) { quad(at(-0.5, -0.5, 0.5), at(0.5, -0.5, 0.5), at(0.5, 0.5, 0.5), at(-0.5, 0.5, 0.5), n, 255, 0); continue; }
+      const o = 0.5, i = 0.42, back = 0.47;
+      // the frame: four strips flush with the face
+      quad(at(-o, i, o), at(o, i, o), at(o, o, o), at(-o, o, o), n, 255, 0);
+      quad(at(-o, -o, o), at(o, -o, o), at(o, -i, o), at(-o, -i, o), n, 255, 0);
+      quad(at(-o, -i, o), at(-i, -i, o), at(-i, i, o), at(-o, i, o), n, 255, 0);
+      quad(at(i, -i, o), at(o, -i, o), at(o, i, o), at(i, i, o), n, 255, 0);
+      // the walls between the frame and the panel, facing the panel's middle, and the panel
+      for (const [a0, b0, a1, b1] of [[-i, -i, i, -i], [i, -i, i, i], [i, i, -i, i], [-i, i, -i, -i]]) {
+        const mid = at((a0 + a1) / 2, (b0 + b1) / 2, back);
+        quad(at(a0, b0, o), at(a1, b1, o), at(a1, b1, back), at(a0, b0, back), [-mid[0] + n[0] * back, -mid[1] + n[1] * back, -mid[2] + n[2] * back], 170, 0);
+      }
+      quad(at(-i, -i, back), at(i, -i, back), at(i, i, back), at(-i, i, back), n, 170, 0);
+    }
+  } else {
+    const sides = [20, 14, 10][lod];
+    const profile: Array<[number, number]> = lod === 0 ? [[-0.5, 0.36], [-0.25, 0.39], [0, 0.4], [0.25, 0.39], [0.5, 0.36]] : [[-0.5, 0.36], [0, 0.4], [0.5, 0.36]];
+    const radiusAt = (y: number): number => {
+      for (let k = 1; k < profile.length; k++) {
+        if (y <= profile[k][0]) { const [y0, r0] = profile[k - 1], [y1, r1] = profile[k]; return r0 + ((r1 - r0) * (y - y0)) / (y1 - y0); }
+      }
+      return profile[profile.length - 1][1];
+    };
+    const ring = (y: number, r: number, k: number): V3 => { const a = (k / sides) * Math.PI * 2; return [Math.cos(a) * r, y, Math.sin(a) * r]; };
+    for (let k = 0; k < sides; k++) {
+      const m = ((k + 0.5) / sides) * Math.PI * 2, out: V3 = [Math.cos(m), 0, Math.sin(m)];
+      for (let j = 1; j < profile.length; j++) {
+        const [y0, r0] = profile[j - 1], [y1, r1] = profile[j];
+        quad(ring(y0, r0, k), ring(y0, r0, k + 1), ring(y1, r1, k + 1), ring(y1, r1, k), out, 255, 0);
+      }
+      // the caps
+      for (const y of [-0.5, 0.5]) tri([0, y, 0], ring(y, 0.36, k), ring(y, 0.36, k + 1), [0, y, 0], 255, 0);
+      // the hoops: a band standing proud, closed top and bottom
+      if (lod === 0) {
+        for (const sg of [-1, 1]) {
+          const ya = sg * 0.28, yb = sg * 0.36, ra = radiusAt(ya), rb = radiusAt(yb), p = 0.012;
+          quad(ring(ya, ra + p, k), ring(ya, ra + p, k + 1), ring(yb, rb + p, k + 1), ring(yb, rb + p, k), out, 255, 128);
+          for (const [y, r] of [[ya, ra], [yb, rb]] as const) quad(ring(y, r, k), ring(y, r, k + 1), ring(y, r + p, k + 1), ring(y, r + p, k), [0, y === ya ? -sg : sg, 0], 255, 128);
+        }
+      }
+    }
+  }
+  return { pos: new Float32Array(pos), nrm: new Int8Array(nrm), attr: new Uint8Array(attr), count: pos.length / 3 };
+}
+
 export type RockModels = {
   /** All the meshes' vertices, ROCK_VERTEX_BYTES each: kind-major, then level of detail (0 the finest). */
   vertices: ArrayBuffer;
@@ -258,7 +331,7 @@ export function buildRockModels(): RockModels {
   const extent: RockModels['extent'] = [];
   ROCK_KINDS.forEach((kind, ki) => {
     SUBS.forEach((sub, lod) => {
-      meshes.push(kind === 'cluster' ? buildCluster(sub + (lod === 2 ? 0 : 1), ki + 1) : buildMesh(kind, sub, ki + 1));
+      meshes.push(kind === 'crate' || kind === 'barrel' ? buildProp(kind, lod) : kind === 'cluster' ? buildCluster(sub + (lod === 2 ? 0 : 1), ki + 1) : buildMesh(kind, sub, ki + 1));
       if (lod === 0) {
         const m = meshes[meshes.length - 1];
         let rxz = 0, ry = 0, top = -Infinity, bottom = Infinity;

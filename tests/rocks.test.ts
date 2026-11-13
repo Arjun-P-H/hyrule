@@ -11,7 +11,7 @@ import { ROCK_KINDS, ROCK_LODS, ROCK_VERTEX_BYTES, buildRockModels } from '../sr
 import { rocksNear, type RockCircle } from '../src/lib/rocks/collision';
 import { surfaceAt } from '../src/lib/terrainMath';
 import { createHeroState, updateHero } from '../src/lib/hero/locomotion';
-import { ROCK_BUCKETS, ROCK_CAP, ROCK_CAST_SIZE, ROCK_EXTENT, ROCK_MESHES, ROCK_N, ROCK_TIERS } from '../src/lib/rocks/tiers';
+import { ROCK_BUCKETS, ROCK_CAP, ROCK_CAST_SIZE, ROCK_EXTENT, ROCK_MESHES, ROCK_N, ROCK_TIERS, PROP_TIER } from '../src/lib/rocks/tiers';
 
 const models = buildRockModels();
 
@@ -81,6 +81,42 @@ describe('rock tiers', () => {
       cell = t.cell; size = t.size[1];
     }
     expect(ROCK_CAP).toBeGreaterThanOrEqual(256);
+  });
+  it('a crate and a barrel are kinds 8 and 9, and no tier scatters them', () => {
+    expect(ROCK_KINDS.indexOf('crate')).toBe(8);
+    expect(ROCK_KINDS.indexOf('barrel')).toBe(9);
+    for (const t of ROCK_TIERS) for (const k of t.kinds) expect(k).toBeLessThan(8);
+    expect(PROP_TIER).toBe(ROCK_TIERS.length);
+  });
+
+  it('the crate is a unit cube and the barrel a drum of radius 0.4, both centred', () => {
+    expect(models.extent[8].top).toBeCloseTo(0.5, 3);
+    expect(models.extent[8].bottom).toBeCloseTo(-0.5, 3);
+    expect(models.extent[8].rxz).toBeCloseTo(Math.SQRT1_2, 2);
+    expect(models.extent[9].top).toBeCloseTo(0.5, 3);
+    expect(models.extent[9].bottom).toBeCloseTo(-0.5, 3);
+    expect(models.extent[9].rxz).toBeGreaterThan(0.39);
+    expect(models.extent[9].rxz).toBeLessThan(0.42);
+  });
+
+  it('the material byte: stone 255 on every rock vertex, wood 0 or iron 128 on every prop vertex', () => {
+    const a = new Uint8Array(models.vertices);
+    models.meshes.forEach((m, i) => {
+      const prop = Math.floor(i / ROCK_LODS) >= 8;
+      for (let v = m.first; v < m.first + m.count; v++) {
+        const mat = a[v * ROCK_VERTEX_BYTES + 19];
+        if (prop) expect(mat === 0 || mat === 128).toBe(true); else expect(mat).toBe(255);
+      }
+    });
+  });
+
+  it("the barrel's coarsest mesh has at least 10 sides (a 6-sided hull does not roll)", () => {
+    const m = models.meshes[9 * ROCK_LODS + ROCK_LODS - 1], dv = new DataView(models.vertices), seen = new Set<string>();
+    for (let v = m.first; v < m.first + m.count; v++) {
+      const o = v * ROCK_VERTEX_BYTES, x = dv.getFloat32(o, true), y = dv.getFloat32(o + 4, true), z = dv.getFloat32(o + 8, true);
+      if (Math.abs(y + 0.5) < 1e-4 && Math.hypot(x, z) > 0.3) seen.add(`${x.toFixed(3)},${z.toFixed(3)}`);
+    }
+    expect(seen.size).toBeGreaterThanOrEqual(10);
   });
 });
 

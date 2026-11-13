@@ -22,6 +22,8 @@ export const ROCK_TIERS: RockTier[] = [
   { cell: 8, radius: 250, size: [1.0, 3.2], chance: 0.014, kinds: [0, 1, 2, 3, 4, 5] },
   { cell: 32, radius: 900, size: [3.2, 8.5], chance: 0.005, kinds: [0, 1, 3, 5, 0, 1] },
 ];
+/** The tier of a crate or a barrel: a body that never had a cell in any lattice. */
+export const PROP_TIER = ROCK_TIERS.length;
 /** The tiers from this one up are solid (rocks/field.ts makes them on the CPU too): the stones a hero lifts, the boulders it rolls, the landmarks. */
 export const ROCK_SOLID_FROM = 1;
 /** The tiers from this one up are big enough to stop an arrow or a foe as a circle (a boulder is over a metre across). */
@@ -63,4 +65,6 @@ export const ROCK_EXTENT: ReadonlyArray<{ rxz: number; top: number; bottom: numb
   { rxz: 0.55, top: 1.487, bottom: -1.05 },
   { rxz: 1.132, top: 0.664, bottom: -0.33 },
   { rxz: 0.746, top: 0.385, bottom: -0.125 },
+  { rxz: 0.707, top: 0.5, bottom: -0.5 },
+  { rxz: 0.4, top: 0.5, bottom: -0.5 },
 ];
