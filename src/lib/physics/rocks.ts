@@ -48,14 +48,27 @@ const KEPT = 7;
 /** How fast a rock's rolling dies away (1/s): the engine has no rolling resistance, and a hull on a slope rolls on and on. */
 const ROCK_TURN_DAMPING = 0.05; // (measured: 20 throws go 0.85 × as far as stepRock's on average, and rest as soon)
 
+/** How far (m) a body woken by a neighbour must move before it is claimed: settling and touching are not a move (else two games wake each other for ever). */
+const PASSIVE_MOVE = 0.25;
+
 export class RockBodies {
   private of = new Map<RockBody, number>();
+  /** Bodies sweep() woke, where each lay: not this game's own movers until they have really moved. */
+  private woken = new Map<RockBody, [number, number, number]>();
   /** Per body handle (KEPT numbers): the game changing a rock's place or speed (a throw, a shove, a foe struck) is seen and passed on. */
   private wrote = new Float64Array(64 * KEPT);
   constructor(private world: PhysicsWorld, private seed: number) {}
 
   get count(): number { return this.of.size; }
   has(b: RockBody): boolean { return this.of.has(b); }
+
+  /** True while b was woken by a neighbour and has moved less than PASSIVE_MOVE from where it lay. */
+  passive(b: RockBody): boolean {
+    const p = this.woken.get(b);
+    if (!p) return false;
+    if (b.state !== 'rolling' || Math.hypot(b.x - p[0], b.y - p[1], b.z - p[2]) > PASSIVE_MOVE) { this.woken.delete(b); return false; }
+    return true;
+  }
 
   /** One flying or rolling rock, after world.advance() this frame: stepRock()'s stand-in. */
   step(b: RockBody, dt: number): 'water' | 'ground' | 'rest' | null {
@@ -71,6 +84,7 @@ export class RockBodies {
     if (h === undefined) { this.make(b); return null; }
     const o = h * KEPT, k = this.wrote;
     if (b.x !== k[o] || b.y !== k[o + 1] || b.z !== k[o + 2]) w.teleport(h, b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw);
+    if (b.vx !== k[o + 3] || b.vy !== k[o + 4] || b.vz !== k[o + 5]) this.woken.delete(b);
     if (b.vx !== k[o + 3] || b.vy !== k[o + 4] || b.vz !== k[o + 5]) w.setVelocity(h, b.vx, b.vy, b.vz, b.wx, b.wy, b.wz);
     const vy0 = b.vy;
     w.read(h, S);
@@ -93,6 +107,7 @@ export class RockBodies {
     }
     if (!w.isActive(h)) {
       b.state = 'loose';
+      this.woken.delete(b);
       b.vx = 0; b.vy = 0; b.vz = 0; b.wx = 0; b.wy = 0; b.wz = 0;
       this.remember(h, b);
       return 'rest';
@@ -126,13 +141,14 @@ export class RockBodies {
       // shortcut: a rock lying still that the window leaves loses its body for good (it is solid to other rocks again
       // only once it is thrown or pushed), upgrade when piles of rocks should survive the player walking away and back.
       if (b.state === 'carried' || b.state === 'ground' || !free.includes(b) || !this.world.windowHolds(b.x, b.z)) this.release(b);
-      else if (b.state === 'loose' && this.world.isActive(h)) { b.state = 'rolling'; b.still = 0; }
+      else if (b.state === 'loose' && this.world.isActive(h)) { b.state = 'rolling'; b.still = 0; this.woken.set(b, [b.x, b.y, b.z]); }
     }
   }
 
   release(b: RockBody): void {
     const h = this.of.get(b);
     if (h === undefined) return;
+    this.woken.delete(b);
     // (what rests on it does not wake by itself)
     const r = b.reach + 0.3;
     this.world.wakeBox(b.x - r, b.y - r, b.z - r, b.x + r, b.y + r, b.z + r);

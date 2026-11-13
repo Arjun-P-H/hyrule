@@ -96,7 +96,7 @@ export class PhysicsSession {
     }
     for (const b of free) {
       // (a rock without a cell has no name the others know)
-      if ((b.state !== 'flying' && b.state !== 'rolling') || b.key !== b.key || this.puppets.has(b)) continue;
+      if ((b.state !== 'flying' && b.state !== 'rolling') || b.key !== b.key || this.puppets.has(b) || this.rocks.passive(b)) continue;
       this.owned.add(b);
       out.push(encode(b, b.state === 'flying' ? 0 : 1));
     }
@@ -115,6 +115,8 @@ export class PhysicsSession {
     if (b.state === 'ground') takeRock(b);
     if (b.state === 'carried') return;
     if (st === 3) { this.puppets.delete(b); dropRock(b); return; }
+    // (the wake box goes where this game's body is, before it is moved to the sender's)
+    if (st === 2) this.rocks.release(b);
     b.x = d[5]; b.y = d[6]; b.z = d[7];
     b.qx = d[8]; b.qy = d[9]; b.qz = d[10]; b.qw = d[11];
     if (st === 2) {
@@ -122,7 +124,6 @@ export class PhysicsSession {
       b.vx = 0; b.vy = 0; b.vz = 0; b.wx = 0; b.wy = 0; b.wz = 0;
       // shortcut: a puppet at rest gives its body back (it lies exactly where its owner's does, but is solid to other
       // rocks only once it moves again), upgrade when piles should agree between players.
-      this.rocks.release(b);
     } else {
       b.state = st === 0 ? 'flying' : 'rolling';
       b.vx = d[12]; b.vy = d[13]; b.vz = d[14]; b.wx = d[15]; b.wy = d[16]; b.wz = d[17];

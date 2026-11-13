@@ -289,6 +289,7 @@ test('another player’s crate: a game that never met the camp gets it where its
   // it walks 20 m toward the camp: the camp's objects come into range, and this one is not made twice
   ses.frame(DT, hx - 20, E(hx - 20, hz), hz);
   expect(freeRocks().filter((b) => b.ix === ix && b.iz === iz).length).toBe(1);
+  expect(propsNow().length).toBeGreaterThan(1); // (the camp's others now exist)
   // malformed: a non-integer iz, and a name with no camp
   const n = freeRocks().length;
   ses.receive([ROCK_MSG.state, PROP_TIER, ix, 0.5, 2, X, Y, Z, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
@@ -313,6 +314,35 @@ test('a crate thrown by this game is sent by its name and, once at rest, once mo
   expect(sent.length).toBeGreaterThanOrEqual(2);
   for (const m of sent) { expect(m[1]).toBe(PROP_TIER); expect(m[2]).toBe(b.ix); expect(m[3]).toBe(b.iz); }
   expect(sent[sent.length - 1][4]).toBe(2);
+  ses.dispose();
+});
+
+test('two games at two touching crates fall silent', async () => {
+  const { ses, camp, y } = await campSession(180);
+  const [y0, x0] = [propsNow()[0], propsNow()[1]];
+  expect(x0).toBeDefined();
+  let now = 1000;
+  const run = (frames: number, into?: number[][]) => {
+    for (let i = 0; i < frames; i++) {
+      ses.frame(DT, camp.x, y, camp.z);
+      for (const r of freeRocks()) if (r.state === 'flying' || r.state === 'rolling') ses.stepRock(r, DT);
+      now += 16.7;
+      const sent = ses.outgoing(now);
+      if (into) for (const m of sent) into.push([...m]);
+    }
+  };
+  // x0 put on y0 and let settle (what was sent while it settled is not looked at)
+  x0.x = y0.x; x0.z = y0.z; x0.y = y0.y + 0.5 * y0.size + 0.5 * x0.size + 0.05; x0.state = 'rolling'; x0.still = 0;
+  run(300);
+  expect(y0.state as string).toBe('loose'); expect(x0.state as string).toBe('loose');
+  expect(x0.y - y0.y).toBeGreaterThan(0.4 * (y0.size + x0.size));
+  // the other player's "at rest" for x0 at its own pose
+  ses.receive([ROCK_MSG.state, PROP_TIER, x0.ix, x0.iz, 2, x0.x, x0.y, x0.z, x0.qx, x0.qy, x0.qz, x0.qw, 0, 0, 0, 0, 0, 0]);
+  const got: number[][] = [];
+  run(300, got);
+  expect(got.filter((m) => m[1] === PROP_TIER && m[2] === y0.ix && m[3] === y0.iz)).toEqual([]);
+  expect(got.filter((m) => m[1] === PROP_TIER && m[2] === x0.ix && m[3] === x0.iz)).toEqual([]);
+  expect(y0.state as string).toBe('loose'); expect(x0.state as string).toBe('loose');
   ses.dispose();
 });
 

@@ -272,4 +272,29 @@ describe('crates as bodies', () => {
     expect(rocks.count).toBe(1);
     w.dispose();
   });
+
+  test('a crate woken by another is passive until it has moved 0.25 m, or the game sets it going', () => {
+    // a resting crate, and a second dropped on its edge: sweep() wakes the first
+    const woken = (): { w: PhysicsWorld; rocks: RockBodies; a: RockBody } => {
+      resetRocks();
+      const { x, z } = flatSpot(), land = E(x, z), w = landAt(x, z), rocks = new RockBodies(w, SEED), log: string[] = [];
+      const a = crate(0, x, land + 0.4, z), c = crate(1, x + 0.3, land + 0.4 + 1.5, z);
+      c.state = 'flying';
+      expect(rocks.passive(a)).toBe(false);
+      for (let i = 0; i < 20; i++) pframe(w, rocks, log);
+      for (let i = 0; i < 240 && !rocks.passive(a); i++) pframe(w, rocks, log);
+      return { w, rocks, a };
+    };
+    const one = woken();
+    expect(one.a.state).toBe('rolling');
+    expect(one.rocks.passive(one.a)).toBe(true);
+    one.a.x += 0.3;
+    expect(one.rocks.passive(one.a)).toBe(false);
+    one.w.dispose();
+    const two = woken();
+    expect(two.rocks.passive(two.a)).toBe(true);
+    two.a.state = 'flying';
+    expect(two.rocks.passive(two.a)).toBe(false);
+    two.w.dispose();
+  });
 });
