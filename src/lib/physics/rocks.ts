@@ -5,9 +5,13 @@
  * RockBodies.step() stands in for rocks/field.ts stepRock(): the same rock, the same answers ('water', 'ground', 'rest'),
  * so combat/world.ts stepStones() keeps its loop and its foe strikes. A rock the land's window does not hold is still
  * stepRock()'s.
+ *
+ * Crates and barrels (PROP_TIER) lie still too, but as bodies: ensure() gives each its body at rest, so they stack, and
+ * a shove or a stone wakes them. The window not holding one freezes it where it is (never stepRock()'s rolling ball).
  */
 import { movedRock, rockBodiesNear, stepRock, type RockBody } from '../rocks/field';
 import { buildRockModels, ROCK_KINDS, ROCK_LODS, ROCK_VERTEX_BYTES } from '../rocks/models';
+import { PROP_TIER } from '../rocks/tiers';
 import { trunksNear, type Trunk } from '../forest/collision';
 import { surfaceAt } from '../terrainMath';
 import type { PhysicsWorld } from './world';
@@ -56,16 +60,15 @@ export class RockBodies {
   /** One flying or rolling rock, after world.advance() this frame: stepRock()'s stand-in. */
   step(b: RockBody, dt: number): 'water' | 'ground' | 'rest' | null {
     const w = this.world;
-    if (!w.windowHolds(b.x, b.z)) { this.release(b); return stepRock(b, dt, this.seed); }
-    let h = this.of.get(b);
-    if (h === undefined) {
-      h = w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCK_TURN_DAMPING);
-      w.setVelocity(h, b.vx, b.vy, b.vz, b.wx, b.wy, b.wz);
-      this.of.set(b, h);
-      this.remember(h, b);
-      this.wrote[h * KEPT + 6] = -1;
-      return null;
+    if (!w.windowHolds(b.x, b.z)) {
+      this.release(b);
+      if (b.tier !== PROP_TIER) return stepRock(b, dt, this.seed);
+      b.state = 'loose';
+      b.vx = 0; b.vy = 0; b.vz = 0; b.wx = 0; b.wy = 0; b.wz = 0;
+      return 'rest';
     }
+    const h = this.of.get(b);
+    if (h === undefined) { this.make(b); return null; }
     const o = h * KEPT, k = this.wrote;
     if (b.x !== k[o] || b.y !== k[o + 1] || b.z !== k[o + 2]) w.teleport(h, b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw);
     if (b.vx !== k[o + 3] || b.vy !== k[o + 4] || b.vz !== k[o + 5]) w.setVelocity(h, b.vx, b.vy, b.vz, b.wx, b.wy, b.wz);
@@ -102,6 +105,21 @@ export class RockBodies {
     return null;
   }
 
+  /** A body lying still gets its engine body (awake: it settles on the land, then sleeps), if it has none and the window holds it. */
+  ensure(b: RockBody): void {
+    if (b.state === 'carried' || b.state === 'ground' || this.of.has(b) || !this.world.windowHolds(b.x, b.z)) return;
+    this.make(b);
+  }
+
+  private make(b: RockBody): void {
+    const w = this.world;
+    const h = w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCK_TURN_DAMPING);
+    w.setVelocity(h, b.vx, b.vy, b.vz, b.wx, b.wy, b.wz);
+    this.of.set(b, h);
+    this.remember(h, b);
+    this.wrote[h * KEPT + 6] = -1;
+  }
+
   /** Once a frame: a rock taken up, sunk or forgotten gives its body back; one lying still that was knocked rolls again. */
   sweep(free: readonly RockBody[]): void {
     for (const [b, h] of this.of) {
@@ -115,6 +133,9 @@ export class RockBodies {
   release(b: RockBody): void {
     const h = this.of.get(b);
     if (h === undefined) return;
+    // (what rests on it does not wake by itself)
+    const r = b.reach + 0.3;
+    this.world.wakeBox(b.x - r, b.y - r, b.z - r, b.x + r, b.y + r, b.z + r);
     this.world.remove(h);
     this.of.delete(b);
   }

@@ -5,6 +5,9 @@
  * The land's window is sampled off the main thread (a full window is ~150 ms of elevation()): `sample` resolves with
  * its heights, and until it has, rocks the window does not hold are still the old stepRock()'s.
  *
+ * Crates and barrels (Props) are free rocks lying still: each has a body at rest, so they stack and are knocked about,
+ * and their names (tier, cell) go in the messages like a rock's.
+ *
  * Multiplayer: the engine is not the same on two machines, so each moving rock has one owner (the player whose game
  * set it moving), who sends its state ten times a second (outgoing); the others' is a puppet corrected by it (receive).
  */
@@ -13,6 +16,8 @@ import { elevation } from '../terrainMath';
 import { ROCK_MSG, dropRock, freeRocks, movedRock, rockOfCell, takeRock, type RockBody } from '../rocks/field';
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies } from './rocks';
+import { Props } from './props';
+import { PROP_TIER } from '../rocks/tiers';
 import type { WindowReply, WindowRequest } from './windowWorker';
 
 /** n × n heights s apart from (x0, z0), each the land's height − oy, heights[z * n + x]. */
@@ -25,6 +30,7 @@ export class PhysicsSession {
   readonly world: PhysicsWorld;
   private rocks: RockBodies;
   private obstacles: Obstacles;
+  private props: Props;
   private pending = false;
   private live = true;
   /** Its own clock (s): combat's dt, so a pause holds the puppets too. */
@@ -41,6 +47,7 @@ export class PhysicsSession {
     this.world = new PhysicsWorld(J, PLAYER.gravity, near64(x), Math.round(y), near64(z));
     this.rocks = new RockBodies(this.world, seed);
     this.obstacles = new Obstacles(this.world, seed);
+    this.props = new Props(seed);
   }
 
   /** Once a frame, ahead of the rocks' steps: (x, y, z) the hero. */
@@ -61,6 +68,8 @@ export class PhysicsSession {
     this.clock += dt;
     // (not heard of for a second, or in this hero's hands: this game's own rock again)
     for (const [b, at] of this.puppets) if (this.clock - at > 1 || b.state === 'carried') this.puppets.delete(b);
+    this.props.near(x, z);
+    for (const b of freeRocks()) if (b.tier === PROP_TIER && b.state === 'loose') this.rocks.ensure(b);
     w.advance(dt);
     const free = freeRocks();
     this.rocks.sweep(free);
@@ -101,7 +110,7 @@ export class PhysicsSession {
     const [, tier, ix, iz, st] = d;
     if (!Number.isInteger(tier) || !Number.isInteger(ix) || !Number.isInteger(iz) || !Number.isInteger(st) || st < 0 || st > 3) return;
     if (Math.abs(Math.hypot(d[8], d[9], d[10], d[11]) - 1) > 0.01) return;
-    const b = rockOfCell(tier, ix, iz, this.seed);
+    const b = tier === PROP_TIER ? this.props.ofCell(ix, iz) : rockOfCell(tier, ix, iz, this.seed);
     if (!b) return;
     if (b.state === 'ground') takeRock(b);
     if (b.state === 'carried') return;

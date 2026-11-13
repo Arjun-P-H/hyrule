@@ -9,6 +9,8 @@ import { createHeroState } from '../src/lib/hero/locomotion';
 import { createHeroRig, heroLocalToWorld, updateHeroRig } from '../src/lib/hero/rig';
 import { CombatWorld, createCombatInput } from '../src/lib/combat/world';
 import { STONE, stoneClass } from '../src/lib/combat/stones';
+import { spawnCamp } from '../src/lib/combat/foes';
+import { PROP_TIER } from '../src/lib/rocks/tiers';
 import { ROCK_MSG, freeRocks, resetRocks, rockBodiesNear, rockOfCell, takeRock, type RockBody } from '../src/lib/rocks/field';
 import { PHYS, loadJolt, sampleWindow, windowOrigin, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession, startPhysics, type Sampler } from '../src/lib/physics/session';
@@ -239,6 +241,78 @@ test('a puppet not heard of for a second is this game’s own rock again', async
   const sent = ses.outgoing(200);
   expect(sent).toHaveLength(1);
   expect(sent[0].slice(1, 4)).toEqual([b.tier, b.ix, b.iz]);
+  ses.dispose();
+});
+
+/** A session at the spawn camp, its window there, stepped as combat does for 'frames' frames. */
+async function campSession(frames: number): Promise<{ ses: PhysicsSession; camp: { x: number; z: number }; y: number }> {
+  resetRocks();
+  const camp = spawnCamp(SEED)!, y = E(camp.x, camp.z);
+  const ses = new PhysicsSession(J, SEED, async (x0, z0, n, s, oy) => sampleWindow(E, x0, z0, n, s, oy), camp.x, y, camp.z);
+  for (let i = 0; i < frames; i++) {
+    ses.frame(DT, camp.x, y, camp.z);
+    for (const r of freeRocks()) if (r.state === 'flying' || r.state === 'rolling') ses.stepRock(r, DT);
+    await Promise.resolve();
+  }
+  return { ses, camp, y };
+}
+const propsNow = () => freeRocks().filter((b) => b.tier === PROP_TIER);
+
+test('a session near a camp has its crates as bodies at rest on the land within 3 s', async () => {
+  const { ses } = await campSession(180);
+  const props = propsNow();
+  expect(props.length).toBeGreaterThanOrEqual(1);
+  for (const b of props) {
+    expect(b.state).toBe('loose');
+    expect(b.y - E(b.x, b.z)).toBeGreaterThan(0.2);
+    expect(b.y - E(b.x, b.z)).toBeLessThan(0.5 * b.size + 0.35);
+  }
+  expect(ses.bodies).toBeGreaterThanOrEqual(props.length + 1); // (and the land's window)
+  ses.dispose();
+});
+
+test('another player’s crate: a game that never met the camp gets it where its owner has it, and makes no second one there', async () => {
+  const a = await campSession(30);
+  const b0 = propsNow()[0], [ix, iz, kind, size] = [b0.ix, b0.iz, b0.kind, b0.size];
+  a.ses.dispose();
+  resetRocks();
+  const hx = a.camp.x + 110, hz = a.camp.z, hy = E(hx, hz);
+  const ses = new PhysicsSession(J, SEED, async (x0, z0, n, s, oy) => sampleWindow(E, x0, z0, n, s, oy), hx, hy, hz);
+  for (let i = 0; i < 4; i++) { ses.frame(DT, hx, hy, hz); await Promise.resolve(); }
+  expect(propsNow().length).toBe(0);
+  const X = hx + 3, Z = hz, Y = E(X, Z) + 0.5 * size;
+  ses.receive([ROCK_MSG.state, PROP_TIER, ix, iz, 2, X, Y, Z, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
+  const got = propsNow();
+  expect(got.length).toBe(1);
+  expect([got[0].kind, got[0].size]).toEqual([kind, size]);
+  expect([got[0].x, got[0].y, got[0].z]).toEqual([X, Y, Z]);
+  // it walks 20 m toward the camp: the camp's objects come into range, and this one is not made twice
+  ses.frame(DT, hx - 20, E(hx - 20, hz), hz);
+  expect(freeRocks().filter((b) => b.ix === ix && b.iz === iz).length).toBe(1);
+  // malformed: a non-integer iz, and a name with no camp
+  const n = freeRocks().length;
+  ses.receive([ROCK_MSG.state, PROP_TIER, ix, 0.5, 2, X, Y, Z, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
+  ses.receive([ROCK_MSG.state, PROP_TIER, ix + 100000, 3, 2, X, Y, Z, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
+  expect(freeRocks().length).toBe(n);
+  ses.dispose();
+});
+
+test('a crate thrown by this game is sent by its name and, once at rest, once more', async () => {
+  const { ses, camp, y } = await campSession(120);
+  const b = propsNow()[0];
+  b.state = 'flying'; b.y += 1; b.vx = 4; b.vy = 3; b.vz = 0; b.wx = 2; b.wy = 0; b.wz = 0; b.still = 0; b.age = 0;
+  const sent: number[][] = [];
+  let now = 1000;
+  for (let i = 0; i < 900 && !((b.state as string) === 'loose' && sent.length && sent[sent.length - 1][4] === 2); i++) {
+    ses.frame(DT, camp.x, y, camp.z);
+    for (const r of freeRocks()) if (r.state === 'flying' || r.state === 'rolling') ses.stepRock(r, DT);
+    now += 16.7;
+    for (const m of ses.outgoing(now)) if (m[2] === b.ix && m[3] === b.iz) sent.push([...m]);
+  }
+  expect(b.state as string).toBe('loose');
+  expect(sent.length).toBeGreaterThanOrEqual(2);
+  for (const m of sent) { expect(m[1]).toBe(PROP_TIER); expect(m[2]).toBe(b.ix); expect(m[3]).toBe(b.iz); }
+  expect(sent[sent.length - 1][4]).toBe(2);
   ses.dispose();
 });
 

@@ -1,8 +1,9 @@
 /** The rocks' adapter against the game's own rocks, trees and land (seed 193 round the spawn). */
 import { beforeAll, describe, expect, test } from 'bun:test';
-import { elevation, surfaceAt } from '../src/lib/terrainMath';
+import { elevation, slope, surfaceAt } from '../src/lib/terrainMath';
 import { DEFAULT_SEED as SEED, PLAYER, SPAWN } from '../src/lib/constants';
-import { freeRocks, resetRocks, rockBodiesNear, stepRock, takeRock, type RockBody } from '../src/lib/rocks/field';
+import { addFree, freeRocks, looseBody, resetRocks, rockBodiesNear, stepRock, takeRock, type RockBody } from '../src/lib/rocks/field';
+import { PROP_TIER } from '../src/lib/rocks/tiers';
 import { trunksNear, type Trunk } from '../src/lib/forest/collision';
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModule } from '../src/lib/physics/world';
 import { Obstacles, RockBodies, rockHull } from '../src/lib/physics/rocks';
@@ -178,6 +179,97 @@ describe('obstacles', () => {
     console.log(`boulder size ${big.size.toFixed(2)} height ${big.height.toFixed(2)}: origin ${(big.y - E(big.x, big.z)).toFixed(2)} m over the land; ray meets it ${(top - bare).toFixed(2)} m over the bare land`);
     expect(top - bare).toBeGreaterThan(0.2 * big.height);
     expect(top - bare).toBeLessThan(1.5 * big.height + 0.5);
+    w.dispose();
+  });
+});
+
+/** A flat spot near the spawn: gentle ground over 3 m all round. */
+function flatSpot(): { x: number; z: number } {
+  for (let r = 0; r < 600; r += 4) for (let a = 0; a < 8; a++) {
+    const x = SPAWN.x + r * Math.cos(a * 0.785), z = SPAWN.z + r * Math.sin(a * 0.785);
+    let ok = true;
+    for (let k = 0; k < 8 && ok; k++) ok = Math.abs(E(x + 3 * Math.cos(k * 0.785), z + 3 * Math.sin(k * 0.785)) - E(x, z)) < 0.1 && slope(x, z, SEED) < 0.08;
+    if (ok) return { x, z };
+  }
+  throw new Error('no flat spot');
+}
+/** A crate (0.8 m) with its origin at (x, y, z), in play. */
+function crate(n: number, x: number, y: number, z: number): RockBody {
+  const b = looseBody(PROP_TIER, 0, n, 8, 0.8, 1);
+  b.x = x; b.y = y; b.z = z;
+  addFree(b, SEED);
+  return b;
+}
+/** One frame with the objects given their bodies, as the session runs it. */
+function pframe(w: PhysicsWorld, rocks: RockBodies, log: string[]): void {
+  for (const b of freeRocks()) if (b.tier === PROP_TIER && b.state === 'loose') rocks.ensure(b);
+  frame(w, rocks, null, log);
+}
+
+describe('crates as bodies', () => {
+  test('two crates put one on the other rest stacked; lifting the lower one away lets the upper one fall', () => {
+    resetRocks();
+    const { x, z } = flatSpot(), land = E(x, z), w = landAt(x, z), rocks = new RockBodies(w, SEED), log: string[] = [];
+    const a = crate(0, x, land + 0.4, z), b = crate(1, x, land + 0.4 + 0.85, z);
+    for (let i = 0; i < 240; i++) pframe(w, rocks, log);
+    expect(a.state).toBe('loose'); expect(b.state).toBe('loose');
+    expect(b.y - a.y).toBeCloseTo(0.8, 1);
+    expect(Math.hypot(b.x - a.x, b.z - a.z)).toBeLessThan(0.1);
+    // the hero takes a
+    a.state = 'carried';
+    for (let i = 0; i < 180; i++) pframe(w, rocks, log);
+    expect(b.y - land).toBeLessThan(0.55);
+    expect(b.state).toBe('loose');
+    w.dispose();
+  });
+
+  test('a stone thrown at a crate at rest sets it moving, and it comes to rest again', () => {
+    resetRocks();
+    const { x, z } = flatSpot(), land = E(x, z), w = landAt(x, z), rocks = new RockBodies(w, SEED), log: string[] = [];
+    const c = crate(0, x, land + 0.4, z);
+    for (let i = 0; i < 120; i++) pframe(w, rocks, log);
+    expect(c.state).toBe('loose');
+    const [x0, z0] = [c.x, c.z];
+    const stone = rocksRound(60).filter((r) => r.tier === 1)[0];
+    takeRock(stone);
+    stone.state = 'flying'; stone.x = x0 - 4; stone.z = z0; stone.y = E(x0 - 4, z0) + 0.6;
+    stone.vx = 17; stone.vy = 0; stone.vz = 0; stone.wx = 0; stone.wy = 0; stone.wz = 0; stone.struck = 0; stone.still = 0; stone.age = 0;
+    let moved = false;
+    for (let i = 0; i < 60; i++) { pframe(w, rocks, log); if (c.state === 'rolling') moved = true; }
+    expect(moved).toBe(true);
+    for (let i = 0; i < 480 && c.state !== 'loose'; i++) pframe(w, rocks, log);
+    expect(c.state).toBe('loose');
+    expect(Math.hypot(c.x - x0, c.z - z0)).toBeGreaterThan(0.002);
+    w.dispose();
+  });
+
+  test('a crate the window does not hold stops where it is: it is never a rolling ball', () => {
+    resetRocks();
+    const { x, z } = flatSpot(), w = landAt(x, z), rocks = new RockBodies(w, SEED);
+    const far = { x: x + 200, y: E(x + 200, z), z };
+    const b = crate(0, far.x, far.y + 3, far.z);
+    b.state = 'flying'; b.vx = 6; b.vy = 2;
+    expect(rocks.step(b, DT)).toBe('rest');
+    expect(b.state as string).toBe('loose');
+    expect([b.vx, b.vy, b.vz, b.wx, b.wy, b.wz]).toEqual([0, 0, 0, 0, 0, 0]);
+    expect([b.x, b.y, b.z]).toEqual([far.x, far.y + 3, far.z]);
+    expect(rocks.has(b)).toBe(false);
+    w.dispose();
+  });
+
+  test('ensure() gives nothing to a carried crate or one off the window, and one body however often it is asked', () => {
+    resetRocks();
+    const { x, z } = flatSpot(), land = E(x, z), w = landAt(x, z), rocks = new RockBodies(w, SEED);
+    const carried = crate(0, x, land + 0.4, z);
+    carried.state = 'carried';
+    rocks.ensure(carried);
+    expect(rocks.count).toBe(0);
+    const off = crate(1, x + 200, E(x + 200, z) + 0.4, z);
+    rocks.ensure(off);
+    expect(rocks.count).toBe(0);
+    const b = crate(2, x, land + 0.4, z);
+    rocks.ensure(b); rocks.ensure(b); rocks.ensure(b);
+    expect(rocks.count).toBe(1);
     w.dispose();
   });
 });
