@@ -258,7 +258,7 @@ struct RkOut {
   @location(0) rel: vec3f,
   @location(1) n: vec3f,
   @location(2) @interpolate(flat) c: vec4u,
-  @location(3) attr: vec3f,
+  @location(3) attr: vec4f,
   // the rock's own axes (its texture is laid on it, and turns with it): where on it, which way the face looks, its turn
   @location(4) loc: vec3f,
   @location(5) nl: vec3f,
@@ -271,7 +271,7 @@ fn vsRock(@builtin(instance_index) ii: u32, @location(0) pos: vec3f, @location(1
   if (ii >= RK_CAP) {
     // (a bucket that overflowed: the instances past its end are not there)
     o.pos = vec4f(2.0, 2.0, 2.0, 1.0);
-    o.rel = vec3f(0.0); o.n = vec3f(0.0, 1.0, 0.0); o.c = vec4u(0u); o.attr = vec3f(0.0);
+    o.rel = vec3f(0.0); o.n = vec3f(0.0, 1.0, 0.0); o.c = vec4u(0u); o.attr = vec4f(0.0);
     o.loc = vec3f(0.0); o.nl = vec3f(0.0, 1.0, 0.0); o.q = vec4f(0.0, 0.0, 0.0, 1.0);
     return o;
   }
@@ -282,7 +282,7 @@ fn vsRock(@builtin(instance_index) ii: u32, @location(0) pos: vec3f, @location(1
   o.pos = project(wp);
   o.n = rkRot(R.q, normalize(nrm.xyz / max(R.s.xyz, vec3f(0.2))));
   o.c = R.c;
-  o.attr = vec3f(attr.xy, R.p.w);
+  o.attr = vec4f(attr.xy, R.p.w, attr.w);
   // (a window of the texture of its own: each rock's random number moves it over the tile)
   let rh = vec3f(f32(R.c.w & 1023u), f32((R.c.w >> 10u) & 1023u), f32((R.c.w >> 20u) & 1023u)) * (16.0 / 1024.0);
   o.loc = pos * sc + rh;
@@ -315,7 +315,10 @@ fn fsRock(i: RkOut) -> @location(0) vec4f {
   var cav = 1.0;
   var tilt = vec3f(0.0);
   // (a rock is small: its texture is gone by a hundred metres, much sooner for a small one, and the taps are not made past it)
-  let dk = (1.0 - smoothstep(0.5 * DETAIL_NEAR, 0.6 * DETAIL_FAR, dist)) * (1.0 - smoothstep(14.0 * i.attr.z, 36.0 * i.attr.z, dist));
+  // (a crate or a barrel, wood or iron, has none of the stone's marks: every stone block below is switched off for it)
+  let prop = i.attr.w < 0.75;
+  let stone = select(1.0, 0.0, prop);
+  let dk = stone * (1.0 - smoothstep(0.5 * DETAIL_NEAR, 0.6 * DETAIL_FAR, dist)) * (1.0 - smoothstep(14.0 * i.attr.z, 36.0 * i.attr.z, dist));
   if (!STUB_DETAIL && dk > 0.0) {
     let blur = 3.0;
     let rm = rockMix(c0.rgb, c0.a, i.loc, i.nl, ddxL * blur, ddyL * blur);
@@ -332,7 +335,7 @@ fn fsRock(i: RkOut) -> @location(0) vec4f {
   }
   // weathering: broad soft mottling and long faint streaks (rain runs, down the rock's own up), on the rock's own axes,
   // gone with distance (a speck of rock has none to show)
-  let wk = 1.0 - smoothstep(30.0 * i.attr.z, 120.0 * i.attr.z, dist);
+  let wk = stone * (1.0 - smoothstep(30.0 * i.attr.z, 120.0 * i.attr.z, dist));
   if (wk > 0.0) {
     let sz = 1.4 / sqrt(max(i.attr.z, 0.15));
     let ql = i.loc * sz;
@@ -343,13 +346,18 @@ fn fsRock(i: RkOut) -> @location(0) vec4f {
     albedo = mix(albedo, albedo * vec3f(0.92, 0.9, 0.88), wk * 0.5 * smoothstep(0.1, 0.7, -stk * 0.5 - mot * 0.3 + 0.25));
   }
   albedo *= tone;
+  if (prop) {
+    // wood: brown with a grain stretched along the object's own y; iron: near black
+    let grain = 1.0 + 0.12 * vnoise((i.loc.x + i.loc.z) * 14.0, i.loc.y, i32(i.c.w & 255u) + 77);
+    albedo = select(vec3f(0.07, 0.07, 0.08), vec3f(0.30, 0.19, 0.10) * (0.85 + 0.3 * tv) * grain, i.attr.w < 0.25);
+  }
   // the dirt it sits in, climbing its foot
   let h = i.attr.y;
   let soil = c1.rgb * c1.rgb;
-  albedo = mix(albedo, soil * 0.85, (1.0 - smoothstep(0.02, 0.3, h)) * 0.8);
+  albedo = mix(albedo, soil * 0.85, (1.0 - smoothstep(0.02, 0.3, h)) * 0.8 * stone);
   // moss on its upper faces in lush country
   let up = smoothstep(0.5, 0.85, n.y);
-  if (c2.a * up > 0.02) {
+  if (c2.a * up * stone > 0.02) {
     let m = gOne(GL_MOSS, i.loc.xz * 1.7, ddxL.xz * 1.7, ddyL.xz * 1.7);
     let mk = smoothstep(0.2, 0.5, c2.a * up * (0.5 + 0.9 * m.a) * (0.7 + 0.6 * cav));
     albedo = mix(albedo, c2.rgb * c2.rgb * 0.75 * m.t, mk);
