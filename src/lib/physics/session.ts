@@ -13,7 +13,7 @@
  */
 import { PLAYER } from '../constants';
 import { elevation } from '../terrainMath';
-import { ROCK_MSG, dropRock, freeRocks, movedRock, rockOfCell, takeRock, type RockBody } from '../rocks/field';
+import { ROCK_MSG, dropRock, freeRocks, movedRock, rockMeet, rockOfCell, takeRock, type RockBody } from '../rocks/field';
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies } from './rocks';
 import { Props } from './props';
@@ -24,6 +24,11 @@ import type { WindowReply, WindowRequest } from './windowWorker';
 export type Sampler = (x0: number, z0: number, n: number, s: number, oy: number, seed: number) => Promise<Float32Array>;
 
 const O: [number, number] = [0, 0];
+/** The hero's push on what it walks into (N, eased to nothing over the last `ease` m/s under `speed`), and how far over a top (m) still rides it. */
+const PUSH = { force: 9000, speed: 1.6, ease: 0.4, onTop: 0.2 };
+const B = new Float64Array(13);
+/** The hero: the object the game passes to collideRocks (its record is kept by object). */
+export type HeroBody = { x: number; y: number; z: number };
 const near64 = (v: number) => Math.round(v / 64) * 64;
 
 export class PhysicsSession {
@@ -41,6 +46,19 @@ export class PhysicsSession {
   private owned = new Set<RockBody>();
   private sentAt = -Infinity;
   private out: number[][] = [];
+  /** The rock the hero is walking into this frame, and the way from the hero to it. */
+  private pushed: RockBody | null = null;
+  private px = 0;
+  private pz = 0;
+  // (a limited force, not a kinematic hero: the big crate and a stack must not move by walking)
+  private push = (): void => {
+    const h = this.pushed ? this.rocks.handle(this.pushed) : undefined;
+    if (h === undefined) return;
+    const w = this.world;
+    w.read(h, B);
+    const k = Math.min(1, (PUSH.speed - (B[7] * this.px + B[9] * this.pz)) / PUSH.ease);
+    if (k > 0) w.addForce(h, PUSH.force * k * this.px, 0, PUSH.force * k * this.pz);
+  };
 
   /** `stop`: called on dispose (the sampler's worker goes with the session). */
   constructor(J: JoltModule, readonly seed: number, private sample: Sampler, x: number, y: number, z: number, private stop: () => void = () => {}) {
@@ -51,8 +69,12 @@ export class PhysicsSession {
   }
 
   /** Once a frame, ahead of the rocks' steps: (x, y, z) the hero. */
-  frame(dt: number, x: number, y: number, z: number): void {
+  frame(dt: number, x: number, y: number, z: number, hero?: HeroBody): void {
     const w = this.world;
+    // (the record is used once: a frame in which the hero was not stepped pushes and carries nothing)
+    const m = hero && rockMeet(hero);
+    const wall = m ? m.wall : null, floor = m ? m.floor : null;
+    if (m) { m.wall = null; m.floor = null; }
     if (w.originStale(x, y, z)) w.rebase(near64(x), Math.round(y), near64(z));
     if (!this.pending && w.windowStale(x, z)) {
       this.pending = true;
@@ -70,7 +92,16 @@ export class PhysicsSession {
     for (const [b, at] of this.puppets) if (this.clock - at > 1 || b.state === 'carried') this.puppets.delete(b);
     this.props.near(x, z);
     for (const b of freeRocks()) if (b.tier === PROP_TIER && b.state === 'loose') this.rocks.ensure(b);
-    w.advance(dt);
+    this.pushed = wall && m!.into > 0 && !this.puppets.has(wall) ? wall : null;
+    if (this.pushed) { this.px = -m!.nx; this.pz = -m!.nz; }
+    w.advance(dt, this.push);
+    // the hero standing on a rock that moves goes with it (v + ω × r, level)
+    const fh = floor ? this.rocks.handle(floor) : undefined;
+    if (fh !== undefined && w.isActive(fh) && hero!.y - m!.top <= PUSH.onTop) {
+      w.read(fh, B);
+      const rx = hero!.x - B[0], rz = hero!.z - B[2];
+      hero!.x += (B[7] + B[11] * rz) * dt; hero!.z += (B[9] - B[11] * rx) * dt;
+    }
     const free = freeRocks();
     this.rocks.sweep(free);
     for (const b of free) if (this.rocks.has(b) && b.state !== 'loose') this.obstacles.near(b.x, b.z);

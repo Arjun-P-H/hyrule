@@ -61,6 +61,8 @@ export class RockBodies {
 
   get count(): number { return this.of.size; }
   has(b: RockBody): boolean { return this.of.has(b); }
+  /** Its engine body, if it has one. */
+  handle(b: RockBody): number | undefined { return this.of.get(b); }
 
   /** True while b was woken by a neighbour and has moved less than PASSIVE_MOVE from where it lay. */
   passive(b: RockBody): boolean {

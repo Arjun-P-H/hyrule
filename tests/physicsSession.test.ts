@@ -4,14 +4,14 @@
  */
 import { beforeAll, expect, test } from 'bun:test';
 import { elevation, slope } from '../src/lib/terrainMath';
-import { DEFAULT_SEED as SEED, SPAWN } from '../src/lib/constants';
+import { DEFAULT_SEED as SEED, HERO, PLAYER, SPAWN } from '../src/lib/constants';
 import { createHeroState } from '../src/lib/hero/locomotion';
 import { createHeroRig, heroLocalToWorld, updateHeroRig } from '../src/lib/hero/rig';
 import { CombatWorld, createCombatInput } from '../src/lib/combat/world';
 import { STONE, stoneClass } from '../src/lib/combat/stones';
 import { spawnCamp } from '../src/lib/combat/foes';
 import { PROP_TIER } from '../src/lib/rocks/tiers';
-import { ROCK_MSG, freeRocks, resetRocks, rockBodiesNear, rockOfCell, takeRock, type RockBody } from '../src/lib/rocks/field';
+import { ROCK_MSG, collideRocks, freeRocks, resetRocks, rockBodiesNear, rockOfCell, takeRock, type RockBody } from '../src/lib/rocks/field';
 import { PHYS, loadJolt, sampleWindow, windowOrigin, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession, startPhysics, type Sampler } from '../src/lib/physics/session';
 import type { WindowReply, WindowRequest } from '../src/lib/physics/windowWorker';
@@ -378,3 +378,112 @@ test('the window worker returns the heights sampleWindow() makes on the main thr
   for (let i = 0; i < got.length; i++) worst = Math.max(worst, Math.abs(got[i] - want[i]));
   expect(worst).toBe(0);
 }, 30000);
+
+// ---- the hero among the crates: pushing by walking, riding ------------------------------------------------------
+type Walker = { x: number; y: number; z: number; vx: number; vz: number };
+/** A stand-in hero walking at (vx, vz): one frame of collideRocks, the session, and the moving rocks, as combat does. */
+function walk(ses: PhysicsSession, h: Walker, vx: number, vz: number, feet?: number, give = true): void {
+  h.vx = vx; h.vz = vz; h.x += vx * DT; h.z += vz * DT;
+  const floor = collideRocks(h, feet ?? h.y, SEED, 0.35, 0.5, 1.7, HERO.walkSlope);
+  h.y = feet ?? Math.max(E(h.x, h.z), floor) + PLAYER.groundBias;
+  if (give) ses.frame(DT, h.x, h.y, h.z, h); else ses.frame(DT, h.x, h.y, h.z);
+  for (const b of freeRocks()) if (b.state === 'flying' || b.state === 'rolling') ses.stepRock(b, DT);
+}
+const idle = (ses: PhysicsSession, h: Walker) => {
+  ses.frame(DT, h.x, h.y, h.z, h);
+  for (const b of freeRocks()) if (b.state === 'flying' || b.state === 'rolling') ses.stepRock(b, DT);
+};
+/** The camp's object of that size, a hero 1.2 m from it on the fire's side, and the way from the hero to it. */
+async function atProp(size: number): Promise<{ ses: PhysicsSession; b: RockBody; h: Walker; dx: number; dz: number; at: [number, number] }> {
+  const { ses, camp } = await campSession(180);
+  const b = propsNow().find((r) => Math.abs(r.size - size) < 0.01)!;
+  expect(b).toBeDefined();
+  const d = Math.hypot(b.x - camp.x, b.z - camp.z), dx = (b.x - camp.x) / d, dz = (b.z - camp.z) / d;
+  const x = b.x - dx * 1.2, z = b.z - dz * 1.2;
+  return { ses, b, h: { x, y: E(x, z) + PLAYER.groundBias, z, vx: 0, vz: 0 }, dx, dz, at: [b.x, b.z] };
+}
+/** A frame of walking at 4 m/s toward b's middle (a round barrel slips aside of a walker who does not steer). */
+function steer(ses: PhysicsSession, h: Walker, b: RockBody): void {
+  const d = Math.hypot(b.x - h.x, b.z - h.z);
+  walk(ses, h, (b.x - h.x) / d * 4, (b.z - h.z) / d * 4);
+}
+const movedFrom = (b: RockBody, at: [number, number]) => Math.hypot(b.x - at[0], b.z - at[1]);
+
+test('walking into a crate pushes it ahead of the hero', async () => {
+  const { ses, b, h, dx, dz, at } = await atProp(0.8);
+  let fastest = 0;
+  for (let i = 0; i < 120; i++) { walk(ses, h, dx * 4, dz * 4); fastest = Math.max(fastest, Math.hypot(b.vx, b.vz)); }
+  expect(movedFrom(b, at)).toBeGreaterThan(1.0);
+  expect(movedFrom(b, at)).toBeLessThan(4.0);
+  expect(fastest).toBeLessThan(1.9);
+  const gap = Math.hypot(h.x - b.x, h.z - b.z);
+  expect(gap).toBeLessThan(1.0);
+  expect(gap).toBeGreaterThanOrEqual(0.6);
+  ses.dispose();
+});
+
+test('the hero stops: the crate stops within 0.3 m', async () => {
+  const { ses, b, h, dx, dz } = await atProp(0.8);
+  for (let i = 0; i < 60; i++) walk(ses, h, dx * 4, dz * 4);
+  const at: [number, number] = [b.x, b.z];
+  for (let i = 0; i < 60; i++) walk(ses, h, 0, 0);
+  expect(movedFrom(b, at)).toBeLessThan(0.3);
+  for (let i = 0; i < 180 && b.state !== 'loose'; i++) walk(ses, h, 0, 0);
+  expect(b.state).toBe('loose');
+  ses.dispose();
+});
+
+test('the big crate does not move by walking', async () => {
+  const { ses, b, h, dx, dz, at } = await atProp(1.3);
+  for (let i = 0; i < 120; i++) walk(ses, h, dx * 4, dz * 4);
+  expect(movedFrom(b, at)).toBeLessThan(0.1);
+  ses.dispose();
+});
+
+test('the barrel is pushed', async () => {
+  const { ses, b, h, at } = await atProp(0.9);
+  for (let i = 0; i < 120; i++) steer(ses, h, b);
+  expect(movedFrom(b, at)).toBeGreaterThan(1.0);
+  ses.dispose();
+});
+
+test('no hero given: nothing is pushed', async () => {
+  const { ses, b, h, dx, dz, at } = await atProp(0.8);
+  for (let i = 0; i < 120; i++) walk(ses, h, dx * 4, dz * 4, undefined, false);
+  expect(movedFrom(b, at)).toBeLessThan(0.05);
+  ses.dispose();
+});
+
+test('a frame without the hero’s step does not push', async () => {
+  const { ses, b, h, dx, dz, at } = await atProp(0.8);
+  for (let i = 0; i < 20; i++) walk(ses, h, dx * 4, dz * 4);
+  for (let i = 0; i < 110; i++) idle(ses, h);
+  expect(movedFrom(b, at)).toBeLessThan(0.5);
+  ses.dispose();
+});
+
+test('another player’s crate is not pushed', async () => {
+  const { ses, b, h, dx, dz, at } = await atProp(0.8);
+  for (let i = 0; i < 120; i++) {
+    if (i % 20 === 0) ses.receive([ROCK_MSG.state, b.tier, b.ix, b.iz, 2, b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 0, 0, 0, 0, 0, 0]);
+    walk(ses, h, dx * 4, dz * 4);
+  }
+  expect(movedFrom(b, at)).toBeLessThan(0.1);
+  ses.dispose();
+});
+
+test('the hero on a crate that is shoved is carried with it; in the air over it, not', async () => {
+  for (const up of [0, 1]) {
+    const { ses, b, at } = await atProp(1.3);
+    const feet = () => (up ? b.y + 0.65 + up : undefined);
+    const h: Walker = { x: b.x + 0.2, y: b.y + 0.7 + up, z: b.z + 0.1, vx: 0, vz: 0 };
+    for (let i = 0; i < 30; i++) walk(ses, h, 0, 0, feet());
+    const off = [h.x - b.x, h.z - b.z], was = [h.x, h.z];
+    b.state = 'rolling'; b.vx = 3; b.vz = 0; b.still = 0;
+    for (let i = 0; i < 60; i++) walk(ses, h, 0, 0, feet());
+    expect(movedFrom(b, at)).toBeGreaterThan(0.15);
+    if (up) expect([h.x, h.z]).toEqual(was);
+    else expect(Math.hypot(h.x - b.x - off[0], h.z - b.z - off[1])).toBeLessThan(0.05);
+    ses.dispose();
+  }
+});
