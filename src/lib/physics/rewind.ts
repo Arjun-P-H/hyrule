@@ -7,7 +7,7 @@ import type { RockBodies } from './rocks';
 import { RewindTrack, type PhysicsWorld } from './world';
 
 /** Seconds of movement kept; how far (m) from its record's first place an object must be to be rewound; the view's range (m) and cone (cosine). */
-export const REWIND = { seconds: 8, least: 0.3, range: 30, cos: 0.95 } as const;
+const REWIND = { seconds: 8, least: 0.3, range: 30, cos: 0.95 } as const;
 
 type Rec = { track: RewindTrack; fx: number; fy: number; fz: number; last: Float64Array; settling: boolean };
 const S = new Float64Array(13);

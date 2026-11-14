@@ -163,6 +163,32 @@ Carts: in the same script, a crate on two barrels lying on their sides, each hin
 built: a camp has one barrel, a barrel is put down upright, and the big crate cannot be lifted. Carts need their own
 parts and a way to place them.
 
+## Rewinding an object
+
+Since 2026-11-14. Design: `docs/superpowers/specs/2026-11-14-rewind-design.md`. Code: `physics/rewind.ts` (`Rewinds`).
+
+- **The key.** Y (`rewind` in the key bindings). `combat/world.ts` calls `session.rewindAt(eye, view direction)` and
+  plays `thud` if a rewind started, `empty` if not. A press while one is under way ends it there and starts nothing.
+- **The record.** Before every engine step the pose of each crate and barrel that has an engine body and is not
+  another player's is written to its own `RewindTrack`, 8 s of movement. A pose within 1 mm and the same turn as the
+  last is not written, so time at rest is not in the record. A body made for an object lying still drops a little
+  as it settles: its record begins once that body has slept.
+- **Which object.** Of those lying 0.3 m or more from their record's first place, within 30 m of the eye and within
+  about 18° of the view line (cosine 0.95), the one nearest the line. One object at a time.
+- **Playing back.** The body is made kinematic and each step is moved to the record's last pose (`moveKinematic`).
+  It shoves what is in its way and is stopped by nothing. In the step the record runs out it is made dynamic again
+  with no speed, and the record is thrown away (a rewound object cannot be rewound again until it moves anew).
+- **To the game** it is a rolling rock that harms no one: drawn, stood on (the hero rides it) and sent to the other
+  players as any moving rock is, and once more at rest. No new message.
+- **Ends early** when the object is lifted, loses its body (the window leaves it) or becomes another player's.
+
+Measured, the real game (`bun bench/physicsSync.ts --rewind`, spawn camp, two players, 3 runs): a 0.8 m crate walked
+1.47 / 1.44 / 1.44 m away, then Y from 5 m behind it: it came to rest 0.000 m from where it began, and the other
+player's lay 0.000 m from it.
+
+Not checked in the real game: a barrel, a thrown crate, a stuck pair, the hero riding a rewinding crate, ending it
+early (the tests cover the last four).
+
 ## Hooks for what comes next
 
 A hinge (a wheel) is one more joint kind beside `joinFixed`; the registry in `physics/joints.ts` holds it unchanged.
@@ -174,7 +200,6 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 | `setGravityFactor(h, f)` | one body's gravity: 0 floats, −1 falls up |
 | `addForce(h, fx, fy, fz)` | a force for the next step (wind): call it every step it blows |
 | `teleport(h, x, y, z, q…)` | elsewhere at once, speed and turning kept (through a portal) |
-| `setKinematic(h, on)` with `RewindTrack` | `push()` a body's pose each step; to rewind, make it kinematic and `moveKinematic()` it along `pop()` |
 | `wakeBox(x0, y0, z0, x1, y1, z1)` | wake what rested on a body that was removed |
 | `addActor`, `moveKinematic` | a kinematic capsule that pushes bodies (a hero or foe, should one ever be wanted in there) |
 
@@ -206,6 +231,9 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 - Sticking: no wheels, hinges or carts; no prompt or glow for armed or stuck; nothing sticks to rocks, trees, the
   land, foes or the hero; the partner is whatever is near at rest, not chosen; a player who joins later does not learn
   of joints made before; a joint cannot be broken by force.
+- Rewinding: crates and barrels only (no stones, foes or the hero); one object at a time; no glow, trail or prompt;
+  a rewinding object is stopped by nothing in its way; of a stuck group only the picked object is played back (the
+  others are dragged by their joints); a record is lost when the object's body is (the window leaves it).
 
 ## Checking it
 

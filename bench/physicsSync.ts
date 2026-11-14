@@ -14,6 +14,8 @@
  *                                                                   the first is pushed 1–4.5 m, the second stays (docs/PHYSICS.md).
  *   bun bench/physicsSync.ts --base=http://localhost:3100 --stick   the hero lifts a 0.8 m crate, arms it (K), puts it down beside the other:
  *                                                                   walked into, the stuck crate stays; lifted off and put down alone, it is pushed.
+ *   bun bench/physicsSync.ts --base=http://localhost:3100 --rewind  the hero walks a 0.8 m crate away (W, 2 s), steps 5 m back, looks at it and
+ *                                                                   presses Y: it goes back to where it was, for the other player too.
  */
 import { launchChrome, connectToPage, type CDPSession, type ChromeHandle } from './lib/chrome';
 import { CHARACTERS } from '../src/lib/hero/characters';
@@ -27,7 +29,8 @@ import { rockBodiesNear, type RockBody } from '../src/lib/rocks/field';
 
 const PUSH = process.argv.includes('--push');
 const STICK = process.argv.includes('--stick');
-const PROP = PUSH || STICK || process.argv.includes('--prop');
+const REWIND = process.argv.includes('--rewind');
+const PROP = PUSH || STICK || REWIND || process.argv.includes('--prop');
 const BASE = process.argv.slice(2).find((a) => a.startsWith('--base='))?.split('=')[1] ?? 'http://localhost:3100';
 
 async function evalIn<T>(cdp: CDPSession, expression: string): Promise<T> {
@@ -152,6 +155,36 @@ try {
       console.log(`lifted off and put down alone, not armed: A ${d2.toFixed(2)} m from B; walked into, A moved ${two.moved.toFixed(2)} m and is ${two.apart.toFixed(2)} m from B; the other player's crates within ${two.gap.toFixed(3)} m`);
       const good = Math.abs(one.apart - d1) < 0.05 && one.gap <= 0.5 && two.moved > 0.8 && two.gap <= 0.5;
       console.log(`stick: ${good ? 'ok' : 'FAILED'}`);
+      if (!good) ok = false;
+      stones = [];
+    }
+    if (REWIND) {
+      const r = free.find((f) => Math.abs(f.size - 0.8) < 0.01)!;
+      const d = Math.hypot(r.x - camp.x, r.z - camp.z), dx = (r.x - camp.x) / d, dz = (r.z - camp.z) / d, yaw = Math.atan2(dx, dz);
+      const stand = (x: number, z: number) => evalIn(a.cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${x}; h.y = ${elevation(x, z, seed, 0) + PLAYER.groundBias}; h.z = ${z}; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = ${yaw}; c.yaw = ${yaw}; c.pitch = 0.1; })()`);
+      const atRest = `window.__hyrule.freeRocks().find((r) => r.tier === ${r.tier} && r.iz === ${r.iz} && r.ix === ${r.ix})?.state === 'loose'`;
+      await stand(r.x - dx * 1.5, r.z - dz * 1.5);
+      await Bun.sleep(500);
+      const was = (await rockIn(a.cdp, r))!;
+      await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+      await Bun.sleep(2000);
+      await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+      await Bun.sleep(300);
+      await waitFor(a.cdp, atRest, 'the pushed crate at rest', 10_000);
+      await Bun.sleep(1000);
+      const far = (await rockIn(a.cdp, r))!;
+      await stand(far.x - dx * 5, far.z - dz * 5);
+      await Bun.sleep(700); // (the camera comes round behind the hero)
+      await tap(a.cdp, 'KeyY', 'y', 89);
+      await Bun.sleep(300);
+      const began = (await rockIn(a.cdp, r))?.state !== 'loose';
+      await waitFor(a.cdp, atRest, 'the rewound crate at rest', 12_000);
+      await Bun.sleep(1000);
+      const mine = (await rockIn(a.cdp, r))!, theirs = await rockIn(b.cdp, r);
+      const went = Math.hypot(far.x - was.x, far.z - was.z), off = Math.hypot(mine.x - was.x, mine.y - was.y, mine.z - was.z);
+      const gap = theirs ? Math.hypot(mine.x - theirs.x, mine.y - theirs.y, mine.z - theirs.z) : Infinity;
+      const good = went > 1.0 && off <= 0.2 && gap <= 0.5;
+      console.log(`rewind: ${good ? 'ok' : 'FAILED'}: pushed ${went.toFixed(2)} m; Y ${began ? 'set it moving' : 'did not set it moving'}; it came to rest ${off.toFixed(3)} m from where it began; the other player's ${gap.toFixed(3)} m from it`);
       if (!good) ok = false;
       stones = [];
     }
