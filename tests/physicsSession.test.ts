@@ -11,7 +11,7 @@ import { CombatWorld, createCombatInput } from '../src/lib/combat/world';
 import { STONE, stoneClass } from '../src/lib/combat/stones';
 import { spawnCamp } from '../src/lib/combat/foes';
 import { PROP_TIER } from '../src/lib/rocks/tiers';
-import { ROCK_MSG, collideRocks, freeRocks, resetRocks, rockBodiesNear, rockOfCell, takeRock, type RockBody } from '../src/lib/rocks/field';
+import { ROCK_MSG, addFree, collideRocks, rockMeet, freeRocks, resetRocks, rockBodiesNear, rockOfCell, takeRock, type RockBody } from '../src/lib/rocks/field';
 import { PHYS, loadJolt, sampleWindow, windowOrigin, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession, startPhysics, type Sampler } from '../src/lib/physics/session';
 import type { WindowReply, WindowRequest } from '../src/lib/physics/windowWorker';
@@ -380,11 +380,11 @@ test('the window worker returns the heights sampleWindow() makes on the main thr
 }, 30000);
 
 // ---- the hero among the crates: pushing by walking, riding ------------------------------------------------------
-type Walker = { x: number; y: number; z: number; vx: number; vz: number; yaw: number };
+type Walker = { x: number; y: number; z: number; vx: number; vz: number; yaw: number; face?: number };
 /** A stand-in hero walking at (vx, vz): one frame of collideRocks, the session, and the moving rocks, as combat does. */
 function walk(ses: PhysicsSession, h: Walker, vx: number, vz: number, feet?: number, give = true): void {
   h.vx = vx; h.vz = vz; h.x += vx * DT; h.z += vz * DT;
-  if (vx || vz) h.yaw = Math.atan2(vx, vz);
+  if (vx || vz) h.yaw = h.face ?? Math.atan2(vx, vz);
   const floor = collideRocks(h, feet ?? h.y, SEED, 0.35, 0.5, 1.7, HERO.walkSlope);
   h.y = feet ?? Math.max(E(h.x, h.z), floor) + PLAYER.groundBias;
   if (give) ses.frame(DT, h.x, h.y, h.z, h); else ses.frame(DT, h.x, h.y, h.z);
@@ -485,6 +485,50 @@ test('the hero on a crate that is shoved is carried with it; in the air over it,
     expect(movedFrom(b, at)).toBeGreaterThan(0.15);
     if (up) expect([h.x, h.z]).toEqual(was);
     else expect(Math.hypot(h.x - b.x - off[0], h.z - b.z - off[1])).toBeLessThan(0.05);
+    ses.dispose();
+  }
+});
+
+test('backing into a crate (facing away from it) does not push it', async () => {
+  const { ses, b, h, dx, dz, at } = await atProp(0.8);
+  h.face = Math.atan2(-dx, -dz);
+  for (let i = 0; i < 120; i++) walk(ses, h, dx * 4, dz * 4);
+  expect(movedFrom(b, at)).toBeLessThan(0.05);
+  expect(ses.pushing).toBe(false);
+  ses.dispose();
+});
+
+test('walking into a boulder or a rolling stone is no push: the hero is not slowed and the stone is not kicked', async () => {
+  const { ses } = await sessionAndRock();
+  const near: RockBody[] = [];
+  let big: RockBody | undefined;
+  for (let dx = -300; dx <= 300 && !big; dx += 6) for (let dz = -300; dz <= 300 && !big; dz += 6) big = rockBodiesNear(SPAWN.x + dx, SPAWN.z + dz, SEED, 1, near).find((r) => r.state === 'ground' && r.tier >= 2);
+  expect(big).toBeDefined();
+  const h: Walker = { x: big!.x - big!.reach - 0.5, y: E(big!.x - big!.reach - 0.5, big!.z) + PLAYER.groundBias, z: big!.z, vx: 0, vz: 0, yaw: 0 };
+  let met = false;
+  let touched = false;
+  for (let i = 0; i < 60; i++) { h.vx = 4; h.vz = 0; h.x += 4 * DT; h.yaw = Math.PI / 2; collideRocks(h, h.y, SEED, 0.35, 0.5, 1.7, HERO.walkSlope); touched ||= rockMeet(h)!.wall === big; ses.frame(DT, h.x, h.y, h.z, h); met ||= ses.pushing; }
+  expect(touched).toBe(true);
+  expect(met).toBe(false);
+  ses.dispose();
+});
+
+test('the real hero walks into a crate: with the session it pushes it and does not climb; without one it climbs as before', async () => {
+  for (const on of [true, false]) {
+    const { ses, camp } = await campSession(180);
+    const b = propsNow().find((r) => Math.abs(r.size - 0.8) < 0.01)!;
+    const d = Math.hypot(b.x - camp.x, b.z - camp.z), dx = (b.x - camp.x) / d, dz = (b.z - camp.z) / d, yaw = Math.atan2(dx, dz);
+    const at: [number, number] = [b.x, b.z];
+    const hero = createHeroState(b.x - dx * 1.5, b.z - dz * 1.5, yaw, SEED);
+    const w = new CombatWorld(hero, SEED), inp = createCombatInput();
+    w.campsOn = false;
+    // (making the world empties the free list; the session puts its crates back, without one the test does)
+    if (on) w.rockPhysics = ses; else addFree(b, SEED);
+    inp.camYaw = yaw; inp.forward = 1;
+    let climbed = false;
+    for (let i = 0; i < 120; i++) { w.step(DT, inp); climbed ||= hero.move === 'climb'; }
+    expect(climbed).toBe(!on);
+    if (on) expect(movedFrom(b, at)).toBeGreaterThan(0.8); else expect(movedFrom(b, at)).toBeLessThan(0.05);
     ses.dispose();
   }
 });

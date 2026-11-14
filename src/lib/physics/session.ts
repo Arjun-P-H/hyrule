@@ -97,7 +97,12 @@ export class PhysicsSession {
     for (const b of freeRocks()) if (b.tier === PROP_TIER && b.state === 'loose') this.rocks.ensure(b);
     // (the collision moves the hero out of what it walks into, so it touches it only every other frame or so: the push
     // holds for 0.1 s after the last touch, or half the force would not shift a crate)
-    if (wall && m!.into > 0 && !this.puppets.has(wall)) { this.pushed = wall; this.pushedAt = this.clock; }
+    // Only a crate or barrel with a body, and only one the hero faces (a boulder brushed in a sprint, a rolling stone, a
+    // crate backed into with the shield up are no push).
+    if (wall && m!.into > 0 && wall.tier === PROP_TIER && this.rocks.handle(wall) !== undefined && !this.puppets.has(wall)
+      && -(Math.sin(hero!.yaw) * m!.nx + Math.cos(hero!.yaw) * m!.nz) > 0.5) { this.pushed = wall; this.pushedAt = this.clock; }
+    // (touching it and no longer walking into it: the push ends at once)
+    else if (wall && wall === this.pushed) this.pushed = null;
     else if (!hero || !this.pushed || this.clock - this.pushedAt > 0.1 || this.puppets.has(this.pushed) || this.pushed.state === 'carried') this.pushed = null;
     if (this.pushed) {
       // (the way the hero faces, which is the way it walks: along the face touched, or away from the hero, a crate

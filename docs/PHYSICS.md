@@ -106,10 +106,12 @@ carried by one that moves under it. Design: `docs/superpowers/specs/2026-11-14-h
   rock that has an engine body and is not another player's, each engine step adds a level force on it along the way
   the hero faces: `9000 N × clamp((1.6 − v) / 0.4, 0, 1)`, `v` the rock's speed that way. The push holds for 0.1 s
   after the last touch, because the collision moves the hero out of the crate and it touches it only every other
-  frame. While `session.pushing` is true `combat/world.ts` walks the hero (`HERO.walkSpeed`, 1.6 m/s), so it stays
+  frame. Only a crate or barrel is pushed, and only one the hero faces (within 60°): a boulder brushed in a sprint, a
+  rolling stone and a crate backed into are not. While `session.pushing` is true `combat/world.ts` walks the hero (`HERO.walkSpeed`, 1.6 m/s), so it stays
   behind the crate instead of sliding off its face.
 - **Climb or push.** `grabWall` in `hero/locomotion.ts` no longer grabs a crate or barrel under 1 m from the ground;
-  walking into one pushes it. A jump at it still grabs, and the 1.3 m crate is climbed as before.
+  walking into one pushes it (only while a physics session is attached: `heroPushes.on`, set by `combat/world.ts`; with
+  `?physics=off` it is climbed as before). A jump at it still grabs, and the 1.3 m crate is climbed as before.
 - **Ride.** After the engine has stepped, a hero whose feet are within 0.2 m of the top of a moving rock is moved by
   `(v + ω × r) · dt` (level part).
 
