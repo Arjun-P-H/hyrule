@@ -94,6 +94,36 @@ Not done (the spec's "Not in this slice"):
 - Another player seeing a crate while it is carried (rocks are the same: it shows again when thrown or put down).
 - Saving objects' places between visits to the page.
 
+## The hero and loose objects
+
+The hero is not a body of the engine. Since 2026-11-14 it pushes crates and barrels by walking into them and is
+carried by one that moves under it. Design: `docs/superpowers/specs/2026-11-14-hero-body-design.md`.
+
+- **What the hero met.** `collideRocks(s, …)` keeps a record per body `s` (`rockMeet(s)` in `rocks/field.ts`): the rock
+  it moved `s` out of and how fast `s` was moving into it, and the rock whose top `s` stands on. A crate or barrel is
+  met by its shape even while it moves (a stone on the move is still a ball).
+- **Push.** `PhysicsSession.frame(dt, x, y, z, hero)` reads the record once and clears it. While the hero walks into a
+  rock that has an engine body and is not another player's, each engine step adds a level force on it along the way
+  the hero faces: `9000 N × clamp((1.6 − v) / 0.4, 0, 1)`, `v` the rock's speed that way. The push holds for 0.1 s
+  after the last touch, because the collision moves the hero out of the crate and it touches it only every other
+  frame. While `session.pushing` is true `combat/world.ts` walks the hero (`HERO.walkSpeed`, 1.6 m/s), so it stays
+  behind the crate instead of sliding off its face.
+- **Climb or push.** `grabWall` in `hero/locomotion.ts` no longer grabs a crate or barrel under 1 m from the ground;
+  walking into one pushes it. A jump at it still grabs, and the 1.3 m crate is climbed as before.
+- **Ride.** After the engine has stepped, a hero whose feet are within 0.2 m of the top of a moving rock is moved by
+  `(v + ω × r) · dt` (level part).
+
+Measured, tests (flat ground, a throwaway script, 9000 N for 2 s): 0.8 m crate 2.57 m at a steady 1.35 m/s, coasts
+0.07 m; barrel upright 2.80 m; barrel on its side 3.05 m, rolls on 0.93 m; 1.3 m crate 0.00 m; bottom crate of two
+0.00 m; top crate of two slides off. A rider on a sliding, spinning crate stays within 0.001 m of its spot.
+
+Measured, the real game (`bun bench/physicsSync.ts --push`, spawn camp, 3 runs, W held 2 s): the 0.8 m crate moved
+1.48 / 1.46 / 1.45 m with the hero 0.8 m behind it, and the other player's copy lay 0.000 m from the pusher's. The
+crate stands on a slope there (8° up the way pushed, 15° down to one side): it goes slower than on the flat and
+drifts downhill as it is pushed. The hero climbed the 1.3 m crate, which did not move (0.00 m, 3 runs).
+
+Not checked in the real game: the ride, the barrel, a stack.
+
 ## Hooks for what comes next
 
 Tested in `tests/physics.test.ts`, used by nothing yet.
@@ -129,6 +159,9 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
   player comes back near it.
 - The window lags a worker's reply behind the hero: a rock thrown in the first moments of a session, before the
   first window arrives, is the old rock.
+- The hero and loose objects: objects do not feel the hero's weight; a flying crate is not stopped by the hero; no
+  pushing pose; foes, rivals and horses neither push nor ride; a crate another player is moving is not pushed; the
+  hero's facing does not turn with a spinning crate underfoot; a small crate is climbed only by jumping at it.
 
 ## Checking it
 

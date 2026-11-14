@@ -380,10 +380,11 @@ test('the window worker returns the heights sampleWindow() makes on the main thr
 }, 30000);
 
 // ---- the hero among the crates: pushing by walking, riding ------------------------------------------------------
-type Walker = { x: number; y: number; z: number; vx: number; vz: number };
+type Walker = { x: number; y: number; z: number; vx: number; vz: number; yaw: number };
 /** A stand-in hero walking at (vx, vz): one frame of collideRocks, the session, and the moving rocks, as combat does. */
 function walk(ses: PhysicsSession, h: Walker, vx: number, vz: number, feet?: number, give = true): void {
   h.vx = vx; h.vz = vz; h.x += vx * DT; h.z += vz * DT;
+  if (vx || vz) h.yaw = Math.atan2(vx, vz);
   const floor = collideRocks(h, feet ?? h.y, SEED, 0.35, 0.5, 1.7, HERO.walkSlope);
   h.y = feet ?? Math.max(E(h.x, h.z), floor) + PLAYER.groundBias;
   if (give) ses.frame(DT, h.x, h.y, h.z, h); else ses.frame(DT, h.x, h.y, h.z);
@@ -400,7 +401,7 @@ async function atProp(size: number): Promise<{ ses: PhysicsSession; b: RockBody;
   expect(b).toBeDefined();
   const d = Math.hypot(b.x - camp.x, b.z - camp.z), dx = (b.x - camp.x) / d, dz = (b.z - camp.z) / d;
   const x = b.x - dx * 1.2, z = b.z - dz * 1.2;
-  return { ses, b, h: { x, y: E(x, z) + PLAYER.groundBias, z, vx: 0, vz: 0 }, dx, dz, at: [b.x, b.z] };
+  return { ses, b, h: { x, y: E(x, z) + PLAYER.groundBias, z, vx: 0, vz: 0, yaw: 0 }, dx, dz, at: [b.x, b.z] };
 }
 /** A frame of walking at 4 m/s toward b's middle (a round barrel slips aside of a walker who does not steer). */
 function steer(ses: PhysicsSession, h: Walker, b: RockBody): void {
@@ -476,7 +477,7 @@ test('the hero on a crate that is shoved is carried with it; in the air over it,
   for (const up of [0, 1]) {
     const { ses, b, at } = await atProp(1.3);
     const feet = () => (up ? b.y + 0.65 + up : undefined);
-    const h: Walker = { x: b.x + 0.2, y: b.y + 0.7 + up, z: b.z + 0.1, vx: 0, vz: 0 };
+    const h: Walker = { x: b.x + 0.2, y: b.y + 0.7 + up, z: b.z + 0.1, vx: 0, vz: 0, yaw: 0 };
     for (let i = 0; i < 30; i++) walk(ses, h, 0, 0, feet());
     const off = [h.x - b.x, h.z - b.z], was = [h.x, h.z];
     b.state = 'rolling'; b.vx = 3; b.vz = 0; b.still = 0;

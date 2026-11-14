@@ -371,7 +371,7 @@ type Body = { x: number; z: number; vx: number; vz: number };
 
 /** What the last collideRocks(s, …) met. nx, nz: level, unit, from the wall rock to s. into: the speed (m/s, ≥ 0) of s
  *  into that rock, which was dropped. top: the height of the floor rock's top under s. */
-export type RockMeet = { wall: RockBody | null; nx: number; nz: number; into: number; floor: RockBody | null; top: number };
+type RockMeet = { wall: RockBody | null; nx: number; nz: number; into: number; floor: RockBody | null; top: number };
 // (per body: foes and rivals call collideRocks too)
 const MET = new WeakMap<object, RockMeet>();
 /** The record of body s (the object passed to collideRocks), or undefined if it never was. Callers may clear wall and floor. */

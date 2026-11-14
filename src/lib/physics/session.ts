@@ -28,7 +28,7 @@ const O: [number, number] = [0, 0];
 const PUSH = { force: 9000, speed: 1.6, ease: 0.4, onTop: 0.2 };
 const B = new Float64Array(13);
 /** The hero: the object the game passes to collideRocks (its record is kept by object). */
-export type HeroBody = { x: number; y: number; z: number };
+export type HeroBody = { x: number; y: number; z: number; yaw: number };
 const near64 = (v: number) => Math.round(v / 64) * 64;
 
 export class PhysicsSession {
@@ -49,6 +49,9 @@ export class PhysicsSession {
   /** The rock the hero is walking into this frame, and the way from the hero to it. */
   private pushed: RockBody | null = null;
   private px = 0;
+  private pushedAt = -Infinity;
+  /** The hero is pushing something (or was a moment ago): the game walks it, so it stays behind what it pushes and does not slide off its face. */
+  get pushing(): boolean { return this.clock - this.pushedAt < 0.25; }
   private pz = 0;
   // (a limited force, not a kinematic hero: the big crate and a stack must not move by walking)
   private push = (): void => {
@@ -92,8 +95,15 @@ export class PhysicsSession {
     for (const [b, at] of this.puppets) if (this.clock - at > 1 || b.state === 'carried') this.puppets.delete(b);
     this.props.near(x, z);
     for (const b of freeRocks()) if (b.tier === PROP_TIER && b.state === 'loose') this.rocks.ensure(b);
-    this.pushed = wall && m!.into > 0 && !this.puppets.has(wall) ? wall : null;
-    if (this.pushed) { this.px = -m!.nx; this.pz = -m!.nz; }
+    // (the collision moves the hero out of what it walks into, so it touches it only every other frame or so: the push
+    // holds for 0.1 s after the last touch, or half the force would not shift a crate)
+    if (wall && m!.into > 0 && !this.puppets.has(wall)) { this.pushed = wall; this.pushedAt = this.clock; }
+    else if (!hero || !this.pushed || this.clock - this.pushedAt > 0.1 || this.puppets.has(this.pushed) || this.pushed.state === 'carried') this.pushed = null;
+    if (this.pushed) {
+      // (the way the hero faces, which is the way it walks: along the face touched, or away from the hero, a crate
+      // touched off its middle slips aside and the hero walks past it)
+      this.px = Math.sin(hero!.yaw); this.pz = Math.cos(hero!.yaw);
+    }
     w.advance(dt, this.push);
     // the hero standing on a rock that moves goes with it (v + ω × r, level)
     const fh = floor ? this.rocks.handle(floor) : undefined;

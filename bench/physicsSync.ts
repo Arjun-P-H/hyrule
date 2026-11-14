@@ -10,6 +10,8 @@
  *   bun bench/physicsSync.ts --base=http://localhost:3100 --prop    a crate or barrel of the spawn camp instead of stones;
  *                                                                   also saves bench/out/props.png (the first client at the camp).
  *                                                                   It stands the hero by writing `cam.hero`, not by walking.
+ *   bun bench/physicsSync.ts --base=http://localhost:3100 --push    the hero walks (W, 2 s) into a 0.8 m crate, then the 1.3 m one:
+ *                                                                   the first is pushed 1–4.5 m, the second stays (docs/PHYSICS.md).
  */
 import { launchChrome, connectToPage, type CDPSession, type ChromeHandle } from './lib/chrome';
 import { CHARACTERS } from '../src/lib/hero/characters';
@@ -21,7 +23,8 @@ import { PROP_TIER } from '../src/lib/rocks/tiers';
 import { mkdirSync } from 'node:fs';
 import { rockBodiesNear, type RockBody } from '../src/lib/rocks/field';
 
-const PROP = process.argv.includes('--prop');
+const PUSH = process.argv.includes('--push');
+const PROP = PUSH || process.argv.includes('--prop');
 const BASE = process.argv.slice(2).find((a) => a.startsWith('--base='))?.split('=')[1] ?? 'http://localhost:3100';
 
 async function evalIn<T>(cdp: CDPSession, expression: string): Promise<T> {
@@ -101,6 +104,29 @@ try {
     mkdirSync('bench/out', { recursive: true });
     const shot = await a.cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
     await Bun.write('bench/out/props.png', Buffer.from(shot.data, 'base64'));
+    if (PUSH) {
+      for (const size of [0.8, 1.3]) {
+        const r = free.find((f) => Math.abs(f.size - size) < 0.01)!;
+        // from the fire's side, outwards: nothing of the camp is in the crate's way
+        const d = Math.hypot(r.x - camp.x, r.z - camp.z), dx = (r.x - camp.x) / d, dz = (r.z - camp.z) / d, yaw = Math.atan2(dx, dz);
+        const x = r.x - dx * 1.5, z = r.z - dz * 1.5;
+        await evalIn(a.cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${x}; h.y = ${elevation(x, z, seed, 0) + PLAYER.groundBias}; h.z = ${z}; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = ${yaw}; c.yaw = ${yaw}; c.pitch = 0.1; })()`);
+        await Bun.sleep(500);
+        const was = (await rockIn(a.cdp, r))!;
+        await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+        await Bun.sleep(2000);
+        await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+        await Bun.sleep(2000);
+        const mine = (await rockIn(a.cdp, r))!, theirs = await rockIn(b.cdp, r);
+        const [px, pz] = await evalIn<[number, number]>(a.cdp, `[window.__hyrule.cam.hero.x, window.__hyrule.cam.hero.z]`);
+        const moved = Math.hypot(mine.x - was.x, mine.z - was.z), behind = Math.hypot(px - mine.x, pz - mine.z);
+        const gap = theirs ? Math.hypot(mine.x - theirs.x, mine.y - theirs.y, mine.z - theirs.z) : Infinity;
+        const good = size < 1 ? moved >= 1 && moved <= 4.5 && behind <= 1.2 && gap <= 0.5 : moved < 0.2;
+        console.log(`push ${size} m crate: ${good ? 'ok' : 'FAILED'}: moved ${moved.toFixed(2)} m, the hero ${behind.toFixed(2)} m from it, the other player's ${gap.toFixed(3)} m from the pusher's`);
+        if (!good) ok = false;
+      }
+      stones = [];
+    }
   } else {
     // (as tests/stones.test.ts picks them: small stones alone on gentle ground, nearest first)
     const seen = new Map<number, RockBody>(), out: RockBody[] = [];
