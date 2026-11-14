@@ -176,3 +176,28 @@ test('a stuck pair rewound comes back as one', async () => {
   expect(Math.abs(apart(A, B) - gap)).toBeLessThan(0.03);
   s.ses.dispose();
 });
+
+test('a stuck pair stays where the rewind left it, and the partner has no record of the rewind', async () => {
+  const s = await scene(), { A, B } = s;
+  s.ses.stick(B);
+  B.x = A.x + s.ux * 0.84; B.z = A.z + s.uz * 0.84; B.y = E(B.x, B.z) + 0.45;
+  B.state = 'flying'; B.vx = 0; B.vy = 0; B.vz = 0; B.wx = 0; B.wy = 0; B.wz = 0; B.still = 0;
+  await step(s.ses, 240);
+  expect(s.ses.joints).toBe(1);
+  const was = place(A);
+  A.state = 'rolling'; A.vx = s.uz * 5; A.vz = -s.ux * 5; A.vy = 0; A.still = 0;
+  await rested(s);
+  expect(aim(s, A)).toBe(true);
+  await done(s);
+  await step(s.ses, 90);
+  expect(from(A, was)).toBeLessThan(0.1);
+  // shoved again and the rewind cut short by a second press: the partner cannot play that rewind back
+  A.state = 'rolling'; A.vx = s.uz * 8; A.vz = -s.ux * 8; A.vy = 0; A.still = 0;
+  await rested(s);
+  expect(aim(s, A)).toBe(true);
+  await step(s.ses, 5);
+  expect(aim(s, A)).toBe(false);
+  await rested(s);
+  expect(aim(s, B)).toBe(false);
+  s.ses.dispose();
+});

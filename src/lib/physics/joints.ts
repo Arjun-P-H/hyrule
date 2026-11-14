@@ -23,6 +23,16 @@ export class Joints {
     return true;
   }
 
+  /** Every object stuck to b, directly or through others (not b itself). */
+  group(b: RockBody): RockBody[] {
+    const out = [b];
+    for (let i = 0; i < out.length; i++) for (const p of this.pairs) {
+      const o = p.a === out[i] ? p.b : p.b === out[i] ? p.a : null;
+      if (o && !out.includes(o)) out.push(o);
+    }
+    return out.slice(1);
+  }
+
   /** b is stuck to nothing any more. True if it was stuck. */
   forget(b: RockBody): boolean {
     let was = false;

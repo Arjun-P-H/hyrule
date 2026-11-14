@@ -15,7 +15,8 @@ const S = new Float64Array(13);
 export class Rewinds {
   private recs = new Map<RockBody, Rec>();
   private cur: RockBody | null = null;
-  constructor(private world: PhysicsWorld, private rocks: RockBodies) {}
+  /** `stuckTo(b)`: the objects stuck to b. */
+  constructor(private world: PhysicsWorld, private rocks: RockBodies, private stuckTo: (b: RockBody) => readonly RockBody[] = () => []) {}
 
   /** The object being rewound, or null. */
   get now(): RockBody | null { return this.cur; }
@@ -91,6 +92,12 @@ export class Rewinds {
     const h = this.rocks.handle(b);
     if (h !== undefined) { this.world.setKinematic(h, false); this.world.setVelocity(h, 0, 0, 0); }
     this.recs.delete(b);
+    // (what is stuck to it was dragged along: it stops with it, and its record of being dragged is not its own movement)
+    for (const o of this.stuckTo(b)) {
+      const ho = this.rocks.handle(o);
+      if (ho !== undefined) this.world.setVelocity(ho, 0, 0, 0);
+      this.recs.delete(o);
+    }
     this.cur = null;
   }
 }

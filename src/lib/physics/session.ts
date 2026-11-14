@@ -85,7 +85,7 @@ export class PhysicsSession {
     this.obstacles = new Obstacles(this.world, seed);
     this.props = new Props(seed);
     this.stuck = new Joints(this.world, this.rocks);
-    this.rewinds = new Rewinds(this.world, this.rocks);
+    this.rewinds = new Rewinds(this.world, this.rocks, (b) => this.stuck.group(b));
   }
 
   /** Once a frame, ahead of the rocks' steps: (x, y, z) the hero. */

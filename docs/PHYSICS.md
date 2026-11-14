@@ -178,6 +178,8 @@ Since 2026-11-14. Design: `docs/superpowers/specs/2026-11-14-rewind-design.md`. 
 - **Playing back.** The body is made kinematic and each step is moved to the record's last pose (`moveKinematic`).
   It shoves what is in its way and is stopped by nothing. In the step the record runs out it is made dynamic again
   with no speed, and the record is thrown away (a rewound object cannot be rewound again until it moves anew).
+- **Stuck objects.** What is stuck to the rewound object is dragged along by its joints. When the rewind ends they
+  are stopped with it, and their records are thrown away too (being dragged is not their own movement).
 - **To the game** it is a rolling rock that harms no one: drawn, stood on (the hero rides it) and sent to the other
   players as any moving rock is, and once more at rest. No new message.
 - **Ends early** when the object is lifted, loses its body (the window leaves it) or becomes another player's.
