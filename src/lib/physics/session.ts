@@ -18,7 +18,8 @@ import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModu
 import { Obstacles, RockBodies } from './rocks';
 import { Joints } from './joints';
 import { Props } from './props';
-import { Rewinds } from './rewind';
+import { Rewinds, viewPick } from './rewind';
+import { Forces } from './forces';
 import { PROP_TIER } from '../rocks/tiers';
 import type { WindowReply, WindowRequest } from './windowWorker';
 
@@ -53,6 +54,8 @@ export class PhysicsSession {
   private out: number[][] = [];
   private stuck: Joints;
   private rewinds: Rewinds;
+  private forces: Forces;
+  private skipForce = (b: RockBody): boolean => this.puppets.has(b) || b === this.rewinds.now;
   /** The crates and barrels in play this frame, for the engine step's callback. */
   private propsNow: RockBody[] = [];
   private isPuppet = (b: RockBody): boolean => this.puppets.has(b);
@@ -70,6 +73,7 @@ export class PhysicsSession {
   // (a limited force, not a kinematic hero: the big crate and a stack must not move by walking)
   private push = (): void => {
     this.rewinds.step(this.propsNow, this.isPuppet);
+    this.forces.step(PHYS.dt, this.propsNow, this.skipForce);
     const h = this.pushed ? this.rocks.handle(this.pushed) : undefined;
     if (h === undefined) return;
     const w = this.world;
@@ -86,6 +90,7 @@ export class PhysicsSession {
     this.props = new Props(seed);
     this.stuck = new Joints(this.world, this.rocks);
     this.rewinds = new Rewinds(this.world, this.rocks, (b) => this.stuck.group(b));
+    this.forces = new Forces(this.world, this.rocks);
   }
 
   /** Once a frame, ahead of the rocks' steps: (x, y, z) the hero. */
@@ -139,6 +144,7 @@ export class PhysicsSession {
     const free = freeRocks();
     this.rocks.sweep(free);
     this.rewinds.sweep(this.isPuppet);
+    this.forces.sweep(this.skipForce);
     for (const b of this.stuck.sweep()) this.notes.push(note(b, 5, null));
     if (this.armed && !free.includes(this.armed)) this.armed = null;
     else if (this.armed && this.armed.state === 'loose') this.rest(this.armed);
@@ -168,6 +174,19 @@ export class PhysicsSession {
     return !!b;
   }
   get rewinding(): boolean { return !!this.rewinds.now; }
+
+  /** The key U: a gust from the hero along its facing. True if one began. */
+  gust(hero: HeroBody): boolean { return this.forces.gust(hero.x, hero.z, hero.yaw); }
+
+  /** The key O: ends the float under way, or floats the object the view points at. True if a float began or ended. */
+  floatAt(ex: number, ey: number, ez: number, dx: number, dy: number, dz: number): boolean {
+    if (this.forces.now) { this.forces.drop(); return true; }
+    const props = freeRocks().filter((b) => b.tier === PROP_TIER && b.state !== 'carried' && !this.skipForce(b));
+    const b = viewPick(props, ex, ey, ez, dx, dy, dz, 30, 0.95, (b) => this.rocks.handle(b) !== undefined);
+    if (b) this.forces.float(b);
+    return !!b;
+  }
+  get floating(): boolean { return !!this.forces.now; }
 
   /** The pairs of stuck objects. */
   get joints(): number { return this.stuck.count; }

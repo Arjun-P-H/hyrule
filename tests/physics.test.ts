@@ -232,6 +232,7 @@ describe('hooks for the mechanics to come', () => {
     w.setGravityFactor(a, 0);
     w.setGravityFactor(c, 0);
     const mass = 1000 * (4 / 3) * Math.PI * 0.2 ** 3;
+    expect(Math.abs(w.mass(a) / mass - 1)).toBeLessThan(0.01);
     run(w, 60, () => w.addForce(c, mass * 4, 0, 0));
     expect(Math.abs(w.read(a, S)[1] - 50)).toBeLessThan(1e-3);
     expect(50 - w.read(b, S)[1]).toBeGreaterThan(0.4 * G);

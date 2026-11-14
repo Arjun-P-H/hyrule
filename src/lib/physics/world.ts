@@ -361,6 +361,11 @@ export class PhysicsWorld {
     this.bi.ActivateBody(this.bodies[h]!.GetID());
   }
 
+  /** A body's mass (kg). */
+  mass(h: number): number {
+    return 1 / this.bodies[h]!.GetMotionProperties().GetInverseMass();
+  }
+
   /** A force (N) on a body for the next step: the wind. Call it every step it blows. */
   addForce(h: number, fx: number, fy: number, fz: number): void {
     this.v.Set(fx, fy, fz);

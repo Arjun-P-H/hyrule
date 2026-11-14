@@ -12,6 +12,18 @@ const REWIND = { seconds: 8, least: 0.3, range: 30, cos: 0.95 } as const;
 type Rec = { track: RewindTrack; fx: number; fy: number; fz: number; last: Float64Array; settling: boolean };
 const S = new Float64Array(13);
 
+/** Of `props`, the one `ok` allows whose middle is within `range` of the eye and nearest the view line (cosine ≥ `cos`), or null. */
+export function viewPick(props: readonly RockBody[], ex: number, ey: number, ez: number, dx: number, dy: number, dz: number, range: number, cos: number, ok: (b: RockBody) => boolean): RockBody | null {
+  let best: RockBody | null = null, bc = cos;
+  for (const b of props) {
+    const tx = b.x - ex, ty = b.y - ey, tz = b.z - ez, t = Math.hypot(tx, ty, tz);
+    if (t > range || t < 1e-6) continue;
+    const c = (tx * dx + ty * dy + tz * dz) / t;
+    if (c >= bc && ok(b)) { bc = c; best = b; }
+  }
+  return best;
+}
+
 export class Rewinds {
   private recs = new Map<RockBody, Rec>();
   private cur: RockBody | null = null;
@@ -64,16 +76,10 @@ export class Rewinds {
 
   /** The object to rewind for a view from (ex, ey, ez) along the unit (dx, dy, dz), or null. */
   pick(props: readonly RockBody[], ex: number, ey: number, ez: number, dx: number, dy: number, dz: number): RockBody | null {
-    let best: RockBody | null = null, bc: number = REWIND.cos;
-    for (const b of props) {
+    return viewPick(props, ex, ey, ez, dx, dy, dz, REWIND.range, REWIND.cos, (b) => {
       const r = this.recs.get(b);
-      if (!r || this.rocks.handle(b) === undefined || Math.hypot(b.x - r.fx, b.y - r.fy, b.z - r.fz) < REWIND.least) continue;
-      const tx = b.x - ex, ty = b.y - ey, tz = b.z - ez, t = Math.hypot(tx, ty, tz);
-      if (t > REWIND.range || t < 1e-6) continue;
-      const c = (tx * dx + ty * dy + tz * dz) / t;
-      if (c >= bc) { bc = c; best = b; }
-    }
-    return best;
+      return !!r && this.rocks.handle(b) !== undefined && Math.hypot(b.x - r.fx, b.y - r.fy, b.z - r.fz) >= REWIND.least;
+    });
   }
 
   start(b: RockBody): void {
