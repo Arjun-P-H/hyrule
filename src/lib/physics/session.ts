@@ -55,6 +55,13 @@ export class PhysicsSession {
   private stuck: Joints;
   private rewinds: Rewinds;
   private forces: Forces;
+  /** Other players' crates that hang in the air (floated there): weightless here too, or they would sag between two messages. */
+  private light = new Set<RockBody>();
+  private weigh(b: RockBody): void {
+    if (!this.light.delete(b)) return;
+    const h = this.rocks.handle(b);
+    if (h !== undefined) this.world.setGravityFactor(h, 1);
+  }
   private skipForce = (b: RockBody): boolean => this.puppets.has(b) || b === this.rewinds.now;
   /** The crates and barrels in play this frame, for the engine step's callback. */
   private propsNow: RockBody[] = [];
@@ -114,7 +121,9 @@ export class PhysicsSession {
     }
     this.clock += dt;
     // (not heard of for a second, or in this hero's hands: this game's own rock again)
-    for (const [b, at] of this.puppets) if (this.clock - at > 1 || b.state === 'carried') this.puppets.delete(b);
+    for (const [b, at] of this.puppets) if (this.clock - at > 1 || b.state === 'carried') { this.puppets.delete(b); this.weigh(b); }
+    // (every frame: its body can be a new one)
+    for (const b of this.light) { const h = this.rocks.handle(b); if (h !== undefined) w.setGravityFactor(h, 0); }
     this.props.near(x, z);
     for (const b of freeRocks()) if (b.tier === PROP_TIER && b.state === 'loose') this.rocks.ensure(b);
     // (the collision moves the hero out of what it walks into, so it touches it only every other frame or so: the push
@@ -145,6 +154,7 @@ export class PhysicsSession {
     this.rocks.sweep(free);
     this.rewinds.sweep(this.isPuppet);
     this.forces.sweep(this.skipForce);
+    if (this.forces.now && !free.includes(this.forces.now)) this.forces.drop();
     for (const b of this.stuck.sweep()) this.notes.push(note(b, 5, null));
     if (this.armed && !free.includes(this.armed)) this.armed = null;
     else if (this.armed && this.armed.state === 'loose') this.rest(this.armed);
@@ -252,9 +262,12 @@ export class PhysicsSession {
     if (!b) return;
     if (b.state === 'ground') takeRock(b);
     if (b.state === 'carried') return;
-    if (st === 3) { this.puppets.delete(b); this.stuck.forget(b); if (tier === PROP_TIER) this.props.sunk(b); dropRock(b); return; }
+    if (st === 3) { this.light.delete(b); this.puppets.delete(b); this.stuck.forget(b); if (tier === PROP_TIER) this.props.sunk(b); dropRock(b); return; }
     // (the wake box goes where this game's body is, before it is moved to the sender's)
-    if (st === 2) this.rocks.release(b);
+    if (st === 2) { this.light.delete(b); this.rocks.release(b); }
+    // (rolling with no rise or fall in two messages running: it hangs, or lies on something; with a fall it has its weight)
+    else if (st === 1 && tier === PROP_TIER && this.puppets.has(b) && Math.abs(d[13]) < 0.5 && Math.abs(b.vy) < 0.5) this.light.add(b);
+    else this.weigh(b);
     b.x = d[5]; b.y = d[6]; b.z = d[7];
     b.qx = d[8]; b.qy = d[9]; b.qz = d[10]; b.qw = d[11];
     if (st === 2) {

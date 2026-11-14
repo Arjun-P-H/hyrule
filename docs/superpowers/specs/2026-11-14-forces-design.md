@@ -15,7 +15,7 @@ object weightless for a while.
 
 ## Goals
 
-1. **Gust** (key U). Crates and barrels in front of the hero are blown away along the hero's facing: a 0.8 m crate
+1. **Gust** (key P; first written as U, which `tests/keybinds.test.ts` uses as its free key). Crates and barrels in front of the hero are blown away along the hero's facing: a 0.8 m crate
    about 3 m, the 1.3 m crate under 1 m. Wind presses on a face, so a big object gets more force but moves less.
 2. **Float** (key O). The crate or barrel the view points at loses its weight for 8 s: it rises 1 m and hangs there.
    Walking into it moves it (the 1.3 m crate too, which cannot be moved by walking on the ground); a gust sends it

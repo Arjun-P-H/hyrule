@@ -206,10 +206,13 @@ driven from the session's step callback after the rewind.
   each step it gets `m × (12 × (y₀ + 1 − y) − 6 × v_y)` upward and `−m × 2 × v` level (`PhysicsWorld.mass(h)`): it
   rises 1 m over where it lay and hangs; the drag keeps a blown one in play. One at a time; a press while one floats
   drops it and starts nothing. Plays `thud` (began or ended) or `empty`.
-- **Ends** after 8 s, on the second press, when the object is lifted or becomes another player's. A floating object
+- **Ends** after 8 s, on the second press, when the object is lifted, becomes another player's or leaves the game (sinks). A floating object
   that loses its body keeps floating when it has one again (the factor is set every step), until the 8 s are over.
 - **Other players.** Nothing new: a blown or floating body is awake, so it is a moving rock and is sent. A floating
   one never sleeps, so its owner sends it all the while; the other player's copy is a puppet with no forces.
+  A copy would sag under its own weight between two messages (9 cm, measured), so a crate another player sends as
+  rolling with no rise or fall in two messages running is weightless here until a message says it falls, it rests,
+  or it is this game's own again. (A crate sliding on the land is weightless between messages too; they correct it.)
 - **With the rest.** The walking push moves a floating object (the 1.3 m crate too). The hero rides one. Its journey
   is recorded and can be rewound.
 

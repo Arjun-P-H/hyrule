@@ -255,3 +255,31 @@ test('a floated journey can be rewound', async () => {
   expect(s.ses.rewindAt(...view(s, s.A))).toBe(true);
   s.ses.dispose();
 });
+
+test('another player’s floating crate hangs still here between its messages, and falls when they stop', async () => {
+  const s = await scene(), A = s.A, y = A.y + 1;
+  const msg = () => s.ses.receive([ROCK_MSG.state, A.tier, A.ix, A.iz, 1, A.x, y, A.z, A.qx, A.qy, A.qz, A.qw, 0, 0, 0, 0, 0, 0]);
+  msg(); await step(s.ses, 6); msg();
+  let low = Infinity;
+  for (let i = 0; i < 60; i++) { if (i % 6 === 0) msg(); await step(s.ses, 1); low = Math.min(low, A.y); }
+  expect(y - low).toBeLessThan(0.02);
+  // (unheard of for a second it is this game's own again, with its weight)
+  await step(s.ses, 90); await rested(s);
+  expect(A.y).toBeLessThan(y - 0.8);
+  s.ses.dispose();
+});
+
+test('a floating crate that leaves the game frees the key for another', async () => {
+  const s = await scene(), was = s.B.y;
+  aimFloat(s, s.A);
+  await step(s.ses, 30);
+  // (another player says it sank: it is out of the game for good)
+  const sank = restMsg(s.A); sank[4] = 3;
+  s.ses.receive(sank);
+  await step(s.ses, 2);
+  expect(s.ses.floating).toBe(false);
+  expect(aimFloat(s, s.B)).toBe(true);
+  await step(s.ses, 120);
+  expect(s.B.y - was).toBeGreaterThan(0.9);
+  s.ses.dispose();
+});
