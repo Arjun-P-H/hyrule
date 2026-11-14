@@ -1,0 +1,60 @@
+/**
+ * Objects stuck together (docs/PHYSICS.md, "Sticking objects together"): pairs of rocks, and the engine's joint of
+ * each pair while both have engine bodies. The pairs are kept by the objects, not by engine handles: an object gets a
+ * new engine body every time it comes back into play, and its joint is made again then.
+ */
+import type { RockBody } from '../rocks/field';
+import type { RockBodies } from './rocks';
+import type { PhysicsWorld } from './world';
+
+type Pair = { a: RockBody; b: RockBody; j: number; ha: number; hb: number };
+
+export class Joints {
+  private pairs: Pair[] = [];
+  private lifted: RockBody[] = [];
+  constructor(private world: PhysicsWorld, private rocks: RockBodies) {}
+
+  get count(): number { return this.pairs.length; }
+
+  /** a and b are stuck from now on (nothing if they are the same or already are). True if the pair is new. */
+  add(a: RockBody, b: RockBody): boolean {
+    if (a === b || this.pairs.some((p) => (p.a === a && p.b === b) || (p.a === b && p.b === a))) return false;
+    this.pairs.push({ a, b, j: -1, ha: -1, hb: -1 });
+    return true;
+  }
+
+  /** b is stuck to nothing any more. True if it was stuck. */
+  forget(b: RockBody): boolean {
+    let was = false;
+    for (let i = this.pairs.length - 1; i >= 0; i--) {
+      const p = this.pairs[i];
+      if (p.a !== b && p.b !== b) continue;
+      if (p.j >= 0) this.world.unjoin(p.j);
+      this.pairs.splice(i, 1);
+      was = true;
+    }
+    return was;
+  }
+
+  /**
+   * Once a frame, after the engine has stepped: pairs with a carried object are forgotten (the carried objects are
+   * returned, for the message); a pair whose two objects both have engine bodies and no live joint gets its joint.
+   */
+  sweep(): readonly RockBody[] {
+    const lifted = this.lifted;
+    lifted.length = 0;
+    for (const p of this.pairs) for (const o of [p.a, p.b]) if (o.state === 'carried' && !lifted.includes(o)) lifted.push(o);
+    for (const o of lifted) this.forget(o);
+    for (const p of this.pairs) {
+      const ha = this.rocks.handle(p.a) ?? -1, hb = this.rocks.handle(p.b) ?? -1;
+      if (p.j >= 0 && this.world.joined(p.j) && ha === p.ha && hb === p.hb) continue;
+      // (a body that went took its joint with it; one of the pair alone that is new has a stale one)
+      if (p.j >= 0) this.world.unjoin(p.j);
+      p.j = -1;
+      if (ha < 0 || hb < 0) continue;
+      p.j = this.world.joinFixed(ha, hb);
+      p.ha = ha; p.hb = hb;
+    }
+    return lifted;
+  }
+}

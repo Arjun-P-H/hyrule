@@ -16,6 +16,7 @@ import { elevation } from '../terrainMath';
 import { ROCK_MSG, dropRock, freeRocks, movedRock, rockMeet, rockOfCell, takeRock, type RockBody } from '../rocks/field';
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies } from './rocks';
+import { Joints } from './joints';
 import { Props } from './props';
 import { PROP_TIER } from '../rocks/tiers';
 import type { WindowReply, WindowRequest } from './windowWorker';
@@ -27,6 +28,9 @@ const O: [number, number] = [0, 0];
 /** The hero's push on what it walks into (N, eased to nothing over the last `ease` m/s under `speed`), and how far over a top (m) still rides it. */
 const PUSH = { force: 9000, speed: 1.6, ease: 0.4, onTop: 0.2 };
 const B = new Float64Array(13);
+/** An armed object at rest sticks to the crates and barrels whose middles are within `reach` × the mean of the two sizes, at most `most`. */
+const STICK = { reach: 1.25, most: 3 };
+const NEAR: RockBody[] = [];
 /** The hero: the object the game passes to collideRocks (its record is kept by object). */
 export type HeroBody = { x: number; y: number; z: number; yaw: number };
 const near64 = (v: number) => Math.round(v / 64) * 64;
@@ -46,6 +50,11 @@ export class PhysicsSession {
   private owned = new Set<RockBody>();
   private sentAt = -Infinity;
   private out: number[][] = [];
+  private stuck: Joints;
+  /** The object armed in the hero's hands: at its next rest it sticks to what it rests against. */
+  private armed: RockBody | null = null;
+  /** Joints made and broken, for the other players: sent once. */
+  private notes: number[][] = [];
   /** The rock the hero is walking into this frame, and the way from the hero to it. */
   private pushed: RockBody | null = null;
   private px = 0;
@@ -69,6 +78,7 @@ export class PhysicsSession {
     this.rocks = new RockBodies(this.world, seed);
     this.obstacles = new Obstacles(this.world, seed);
     this.props = new Props(seed);
+    this.stuck = new Joints(this.world, this.rocks);
   }
 
   /** Once a frame, ahead of the rocks' steps: (x, y, z) the hero. */
@@ -119,12 +129,41 @@ export class PhysicsSession {
     }
     const free = freeRocks();
     this.rocks.sweep(free);
+    for (const b of this.stuck.sweep()) this.notes.push(note(b, 5, null));
+    if (this.armed && !free.includes(this.armed)) this.armed = null;
+    else if (this.armed && this.armed.state === 'loose') this.rest(this.armed);
     for (const b of free) if (this.rocks.has(b) && b.state !== 'loose') this.obstacles.near(b.x, b.z);
     this.obstacles.sweep(dt);
   }
 
   /** One flying or rolling rock, after frame(). */
-  stepRock = (b: RockBody, dt: number): 'water' | 'ground' | 'rest' | null => this.rocks.step(b, dt);
+  stepRock = (b: RockBody, dt: number): 'water' | 'ground' | 'rest' | null => {
+    const what = this.rocks.step(b, dt);
+    // (the message that it sank says the rest)
+    if (what === 'water') this.stuck.forget(b);
+    return what;
+  };
+
+  /** Arms b (a crate or barrel in the hero's hands): at its next rest it sticks to what it rests against. */
+  stick(b: RockBody): void {
+    if (b.tier === PROP_TIER) this.armed = b;
+  }
+
+  /** The pairs of stuck objects. */
+  get joints(): number { return this.stuck.count; }
+
+  // The armed object has come to rest: it sticks to the nearest crates and barrels in reach, and is armed no more.
+  // shortcut: reach is by middles and sizes (the world has no "what touches this" yet), loose for barrels; upgrade with a contact query.
+  private rest(b: RockBody): void {
+    this.armed = null;
+    NEAR.length = 0;
+    for (const o of freeRocks()) {
+      if (o === b || o.tier !== PROP_TIER || o.state === 'carried' || this.rocks.handle(o) === undefined) continue;
+      if (Math.hypot(o.x - b.x, o.y - b.y, o.z - b.z) <= STICK.reach * 0.5 * (o.size + b.size)) NEAR.push(o);
+    }
+    NEAR.sort((p, q) => Math.hypot(p.x - b.x, p.y - b.y, p.z - b.z) - Math.hypot(q.x - b.x, q.y - b.y, q.z - b.z));
+    for (const o of NEAR.slice(0, STICK.most)) if (this.stuck.add(b, o)) this.notes.push(note(b, 4, o));
+  }
 
   get bodies(): number { return this.world.count; }
 
@@ -132,6 +171,8 @@ export class PhysicsSession {
   outgoing(now: number): readonly number[][] {
     const out = this.out, free = freeRocks();
     out.length = 0;
+    // (a joint made or broken is said once, so it does not wait)
+    if (this.notes.length) { out.push(...this.notes); this.notes.length = 0; }
     if (now - this.sentAt < 100) return out;
     this.sentAt = now;
     for (const b of this.owned) {
@@ -154,13 +195,23 @@ export class PhysicsSession {
     if (d.length !== 18 || d[0] !== ROCK_MSG.state) return;
     for (let i = 1; i < 18; i++) if (!Number.isFinite(d[i])) return;
     const [, tier, ix, iz, st] = d;
-    if (!Number.isInteger(tier) || !Number.isInteger(ix) || !Number.isInteger(iz) || !Number.isInteger(st) || st < 0 || st > 3) return;
+    if (!Number.isInteger(tier) || !Number.isInteger(ix) || !Number.isInteger(iz) || !Number.isInteger(st) || st < 0 || st > 5) return;
+    if (st >= 4) {
+      // stuck to (4: d[5..7] the other object's name) or unstuck from everything (5); the rest is 0
+      for (let i = st === 4 ? 8 : 5; i < 18; i++) if (d[i] !== 0) return;
+      if (tier !== PROP_TIER) return;
+      if (st === 4 && (d[5] !== PROP_TIER || !Number.isInteger(d[6]) || !Number.isInteger(d[7]))) return;
+      const a = this.props.ofCell(ix, iz), o = st === 4 ? this.props.ofCell(d[6], d[7]) : null;
+      if (!a || (st === 4 && !o)) return;
+      if (o) this.stuck.add(a, o); else this.stuck.forget(a);
+      return;
+    }
     if (Math.abs(Math.hypot(d[8], d[9], d[10], d[11]) - 1) > 0.01) return;
     const b = tier === PROP_TIER ? this.props.ofCell(ix, iz) : rockOfCell(tier, ix, iz, this.seed);
     if (!b) return;
     if (b.state === 'ground') takeRock(b);
     if (b.state === 'carried') return;
-    if (st === 3) { this.puppets.delete(b); if (tier === PROP_TIER) this.props.sunk(b); dropRock(b); return; }
+    if (st === 3) { this.puppets.delete(b); this.stuck.forget(b); if (tier === PROP_TIER) this.props.sunk(b); dropRock(b); return; }
     // (the wake box goes where this game's body is, before it is moved to the sender's)
     if (st === 2) this.rocks.release(b);
     b.x = d[5]; b.y = d[6]; b.z = d[7];
@@ -230,4 +281,9 @@ function workerSampler(): { sample: Sampler; stop(): void } {
 export async function startPhysics(seed: number, x: number, y: number, z: number): Promise<PhysicsSession> {
   const J = await loadJolt(), ws = workerSampler();
   return new PhysicsSession(J, seed, ws.sample, x, y, z, ws.stop);
+}
+
+/** A joint for the other players: st 4, a is stuck to o; st 5, a is stuck to nothing any more. */
+function note(a: RockBody, st: 4 | 5, o: RockBody | null): number[] {
+  return [ROCK_MSG.state, a.tier, a.ix, a.iz, st, o ? o.tier : 0, o ? o.ix : 0, o ? o.iz : 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 }
