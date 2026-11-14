@@ -139,13 +139,14 @@ Since 2026-11-14. Design: `docs/superpowers/specs/2026-11-14-joints-design.md`.
 - **Unsticking.** An object that is carried, sinks, or that another player says sank loses all its pairs. What it was
   stuck to stays where it is.
 - **The joint.** `PhysicsWorld.joinFixed(a, b)` / `unjoin(j)` / `joined(j)`: the engine's fixed constraint between two
-  bodies as they stand. `remove(h)` takes a body's joints out first (the engine wants that order).
+  bodies as they stand. A joint's handle is never given out twice. `remove(h)` takes a body's joints out first (the engine wants that order).
 - **The registry.** `physics/joints.ts` (`Joints`) holds pairs of `RockBody`, not engine handles: an object gets a new
   engine body every time it comes back into play (beyond 128 m and back, a puppet at rest), and once a frame any pair
   whose two objects both have bodies and no live joint gets its joint again.
 - **Other players.** The rock message's `st` has two more values, sent once: 4, stuck to (`d[5..7]` the other object's
   tier, ix, iz, the rest 0), and 5, unstuck from everything (the rest 0). They do not move the object or make it a
-  puppet. No new message type, so the routing is untouched.
+  puppet. A "stuck to" for two objects that do not lie together here (more than the reach + 0.5 m apart) is
+  dropped. No new message type, so the routing is untouched.
 
 Measured, a throwaway script (flat ground): two stuck 0.8 m crates stay 0.800 m apart over 5 s and sleep; the hero's
 walking push (9000 N) does not move the pair (it weighs as a stack); a stuck tower pushed at the top topples as one;

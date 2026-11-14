@@ -68,8 +68,10 @@ export class PhysicsWorld {
   private bodies: (Jolt.Body | null)[] = [];
   private kinds: BodyKind[] = [];
   private spare: number[] = [];
-  private joints: ({ c: Jolt.Constraint; a: number; b: number } | null)[] = [];
-  private spareJoints: number[] = [];
+  // (a joint's handle is never given out twice: a body's removal takes its joints, and whoever still holds such a
+  // handle must not find a later joint under it)
+  private joints = new Map<number, { c: Jolt.Constraint; a: number; b: number }>();
+  private nextJoint = 0;
   private dyn: number[] = [];
   private prev = new Float64Array(64 * POSE);
   private cur = new Float64Array(64 * POSE);
@@ -200,7 +202,7 @@ export class PhysicsWorld {
     const b = this.bodies[h];
     if (!b) return;
     // (the engine wants a joint gone before either of its bodies)
-    for (let j = 0; j < this.joints.length; j++) { const o = this.joints[j]; if (o && (o.a === h || o.b === h)) this.unjoin(j); }
+    for (const [j, o] of this.joints) if (o.a === h || o.b === h) this.unjoin(j);
     this.bi.RemoveBody(b.GetID());
     this.bi.DestroyBody(b.GetID());
     this.bodies[h] = null;
@@ -402,24 +404,23 @@ export class PhysicsWorld {
     J.destroy(st);
     this.sys.AddConstraint(c);
     this.bi.ActivateBody(A.GetID()); this.bi.ActivateBody(B.GetID());
-    const j = this.spareJoints.length ? this.spareJoints.pop()! : this.joints.length;
-    this.joints[j] = { c, a, b };
+    const j = this.nextJoint++;
+    this.joints.set(j, { c, a, b });
     return j;
   }
 
   /** Removes a joint (nothing if it is gone already). */
   unjoin(j: number): void {
-    const o = this.joints[j];
+    const o = this.joints.get(j);
     if (!o) return;
     this.sys.RemoveConstraint(o.c);
     for (const h of [o.a, o.b]) { const body = this.bodies[h]; if (body) this.bi.ActivateBody(body.GetID()); }
-    this.joints[j] = null;
-    this.spareJoints.push(j);
+    this.joints.delete(j);
   }
 
   /** Whether joint j still exists (remove() of either body removes it). */
   joined(j: number): boolean {
-    return !!this.joints[j];
+    return this.joints.has(j);
   }
 
   /** Bytes of the engine's heap in use (of a fixed 128 MB): for leak tests. */

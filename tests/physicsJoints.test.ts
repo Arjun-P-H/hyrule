@@ -186,3 +186,12 @@ test('walking into a crate pushes it; stuck to another, it does not move', async
     s.ses.dispose();
   }
 });
+
+test('a message that sticks two crates 3 m apart is dropped', async () => {
+  const s = await scene();
+  await put(s, -3);
+  s.ses.receive([ROCK_MSG.state, ...name(s.A), 4, ...name(s.B), ...zeros(10)]);
+  await step(s.ses, 2);
+  expect(s.ses.joints).toBe(0);
+  s.ses.dispose();
+});

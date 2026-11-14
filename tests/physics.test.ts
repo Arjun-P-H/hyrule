@@ -378,6 +378,18 @@ describe('fixed joints', () => {
     w.dispose();
   });
 
+  test('a joint handle is never given out twice: a holder of an old one cannot mistake a new joint for its own', () => {
+    const w = flat(), a = crate(w, 0), b = crate(w, 0.8), c = crate(w, 1.6);
+    const j = w.joinFixed(a, b);
+    w.remove(a);
+    const k = w.joinFixed(b, c);
+    expect(k).not.toBe(j);
+    expect(w.joined(j)).toBe(false);
+    w.unjoin(j);
+    expect(w.joined(k)).toBe(true);
+    w.dispose();
+  });
+
   test('200 joints made and removed leave the heap as it was', () => {
     const w = flat(), a = crate(w, 0), b = crate(w, 0.8);
     w.unjoin(w.joinFixed(a, b));

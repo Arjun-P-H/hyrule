@@ -203,6 +203,8 @@ export class PhysicsSession {
       if (st === 4 && (d[5] !== PROP_TIER || !Number.isInteger(d[6]) || !Number.isInteger(d[7]))) return;
       const a = this.props.ofCell(ix, iz), o = st === 4 ? this.props.ofCell(d[6], d[7]) : null;
       if (!a || (st === 4 && !o)) return;
+      // (only objects that lie together here too: a peer cannot weld crates metres apart, nor grow the list without end)
+      if (o && Math.hypot(o.x - a.x, o.y - a.y, o.z - a.z) > STICK.reach * 0.5 * (o.size + a.size) + 0.5) return;
       if (o) this.stuck.add(a, o); else this.stuck.forget(a);
       return;
     }
