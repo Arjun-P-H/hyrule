@@ -126,7 +126,45 @@ drifts downhill as it is pushed. The hero climbed the 1.3 m crate, which did not
 
 Not checked in the real game: the ride, the barrel, a stack.
 
+## Sticking objects together
+
+Since 2026-11-14. Design: `docs/superpowers/specs/2026-11-14-joints-design.md`.
+
+- **The key.** While carrying a crate or barrel, the guard key (K / right mouse) arms it (`combat/world.ts` calls
+  `session.stick(stone)` and plays `thud`). There is no other cue.
+- **Sticking.** When the armed object next lies still it is paired with each crate or barrel that has an engine body
+  and whose middle is within `1.25 × (size_a + size_b) / 2` of its own, nearest first, at most 3. Then it is armed no
+  more, whether or not anything was near. The measure is by middles and sizes (the world has no "what touches this"
+  yet), so it is loose for barrels.
+- **Unsticking.** An object that is carried, sinks, or that another player says sank loses all its pairs. What it was
+  stuck to stays where it is.
+- **The joint.** `PhysicsWorld.joinFixed(a, b)` / `unjoin(j)` / `joined(j)`: the engine's fixed constraint between two
+  bodies as they stand. `remove(h)` takes a body's joints out first (the engine wants that order).
+- **The registry.** `physics/joints.ts` (`Joints`) holds pairs of `RockBody`, not engine handles: an object gets a new
+  engine body every time it comes back into play (beyond 128 m and back, a puppet at rest), and once a frame any pair
+  whose two objects both have bodies and no live joint gets its joint again.
+- **Other players.** The rock message's `st` has two more values, sent once: 4, stuck to (`d[5..7]` the other object's
+  tier, ix, iz, the rest 0), and 5, unstuck from everything (the rest 0). They do not move the object or make it a
+  puppet. No new message type, so the routing is untouched.
+
+Measured, a throwaway script (flat ground): two stuck 0.8 m crates stay 0.800 m apart over 5 s and sleep; the hero's
+walking push (9000 N) does not move the pair (it weighs as a stack); a stuck tower pushed at the top topples as one;
+40 moving crates step in 0.246 ms with no joints and 0.448 ms with 20.
+
+Measured, the real game (`bun bench/physicsSync.ts --stick`, spawn camp, two players, 3 runs): a crate armed and put
+down 0.95 m from the other, then walked into for 2 s, moved 0.00 m and was still 0.95 m from it; lifted off, put down
+alone 3.2 m away and walked into, it moved 0.88 / 0.90 / 0.88 m. The other player's crates lay within 0.153 m of the
+first's. That run does not show whether the other player has the joint (nothing there pushed the pair); the tests
+cover the message. Put down 0.98 m apart instead, the stuck pair pivoted about its far end when pushed at one end.
+
+Carts: in the same script, a crate on two barrels lying on their sides, each hinged to it about its own axis, pushed at
+9000 N for 2 s: the 0.8 m crate moved 2.59 m and the 1.3 m crate 1.94 m; both coast 0.3–0.5 m and stay level. Not
+built: a camp has one barrel, a barrel is put down upright, and the big crate cannot be lifted. Carts need their own
+parts and a way to place them.
+
 ## Hooks for what comes next
+
+A hinge (a wheel) is one more joint kind beside `joinFixed`; the registry in `physics/joints.ts` holds it unchanged.
 
 Tested in `tests/physics.test.ts`, used by nothing yet.
 
@@ -164,6 +202,9 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 - The hero and loose objects: objects do not feel the hero's weight; a flying crate is not stopped by the hero; no
   pushing pose; foes, rivals and horses neither push nor ride; a crate another player is moving is not pushed; the
   hero's facing does not turn with a spinning crate underfoot; a small crate is climbed only by jumping at it.
+- Sticking: no wheels, hinges or carts; no prompt or glow for armed or stuck; nothing sticks to rocks, trees, the
+  land, foes or the hero; the partner is whatever is near at rest, not chosen; a player who joins later does not learn
+  of joints made before; a joint cannot be broken by force.
 
 ## Checking it
 

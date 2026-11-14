@@ -12,6 +12,8 @@
  *                                                                   It stands the hero by writing `cam.hero`, not by walking.
  *   bun bench/physicsSync.ts --base=http://localhost:3100 --push    the hero walks (W, 2 s) into a 0.8 m crate, then the 1.3 m one:
  *                                                                   the first is pushed 1–4.5 m, the second stays (docs/PHYSICS.md).
+ *   bun bench/physicsSync.ts --base=http://localhost:3100 --stick   the hero lifts a 0.8 m crate, arms it (K), puts it down beside the other:
+ *                                                                   walked into, the stuck crate stays; lifted off and put down alone, it is pushed.
  */
 import { launchChrome, connectToPage, type CDPSession, type ChromeHandle } from './lib/chrome';
 import { CHARACTERS } from '../src/lib/hero/characters';
@@ -24,7 +26,8 @@ import { mkdirSync } from 'node:fs';
 import { rockBodiesNear, type RockBody } from '../src/lib/rocks/field';
 
 const PUSH = process.argv.includes('--push');
-const PROP = PUSH || process.argv.includes('--prop');
+const STICK = process.argv.includes('--stick');
+const PROP = PUSH || STICK || process.argv.includes('--prop');
 const BASE = process.argv.slice(2).find((a) => a.startsWith('--base='))?.split('=')[1] ?? 'http://localhost:3100';
 
 async function evalIn<T>(cdp: CDPSession, expression: string): Promise<T> {
@@ -104,6 +107,54 @@ try {
     mkdirSync('bench/out', { recursive: true });
     const shot = await a.cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
     await Bun.write('bench/out/props.png', Buffer.from(shot.data, 'base64'));
+    if (STICK) {
+      const [A, B] = free.filter((f) => Math.abs(f.size - 0.8) < 0.01);
+      const stand = (x: number, z: number, yaw: number) => evalIn(a.cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${x}; h.y = ${elevation(x, z, seed, 0) + PLAYER.groundBias}; h.z = ${z}; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = ${yaw}; c.yaw = ${yaw}; c.pitch = 0.1; })()`);
+      const settled = async (r: RockBody) => { await waitFor(a.cdp, `window.__hyrule.freeRocks().find((r) => r.tier === ${r.tier} && r.iz === ${r.iz} && r.ix === ${r.ix})?.state === 'loose'`, 'the crate at rest', 15_000); await Bun.sleep(1500); };
+      /** Lift A (from the side away from B), carry it to `far` m from B on A's side, arm it or not, put it down. */
+      const move = async (far: number, arm: boolean) => {
+        const at = (await rockIn(a.cdp, A))!, b = (await rockIn(a.cdp, B))!;
+        const d = Math.hypot(at.x - b.x, at.z - b.z), ux = (at.x - b.x) / d, uz = (at.z - b.z) / d;
+        await stand(at.x + ux * (0.6 + A.reach), at.z + uz * (0.6 + A.reach), Math.atan2(-ux, -uz));
+        await Bun.sleep(500);
+        await tap(a.cdp, 'KeyE', 'e', 69);
+        await waitFor(a.cdp, `window.__hyrule.combat.act === 'carry'`, 'the crate in hand', 5000);
+        await stand(b.x + ux * (0.4 + A.reach + far), b.z + uz * (0.4 + A.reach + far), Math.atan2(-ux, -uz));
+        await Bun.sleep(300);
+        if (arm) { await tap(a.cdp, 'KeyK', 'k', 75); await Bun.sleep(200); }
+        await tap(a.cdp, 'KeyE', 'e', 69);
+        await Bun.sleep(1500);
+        await settled(A);
+      };
+      /** Walk into A for 2 s, across the line from B to A, away from the fire: how far A went, and the two clients' gaps. */
+      const walkInto = async () => {
+        const at = (await rockIn(a.cdp, A))!;
+        const d = Math.hypot(at.x - camp.x, at.z - camp.z), vx = (at.x - camp.x) / d, vz = (at.z - camp.z) / d;
+        await stand(at.x - vx * 1.5, at.z - vz * 1.5, Math.atan2(vx, vz));
+        await Bun.sleep(500);
+        await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+        await Bun.sleep(2000);
+        await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+        await Bun.sleep(2500);
+        const now = (await rockIn(a.cdp, A))!;
+        const gaps: number[] = [];
+        for (const r of [A, B]) { const m = (await rockIn(a.cdp, r))!, t = await rockIn(b.cdp, r); gaps.push(t ? Math.hypot(m.x - t.x, m.y - t.y, m.z - t.z) : Infinity); }
+        const o = (await rockIn(a.cdp, B))!;
+        return { moved: Math.hypot(now.x - at.x, now.z - at.z), apart: Math.hypot(now.x - o.x, now.y - o.y, now.z - o.z), gap: Math.max(...gaps) };
+      };
+      // (a stuck pair is too heavy to slide but can pivot about its far end, so the test is that the two stay as far apart as they were)
+      const between = async () => { const p = (await rockIn(a.cdp, A))!, o = (await rockIn(a.cdp, B))!; return Math.hypot(p.x - o.x, p.y - o.y, p.z - o.z); };
+      await move(0.7, true);
+      const d1 = await between(), one = await walkInto();
+      console.log(`stuck: A put down ${d1.toFixed(2)} m from B; walked into, A moved ${one.moved.toFixed(2)} m and is ${one.apart.toFixed(2)} m from B; the other player's crates within ${one.gap.toFixed(3)} m`);
+      await move(3, false);
+      const d2 = await between(), two = await walkInto();
+      console.log(`lifted off and put down alone, not armed: A ${d2.toFixed(2)} m from B; walked into, A moved ${two.moved.toFixed(2)} m and is ${two.apart.toFixed(2)} m from B; the other player's crates within ${two.gap.toFixed(3)} m`);
+      const good = Math.abs(one.apart - d1) < 0.05 && one.gap <= 0.5 && two.moved > 0.8 && two.gap <= 0.5;
+      console.log(`stick: ${good ? 'ok' : 'FAILED'}`);
+      if (!good) ok = false;
+      stones = [];
+    }
     if (PUSH) {
       for (const size of [0.8, 1.3]) {
         const r = free.find((f) => Math.abs(f.size - size) < 0.01)!;
