@@ -369,6 +369,21 @@ export const rockFloorSlope = { gx: 0, gz: 0 };
 
 type Body = { x: number; z: number; vx: number; vz: number };
 
+/** What the last collideRocks(s, …) met. nx, nz: level, unit, from the wall rock to s. into: the speed (m/s, ≥ 0) of s
+ *  into that rock, which was dropped. top: the height of the floor rock's top under s. */
+export type RockMeet = { wall: RockBody | null; nx: number; nz: number; into: number; floor: RockBody | null; top: number };
+// (per body: foes and rivals call collideRocks too)
+const MET = new WeakMap<object, RockMeet>();
+/** The record of body s (the object passed to collideRocks), or undefined if it never was. Callers may clear wall and floor. */
+export function rockMeet(s: object): RockMeet | undefined {
+  return MET.get(s);
+}
+function hitWall(m: RockMeet, b: RockBody, nx: number, nz: number, vn: number): void {
+  const into = Math.max(0, -vn);
+  if (m.wall && into < m.into) return;
+  m.wall = b; m.nx = nx; m.nz = nz; m.into = into;
+}
+
 /**
  * A body (radius `radius`, feet at `feetY`, `height` tall) among the rocks: pushed out of any it walks into (and
  * its velocity into the rock dropped, so it slides round it), and the highest rock top under it within a step
@@ -378,19 +393,23 @@ type Body = { x: number; z: number; vx: number; vz: number };
 export function collideRocks(s: Body, feetY: number, seed: number, radius: number, stepUp: number, height: number, walkSlope: number): number {
   let floor = -Infinity;
   rockFloorSlope.gx = 0; rockFloorSlope.gz = 0;
+  let met = MET.get(s);
+  if (!met) MET.set(s, met = { wall: null, nx: 0, nz: 0, into: 0, floor: null, top: 0 });
+  met.wall = null; met.floor = null; met.into = 0;
   rockBodiesNear(s.x, s.z, seed, radius + 0.3, NEAR);
   for (const b of NEAR) {
     let dx = s.x - b.x, dz = s.z - b.z;
     const reach = b.reach + radius + 0.1;
     if (dx * dx + dz * dz > reach * reach) continue;
-    if (b.state === 'flying' || b.state === 'rolling') {
-      // (a rock on the move: a ball)
+    if ((b.state === 'flying' || b.state === 'rolling') && b.tier !== PROP_TIER) {
+      // (a rock on the move: a ball; a crate or barrel keeps its shape)
       if (feetY > b.y + b.roll || feetY + height < b.y - b.roll) continue;
       const d = Math.hypot(dx, dz), min = radius + b.roll * 0.9;
       if (d >= min) continue;
       const nx = d > 1e-6 ? dx / d : 1, nz = d > 1e-6 ? dz / d : 0;
       s.x += nx * (min - d); s.z += nz * (min - d);
       const vn = s.vx * nx + s.vz * nz;
+      hitWall(met, b, nx, nz, vn);
       if (vn < 0) { s.vx -= vn * nx; s.vz -= vn * nz; }
       continue;
     }
@@ -439,6 +458,7 @@ export function collideRocks(s: Body, feetY: number, seed: number, radius: numbe
         }
         s.x += nx * push; s.z += nz * push;
         const vn = s.vx * nx + s.vz * nz;
+        hitWall(met, b, nx, nz, vn);
         if (vn < 0) { s.vx -= vn * nx; s.vz -= vn * nz; }
         dx = s.x - b.x; dz = s.z - b.z;
       }
@@ -453,6 +473,7 @@ export function collideRocks(s: Body, feetY: number, seed: number, radius: numbe
     }
     if (top > floor) {
       floor = top;
+      met.floor = b; met.top = top;
       const e = 0.25;
       const lo = top - 0.6;
       const xp = Math.max(lo, rockTopAt(b, s.x + e, s.z)), xm = Math.max(lo, rockTopAt(b, s.x - e, s.z));
