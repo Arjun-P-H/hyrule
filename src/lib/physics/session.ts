@@ -18,6 +18,7 @@ import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModu
 import { Obstacles, RockBodies } from './rocks';
 import { Joints } from './joints';
 import { Props } from './props';
+import { Rewinds } from './rewind';
 import { PROP_TIER } from '../rocks/tiers';
 import type { WindowReply, WindowRequest } from './windowWorker';
 
@@ -51,6 +52,10 @@ export class PhysicsSession {
   private sentAt = -Infinity;
   private out: number[][] = [];
   private stuck: Joints;
+  private rewinds: Rewinds;
+  /** The crates and barrels in play this frame, for the engine step's callback. */
+  private propsNow: RockBody[] = [];
+  private isPuppet = (b: RockBody): boolean => this.puppets.has(b);
   /** The object armed in the hero's hands: at its next rest it sticks to what it rests against. */
   private armed: RockBody | null = null;
   /** Joints made and broken, for the other players: sent once. */
@@ -64,6 +69,7 @@ export class PhysicsSession {
   private pz = 0;
   // (a limited force, not a kinematic hero: the big crate and a stack must not move by walking)
   private push = (): void => {
+    this.rewinds.step(this.propsNow, this.isPuppet);
     const h = this.pushed ? this.rocks.handle(this.pushed) : undefined;
     if (h === undefined) return;
     const w = this.world;
@@ -79,6 +85,7 @@ export class PhysicsSession {
     this.obstacles = new Obstacles(this.world, seed);
     this.props = new Props(seed);
     this.stuck = new Joints(this.world, this.rocks);
+    this.rewinds = new Rewinds(this.world, this.rocks);
   }
 
   /** Once a frame, ahead of the rocks' steps: (x, y, z) the hero. */
@@ -119,6 +126,8 @@ export class PhysicsSession {
       // touched off its middle slips aside and the hero walks past it)
       this.px = Math.sin(hero!.yaw); this.pz = Math.cos(hero!.yaw);
     }
+    this.propsNow.length = 0;
+    for (const b of freeRocks()) if (b.tier === PROP_TIER) this.propsNow.push(b);
     w.advance(dt, this.push);
     // the hero standing on a rock that moves goes with it (v + ω × r, level)
     const fh = floor ? this.rocks.handle(floor) : undefined;
@@ -129,6 +138,7 @@ export class PhysicsSession {
     }
     const free = freeRocks();
     this.rocks.sweep(free);
+    this.rewinds.sweep(this.isPuppet);
     for (const b of this.stuck.sweep()) this.notes.push(note(b, 5, null));
     if (this.armed && !free.includes(this.armed)) this.armed = null;
     else if (this.armed && this.armed.state === 'loose') this.rest(this.armed);
@@ -148,6 +158,16 @@ export class PhysicsSession {
   stick(b: RockBody): void {
     if (b.tier === PROP_TIER) this.armed = b;
   }
+
+  /** The key: ends the rewind under way, or starts one on the object the view points at. True if a rewind started. */
+  rewindAt(ex: number, ey: number, ez: number, dx: number, dy: number, dz: number): boolean {
+    if (this.rewinds.now) { this.rewinds.stop(); return false; }
+    const props = freeRocks().filter((b) => b.tier === PROP_TIER && b.state !== 'carried' && !this.puppets.has(b));
+    const b = this.rewinds.pick(props, ex, ey, ez, dx, dy, dz);
+    if (b) this.rewinds.start(b);
+    return !!b;
+  }
+  get rewinding(): boolean { return !!this.rewinds.now; }
 
   /** The pairs of stuck objects. */
   get joints(): number { return this.stuck.count; }

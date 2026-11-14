@@ -64,6 +64,9 @@ export class RockBodies {
   /** Its engine body, if it has one. */
   handle(b: RockBody): number | undefined { return this.of.get(b); }
 
+  /** The game itself moves b now: it is not a rock merely woken by a neighbour (so it is sent to the other players). */
+  own(b: RockBody): void { this.woken.delete(b); }
+
   /** True while b was woken by a neighbour and has moved less than PASSIVE_MOVE from where it lay. */
   passive(b: RockBody): boolean {
     const p = this.woken.get(b);
