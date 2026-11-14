@@ -323,3 +323,73 @@ describe('memory', () => {
     probe.dispose();
   });
 });
+
+describe('fixed joints', () => {
+  const flat = () => { const w = new PhysicsWorld(J, G); w.addBox(200, 1, 200, 0, -1, 0, 'static'); return w; };
+  const crate = (w: PhysicsWorld, x: number) => w.addBox(0.4, 0.4, 0.4, x, 0.4, 0);
+  const apart = (w: PhysicsWorld, a: number, b: number) => { w.read(a, S); w.read(b, T); return Math.hypot(S[0] - T[0], S[1] - T[1], S[2] - T[2]); };
+  /** Two crates 0.8 m apart at rest, struck by a stone: the widest they were apart, and whether both sleep at the end. */
+  const struck = (join: boolean) => {
+    const w = flat(), a = crate(w, 0), b = crate(w, 0.8);
+    run(w, 120);
+    if (join) w.joinFixed(a, b);
+    w.setVelocity(w.addSphere(0.2, -3, 0.5, 0), 17, 1, 0);
+    // (and shoved away from the other: a stone alone hardly moves half a tonne)
+    w.setVelocity(a, -3, 0, 0);
+    let widest = 0;
+    run(w, 240, () => { widest = Math.max(widest, apart(w, a, b)); });
+    const out = { widest, end: apart(w, a, b), asleep: !w.isActive(a) && !w.isActive(b) };
+    w.dispose();
+    return out;
+  };
+
+  test('two crates joined keep their pose to each other when one is struck', () => {
+    const r = struck(true);
+    expect(Math.abs(r.end - 0.8)).toBeLessThan(0.01);
+    expect(r.asleep).toBe(true);
+  });
+
+  test('not joined, the struck crate leaves the other', () => {
+    expect(struck(false).widest).toBeGreaterThan(0.85);
+  });
+
+  test('unjoin frees them; joined() follows', () => {
+    const w = flat(), a = crate(w, 0), b = crate(w, 0.8);
+    run(w, 60);
+    const j = w.joinFixed(a, b);
+    expect(w.joined(j)).toBe(true);
+    w.unjoin(j);
+    expect(w.joined(j)).toBe(false);
+    w.unjoin(j);
+    w.setVelocity(a, -3, 0, 0);
+    run(w, 60);
+    expect(apart(w, a, b)).toBeGreaterThan(0.85);
+    w.dispose();
+  });
+
+  test('removing a body removes its joints', () => {
+    const w = flat(), a = crate(w, 0), b = crate(w, 0.8), c = crate(w, 1.6);
+    run(w, 60);
+    const j = w.joinFixed(a, b);
+    w.remove(a);
+    expect(w.joined(j)).toBe(false);
+    run(w, 60);
+    expect(w.joined(w.joinFixed(b, c))).toBe(true);
+    w.dispose();
+  });
+
+  test('200 joints made and removed leave the heap as it was', () => {
+    const w = flat(), a = crate(w, 0), b = crate(w, 0.8);
+    w.unjoin(w.joinFixed(a, b));
+    const before = w.memoryUsed();
+    for (let i = 0; i < 200; i++) w.unjoin(w.joinFixed(a, b));
+    expect(Math.abs(w.memoryUsed() - before)).toBeLessThan(4096);
+    w.dispose();
+  });
+
+  test('dispose with joints alive does not throw', () => {
+    const w = flat();
+    w.joinFixed(crate(w, 0), crate(w, 0.8));
+    expect(() => w.dispose()).not.toThrow();
+  });
+});
