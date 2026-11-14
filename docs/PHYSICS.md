@@ -191,6 +191,42 @@ player's lay 0.000 m from it.
 Not checked in the real game: a barrel, a thrown crate, a stuck pair, the hero riding a rewinding crate, ending it
 early (the tests cover the last four).
 
+## A gust and a float
+
+Since 2026-11-14. Design: `docs/superpowers/specs/2026-11-14-forces-design.md`. Code: `physics/forces.ts` (`Forces`),
+driven from the session's step callback after the rewind.
+
+- **Gust, key P** (`gust` in the key bindings; the design said U, which `tests/keybinds.test.ts` uses as its free
+  key). `session.gust(hero)`: for 0.3 s every crate and barrel with an engine body, not carried, not another player's
+  and not rewinding, whose middle is within 8 m of where the hero stood and within the cone about its facing (cosine
+  ≥ 0.8, level), gets a level force along the facing of `28000 N/m² × size² × (1 − distance / 8)`. A press within
+  1 s of the last starts nothing. Plays `swing`.
+- **Float, key O** (`float`). `session.floatAt(eye, view direction)` picks as the rewind does (30 m, cosine ≥ 0.95,
+  `viewPick` in `physics/rewind.ts`) among crates and barrels with a body. For 8 s the body's gravity factor is 0 and
+  each step it gets `m × (12 × (y₀ + 1 − y) − 6 × v_y)` upward and `−m × 2 × v` level (`PhysicsWorld.mass(h)`): it
+  rises 1 m over where it lay and hangs; the drag keeps a blown one in play. One at a time; a press while one floats
+  drops it and starts nothing. Plays `thud` (began or ended) or `empty`.
+- **Ends** after 8 s, on the second press, when the object is lifted or becomes another player's. A floating object
+  that loses its body keeps floating when it has one again (the factor is set every step), until the 8 s are over.
+- **Other players.** Nothing new: a blown or floating body is awake, so it is a moving rock and is sent. A floating
+  one never sleeps, so its owner sends it all the while; the other player's copy is a puppet with no forces.
+- **With the rest.** The walking push moves a floating object (the 1.3 m crate too). The hero rides one. Its journey
+  is recorded and can be rewound.
+
+Measured, a throwaway script (boxes, flat ground, full force): a gust moves a 0.8 m crate 3.35 m and a 1.3 m crate
+0.91 m; a floating one rises 0.92 m in 1 s with no overshoot, and a gust carries it 6.83 m / 4.20 m.
+
+Measured, the real game (`bun bench/physicsSync.ts --forces`, spawn camp, two players, 4 runs): a gust from 2 m moved
+the 0.8 m crate 1.12 m (every run); the floated 1.3 m crate hung 1.00 m up on both players' screens, went 1.73–1.77 m
+when walked into for 2 s, and after 8 s lay 0.01 m from its resting height over the land. The other player's crates
+lay 0.000 m from the first's.
+
+On sloping land a gust carries much further: in `tests/physicsForces.test.ts` (the camp, across the slope from the
+fire) the 0.8 m crate went 5.3 m and the 1.3 m crate 2.9 m, dropping 0.95 m.
+
+Not checked in the real game: barrels, a gust on a floating crate, the hero standing on one, the second press, the
+look and sound of either.
+
 ## Hooks for what comes next
 
 A hinge (a wheel) is one more joint kind beside `joinFixed`; the registry in `physics/joints.ts` holds it unchanged.
@@ -199,8 +235,6 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 
 | `PhysicsWorld` | Use |
 | :--- | :--- |
-| `setGravityFactor(h, f)` | one body's gravity: 0 floats, −1 falls up |
-| `addForce(h, fx, fy, fz)` | a force for the next step (wind): call it every step it blows |
 | `teleport(h, x, y, z, q…)` | elsewhere at once, speed and turning kept (through a portal) |
 | `wakeBox(x0, y0, z0, x1, y1, z1)` | wake what rested on a body that was removed |
 | `addActor`, `moveKinematic` | a kinematic capsule that pushes bodies (a hero or foe, should one ever be wanted in there) |
@@ -233,6 +267,10 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 - Sticking: no wheels, hinges or carts; no prompt or glow for armed or stuck; nothing sticks to rocks, trees, the
   land, foes or the hero; the partner is whatever is near at rest, not chosen; a player who joins later does not learn
   of joints made before; a joint cannot be broken by force.
+- Gust and float: crates and barrels only (no stones, hero, glider, foes, grass); no standing wind or updraft; one
+  floating object; no picture of the wind, no glow, no prompt, no cost; a floating object stuck to others does not
+  lift them; it hangs 1 m over where it lay, not over the land beneath it; the hero's weight is not felt, so a
+  floating crate can be ridden as far as it is blown; a gust is far stronger downhill.
 - Rewinding: crates and barrels only (no stones, foes or the hero); one object at a time; no glow, trail or prompt;
   a rewinding object is stopped by nothing in its way; of a stuck group only the picked object is played back (the
   others are dragged by their joints); a record is lost when the object's body is (the window leaves it).

@@ -16,6 +16,8 @@
  *                                                                   walked into, the stuck crate stays; lifted off and put down alone, it is pushed.
  *   bun bench/physicsSync.ts --base=http://localhost:3100 --rewind  the hero walks a 0.8 m crate away (W, 2 s), steps 5 m back, looks at it and
  *                                                                   presses Y: it goes back to where it was, for the other player too.
+ *   bun bench/physicsSync.ts --base=http://localhost:3100 --forces  P from 2 m blows a 0.8 m crate away; O floats the 1.3 m crate 1 m up, the hero
+ *                                                                   walks into it (W, 2 s), and after 8 s it is back on the land.
  */
 import { launchChrome, connectToPage, type CDPSession, type ChromeHandle } from './lib/chrome';
 import { CHARACTERS } from '../src/lib/hero/characters';
@@ -30,7 +32,8 @@ import { rockBodiesNear, type RockBody } from '../src/lib/rocks/field';
 const PUSH = process.argv.includes('--push');
 const STICK = process.argv.includes('--stick');
 const REWIND = process.argv.includes('--rewind');
-const PROP = PUSH || STICK || REWIND || process.argv.includes('--prop');
+const FORCES = process.argv.includes('--forces');
+const PROP = PUSH || STICK || REWIND || FORCES || process.argv.includes('--prop');
 const BASE = process.argv.slice(2).find((a) => a.startsWith('--base='))?.split('=')[1] ?? 'http://localhost:3100';
 
 async function evalIn<T>(cdp: CDPSession, expression: string): Promise<T> {
@@ -155,6 +158,47 @@ try {
       console.log(`lifted off and put down alone, not armed: A ${d2.toFixed(2)} m from B; walked into, A moved ${two.moved.toFixed(2)} m and is ${two.apart.toFixed(2)} m from B; the other player's crates within ${two.gap.toFixed(3)} m`);
       const good = Math.abs(one.apart - d1) < 0.05 && one.gap <= 0.5 && two.moved > 0.8 && two.gap <= 0.5;
       console.log(`stick: ${good ? 'ok' : 'FAILED'}`);
+      if (!good) ok = false;
+      stones = [];
+    }
+    if (FORCES) {
+      const stand = (x: number, z: number, yaw: number) => evalIn(a.cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${x}; h.y = ${elevation(x, z, seed, 0) + PLAYER.groundBias}; h.z = ${z}; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = ${yaw}; c.yaw = ${yaw}; c.pitch = 0.1; })()`);
+      const atRest = (r: RockBody) => `window.__hyrule.freeRocks().find((r) => r.tier === ${r.tier} && r.iz === ${r.iz} && r.ix === ${r.ix})?.state === 'loose'`;
+      const out = (r: RockBody) => { const d = Math.hypot(r.x - camp.x, r.z - camp.z); return [(r.x - camp.x) / d, (r.z - camp.z) / d]; };
+      const gap = async (r: RockBody) => { const m = (await rockIn(a.cdp, r))!, t = await rockIn(b.cdp, r); return t ? Math.hypot(m.x - t.x, m.y - t.y, m.z - t.z) : Infinity; };
+      // the gust
+      const A = free.find((f) => Math.abs(f.size - 0.8) < 0.01)!, [ax, az] = out(A);
+      await stand(A.x - ax * 2, A.z - az * 2, Math.atan2(ax, az));
+      await Bun.sleep(500);
+      const wasA = (await rockIn(a.cdp, A))!;
+      await tap(a.cdp, 'KeyP', 'p', 80);
+      await Bun.sleep(500);
+      await waitFor(a.cdp, atRest(A), 'the blown crate at rest', 10_000);
+      await Bun.sleep(1000);
+      const nowA = (await rockIn(a.cdp, A))!, blown = Math.hypot(nowA.x - wasA.x, nowA.z - wasA.z), gapA = await gap(A);
+      console.log(`gust: the 0.8 m crate went ${blown.toFixed(2)} m (${(nowA.y - wasA.y).toFixed(2)} m in height); the other player's ${gapA.toFixed(3)} m from it`);
+      // the float
+      const C = free.find((f) => f.size > 1.2)!, [cx, cz] = out(C);
+      const wasC = (await rockIn(a.cdp, C))!;
+      await stand(wasC.x - cx * 5, wasC.z - cz * 5, Math.atan2(cx, cz));
+      await Bun.sleep(700);
+      await tap(a.cdp, 'KeyO', 'o', 79);
+      const t0 = Date.now();
+      await Bun.sleep(2500);
+      const upA = (await rockIn(a.cdp, C))!.y - wasC.y, upB = ((await rockIn(b.cdp, C))?.y ?? NaN) - wasC.y;
+      await stand(wasC.x - cx * 1.5, wasC.z - cz * 1.5, Math.atan2(cx, cz));
+      await Bun.sleep(300);
+      await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+      await Bun.sleep(2000);
+      await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+      const hung = (await rockIn(a.cdp, C))!, pushed = Math.hypot(hung.x - wasC.x, hung.z - wasC.z);
+      await Bun.sleep(Math.max(0, 9500 - (Date.now() - t0)));
+      await waitFor(a.cdp, atRest(C), 'the dropped crate at rest', 10_000);
+      await Bun.sleep(1000);
+      const endC = (await rockIn(a.cdp, C))!, over = endC.y - elevation(endC.x, endC.z, seed, 0) - (wasC.y - elevation(wasC.x, wasC.z, seed, 0)), gapC = await gap(C);
+      console.log(`float: the 1.3 m crate rose ${upA.toFixed(2)} m (the other player's ${upB.toFixed(2)} m); walked into for 2 s it went ${pushed.toFixed(2)} m; after 8 s it lay ${over.toFixed(2)} m off its resting height over the land; the other player's ${gapC.toFixed(3)} m from it`);
+      const good = blown >= 1 && blown <= 6 && gapA <= 0.5 && upA > 0.7 && upA < 1.3 && upB > 0.7 && upB < 1.3 && pushed > 1 && Math.abs(over) < 0.3 && gapC <= 0.5;
+      console.log(`forces: ${good ? 'ok' : 'FAILED'}`);
       if (!good) ok = false;
       stones = [];
     }

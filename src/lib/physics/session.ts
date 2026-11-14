@@ -175,7 +175,7 @@ export class PhysicsSession {
   }
   get rewinding(): boolean { return !!this.rewinds.now; }
 
-  /** The key U: a gust from the hero along its facing. True if one began. */
+  /** The key P: a gust from the hero along its facing. True if one began. */
   gust(hero: HeroBody): boolean { return this.forces.gust(hero.x, hero.z, hero.yaw); }
 
   /** The key O: ends the float under way, or floats the object the view points at. True if a float began or ended. */
