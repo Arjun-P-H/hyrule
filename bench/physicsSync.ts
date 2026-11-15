@@ -38,6 +38,8 @@ const STICK = process.argv.includes('--stick');
 const REWIND = process.argv.includes('--rewind');
 const FORCES = process.argv.includes('--forces');
 const CONJURE = process.argv.includes('--conjure');
+/** --portal --far: the second portal beyond the land the engine knows (60 m off); the hero follows the crate through. */
+const FAR = process.argv.includes('--far');
 const PORTAL = process.argv.includes('--portal');
 const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || PORTAL || process.argv.includes('--prop');
 const BASE = process.argv.slice(2).find((a) => a.startsWith('--base='))?.split('=')[1] ?? 'http://localhost:3100';
@@ -174,7 +176,8 @@ try {
       const mid = Math.atan2(free.reduce((m, r) => m + r.x, 0) / free.length - camp.x, free.reduce((m, r) => m + r.z, 0) / free.length - camp.z) + Math.PI;
       const turns = [...Array(12)].map((_, k) => (k % 2 ? -1 : 1) * Math.ceil(k / 2) * Math.PI / 6);
       const way = mid + (turns.find((t) => gentle(mid + t, [10.5, 13.5, 16])) ?? 0);
-      const way2 = way + Math.PI / 2 + (turns.find((t) => gentle(way + Math.PI / 2 + t, [16, 17.5, 22, 28])) ?? 0);
+      const D2 = FAR ? 60 : 16;
+      const way2 = way + Math.PI / 2 + (turns.find((t) => gentle(way + Math.PI / 2 + t, [D2, D2 + 1.5, D2 + 6, D2 + 12])) ?? 0);
       const at = (t: number, d: number): [number, number] => [camp.x + Math.sin(t) * d, camp.z + Math.cos(t) * d];
       const plant = () => evalIn<End[]>(a.cdp, `(() => { const c = window.__hyrule.combat; c.portals.plant('veil', c.hero, c.time, window.__hyrule.seed); const p = c.portals.pairs[0]; return p ? [p.a, p.b].filter(Boolean).map((e) => ({ x: e.x, y: e.y, z: e.z, yaw: e.yaw })) : []; })()`);
       // the crate in hand
@@ -187,7 +190,7 @@ try {
       await stand(...at(way, 12), way);
       await Bun.sleep(400);
       await plant();
-      await stand(...at(way2, 16), way2);
+      await stand(...at(way2, D2), way2);
       await Bun.sleep(400);
       const ends = await plant(), linked = Date.now();
       if (ends.length !== 2) throw new Error(`the pair is not linked (${ends.length} portals)`);
@@ -208,11 +211,30 @@ try {
       }
       await Bun.sleep(1000);
       mine = await rockIn(a.cdp, A);
+      let on = NaN, hungOver = NaN;
+      if (FAR && mine) {
+        // it waits in the air at the far side; the hero comes (3 m behind the far portal), and it moves on
+        const hung = mine, f = (m: NonNullable<Seen>) => (m.x - p2.x) * Math.sin(p2.yaw) + (m.z - p2.z) * Math.cos(p2.yaw);
+        hungOver = hung.y - elevation(hung.x, hung.z, seed, 0);
+        await stand(p2.x - Math.sin(p2.yaw) * 3, p2.z - Math.cos(p2.yaw) * 3, p2.yaw);
+        const till = Date.now() + 15_000;
+        let moved = false;
+        while (Date.now() < till) {
+          mine = await rockIn(a.cdp, A);
+          if (mine && mine.state !== 'loose') moved = true;
+          if (moved && mine?.state === 'loose') break;
+          await Bun.sleep(50);
+        }
+        await Bun.sleep(1000);
+        mine = await rockIn(a.cdp, A);
+        if (mine) on = f(mine) - f(hung);
+        console.log(`far: it waited ${Math.hypot(hung.x - p2.x, hung.z - p2.z).toFixed(2)} m from the second portal, its middle ${hungOver.toFixed(2)} m over the land; when the hero came it went on ${on.toFixed(2)} m along the portal's facing`);
+      }
       const theirs = await rockIn(b.cdp, A);
       const d1 = mine ? Math.hypot(mine.x - p1.x, mine.z - p1.z) : NaN, d2 = mine ? Math.hypot(mine.x - p2.x, mine.z - p2.z) : NaN;
       const front = mine ? (mine.x - p2.x) * Math.sin(p2.yaw) + (mine.z - p2.z) * Math.cos(p2.yaw) : NaN;
       const gap = mine && theirs ? Math.hypot(mine.x - theirs.x, mine.y - theirs.y, mine.z - theirs.z) : Infinity;
-      const good = flew && threw <= 12 && d2 <= 15 && d1 > 12 && gap <= 0.5 && !!mine && mine.y - elevation(mine.x, mine.z, seed, 0) < 0.6;
+      const good = flew && threw <= 12 && (FAR ? on > 1.5 && d2 <= 40 : d2 <= 15) && d1 > 12 && gap <= 0.5 && !!mine && mine.y - elevation(mine.x, mine.z, seed, 0) < 0.6;
       console.log(`portals ${Math.hypot(p1.x - p2.x, p1.z - p2.z).toFixed(1)} m apart; thrown ${threw.toFixed(1)} s after the link; the crate lies ${d2.toFixed(2)} m from the second (${front.toFixed(2)} m before its front), ${d1.toFixed(2)} m from the first, its middle ${mine ? (mine.y - elevation(mine.x, mine.z, seed, 0)).toFixed(2) : '?'} m over the land; the other player's ${gap.toFixed(3)} m from it`);
       console.log(`portal: ${good ? 'ok' : 'FAILED'}`);
       if (!good) ok = false;

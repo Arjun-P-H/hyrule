@@ -57,6 +57,8 @@ export class RockBodies {
   private woken = new Map<RockBody, [number, number, number]>();
   /** Per body handle (KEPT numbers): the game changing a rock's place or speed (a throw, a shove, a foe struck) is seen and passed on. */
   private wrote = new Float64Array(64 * KEPT);
+  /** Crates and barrels the window left while they moved: where each stopped and the velocity it had. */
+  private held = new Map<RockBody, number[]>();
   constructor(private world: PhysicsWorld, private seed: number) {}
 
   get count(): number { return this.of.size; }
@@ -81,6 +83,8 @@ export class RockBodies {
     if (!w.windowHolds(b.x, b.z)) {
       this.release(b);
       if (b.tier !== PROP_TIER) return stepRock(b, dt, this.seed);
+      // (it waits there with what speed it had, as through a portal to far away: it moves on when the window comes)
+      this.held.set(b, [b.x, b.y, b.z, b.vx, b.vy, b.vz, b.wx, b.wy, b.wz]);
       b.state = 'loose';
       b.vx = 0; b.vy = 0; b.vz = 0; b.wx = 0; b.wy = 0; b.wz = 0;
       return 'rest';
@@ -127,7 +131,12 @@ export class RockBodies {
 
   /** A body lying still gets its engine body (awake: it settles on the land, then sleeps), if it has none and the window holds it. */
   ensure(b: RockBody): void {
-    if (b.state === 'carried' || b.state === 'ground' || this.of.has(b) || !this.world.windowHolds(b.x, b.z)) return;
+    if (b.state === 'carried' || b.state === 'ground') { this.held.delete(b); return; }
+    if (this.of.has(b) || !this.world.windowHolds(b.x, b.z)) return;
+    const k = this.held.get(b);
+    this.held.delete(b);
+    // (only where it stopped: one the game or another player has put elsewhere since is a crate lying still)
+    if (k && b.x === k[0] && b.y === k[1] && b.z === k[2]) { b.vx = k[3]; b.vy = k[4]; b.vz = k[5]; b.wx = k[6]; b.wy = k[7]; b.wz = k[8]; b.state = 'flying'; b.still = 0; }
     this.make(b);
   }
 

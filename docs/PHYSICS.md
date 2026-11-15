@@ -296,17 +296,21 @@ Since 2026-11-15. Design: `docs/superpowers/specs/2026-11-15-portal-objects-desi
   another, one carried (it goes with the hero). At most one passage a rock a frame.
 - **Other players.** Nothing new: the owner's next message puts the copy at the far side.
 - **Beyond the window.** The engine knows the land in a 63.5 m square about the hero. An object that comes out
-  where the window does not hold follows the rule every moving object does there: a crate or barrel stops at rest
-  (in the air if it was) and falls when the window comes; a stone flies on as the old, engine-less rock.
+  where the window does not hold follows the rule every moving object does there: a crate or barrel waits at rest
+  (in the air if it was), and when the window comes it moves on with the velocity and spin it had (`RockBodies` keeps
+  them with the place it stopped at; one put elsewhere since is a crate lying still); a stone flies on as the old,
+  engine-less rock.
 - **Harm.** On the frame a rock passes, `session.passed` names it and `combat/world.ts` tests no hit for it: the
   line from where it was to where it is crosses the land between the portals, not a path it took.
 
 Measured, the real game (`bun bench/physicsSync.ts --portal`, spawn camp, two players, 4 runs): two linked portals
 30.0 m apart; a 0.8 m crate thrown from 3 m behind the first came to rest 1.84–1.95 m before the front of the
 second, 31.7–31.8 m from the first, its middle 0.40 m over the land (checked in the fourth run); the other player's
-lay 0.000 m from it.
+lay 0.000 m from it. With `--far` (3 runs) the second portal is 63.0 m from the first, beyond the window: the
+thrown crate waited 0.17 m from it, its middle 1.50 m over the land; when the hero came (3 m behind that portal) it
+went on 2.66–2.71 m along the portal's facing and lay 0.40 m over the land, the other player's 0.000 m from it.
 
-Not checked in the real game: a stone, a pushed or blown crate, a floating one, the far portal beyond the window, a
+Not checked in the real game: a stone, a pushed or blown crate, a floating one, a
 rewind after a passage (the tests cover the last three for a crate), how it looks as it passes.
 
 ## Hooks for what comes next
@@ -335,14 +339,14 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 
 - On cliffs the height field can sit tens of centimetres off `elevation()` (0.5 m samples).
 - Through portals: an object passes whole when its middle does (nothing is drawn half through, and a 1.3 m
-  crate's edges overhang the ring); a stuck object does not pass; the far side beyond the window keeps no speed; two
+  crate's edges overhang the ring); a stuck object does not pass; beyond the window it waits in the air until the hero comes, then moves on; two
   portals set so that what leaves one enters the other keep passing it until the pair fades. Nothing follows the hero
   through the land's portal to the clouds.
 - Not the same on two machines; see "Other players". Corrections snap, with no smoothing.
 - A rock lying still loses its body when the window leaves it (and a puppet's when it comes to rest): it is solid
   to other rocks again once it moves (a prop gets a body again the next frame).
-- A crate that leaves the land's window while moving stops where it is, in the air if it was in the air, until the
-  player comes back near it.
+- A crate that leaves the land's window while moving waits where it is, in the air if it was in the air, until the
+  player comes near; then it moves on as it was moving (time stood still for it).
 - The window lags a worker's reply behind the hero: a rock thrown in the first moments of a session, before the
   first window arrives, is the old rock.
 - The hero and loose objects: objects do not feel the hero's weight; a flying crate is not stopped by the hero; no

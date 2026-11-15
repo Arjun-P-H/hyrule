@@ -94,7 +94,8 @@ turned) and in the real game with two players.
   portal further off than about 30 m has no land under it in the engine, and the existing rule for a moving object
   there applies: it stops where it is, at rest in the air, and drops when the hero comes near (through the portal
   or on foot). So a stone thrown through a distant portal arrives, hangs, and falls once the hero follows; its speed
-  is lost. Within the window it flies on.
+  is lost. Within the window it flies on. (Changed since: it now keeps its velocity while it waits and moves on
+  when the window comes, `docs/PHYSICS.md`, "Objects through portals".)
 - One frame passes between the passage and the engine body being at the far side: for that step the body flies on
   behind the near portal (it can touch what is there).
 - An object passes when its middle does: a 1.3 m crate's edges overhang a 1.8 m ring and pass with it.

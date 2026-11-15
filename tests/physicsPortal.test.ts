@@ -235,8 +235,8 @@ test('a floating crate that passes hangs as high over the far base', async () =>
   s.ses.dispose();
 });
 
-test('beyond the land the engine knows it stops at the far side, and falls when the hero comes', async () => {
-  const s = await scene(), A = s.A, P = pair(s, A, 200);
+test('beyond the land the engine knows it waits at the far side, and moves on with its speed when the hero comes', async () => {
+  const s = await scene(), A = s.A, P = pair(s, A, 260);
   s.ses.portals = [P];
   s.ses.outgoing(1e6);
   shove(s, A, 5);
@@ -246,14 +246,20 @@ test('beyond the land the engine knows it stops at the far side, and falls when 
   expect(flat(A, P.b)).toBeLessThan(2);
   expect(Math.hypot(A.vx, A.vy, A.vz)).toBe(0);
   expect(rests).toBe(1);
+  const hung = { x: A.x, z: A.z };
+  let fastest = 0;
   for (let i = 0; i < 600; i++) {
     s.ses.frame(DT, P.b.x, P.b.y, P.b.z);
     for (const r of freeRocks()) if (r.state === 'flying' || r.state === 'rolling') s.ses.stepRock(r, DT);
     await Promise.resolve();
+    fastest = Math.max(fastest, A.vx * Math.sin(P.b.yaw) + A.vz * Math.cos(P.b.yaw));
     if (i > 120 && A.state === 'loose' && A.y - E(A.x, A.z) < 0.6) break;
   }
   expect(A.state).toBe('loose');
   expect(A.y - E(A.x, A.z)).toBeLessThan(0.6);
+  // (out of the far portal as it went in: at speed, along the portal's facing)
+  expect(fastest).toBeGreaterThan(3);
+  expect(ahead(P.b, A) - ahead(P.b, hung)).toBeGreaterThan(0.5);
   s.ses.dispose();
 });
 
