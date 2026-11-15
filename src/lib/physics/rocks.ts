@@ -14,6 +14,7 @@ import { buildRockModels, ROCK_KINDS, ROCK_LODS, ROCK_VERTEX_BYTES } from '../ro
 import { PROP_TIER } from '../rocks/tiers';
 import { trunksNear, type Trunk } from '../forest/collision';
 import { surfaceAt } from '../terrainMath';
+import { ruinSiteAt, toBoxLocal } from '../ruins';
 import type { PhysicsWorld } from './world';
 
 let unit: Float32Array[] | null = null;
@@ -187,9 +188,11 @@ export class RockBodies {
 }
 
 const TR: Trunk[] = [], RB: RockBody[] = [];
+/** How near (m) a moving body must be to a ruin box's footprint for the box to have a body. */
+const RUIN_NEAR = 8;
 
 /**
- * The trunks (upright cylinders) and the boulders on their cells (hulls) round the moving bodies: asked for with near(),
+ * The trunks (upright cylinders), the boulders on their cells (hulls) and the ruins' stone (boxes) round the moving bodies: asked for with near(),
  * kept while asked for, gone `keep` s after the last asking.
  * shortcut: a tree is one cylinder of its hip radius (no branches, no lean), upgrade when bodies should rest in trees.
  */
@@ -211,6 +214,16 @@ export class Obstacles {
       const key = `r${b.key}`, o = this.of.get(key);
       if (o) o.seen = this.now;
       else this.of.set(key, { h: this.world.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'static'), seen: this.now, rock: b });
+    }
+    // a ruin's stone (the boxes the hero's collideRuins() meets), those within RUIN_NEAR of (x, z)
+    const site = ruinSiteAt(x, z, this.seed);
+    if (site) for (let i = 0; i < site.boxes.length; i++) {
+      const b = site.boxes[i], [u, v] = toBoxLocal(b, x, z);
+      if (Math.abs(u) > b.hx + RUIN_NEAR || Math.abs(v) > b.hz + RUIN_NEAR) continue;
+      const key = `u${site.x},${site.z},${i}`, o = this.of.get(key);
+      if (o) o.seen = this.now;
+      // (toBoxLocal's turn: local (u, v) is world (u cos + v sin, −u sin + v cos), a turn of `yaw` about the vertical)
+      else this.of.set(key, { h: this.world.addBox(b.hx, b.hy, b.hz, b.x, b.y, b.z, 'static', 0, Math.sin(b.yaw / 2), 0, Math.cos(b.yaw / 2)), seen: this.now });
     }
   }
 

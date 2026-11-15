@@ -30,6 +30,7 @@ import { elevation, slope } from '../src/lib/terrainMath';
 import { stoneClass } from '../src/lib/combat/stones';
 import { spawnCamp } from '../src/lib/combat/foes';
 import { PROP_TIER } from '../src/lib/rocks/tiers';
+import { ruinSitesNear, toBoxLocal } from '../src/lib/ruins';
 import { mkdirSync } from 'node:fs';
 import { rockBodiesNear, type RockBody } from '../src/lib/rocks/field';
 
@@ -41,7 +42,9 @@ const CONJURE = process.argv.includes('--conjure');
 /** --portal --far: the second portal beyond the land the engine knows (60 m off); the hero follows the crate through. */
 const FAR = process.argv.includes('--far');
 const PORTAL = process.argv.includes('--portal');
-const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || PORTAL || process.argv.includes('--prop');
+/** --ruin: a crate conjured on the nearest ruin's platform rests on the stone; thrown at a pillar it does not pass. */
+const RUIN = process.argv.includes('--ruin');
+const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || PORTAL || RUIN || process.argv.includes('--prop');
 const BASE = process.argv.slice(2).find((a) => a.startsWith('--base='))?.split('=')[1] ?? 'http://localhost:3100';
 
 async function evalIn<T>(cdp: CDPSession, expression: string): Promise<T> {
@@ -237,6 +240,52 @@ try {
       const good = flew && threw <= 12 && (FAR ? on > 1.5 && d2 <= 40 : d2 <= 15) && d1 > 12 && gap <= 0.5 && !!mine && mine.y - elevation(mine.x, mine.z, seed, 0) < 0.6;
       console.log(`portals ${Math.hypot(p1.x - p2.x, p1.z - p2.z).toFixed(1)} m apart; thrown ${threw.toFixed(1)} s after the link; the crate lies ${d2.toFixed(2)} m from the second (${front.toFixed(2)} m before its front), ${d1.toFixed(2)} m from the first, its middle ${mine ? (mine.y - elevation(mine.x, mine.z, seed, 0)).toFixed(2) : '?'} m over the land; the other player's ${gap.toFixed(3)} m from it`);
       console.log(`portal: ${good ? 'ok' : 'FAILED'}`);
+      if (!good) ok = false;
+      stones = [];
+    }
+    if (RUIN) {
+      type P = { ix: number; state: string; x: number; y: number; z: number };
+      const mine = (cdp: CDPSession) => evalIn<P | null>(cdp, `(() => { const r = window.__hyrule.freeRocks().find((r) => r.tier === ${PROP_TIER} && r.ix >= 524288); return r ? { ix: r.ix, state: r.state, x: r.x, y: r.y, z: r.z } : null; })()`);
+      const site = ruinSitesNear(camp.x, camp.z, 3000, seed, 1)[0], plat = site.boxes[0], cs = Math.cos(plat.yaw), sn = Math.sin(plat.yaw);
+      const pillar = site.boxes.find((q) => q.hx === 0.6 && q.hz === 0.6 && q.hy > 2)!;
+      const at = (u: number, v: number): [number, number] => [site.x + cs * u + sn * v, site.z - sn * u + cs * v];
+      const stand = (x: number, z: number, yaw: number) => evalIn(a.cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${x}; h.y = ${site.top + PLAYER.groundBias}; h.z = ${z}; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = ${yaw}; c.yaw = ${yaw}; c.pitch = 0.1; })()`);
+      // conjured on the platform
+      const along = Math.atan2(cs, -sn);
+      await stand(...at(-1.6, 0), along);
+      await Bun.sleep(4000);
+      await tap(a.cdp, 'Semicolon', ';', 186);
+      await Bun.sleep(3000);
+      const c1 = await mine(a.cdp), t1 = await mine(b.cdp);
+      const off = c1 ? c1.y - (site.top + 0.4) : NaN, gap1 = c1 && t1 ? Math.hypot(c1.x - t1.x, c1.y - t1.y, c1.z - t1.z) : Infinity;
+      console.log(`ruin ${Math.hypot(site.x - camp.x, site.z - camp.z).toFixed(0)} m from the camp, its top ${(site.top - elevation(site.x, site.z, seed, 0)).toFixed(2)} m over the land at its middle; the conjured crate is ${c1?.state}, its middle ${off.toFixed(2)} m off resting height on the stone; the other player's ${gap1.toFixed(3)} m from it`);
+      // lifted, and thrown at a pillar from 3.5 m
+      let lifted = !!c1;
+      if (c1) {
+        await stand(c1.x - cs * 1.17, c1.z + sn * 1.17, along);
+        await Bun.sleep(500);
+        await tap(a.cdp, 'KeyE', 'e', 69);
+        try { await waitFor(a.cdp, `window.__hyrule.combat.act === 'carry'`, 'the conjured crate in hand', 5000); } catch { lifted = false; }
+      }
+      const [pu, pv] = toBoxLocal(plat, pillar.x, pillar.z), side = pu > 0 ? -1 : 1, from = at(pu + side * 3.5, pv);
+      const dx = (pillar.x - from[0]) / 3.5, dz = (pillar.z - from[1]) / 3.5;
+      await stand(...from, Math.atan2(dx, dz));
+      await Bun.sleep(600);
+      await tap(a.cdp, 'KeyJ', 'j', 74);
+      let flew = false, c2: P | null = null;
+      const until = Date.now() + 12_000;
+      while (Date.now() < until) {
+        c2 = await mine(a.cdp);
+        if (c2?.state === 'flying' || c2?.state === 'rolling') flew = true;
+        if (flew && c2?.state === 'loose') break;
+        await Bun.sleep(50);
+      }
+      await Bun.sleep(1000);
+      c2 = await mine(a.cdp);
+      const t2 = await mine(b.cdp), went = c2 ? (c2.x - from[0]) * dx + (c2.z - from[1]) * dz : NaN, gap2 = c2 && t2 ? Math.hypot(c2.x - t2.x, c2.y - t2.y, c2.z - t2.z) : Infinity;
+      console.log(`lifted: ${lifted ? 'yes' : 'no'}; thrown at a pillar 3.5 m off (${(2 * pillar.hy).toFixed(1)} m tall): it ${flew ? 'flew' : 'did not fly'} and lies ${went.toFixed(2)} m along the throw; the other player's ${gap2.toFixed(3)} m from it`);
+      const good = !!c1 && c1.state === 'loose' && Math.abs(off) < 0.1 && gap1 <= 0.5 && lifted && flew && went < 3.5 - 0.6 && gap2 <= 0.5;
+      console.log(`ruin: ${good ? 'ok' : 'FAILED'}`);
       if (!good) ok = false;
       stones = [];
     }

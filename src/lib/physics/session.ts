@@ -23,6 +23,7 @@ import { Forces } from './forces';
 import { portalPass, type PortalPair } from './portalPass';
 import { PROP_TIER, ROCK_PROP_KIND } from '../rocks/tiers';
 import { worldOf } from '../world';
+import { ruinSiteAt, toBoxLocal } from '../ruins';
 import type { WindowReply, WindowRequest } from './windowWorker';
 
 /** n × n heights s apart from (x0, z0), each the land's height − oy, heights[z * n + x]. */
@@ -251,10 +252,16 @@ export class PhysicsSession {
 
   /** The key ;: this player's crate appears before the hero (it vanishes from where it was). False if it cannot stand there or is in the hero's hands. */
   conjure(hero: HeroBody): boolean {
-    const x = hero.x + Math.sin(hero.yaw) * CONJURE.ahead, z = hero.z + Math.cos(hero.yaw) * CONJURE.ahead, land = elevation(x, z, this.seed, 0);
+    const x = hero.x + Math.sin(hero.yaw) * CONJURE.ahead, z = hero.z + Math.cos(hero.yaw) * CONJURE.ahead, soil = elevation(x, z, this.seed, 0);
+    // (on a ruin's stone, where the hero stands on it: the top of the box under the place, if the hero could step onto it)
+    let land = soil;
+    for (const r of ruinSiteAt(x, z, this.seed)?.boxes ?? []) {
+      const [u, v] = toBoxLocal(r, x, z), top = r.y + r.hy;
+      if (Math.abs(u) <= r.hx && Math.abs(v) <= r.hz && top > land && top <= hero.y + 0.6) land = top;
+    }
     // (no rocks on the clouds, and rock messages are sent on the land only)
     if (worldOf(this.seed) !== 'land') return false;
-    if (this.mine?.state === 'carried' || land < waterLevel(x, z, this.seed) + 0.3 || slope(x, z, this.seed) > 0.5) return false;
+    if (this.mine?.state === 'carried' || land < waterLevel(x, z, this.seed) + 0.3 || (land === soil && slope(x, z, this.seed) > 0.5)) return false;
     for (const o of freeRocks()) if (o !== this.mine && o.tier === PROP_TIER && Math.hypot(o.x - x, o.y - (land + 0.4), o.z - z) < CONJURE.clear) return false;
     let b = this.mine;
     if (!b) {

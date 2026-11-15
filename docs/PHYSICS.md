@@ -313,6 +313,28 @@ went on 2.66–2.71 m along the portal's facing and lay 0.40 m over the land, th
 Not checked in the real game: a stone, a pushed or blown crate, a floating one, a
 rewind after a passage (the tests cover the last three for a crate), how it looks as it passes.
 
+## Ruins
+
+A ruin's stone (its platform, pillars, lintels, steps and walls: the boxes of `ruins.ts`, the ones the hero's
+`collideRuins` meets, and the blocks of the land ↔ clouds portal's ring) is solid to every object the engine moves.
+`Obstacles.near()` (`physics/rocks.ts`), which already gives the trunks and lying boulders round each moving body
+their static bodies, gives each box of the site whose footprint is within 8 m a static box turned by the site's yaw;
+they are freed 2 s after nothing moves near, as the trunks are. A crate asleep on a platform keeps its place while the
+stone has no body, and the stone is back before a woken crate has sunk (tested).
+
+A crate conjured where the hero stands on a ruin appears over the stone: the place's ground is the higher of the
+land and the top of a box under it that is no more than 0.6 m over the hero's feet (the slope rule is the land's
+only).
+
+Measured, the real game (`bun bench/physicsSync.ts --ruin`, the ruin 418 m from the spawn camp, two players, 1
+run): a crate conjured on the platform (1.72 m over the land at its middle) lay 0.02 m from its resting height on the
+stone; lifted and thrown at a 7.9 m pillar from 3.5 m it lay 2.50 m along the throw; the other player's 0.000 m from
+it both times.
+
+Not solid to loose objects, by choice: foes (frozen or not: `combat/world.ts` reads a thrown object's speed after
+its step to decide harm, and a solid foe would stop it first) and the colossus (its collision is a skinned mesh
+rebuilt every frame). Design: `docs/superpowers/specs/2026-11-15-ruins-solid-design.md`.
+
 ## Hooks for what comes next
 
 A hinge (a wheel) is one more joint kind beside `joinFixed`; the registry in `physics/joints.ts` holds it unchanged.
