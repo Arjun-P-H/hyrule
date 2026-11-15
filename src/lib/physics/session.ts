@@ -20,6 +20,7 @@ import { Joints } from './joints';
 import { Props } from './props';
 import { Rewinds, viewPick } from './rewind';
 import { Forces } from './forces';
+import { portalPass, type PortalPair } from './portalPass';
 import { PROP_TIER, ROCK_PROP_KIND } from '../rocks/tiers';
 import { worldOf } from '../world';
 import type { WindowReply, WindowRequest } from './windowWorker';
@@ -30,7 +31,7 @@ export type Sampler = (x0: number, z0: number, n: number, s: number, oy: number,
 const O: [number, number] = [0, 0];
 /** The hero's push on what it walks into (N, eased to nothing over the last `ease` m/s under `speed`), and how far over a top (m) still rides it. */
 const PUSH = { force: 9000, speed: 1.6, ease: 0.4, onTop: 0.2 };
-const B = new Float64Array(13);
+const B = new Float64Array(13), POSE = new Float64Array(13);
 /** An armed object at rest sticks to the crates and barrels whose middles are within `reach` × the mean of the two sizes, at most `most`. */
 const STICK = { reach: 1.25, most: 3 };
 const NEAR: RockBody[] = [];
@@ -64,6 +65,8 @@ export class PhysicsSession {
   private stuck: Joints;
   private rewinds: Rewinds;
   private forces: Forces;
+  /** The linked portals objects pass through (the game sets it each frame; a pair with no `b` is skipped). */
+  portals: readonly PortalPair[] = [];
   /** This player's conjured crate, and the other players' by name. */
   private mine: RockBody | null = null;
   private theirs = new Map<number, RockBody>();
@@ -176,7 +179,26 @@ export class PhysicsSession {
 
   /** One flying or rolling rock, after frame(). */
   stepRock = (b: RockBody, dt: number): 'water' | 'ground' | 'rest' | null => {
+    const px = b.x, pz = b.z;
     const what = this.rocks.step(b, dt);
+    // Through a linked portal: the rock and its engine body are put where it comes out. Not another player's, the one rewinding, or one stuck to another.
+    if (this.portals.length && what !== 'water' && (b.state === 'flying' || b.state === 'rolling') && !this.puppets.has(b) && b !== this.rewinds.now && !this.stuck.group(b).length) {
+      const y = b.y;
+      POSE[0] = b.x; POSE[1] = b.y; POSE[2] = b.z; POSE[3] = b.qx; POSE[4] = b.qy; POSE[5] = b.qz; POSE[6] = b.qw;
+      POSE[7] = b.vx; POSE[8] = b.vy; POSE[9] = b.vz; POSE[10] = b.wx; POSE[11] = b.wy; POSE[12] = b.wz;
+      if (portalPass(this.portals, px, pz, POSE)) {
+        b.x = POSE[0]; b.y = POSE[1]; b.z = POSE[2]; b.qx = POSE[3]; b.qy = POSE[4]; b.qz = POSE[5]; b.qw = POSE[6];
+        b.vx = POSE[7]; b.vy = POSE[8]; b.vz = POSE[9]; b.wx = POSE[10]; b.wy = POSE[11]; b.wz = POSE[12];
+        movedRock(b);
+        // (the body at once, not at its next step: the record, read before that step, would begin at the near side)
+        const h = this.rocks.handle(b);
+        if (h !== undefined) { this.world.teleport(h, b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw); this.world.setVelocity(h, b.vx, b.vy, b.vz, b.wx, b.wy, b.wz); }
+        // (no record across the gap: a rewind would drag it through the air between the two)
+        this.rewinds.forget(b);
+        this.forces.moved(b, b.y - y);
+        this.rocks.own(b);
+      }
+    }
     // (the message that it sank says the rest)
     if (what === 'water') this.stuck.forget(b);
     return what;

@@ -42,6 +42,11 @@ export class Forces {
     this.world.setGravityFactor(h, 0);
   }
 
+  /** b was put elsewhere, `dy` higher (through a portal): a float of it hangs that much higher. */
+  moved(b: RockBody, dy: number): void {
+    if (this.cur === b) this.y0 += dy;
+  }
+
   /** The floating object has its weight again. */
   drop(): void {
     const b = this.cur;
