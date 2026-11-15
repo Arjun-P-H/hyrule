@@ -274,3 +274,29 @@ test('conjured into a boulder it ends outside, at rest', async () => {
   expect(Math.hypot(c.x - rock.x, c.y - rock.y, c.z - rock.z)).toBeGreaterThan(0.4);
   ses.dispose();
 });
+
+test('a session made anew (back from the clouds) conjures under the same name; a crate once thrown harms no one as it appears', async () => {
+  const s = await scene(), h = open(s);
+  s.ses.conjure(h);
+  const c = s.ses.conjured!, ix = c.ix;
+  await step(s.ses, 5); await rested(s, c);
+  c.struck = 0; // (as a throw leaves it)
+  expect(s.ses.conjure(on(h, 6))).toBe(true);
+  expect(c.struck).toBe(0xffffffff);
+  s.ses.dispose();
+  const t = await scene();
+  expect(t.ses.conjure(open(t))).toBe(true);
+  expect(t.ses.conjured!.ix).toBe(ix);
+  t.ses.dispose();
+});
+
+test('in the clouds there is no conjuring, and no other player’s conjured crate', async () => {
+  resetRocks();
+  const ses = new PhysicsSession(J, SEED + 2 ** 32, async (x0, z0, n, s, oy) => sampleWindow(E, x0, z0, n, s, oy), camp.x, CY, camp.z);
+  for (let i = 0; i < 10; i++) { ses.frame(DT, camp.x, CY, camp.z); await Promise.resolve(); }
+  const n = props().length;
+  expect(ses.conjure(at(camp.x + 12, camp.z, 0))).toBe(false);
+  ses.receive(msg(1, 600000, camp.x + 12, CY + 0.4, camp.z));
+  expect(props().length).toBe(n);
+  ses.dispose();
+});

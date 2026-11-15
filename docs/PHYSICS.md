@@ -239,7 +239,9 @@ Since 2026-11-15. Design: `docs/superpowers/specs/2026-11-15-conjure-design.md`.
   crate appeared, `empty` if not.
 - **The object.** Each player has one: a 0.8 m crate, a `RockBody` of the props' tier in the free list like a camp's,
   so it is drawn, met by the hero, lifted, thrown, pushed, stuck, rewound, blown and floated as they are. Its name
-  is outside the camps': `ix` = 524288 + a random whole number under 524288 (picked on the first press), `iz` = 0.
+  is outside the camps': `ix` = 524288 + a random whole number under 524288, `iz` = 0. The name is picked once a
+  page, not once a session: a session made anew (the seed changed, back from the clouds) conjures the same crate.
+  On the land only: in the clouds the key does nothing and other players' conjured crates are not made.
 - **The press** puts it 1.6 m along the hero's facing, 0.7 m over the land, turned as the hero faces, as a `flying`
   rock of this game's own. Refused where the land is under 0.3 m over the water or steeper than 0.5, where a crate
   or barrel's middle is within 0.9 m, or while it is in the hero's hands.
@@ -306,7 +308,9 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 - Sticking: no wheels, hinges or carts; no prompt or glow for armed or stuck; nothing sticks to rocks, trees, the
   land, foes or the hero; the partner is whatever is near at rest, not chosen; a player who joins later does not learn
   of joints made before; a joint cannot be broken by force.
-- Conjured crate: one a player, one shape; drawn as a camp's crate; no cost, cooldown or limit on where it is left;
+- Conjured crate: a page reload gives the player a new name, and the old crate stays in the other players' games;
+  the 16 names a session knows from others are never given back (after 16, a new player's crate is not seen);
+  one a player, one shape; drawn as a camp's crate; no cost, cooldown or limit on where it is left;
   a player who joins later does not learn of it until it next moves; the place is not tested against boulders, trees
   or foes (the engine pushes it out of the first two); with stacking and sticking it is a stair anywhere.
 - Gust and float: crates and barrels only (no stones, hero, glider, foes, grass); no standing wind or updraft; one

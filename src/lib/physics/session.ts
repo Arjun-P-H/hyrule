@@ -21,6 +21,7 @@ import { Props } from './props';
 import { Rewinds, viewPick } from './rewind';
 import { Forces } from './forces';
 import { PROP_TIER, ROCK_PROP_KIND } from '../rocks/tiers';
+import { worldOf } from '../world';
 import type { WindowReply, WindowRequest } from './windowWorker';
 
 /** n × n heights s apart from (x0, z0), each the land's height − oy, heights[z * n + x]. */
@@ -38,6 +39,8 @@ const NEAR: RockBody[] = [];
  * high over the land it appears, how near another object's middle it may not appear, how many other players' are known.
  */
 const CONJURE = { from: 524288, size: 0.8, ahead: 1.6, over: 0.7, clear: 0.9, most: 16 };
+/** This player's conjured crate's name (ix), picked once a page: a session made anew (the seed changed, back from the clouds) keeps it, so the other players' copy is still the one crate. */
+let myName = 0;
 const conjuredBody = (ix: number): RockBody => looseBody(PROP_TIER, ix, 0, ROCK_PROP_KIND, CONJURE.size, Math.floor(Math.random() * 2 ** 32));
 /** The hero: the object the game passes to collideRocks (its record is kept by object). */
 export type HeroBody = { x: number; y: number; z: number; yaw: number };
@@ -210,13 +213,13 @@ export class PhysicsSession {
   /** The key ;: this player's crate appears before the hero (it vanishes from where it was). False if it cannot stand there or is in the hero's hands. */
   conjure(hero: HeroBody): boolean {
     const x = hero.x + Math.sin(hero.yaw) * CONJURE.ahead, z = hero.z + Math.cos(hero.yaw) * CONJURE.ahead, land = elevation(x, z, this.seed, 0);
+    // (no rocks on the clouds, and rock messages are sent on the land only)
+    if (worldOf(this.seed) !== 'land') return false;
     if (this.mine?.state === 'carried' || land < waterLevel(x, z, this.seed) + 0.3 || slope(x, z, this.seed) > 0.5) return false;
     for (const o of freeRocks()) if (o !== this.mine && o.tier === PROP_TIER && Math.hypot(o.x - x, o.y - (land + 0.4), o.z - z) < CONJURE.clear) return false;
     let b = this.mine;
     if (!b) {
-      let ix = 0;
-      do ix = CONJURE.from + Math.floor(Math.random() * CONJURE.from); while (this.theirs.has(ix));
-      b = this.mine = conjuredBody(ix);
+      b = this.mine = conjuredBody(myName ||= CONJURE.from + Math.floor(Math.random() * CONJURE.from));
     }
     // what it was to this game where it lay ends there: the float, the body (which wakes what rested on it), the joints, the record
     this.puppets.delete(b);
@@ -230,6 +233,8 @@ export class PhysicsSession {
     b.qx = 0; b.qy = Math.sin(hero.yaw / 2); b.qz = 0; b.qw = Math.cos(hero.yaw / 2);
     b.vx = 0; b.vy = 0; b.vz = 0; b.wx = 0; b.wy = 0; b.wz = 0;
     b.state = 'flying'; b.still = 0; b.age = 0;
+    // (it appears; it is not thrown: it harms no one as it drops)
+    b.struck = 0xffffffff;
     movedRock(b);
     addFree(b, this.seed);
     this.rocks.own(b);
@@ -240,7 +245,7 @@ export class PhysicsSession {
   /** The crate or barrel named (ix, iz): a camp's, this player's conjured one, or another player's (`make`: made if it is new and there is room). */
   private named(ix: number, iz: number, make: boolean): RockBody | null {
     if (ix < CONJURE.from) return this.props.ofCell(ix, iz);
-    if (iz !== 0) return null;
+    if (iz !== 0 || worldOf(this.seed) !== 'land') return null;
     if (this.mine?.ix === ix) return this.mine;
     let b = this.theirs.get(ix) ?? null;
     if (!b && make && this.theirs.size < CONJURE.most) this.theirs.set(ix, b = conjuredBody(ix));
