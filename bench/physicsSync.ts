@@ -26,6 +26,8 @@
  *                                                                   screens; walked into (W, 3 s) it rolls, for the other player too.
  *   bun bench/physicsSync.ts --base=http://localhost:3100 --limp    the hero is thrown limp (the game's throwHero, called in the page) at a ruin's pillar
  *                                                                   from 3 m: it stays before it and gets up on the stone.
+ *   bun bench/physicsSync.ts --base=http://localhost:3100 --more    what the other modes leave out: the barrel pushed, a crate stacked on another, the hero
+ *                                                                   riding a crate that moves, a thrown crate rewound. (Rocks are set moving in the page.)
  */
 import { launchChrome, connectToPage, type CDPSession, type ChromeHandle } from './lib/chrome';
 import { CHARACTERS } from '../src/lib/hero/characters';
@@ -51,9 +53,10 @@ const PORTAL = process.argv.includes('--portal');
 const BREAK = process.argv.includes('--break');
 const CART_MODE = process.argv.includes('--cart');
 const LIMP = process.argv.includes('--limp');
+const MORE = process.argv.includes('--more');
 /** --ruin: a crate conjured on the nearest ruin's platform rests on the stone; thrown at a pillar it does not pass. */
 const RUIN = process.argv.includes('--ruin');
-const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || PORTAL || RUIN || BREAK || CART_MODE || LIMP || process.argv.includes('--prop');
+const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || PORTAL || RUIN || BREAK || CART_MODE || LIMP || MORE || process.argv.includes('--prop');
 const BASE = process.argv.slice(2).find((a) => a.startsWith('--base='))?.split('=')[1] ?? 'http://localhost:3100';
 
 async function evalIn<T>(cdp: CDPSession, expression: string): Promise<T> {
@@ -314,6 +317,89 @@ try {
       if (brokeIt) console.log('it broke on the pillar: gone from both games');
       const good = !!c1 && c1.state === 'loose' && Math.abs(off) < 0.1 && gap1 <= 0.5 && lifted && flew && (brokeIt || (went < 3.5 - 0.6 && gap2 <= 0.5));
       console.log(`ruin: ${good ? 'ok' : 'FAILED'}`);
+      if (!good) ok = false;
+      stones = [];
+    }
+    if (MORE) {
+      const find = (r: RockBody) => `window.__hyrule.freeRocks().find((r) => r.tier === ${r.tier} && r.ix === ${r.ix} && r.iz === ${r.iz})`;
+      const atRest = (r: RockBody) => waitFor(a.cdp, `${find(r)}?.state === 'loose'`, 'the object at rest', 12_000);
+      const stand = (x: number, y: number, z: number, yaw: number) => evalIn(a.cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${x}; h.y = ${y}; h.z = ${z}; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = ${yaw}; c.yaw = ${yaw}; c.pitch = 0.1; })()`);
+      const land = (x: number, z: number) => elevation(x, z, seed, 0) + PLAYER.groundBias;
+      const gapOf = (m: Seen, t: Seen) => m && t ? Math.hypot(m.x - t.x, m.y - t.y, m.z - t.z) : Infinity;
+      const [A, B] = free.filter((f) => Math.abs(f.size - 0.8) < 0.01), C = free.find((f) => f.size > 1.2)!, barrel = free.find((f) => Math.abs(f.size - 0.9) < 0.01)!;
+      const out = (r: RockBody) => { const d = Math.hypot(r.x - camp.x, r.z - camp.z); return [(r.x - camp.x) / d, (r.z - camp.z) / d]; };
+      let good = true;
+      // the barrel, walked into from the fire's side
+      {
+        const [dx, dz] = out(barrel), was = (await rockIn(a.cdp, barrel))!;
+        await stand(was.x - dx * 1.5, land(was.x - dx * 1.5, was.z - dz * 1.5), was.z - dz * 1.5, Math.atan2(dx, dz));
+        await Bun.sleep(500);
+        await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+        await Bun.sleep(2000);
+        await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+        await Bun.sleep(4000);
+        const mine = (await rockIn(a.cdp, barrel))!, gap = gapOf(mine, await rockIn(b.cdp, barrel)), moved = Math.hypot(mine.x - was.x, mine.z - was.z);
+        const fine = moved >= 0.5 && gap <= 0.5;
+        console.log(`the barrel walked into for 2 s: ${fine ? 'ok' : 'FAILED'}: moved ${moved.toFixed(2)} m (${mine.state}); the other player's ${gap.toFixed(3)} m from it`);
+        if (!fine) good = false;
+      }
+      // the ride: the hero on the big crate, which is set sliding
+      {
+        const c0 = (await rockIn(a.cdp, C))!, [dx, dz] = out(C);
+        await stand(c0.x, c0.y + 0.65 + PLAYER.groundBias, c0.z, Math.atan2(dx, dz));
+        await Bun.sleep(1000);
+        const [hx0, hy0, hz0] = await evalIn<[number, number, number]>(a.cdp, `[window.__hyrule.cam.hero.x, window.__hyrule.cam.hero.y, window.__hyrule.cam.hero.z]`);
+        await evalIn(a.cdp, `(() => { const r = ${find(C)}; r.vx = ${dx * 4}; r.vy = 0; r.vz = ${dz * 4}; r.still = 0; r.state = 'rolling'; })()`);
+        await Bun.sleep(300);
+        await atRest(C);
+        await Bun.sleep(500);
+        const c1 = (await rockIn(a.cdp, C))!, [hx1, hy1, hz1] = await evalIn<[number, number, number]>(a.cdp, `[window.__hyrule.cam.hero.x, window.__hyrule.cam.hero.y, window.__hyrule.cam.hero.z]`);
+        const slid = (c1.x - c0.x) * dx + (c1.z - c0.z) * dz, rode = (hx1 - hx0) * dx + (hz1 - hz0) * dz, on = hy1 - PLAYER.groundBias - (c1.y + 0.65), gap = gapOf(c1, await rockIn(b.cdp, C));
+        const fine = Math.abs(hy0 - PLAYER.groundBias - (c0.y + 0.65)) < 0.15 && slid > 0.2 && Math.abs(rode - slid) < 0.3 && Math.abs(on) < 0.15 && gap <= 0.5;
+        console.log(`the ride: ${fine ? 'ok' : 'FAILED'}: the 1.3 m crate set sliding at 4 m/s went ${slid.toFixed(2)} m, the hero on it ${rode.toFixed(2)} m, its feet ${on.toFixed(2)} m over the crate's top after; the other player's crate ${gap.toFixed(3)} m from it`);
+        if (!fine) good = false;
+      }
+      // a stack: one 0.8 m crate let go over the other
+      {
+        await stand(camp.x, land(camp.x, camp.z + 5), camp.z + 5, 0);
+        const b0 = (await rockIn(a.cdp, B))!;
+        await evalIn(a.cdp, `(() => { const r = ${find(A)}; r.x = ${b0.x}; r.y = ${b0.y + 1.1}; r.z = ${b0.z}; r.qx = 0; r.qy = 0; r.qz = 0; r.qw = 1; r.vx = 0; r.vy = 0; r.vz = 0; r.wx = 0; r.wy = 0; r.wz = 0; r.still = 0; r.state = 'flying'; })()`);
+        await Bun.sleep(300);
+        await atRest(A);
+        await Bun.sleep(1500);
+        const top = (await rockIn(a.cdp, A))!, under = (await rockIn(a.cdp, B))!, gap = gapOf(top, await rockIn(b.cdp, A));
+        const fine = Math.abs(top.y - under.y - 0.8) < 0.1 && Math.hypot(top.x - under.x, top.z - under.z) < 0.3 && gap <= 0.5;
+        console.log(`a stack: ${fine ? 'ok' : 'FAILED'}: the crate let go over the other rests ${(top.y - under.y).toFixed(2)} m over it, ${Math.hypot(top.x - under.x, top.z - under.z).toFixed(2)} m off its middle; the other player's ${gap.toFixed(3)} m from it`);
+        if (!fine) good = false;
+      }
+      // a thrown crate rewound (thrown in the page, from 12 m out on the far side of the camp's objects)
+      {
+        const [dx, dz] = out(B), yaw = Math.atan2(dx, dz), x = B.x + dx * 6, z = B.z + dz * 6;
+        await evalIn(a.cdp, `(() => { const r = ${find(A)}; r.x = ${x}; r.y = ${elevation(x, z, seed, 0) + 0.45}; r.z = ${z}; r.qx = 0; r.qy = 0; r.qz = 0; r.qw = 1; r.vx = 0; r.vy = 0; r.vz = 0; r.wx = 0; r.wy = 0; r.wz = 0; r.still = 0; r.state = 'flying'; })()`);
+        await Bun.sleep(300);
+        await atRest(A);
+        await Bun.sleep(1500);
+        const was = (await rockIn(a.cdp, A))!;
+        await evalIn(a.cdp, `(() => { const r = ${find(A)}; r.vx = ${dx * 6}; r.vy = 5; r.vz = ${dz * 6}; r.still = 0; r.state = 'flying'; })()`);
+        await Bun.sleep(500);
+        await atRest(A);
+        await Bun.sleep(1000);
+        const far = await rockIn(a.cdp, A);
+        if (far) {
+          await stand(far.x - dx * 5, land(far.x - dx * 5, far.z - dz * 5), far.z - dz * 5, yaw);
+          await Bun.sleep(700);
+          await tap(a.cdp, 'KeyY', 'y', 89);
+          await Bun.sleep(400);
+          await atRest(A);
+          await Bun.sleep(1000);
+        }
+        const mine = await rockIn(a.cdp, A), gap = gapOf(mine, await rockIn(b.cdp, A));
+        const went = far ? Math.hypot(far.x - was.x, far.z - was.z) : NaN, off = mine ? Math.hypot(mine.x - was.x, mine.y - was.y, mine.z - was.z) : NaN;
+        const fine = went > 2 && off <= 0.3 && gap <= 0.5;
+        console.log(`a thrown crate rewound: ${fine ? 'ok' : 'FAILED'}: thrown ${went.toFixed(2)} m${far ? '' : ' (it broke)'}; after Y it rests ${off.toFixed(3)} m from where it was thrown from; the other player's ${gap.toFixed(3)} m from it`);
+        if (!fine) good = false;
+      }
+      console.log(`more: ${good ? 'ok' : 'FAILED'}`);
       if (!good) ok = false;
       stones = [];
     }

@@ -124,7 +124,10 @@ Measured, the real game (`bun bench/physicsSync.ts --push`, spawn camp, 3 runs, 
 crate stands on a slope there (8° up the way pushed, 15° down to one side): it goes slower than on the flat and
 drifts downhill as it is pushed. The hero climbed the 1.3 m crate, which did not move (0.00 m, 3 runs).
 
-Not checked in the real game: the ride, the barrel, a stack.
+Checked later in the real game (`bun bench/physicsSync.ts --more`, two players, one run, rocks set moving in the
+page): the barrel walked into for 2 s moved 0.89 m; the hero on the 1.3 m crate set sliding at 4 m/s went the 0.32 m
+it went and stood 0.05 m over its top after; a 0.8 m crate let go over the other rests 0.75 m over it (on the camp's
+slope), 0.28 m off its middle; the other player's copies 0.000 m off each time.
 
 ## Sticking objects together
 
@@ -188,8 +191,9 @@ Measured, the real game (`bun bench/physicsSync.ts --rewind`, spawn camp, two pl
 1.47 / 1.44 / 1.44 m away, then Y from 5 m behind it: it came to rest 0.000 m from where it began, and the other
 player's lay 0.000 m from it.
 
-Not checked in the real game: a barrel, a thrown crate, a stuck pair, the hero riding a rewinding crate, ending it
-early (the tests cover the last four).
+Checked later in the real game (`--more`, one run): a crate thrown 2.47 m (in the page) and rewound with Y rests
+0.077 m from where it was thrown from, the other player's 0.000 m from it. Not checked in the real game: a barrel, a
+stuck pair, the hero riding a rewinding crate, ending it early (the tests cover the last three).
 
 ## A gust and a float
 
