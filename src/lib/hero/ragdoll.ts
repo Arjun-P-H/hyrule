@@ -40,12 +40,18 @@ const REST_FOR = 0.35;
 const MAX_TIME = 3.5;
 
 export type GroundPlane = { x: number; z: number; y: number; gx: number; gz: number };
+/** What else is solid (the physics engine's world, physics/session.ts): the height of the first solid under a point
+ *  (−∞: none near), and how much of a segment (0..1) is free of solids. */
+export type Solids = { top(x: number, y: number, z: number): number; reach(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number };
+// how far before a solid a point blocked by it is put (m)
+const SKIN = 0.02;
 
 export class Ragdoll {
   /** Particle positions (world fp64), RAG_N × 3. */
   readonly p = new Float64Array(RAG_N * 3);
   private q = new Float64Array(RAG_N * 3);
   private len = new Float64Array(LINKS.length);
+  private floor = new Float64Array(RAG_N);
   time = 0;
   settled = false;
   private still = 0;
@@ -73,8 +79,8 @@ export class Ragdoll {
     this.still = 0;
   }
 
-  /** One tick on the ground plane `g`. */
-  step(dt: number, g: GroundPlane): void {
+  /** One tick on the ground plane `g`, and among `solids` if there are any. */
+  step(dt: number, g: GroundPlane, solids?: Solids | null): void {
     const p = this.p, q = this.q, h = dt / SUBSTEPS, gh = PLAYER.gravity * h * h;
     let fastest = 0;
     for (let s = 0; s < SUBSTEPS; s++) {
@@ -82,6 +88,14 @@ export class Ragdoll {
         const vx = (p[i] - q[i]) * DAMP, vy = (p[i + 1] - q[i + 1]) * DAMP, vz = (p[i + 2] - q[i + 2]) * DAMP;
         q[i] = p[i]; q[i + 1] = p[i + 1]; q[i + 2] = p[i + 2];
         p[i] += vx; p[i + 1] += vy - gh; p[i + 2] += vz;
+      }
+      // each point's floor this substep: the plane, or a solid's top under it if that is higher
+      const fl = this.floor;
+      for (let j = 0; j < RAG_N; j++) {
+        const i = 3 * j;
+        fl[j] = g.y + g.gx * (p[i] - g.x) + g.gz * (p[i + 2] - g.z);
+        if (solids) fl[j] = Math.max(fl[j], solids.top(p[i], Math.max(p[i + 1], q[i + 1]), p[i + 2]));
+        fl[j] += RADIUS[j];
       }
       for (let it = 0; it < ITERATIONS; it++) {
         for (let k = 0; k < LINKS.length; k++) {
@@ -92,15 +106,21 @@ export class Ragdoll {
           p[a] += dx * c; p[a + 1] += dy * c; p[a + 2] += dz * c;
           p[b] -= dx * c; p[b + 1] -= dy * c; p[b + 2] -= dz * c;
         }
-        for (let j = 0; j < RAG_N; j++) {
-          const i = 3 * j, floor = g.y + g.gx * (p[i] - g.x) + g.gz * (p[i + 2] - g.z) + RADIUS[j];
-          if (p[i + 1] < floor) p[i + 1] = floor;
-        }
+        for (let j = 0; j < RAG_N; j++) if (p[3 * j + 1] < fl[j]) p[3 * j + 1] = fl[j];
+      }
+      // a point whose way this substep (its own flight and its bones' pull) meets a solid stops short of it
+      if (solids) for (let i = 0; i < RAG_N * 3; i += 3) {
+        const dx = p[i] - q[i], dy = p[i + 1] - q[i + 1], dz = p[i + 2] - q[i + 2], d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (d < 1e-6) continue;
+        const f = solids.reach(q[i], q[i + 1], q[i + 2], p[i], p[i + 1], p[i + 2]);
+        if (f >= 1) continue;
+        const k = Math.max(0, f - SKIN / d);
+        p[i] = q[i] + dx * k; p[i + 1] = q[i + 1] + dy * k; p[i + 2] = q[i + 2] + dz * k;
       }
       // on the ground: rubbing to a stop (and no bounce)
       for (let j = 0; j < RAG_N; j++) {
-        const i = 3 * j, floor = g.y + g.gx * (p[i] - g.x) + g.gz * (p[i + 2] - g.z) + RADIUS[j];
-        if (p[i + 1] <= floor + 1e-3) {
+        const i = 3 * j;
+        if (p[i + 1] <= fl[j] + 1e-3) {
           q[i] += (p[i] - q[i]) * FRICTION;
           q[i + 2] += (p[i + 2] - q[i + 2]) * FRICTION;
           if (q[i + 1] < p[i + 1]) q[i + 1] = p[i + 1];

@@ -56,5 +56,5 @@ Wild horses live in herds on the open grassland and can be tamed and ridden, aft
 - No stables, saddles or names.
 - No following roads by itself, and no swimming.
 - No mounted combat.
-- The ragdoll ignores trees and rocks, and other players don't see it.
+- Without the physics engine the ragdoll ignores trees and rocks (with it, it stops at them: `docs/PHYSICS.md`, "The limp body"); other players don't see it.
 - Foes don't attack horses, horses don't heal, and you can't strike your own mount from the saddle.

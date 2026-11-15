@@ -349,6 +349,15 @@ export class PhysicsWorld {
     return this.rayHit.HadHit() ? y - max * this.rayHit.mHit.mFraction : NaN;
   }
 
+  /** How much of the segment from (x0, y0, z0) to (x1, y1, z1) is free of solids: 1 all of it, else the share up to the first met. (A solid the segment starts in is not seen.) */
+  rayTo(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number {
+    this.ray.mOrigin.Set(x0 - this.ox, y0 - this.oy, z0 - this.oz);
+    this.ray.mDirection.Set(x1 - x0, y1 - y0, z1 - z0);
+    this.rayHit.Reset();
+    this.sys.GetNarrowPhaseQuery().CastRay(this.ray, this.raySet, this.rayHit, this.bpMoving, this.olMoving, this.anyBody, this.anyShape);
+    return this.rayHit.HadHit() ? this.rayHit.mHit.mFraction : 1;
+  }
+
   // ---- hooks for the mechanics to come ----------------------------------------------------------------------
   setGravity(g: number): void {
     this.v.Set(0, -g, 0);

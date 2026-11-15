@@ -393,6 +393,37 @@ Not built: steering, a seat or riding it as a mount, a horse drawing it, brakes,
 a slope under 0.3 it rolls off by itself (the camp stands on such a slope). Design:
 `docs/superpowers/specs/2026-11-15-carts-design.md`.
 
+## The limp body
+
+A hero thrown by a horse or a colossus goes limp (`hero/ragdoll.ts`: 17 points held by their bones, the game's own
+solver, on a ground plane sampled under the pelvis). With the engine running it also meets what the engine holds
+solid: `Ragdoll.step(dt, plane, solids)` takes `PhysicsSession.solids`, two questions answered with rays in the
+engine's world.
+
+- `top(x, y, z)`: the top of the first solid under a point (from 0.5 m over it, 1.2 m down). A point's floor each
+  substep is the higher of the plane and that: the body lies on a ruin's platform, a boulder, a crate.
+- `reach(x0, y0, z0, x1, y1, z1)`: the share of a segment free of solids (`PhysicsWorld.rayTo`). A point whose way in
+  a substep (its flight and its bones' pull) meets a solid is put 2 cm before it: the body does not pass a pillar, a
+  wall, a trunk, a boulder or a crate.
+
+A ray that starts inside a solid sees nothing of it (no top, no wall), so a body thrown from inside one comes out.
+While the session is asked, `frame()` keeps the bodies of the trees, boulders and ruins about the hero made (as it
+does about a moving rock). `combat/world.ts` passes the solids and stands the risen hero on the top under it (two
+lines, uncommitted with the owner's work). Without the engine the limp body is as it was.
+
+Measured, the tests (`tests/physicsRagdoll.test.ts`), thrown at 9 m/s from 3 m: at a ruin's pillar no point was
+in the stone, the pelvis got 2.36 m at most and came to rest 0.16 m over the platform (3.6 m and more without the
+solids); at a trunk of radius 0.46 m the pelvis, chest and head got 2.54 m at most; let fall on a crate no point sank
+more than 0.03 m into it.
+
+Measured, the real game (`bun bench/physicsSync.ts --limp`, one run): thrown at a pillar 3 m off at 9 m/s, the
+hero's middle got 2.36 m at most and the hero got up with its feet 0.00 m over the stone.
+
+Not built: the body as engine bodies with joint angle limits; the body pushing crates (it meets them, they do not
+feel it); other players seeing the limp body (the 17 points are not in the hero's message); limp foes or horses.
+Cost while limp: 68 rays a tick, not measured in milliseconds. Design:
+`docs/superpowers/specs/2026-11-15-ragdoll-solids-design.md`.
+
 ## Hooks for what comes next
 
 A hinge (a wheel) is one more joint kind beside `joinFixed`; the registry in `physics/joints.ts` holds it unchanged.

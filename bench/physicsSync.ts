@@ -24,6 +24,8 @@
  *                                                                   a crate thrown into the first comes to rest by the second, for the other player too.
  *   bun bench/physicsSync.ts --base=http://localhost:3100 --cart    ' makes the player's cart appear before the hero (a deck, four wheels, a board), on both
  *                                                                   screens; walked into (W, 3 s) it rolls, for the other player too.
+ *   bun bench/physicsSync.ts --base=http://localhost:3100 --limp    the hero is thrown limp (the game's throwHero, called in the page) at a ruin's pillar
+ *                                                                   from 3 m: it stays before it and gets up on the stone.
  */
 import { launchChrome, connectToPage, type CDPSession, type ChromeHandle } from './lib/chrome';
 import { CHARACTERS } from '../src/lib/hero/characters';
@@ -48,9 +50,10 @@ const PORTAL = process.argv.includes('--portal');
 /** --break: a crate let fall 6 m breaks: gone from both players' games. */
 const BREAK = process.argv.includes('--break');
 const CART_MODE = process.argv.includes('--cart');
+const LIMP = process.argv.includes('--limp');
 /** --ruin: a crate conjured on the nearest ruin's platform rests on the stone; thrown at a pillar it does not pass. */
 const RUIN = process.argv.includes('--ruin');
-const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || PORTAL || RUIN || BREAK || CART_MODE || process.argv.includes('--prop');
+const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || PORTAL || RUIN || BREAK || CART_MODE || LIMP || process.argv.includes('--prop');
 const BASE = process.argv.slice(2).find((a) => a.startsWith('--base='))?.split('=')[1] ?? 'http://localhost:3100';
 
 async function evalIn<T>(cdp: CDPSession, expression: string): Promise<T> {
@@ -311,6 +314,32 @@ try {
       if (brokeIt) console.log('it broke on the pillar: gone from both games');
       const good = !!c1 && c1.state === 'loose' && Math.abs(off) < 0.1 && gap1 <= 0.5 && lifted && flew && (brokeIt || (went < 3.5 - 0.6 && gap2 <= 0.5));
       console.log(`ruin: ${good ? 'ok' : 'FAILED'}`);
+      if (!good) ok = false;
+      stones = [];
+    }
+    if (LIMP) {
+      const site = ruinSitesNear(camp.x, camp.z, 3000, seed, 1)[0];
+      const pillar = site.boxes.find((q) => q.hx === 0.6 && q.hz === 0.6 && q.hy > 2)!;
+      const d = Math.hypot(pillar.x - site.x, pillar.z - site.z), ux = (pillar.x - site.x) / d, uz = (pillar.z - site.z) / d;
+      const x0 = pillar.x - ux * 3, z0 = pillar.z - uz * 3, yaw = Math.atan2(ux, uz);
+      await evalIn(a.cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${x0}; h.y = ${site.top + PLAYER.groundBias}; h.z = ${z0}; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = ${yaw}; c.yaw = ${yaw}; c.pitch = 0.1; })()`);
+      await Bun.sleep(4000);
+      const [sx, sz] = await evalIn<[number, number]>(a.cdp, `[window.__hyrule.cam.hero.x, window.__hyrule.cam.hero.z]`);
+      await evalIn(a.cdp, `window.__hyrule.combat.throwHero(${ux * 9}, 2, ${uz * 9}, window.__hyrule.rig.local)`);
+      let far = -Infinity, limp = false, act = '', hero = [0, 0, 0];
+      const until = Date.now() + 12_000;
+      while (Date.now() < until) {
+        [act, ...hero] = await evalIn<[string, number, number, number]>(a.cdp, `[window.__hyrule.combat.act, window.__hyrule.cam.hero.x, window.__hyrule.cam.hero.y, window.__hyrule.cam.hero.z]`) as [string, number, number, number];
+        if (act === 'thrown') { limp = true; far = Math.max(far, (hero[0] - sx) * ux + (hero[2] - sz) * uz); }
+        if (limp && act !== 'thrown' && act !== 'rising') break;
+        await Bun.sleep(30);
+      }
+      await Bun.sleep(1000);
+      const [hx2, hy2, hz2] = await evalIn<[number, number, number]>(a.cdp, `[window.__hyrule.cam.hero.x, window.__hyrule.cam.hero.y, window.__hyrule.cam.hero.z]`);
+      const over = hy2 - PLAYER.groundBias - site.top, on = (hx2 - sx) * ux + (hz2 - sz) * uz;
+      console.log(`limp: thrown at a pillar 3 m off at 9 m/s the hero ${limp ? 'went limp' : 'did not go limp'}; its middle got ${far.toFixed(2)} m at most (the pillar's near face is at about 2.4 m); up again (${act}) ${on.toFixed(2)} m on, its feet ${over.toFixed(2)} m over the stone`);
+      const good = limp && far < 3 && far > 1 && act !== 'thrown' && act !== 'rising' && Math.abs(over) < 0.3;
+      console.log(`limp: ${good ? 'ok' : 'FAILED'}`);
       if (!good) ok = false;
       stones = [];
     }

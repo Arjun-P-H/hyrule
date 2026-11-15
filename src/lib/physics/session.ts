@@ -25,6 +25,7 @@ import { PROP_TIER, ROCK_PROP_KIND } from '../rocks/tiers';
 import { worldOf } from '../world';
 import { ruinSiteAt, toBoxLocal } from '../ruins';
 import { CART, CART_PARTS, isCartWheel } from './cart';
+import type { Solids } from '../hero/ragdoll';
 import type { WindowReply, WindowRequest } from './windowWorker';
 
 /** n × n heights s apart from (x0, z0), each the land's height − oy, heights[z * n + x]. */
@@ -215,6 +216,7 @@ export class PhysicsSession {
     if (this.armed && !free.includes(this.armed)) this.armed = null;
     else if (this.armed && this.armed.state === 'loose') this.rest(this.armed);
     for (const b of free) if (this.rocks.has(b) && b.state !== 'loose') this.obstacles.near(b.x, b.z);
+    if (this.clock - this.limpAt < 0.5) this.obstacles.near(x, z);
     this.obstacles.sweep(dt);
   }
 
@@ -279,6 +281,14 @@ export class PhysicsSession {
     this.owned.add(b);
     this.broke = b;
   }
+
+  /** For the hero's limp body (hero/ragdoll.ts): the top of the first solid under a point (from 0.5 m over it, 1.2 m down; −∞ if none), and the share of a segment free of solids. While it is asked, the trees, boulders and ruins about the hero have their bodies. */
+  readonly solids: Solids = {
+    // (a ray that starts inside a solid meets it at once: that is no top over the point, and no wall on its way out)
+    top: (x: number, y: number, z: number): number => { this.limpAt = this.clock; const t = this.world.rayDown(x, y + 0.5, z, 1.2); return t < y + 0.5 - 1e-6 ? t : -Infinity; },
+    reach: (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number => this.world.rayTo(x0, y0, z0, x1, y1, z1) || 1,
+  };
+  private limpAt = -Infinity;
 
   /** Arms b (a crate or barrel in the hero's hands): at its next rest it sticks to what it rests against. */
   stick(b: RockBody): void {
