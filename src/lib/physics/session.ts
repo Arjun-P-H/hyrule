@@ -66,6 +66,9 @@ function conjuredName(): number {
 }
 /** The object named (ix, iz) of a player's conjured name: iz 0 the crate, 1–6 the cart's parts. */
 function conjuredBody(ix: number, iz = 0): RockBody {
+  // (the one a session before this one made is in play still: the game's free list outlives a session)
+  const old = freeRocks().find((r) => r.tier === PROP_TIER && r.ix === ix && r.iz === iz);
+  if (old) return old;
   const p = CART_PARTS[iz - 1], rnd = Math.floor(Math.random() * 2 ** 32);
   return p ? looseBody(PROP_TIER, ix, iz, p.kind, p.size, rnd, p.ax, p.ay, p.az) : looseBody(PROP_TIER, ix, 0, ROCK_PROP_KIND, CONJURE.size, rnd);
 }
@@ -282,10 +285,10 @@ export class PhysicsSession {
     this.broke = b;
   }
 
-  /** For the hero's limp body (hero/ragdoll.ts): the top of the first solid under a point (from 0.5 m over it, 1.2 m down; −∞ if none), and the share of a segment free of solids. While it is asked, the trees, boulders and ruins about the hero have their bodies. */
+  /** For the hero's limp body (hero/ragdoll.ts): the top of the first solid under a point (from 5 cm over it, so that what hangs over it is not taken for its floor; 1.2 m down; −∞ if none), and the share of a segment free of solids. While it is asked, the trees, boulders and ruins about the hero have their bodies. */
   readonly solids: Solids = {
     // (a ray that starts inside a solid meets it at once: that is no top over the point, and no wall on its way out)
-    top: (x: number, y: number, z: number): number => { this.limpAt = this.clock; const t = this.world.rayDown(x, y + 0.5, z, 1.2); return t < y + 0.5 - 1e-6 ? t : -Infinity; },
+    top: (x: number, y: number, z: number): number => { this.limpAt = this.clock; const t = this.world.rayDown(x, y + 0.05, z, 1.2); return t < y + 0.05 - 1e-6 ? t : -Infinity; },
     reach: (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number => this.world.rayTo(x0, y0, z0, x1, y1, z1) || 1,
   };
   private limpAt = -Infinity;
@@ -335,11 +338,9 @@ export class PhysicsSession {
     // (no rocks on the clouds, and rock messages are sent on the land only)
     if (worldOf(this.seed) !== 'land') return false;
     if (this.mine?.state === 'carried' || land < waterLevel(x, z, this.seed) + 0.3 || (land === soil && slope(x, z, this.seed) > 0.5)) return false;
-    for (const o of freeRocks()) if (o !== this.mine && o.tier === PROP_TIER && Math.hypot(o.x - x, o.y - (land + 0.4), o.z - z) < CONJURE.clear) return false;
-    let b = this.mine;
-    if (!b) {
-      b = this.mine = conjuredBody(conjuredName());
-    }
+    const b = this.mine ?? conjuredBody(conjuredName());
+    for (const o of freeRocks()) if (o !== b && o.tier === PROP_TIER && Math.hypot(o.x - x, o.y - (land + 0.4), o.z - z) < CONJURE.clear) return false;
+    this.mine = b;
     this.uproot(b);
     b.x = x; b.y = land + CONJURE.over; b.z = z;
     b.qx = 0; b.qy = Math.sin(hero.yaw / 2); b.qz = 0; b.qw = Math.cos(hero.yaw / 2);
@@ -383,8 +384,15 @@ export class PhysicsSession {
       if (land < waterLevel(wx(p), wz(p), this.seed) + 0.3) return false;
       base = Math.max(base, land);
     }
-    for (const o of freeRocks()) if (o.tier === PROP_TIER && !this.myCart.includes(o) && Math.hypot(o.x - cx, o.z - cz) < CART.clear && Math.abs(o.y - base) < 3) return false;
-    if (!this.myCart.length) { const ix = conjuredName(); this.myCart = CART_PARTS.map((p) => conjuredBody(ix, p.iz)); }
+    // (not on or against a ruin: the cart stands on the land, which is under the stone there)
+    for (const r of ruinSiteAt(cx, cz, this.seed)?.boxes ?? []) {
+      const [u, v] = toBoxLocal(r, cx, cz);
+      if (Math.abs(u) < r.hx + CART.clear && Math.abs(v) < r.hz + CART.clear) return false;
+    }
+    // (its own parts are not in its way: those of this session, or of one before it, still in play)
+    const ix = conjuredName(), parts = this.myCart.length ? this.myCart : CART_PARTS.map((p) => conjuredBody(ix, p.iz));
+    for (const o of freeRocks()) if (o.tier === PROP_TIER && !parts.includes(o) && Math.hypot(o.x - cx, o.z - cz) < CART.clear && Math.abs(o.y - base) < 3) return false;
+    this.myCart = parts;
     const hy = Math.sin(hero.yaw / 2), hw = Math.cos(hero.yaw / 2);
     for (let i = 0; i < CART_PARTS.length; i++) {
       const b = this.myCart[i], p = CART_PARTS[i], [qx, qy, qz, qw] = p.q;
@@ -417,7 +425,8 @@ export class PhysicsSession {
   /** The crate or barrel named (ix, iz): a camp's, this player's conjured one, or another player's (`make`: made if it is new and there is room). */
   private named(ix: number, iz: number, make: boolean): RockBody | null {
     if (ix < CONJURE.from) return this.props.ofCell(ix, iz);
-    if (iz < 0 || iz > CART_PARTS.length || worldOf(this.seed) !== 'land') return null;
+    // (a player's name is under twice the first: beyond it, far enough, two names would share a key)
+    if (ix >= 2 * CONJURE.from || iz < 0 || iz > CART_PARTS.length || worldOf(this.seed) !== 'land') return null;
     // (this player's own name: only what this game has made under it)
     if (ix === myName) return (iz ? this.myCart[iz - 1] : this.mine) ?? null;
     const key = ix * 8 + iz;

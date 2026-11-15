@@ -109,3 +109,10 @@ test('not conjured into a pillar', async () => {
   expect([c.x, c.z]).toEqual(was);
   ses.dispose();
 });
+
+test('no cart on a ruin: its stone is not the land the cart stands on', async () => {
+  const { ses } = await scene();
+  expect(ses.cart({ x: site.x - cs * 2.4, y: site.top, z: site.z + sn * 2.4, yaw: Math.atan2(cs, -sn) })).toBe(false);
+  expect(ses.carted.length).toBe(0);
+  ses.dispose();
+});

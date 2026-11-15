@@ -222,6 +222,8 @@ test('it is sent part by part and then its joints; a player who hears that has a
   const bad = [...heard.find((d) => d[4] === 6)!]; bad[2] += 1; bad[6] += 7;
   ses.receive(bad);
   ses.receive([ROCK_MSG.state, PROP_TIER, 600000, 7, 1, F.x, F.y + 1, F.z, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
+  // (a name no player can have: beyond twice the first, where two names would share a key)
+  ses.receive([ROCK_MSG.state, PROP_TIER, 2 ** 51 + 2, 1, 1, F.x, F.y + 1, F.z, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
   ses.receive([ROCK_MSG.state, PROP_TIER, 600000, 1, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
   expect(ses.joints).toBe(5);
   expect(freeRocks().length).toBe(n + 6);
@@ -244,4 +246,17 @@ test('let fall 4 m no part breaks; a gust sends it further than a crate and not 
   expect(went).toBeGreaterThan(3.5);
   expect(went).toBeLessThan(25);
   ses.dispose();
+});
+
+test('a session made anew finds its cart again: the same six objects, none made twice', async () => {
+  const { ses, parts } = await carted();
+  const n = freeRocks().length;
+  ses.dispose();
+  // (the rocks are kept: the game's free list outlives a session)
+  const next = new PhysicsSession(J, SEED, async (x0, z0, n, s, oy) => sampleWindow(E, x0, z0, n, s, oy), F.x, F.y, F.z);
+  await step(next, 60);
+  expect(next.cart(hero(0.5))).toBe(true);
+  expect(freeRocks().length).toBe(n);
+  expect([...next.carted]).toEqual([...parts]);
+  next.dispose();
 });

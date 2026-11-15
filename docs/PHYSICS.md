@@ -378,7 +378,9 @@ The key `'` makes this player's cart appear 2.4 m before the hero, facing as the
 1.6 m), four wheels (barrels 0.6 m across and 0.15 m wide, true cylinders in the engine) and a board at its back to
 push on. The wheels are hinged to the deck about their axles (`PhysicsWorld.joinHinge`, a friction of 40 N·m each);
 the board is stuck to it as crates are stuck. One cart a player: a second press moves it. Refused where the land is
-steeper than 0.3, wet under a wheel, or a crate or barrel is within 1.8 m, and while a part is in the hero's hands.
+steeper than 0.3, wet under a wheel, a crate or barrel is within 1.8 m or a ruin's stone is (the cart stands on the
+land, not on a platform), and while a part is in the hero's hands. A session made anew finds its crate and its cart
+still in play and takes them up again.
 
 It is made of ordinary objects, so the rest applies: walked into at the board it is pushed, a gust blows it, a crate
 rides its deck and an armed one sticks to the deck or the board (never to a wheel, which would stop turning). A part
@@ -404,7 +406,8 @@ solver, on a ground plane sampled under the pelvis). With the engine running it 
 solid: `Ragdoll.step(dt, plane, solids)` takes `PhysicsSession.solids`, two questions answered with rays in the
 engine's world.
 
-- `top(x, y, z)`: the top of the first solid under a point (from 0.5 m over it, 1.2 m down). A point's floor each
+- `top(x, y, z)`: the top of the first solid under a point (from 5 cm over it, 1.2 m down: what hangs over a point,
+  a cart's deck or a lintel, is not its floor). A point's floor each
   substep is the higher of the plane and that: the body lies on a ruin's platform, a boulder, a crate.
 - `reach(x0, y0, z0, x1, y1, z1)`: the share of a segment free of solids (`PhysicsWorld.rayTo`). A point whose way in
   a substep (its flight and its bones' pull) meets a solid is put 2 cm before it: the body does not pass a pillar, a
@@ -422,6 +425,11 @@ more than 0.03 m into it.
 
 Measured, the real game (`bun bench/physicsSync.ts --limp`, one run): thrown at a pillar 3 m off at 9 m/s, the
 hero's middle got 2.36 m at most and the hero got up with its feet 0.00 m over the stone.
+
+Known: a blocked point stops 2 cm before a solid whatever its own thickness (a limb can sink up to 0.14 m into a
+wall); only the 17 points are tested, so a bone can straddle a thin board; on the first tick of a throw the trees and
+ruins have no bodies yet unless something was moving by them. Without the engine the body is the same to the bit
+(the plane is read where each point is, every pass, as before).
 
 Not built: the body as engine bodies with joint angle limits; the body pushing crates (it meets them, they do not
 feel it); other players seeing the limp body (the 17 points are not in the hero's message); limp foes or horses.

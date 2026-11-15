@@ -144,3 +144,36 @@ test('thrown at a tree it stays before the trunk', async () => {
   const free = await thrown(null, x0, E(x0, z0), z0, ux, uz, 9, 3);
   expect(along(P(free, JOINT.pelvis))).toBeGreaterThan(3.6);
 });
+
+test('without the engine, on a slope: every point is held over the plane where it is, each tick', () => {
+  const R = new Ragdoll(), g = { x: 0, z: 0, y: 0, gx: 0.4, gz: -0.3 }, plane = (p: number[]) => g.y + g.gx * p[0] + g.gz * p[2];
+  R.start(pose, 0, PLAYER.groundBias, 0, 0.3, 5, 4, 6, DT);
+  let under = 0;
+  for (let k = 0; k < 400 && !R.settled; k++) {
+    R.step(DT, g);
+    // (0.04 m: the least radius of a point)
+    for (let j = 0; j < RAG_N; j++) under = Math.max(under, plane(P(R, j)) + 0.04 - P(R, j)[1]);
+  }
+  expect(R.settled).toBe(true);
+  expect(under).toBeLessThan(1e-9);
+});
+
+test('under an overhang the top is what is under the point, not the overhang’s', async () => {
+  // a cart's deck: 0.2 m of board, 0.32 m over the land
+  const ses = session(site.x, site.top, site.z);
+  let made = false;
+  for (let k = 0; k < 16 && !made; k++) {
+    const yaw = k * Math.PI / 8, x = site.x + Math.sin(yaw) * (site.radius + 6), z = site.z + Math.cos(yaw) * (site.radius + 6);
+    made = slope(x, z, SEED) < 0.2 && ses.cart({ x, y: E(x, z) + PLAYER.groundBias, z, yaw });
+  }
+  expect(made).toBe(true);
+  const deck = ses.carted[0];
+  for (let i = 0; i < 900 && (i < 5 || ses.carted.some((b) => b.state !== 'loose')); i++) { ses.frame(DT, deck.x, deck.y, deck.z); for (const r of freeRocks()) if (r.state === 'flying' || r.state === 'rolling') ses.stepRock(r, DT); await Promise.resolve(); }
+  const land = E(deck.x, deck.z);
+  expect(deck.y - land).toBeGreaterThan(0.3);
+  // (a point lying on the land under the deck: its floor is the land)
+  expect(Math.abs(ses.solids.top(deck.x, land + 0.1, deck.z) - land)).toBeLessThan(0.08);
+  // (and one on the deck: the deck)
+  expect(ses.solids.top(deck.x, deck.y + 0.2, deck.z)).toBeGreaterThan(deck.y);
+  ses.dispose();
+});

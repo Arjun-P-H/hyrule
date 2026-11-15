@@ -89,14 +89,9 @@ export class Ragdoll {
         q[i] = p[i]; q[i + 1] = p[i + 1]; q[i + 2] = p[i + 2];
         p[i] += vx; p[i + 1] += vy - gh; p[i + 2] += vz;
       }
-      // each point's floor this substep: the plane, or a solid's top under it if that is higher
-      const fl = this.floor;
-      for (let j = 0; j < RAG_N; j++) {
-        const i = 3 * j;
-        fl[j] = g.y + g.gx * (p[i] - g.x) + g.gz * (p[i + 2] - g.z);
-        if (solids) fl[j] = Math.max(fl[j], solids.top(p[i], Math.max(p[i + 1], q[i + 1]), p[i + 2]));
-        fl[j] += RADIUS[j];
-      }
+      // the solid's top under each point this substep (its floor is that or the plane where it is, whichever is higher)
+      const tp = this.floor;
+      for (let j = 0; j < RAG_N; j++) tp[j] = solids ? solids.top(p[3 * j], Math.max(p[3 * j + 1], q[3 * j + 1]), p[3 * j + 2]) : -Infinity;
       for (let it = 0; it < ITERATIONS; it++) {
         for (let k = 0; k < LINKS.length; k++) {
           const a = 3 * LINKS[k][0], b = 3 * LINKS[k][1];
@@ -106,7 +101,13 @@ export class Ragdoll {
           p[a] += dx * c; p[a + 1] += dy * c; p[a + 2] += dz * c;
           p[b] -= dx * c; p[b + 1] -= dy * c; p[b + 2] -= dz * c;
         }
-        for (let j = 0; j < RAG_N; j++) if (p[3 * j + 1] < fl[j]) p[3 * j + 1] = fl[j];
+        for (let j = 0; j < RAG_N; j++) {
+          const i = 3 * j;
+          let floor = g.y + g.gx * (p[i] - g.x) + g.gz * (p[i + 2] - g.z);
+          if (tp[j] > floor) floor = tp[j];
+          floor += RADIUS[j];
+          if (p[i + 1] < floor) p[i + 1] = floor;
+        }
       }
       // a point whose way this substep (its own flight and its bones' pull) meets a solid stops short of it
       if (solids) for (let i = 0; i < RAG_N * 3; i += 3) {
@@ -120,7 +121,10 @@ export class Ragdoll {
       // on the ground: rubbing to a stop (and no bounce)
       for (let j = 0; j < RAG_N; j++) {
         const i = 3 * j;
-        if (p[i + 1] <= fl[j] + 1e-3) {
+        let floor = g.y + g.gx * (p[i] - g.x) + g.gz * (p[i + 2] - g.z);
+        if (tp[j] > floor) floor = tp[j];
+        floor += RADIUS[j];
+        if (p[i + 1] <= floor + 1e-3) {
           q[i] += (p[i] - q[i]) * FRICTION;
           q[i + 2] += (p[i + 2] - q[i + 2]) * FRICTION;
           if (q[i + 1] < p[i + 1]) q[i + 1] = p[i + 1];

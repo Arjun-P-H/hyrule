@@ -42,7 +42,8 @@ keep in step with the engine's.
 ## How it works
 
 - `PhysicsWorld.rayTo(x0, y0, z0, x1, y1, z1)`: the share of the segment free of solids (1: all of it).
-- `PhysicsSession.solids`: `top` = `rayDown` from 0.5 m over the point, 1.2 m down (−∞ if nothing); `reach` =
+- `PhysicsSession.solids`: `top` = `rayDown` from 5 cm over the point, 1.2 m down (−∞ if nothing; first written as 0.5 m, which took a
+  cart's deck over a point for its floor); `reach` =
   `rayTo`. Asking marks the hero limp for 0.5 s, during which `frame()` keeps the obstacles about the hero made.
 - `Ragdoll.step(dt, g, solids?)`.
 - `combat/world.ts` (the owner's file, lines left uncommitted): passes `rockPhysics.solids`, and stands the risen
