@@ -18,6 +18,8 @@
  *                                                                   presses Y: it goes back to where it was, for the other player too.
  *   bun bench/physicsSync.ts --base=http://localhost:3100 --forces  P from 2 m blows a 0.8 m crate away; O floats the 1.3 m crate 1 m up, the hero
  *                                                                   walks into it (W, 2 s), and after 8 s it is back on the land.
+ *   bun bench/physicsSync.ts --base=http://localhost:3100 --conjure ; makes the player's crate appear before the hero, on both screens; again 6 m on,
+ *                                                                   it is there and nowhere else; then it is lifted (E).
  */
 import { launchChrome, connectToPage, type CDPSession, type ChromeHandle } from './lib/chrome';
 import { CHARACTERS } from '../src/lib/hero/characters';
@@ -33,7 +35,8 @@ const PUSH = process.argv.includes('--push');
 const STICK = process.argv.includes('--stick');
 const REWIND = process.argv.includes('--rewind');
 const FORCES = process.argv.includes('--forces');
-const PROP = PUSH || STICK || REWIND || FORCES || process.argv.includes('--prop');
+const CONJURE = process.argv.includes('--conjure');
+const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || process.argv.includes('--prop');
 const BASE = process.argv.slice(2).find((a) => a.startsWith('--base='))?.split('=')[1] ?? 'http://localhost:3100';
 
 async function evalIn<T>(cdp: CDPSession, expression: string): Promise<T> {
@@ -159,6 +162,47 @@ try {
       const good = Math.abs(one.apart - d1) < 0.05 && one.gap <= 0.5 && two.moved > 0.8 && two.gap <= 0.5;
       console.log(`stick: ${good ? 'ok' : 'FAILED'}`);
       if (!good) ok = false;
+      stones = [];
+    }
+    if (CONJURE) {
+      type P = { ix: number; state: string; x: number; y: number; z: number };
+      const all = (cdp: CDPSession) => evalIn<P[]>(cdp, `window.__hyrule.freeRocks().filter((r) => r.tier === ${PROP_TIER}).map((r) => ({ ix: r.ix, state: r.state, x: r.x, y: r.y, z: r.z }))`);
+      const stand = (x: number, z: number, yaw: number) => evalIn(a.cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${x}; h.y = ${elevation(x, z, seed, 0) + PLAYER.groundBias}; h.z = ${z}; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = ${yaw}; c.yaw = ${yaw}; c.pitch = 0.1; })()`);
+      // away from the camp's objects, on gentle land
+      const mid = Math.atan2(free.reduce((m, r) => m + r.x, 0) / free.length - camp.x, free.reduce((m, r) => m + r.z, 0) / free.length - camp.z) + Math.PI;
+      let way = mid;
+      for (let k = 0; k < 12; k++) {
+        const t = mid + (k % 2 ? -1 : 1) * Math.ceil(k / 2) * Math.PI / 6;
+        if ([13.6, 19.6].every((d) => slope(camp.x + Math.sin(t) * d, camp.z + Math.cos(t) * d, seed) < 0.3)) { way = t; break; }
+      }
+      const at = (d: number): [number, number] => [camp.x + Math.sin(way) * d, camp.z + Math.cos(way) * d];
+      const n0 = [(await all(a.cdp)).length, (await all(b.cdp)).length];
+      let good = true;
+      const places: [number, number][] = [];
+      for (const d of [12, 18]) {
+        await stand(...at(d), way);
+        await Bun.sleep(500);
+        await tap(a.cdp, 'Semicolon', ';', 186);
+        await Bun.sleep(2500);
+        const want = at(d + 1.6), pa = await all(a.cdp), pb = await all(b.cdp);
+        const ma = pa.filter((r) => r.ix >= 524288), mb = pb.filter((r) => r.ix >= 524288);
+        const offA = ma[0] ? Math.hypot(ma[0].x - want[0], ma[0].z - want[1]) : Infinity, offB = mb[0] ? Math.hypot(mb[0].x - want[0], mb[0].z - want[1]) : Infinity;
+        const gap = ma[0] && mb[0] ? Math.hypot(ma[0].x - mb[0].x, ma[0].y - mb[0].y, ma[0].z - mb[0].z) : Infinity;
+        const old = places.length ? Math.min(...[...pa, ...pb].map((r) => Math.hypot(r.x - places[0][0], r.z - places[0][1]))) : Infinity;
+        const fine = pa.length === n0[0] + 1 && pb.length === n0[1] + 1 && ma.length === 1 && mb.length === 1 && ma[0].state === 'loose' && offA <= 0.5 && offB <= 0.5 && gap <= 0.5 && old > 1;
+        console.log(`conjured ${d} m from the fire: ${pa.length - n0[0]} / ${pb.length - n0[1]} more objects (this player / the other); ${ma[0]?.state}, ${offA.toFixed(2)} m from the place; the other player's ${offB.toFixed(2)} m from it, ${gap.toFixed(3)} m from this one's${places.length ? `; nearest object to the old place ${old.toFixed(2)} m` : ''}`);
+        if (!fine) good = false;
+        places.push(want);
+      }
+      const c = (await all(a.cdp)).find((r) => r.ix >= 524288)!;
+      await stand(c.x - Math.sin(way) * 1.17, c.z - Math.cos(way) * 1.17, way);
+      await Bun.sleep(500);
+      await tap(a.cdp, 'KeyE', 'e', 69);
+      let lifted = true;
+      try { await waitFor(a.cdp, `window.__hyrule.combat.act === 'carry'`, 'the conjured crate in hand', 5000); } catch { lifted = false; }
+      console.log(`lifted with E: ${lifted ? 'yes' : 'no'}`);
+      console.log(`conjure: ${good && lifted ? 'ok' : 'FAILED'}`);
+      if (!good || !lifted) ok = false;
       stones = [];
     }
     if (FORCES) {

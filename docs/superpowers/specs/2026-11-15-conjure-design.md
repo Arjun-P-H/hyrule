@@ -17,7 +17,7 @@ stick, rewind, gust, float) works on it from the first frame, and a player can n
 
 ## Goals
 
-1. Key L: a 0.8 m crate appears 1.6 m before the hero, 0.3 m over the land, and settles (0.67 s on the flat).
+1. Key `;` (first written as L, which `tests/keybinds.test.ts` uses as a key that presses nothing): a 0.8 m crate appears 1.6 m before the hero, 0.3 m over the land, and settles (0.67 s on the flat).
 2. Each player has one. A second press moves it: it vanishes where it was, and what rested on it falls.
 3. It is a crate: lifted, thrown, pushed, ridden, stuck, rewound, blown, floated as the camp's are.
 4. The press does nothing (and says so with a sound) where a crate could not stand: under water, on a slope over

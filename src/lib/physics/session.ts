@@ -207,7 +207,7 @@ export class PhysicsSession {
   }
   get floating(): boolean { return !!this.forces.now; }
 
-  /** The key L: this player's crate appears before the hero (it vanishes from where it was). False if it cannot stand there or is in the hero's hands. */
+  /** The key ;: this player's crate appears before the hero (it vanishes from where it was). False if it cannot stand there or is in the hero's hands. */
   conjure(hero: HeroBody): boolean {
     const x = hero.x + Math.sin(hero.yaw) * CONJURE.ahead, z = hero.z + Math.cos(hero.yaw) * CONJURE.ahead, land = elevation(x, z, this.seed, 0);
     if (this.mine?.state === 'carried' || land < waterLevel(x, z, this.seed) + 0.3 || slope(x, z, this.seed) > 0.5) return false;

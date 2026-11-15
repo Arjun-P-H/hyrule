@@ -230,6 +230,42 @@ fire) the 0.8 m crate went 5.3 m and the 1.3 m crate 2.9 m, dropping 0.95 m.
 Not checked in the real game: barrels, a gust on a floating crate, the hero standing on one, the second press, the
 look and sound of either.
 
+## A conjured crate
+
+Since 2026-11-15. Design: `docs/superpowers/specs/2026-11-15-conjure-design.md`. Code: `PhysicsSession.conjure`.
+
+- **The key, `;`** (`conjure` in the key bindings; the design said L, which `tests/keybinds.test.ts` uses as a key
+  that presses nothing). `combat/world.ts` calls `session.conjure(hero)` (not while carrying) and plays `poof` if the
+  crate appeared, `empty` if not.
+- **The object.** Each player has one: a 0.8 m crate, a `RockBody` of the props' tier in the free list like a camp's,
+  so it is drawn, met by the hero, lifted, thrown, pushed, stuck, rewound, blown and floated as they are. Its name
+  is outside the camps': `ix` = 524288 + a random whole number under 524288 (picked on the first press), `iz` = 0.
+- **The press** puts it 1.6 m along the hero's facing, 0.7 m over the land, turned as the hero faces, as a `flying`
+  rock of this game's own. Refused where the land is under 0.3 m over the water or steeper than 0.5, where a crate
+  or barrel's middle is within 0.9 m, or while it is in the hero's hands.
+- **Moving it** (a later press): where it lay, its engine body is let go (`RockBodies.release`, which wakes what
+  rested on it), its joints are forgotten ("unstuck" goes to the other players), a rewind or float of it ends and
+  its record is thrown away. Its new record begins once it has come to rest (appearing is not movement).
+- **Other players.** No new message. `receive` takes a props' name with `ix ≥ 524288` as a conjured crate and makes
+  it on the first flying, rolling or at-rest message it hears of it; at most 16 such names a session, the rest are
+  dropped. A moved crate is, to the receiver, a rock whose next message puts it elsewhere. One that sank leaves
+  play, and its owner's next message brings the same object back.
+
+Measured, a throwaway script (boxes, flat ground): a crate appearing 0.6 m inside another is parted from it at
+0.05 m/s but shoves it 0.29 m (hence the 0.9 m rule); the bottom of a sleeping stack removed with nothing woken
+leaves the top in the air, and with the box about it woken the top falls.
+
+Measured, `tests/physicsConjure.test.ts`: conjured into a boulder of reach 1.11 m near the spawn camp, its top speed
+was 2.19 m/s and it lay at rest 1.47 m from the boulder's middle after 0.6 s.
+
+Measured, the real game (`bun bench/physicsSync.ts --conjure`, spawn camp, two players, 3 runs, the same each run):
+the crate came to rest 0.17 m from the place, on both players' screens (0.000 m apart), one more object for each;
+conjured again 6 m on, it lay 0.25 m from the new place, still one more object for each, and nothing lay within
+6.15 m of the old place; E lifted it.
+
+Not checked: the refusal on water (there is none within 300 m of the spawn camp), a tree's trunk, a foe in the
+place, a stack falling or a stuck crate left behind in the real game (the tests cover both), the look and sound.
+
 ## Hooks for what comes next
 
 A hinge (a wheel) is one more joint kind beside `joinFixed`; the registry in `physics/joints.ts` holds it unchanged.
@@ -270,6 +306,9 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 - Sticking: no wheels, hinges or carts; no prompt or glow for armed or stuck; nothing sticks to rocks, trees, the
   land, foes or the hero; the partner is whatever is near at rest, not chosen; a player who joins later does not learn
   of joints made before; a joint cannot be broken by force.
+- Conjured crate: one a player, one shape; drawn as a camp's crate; no cost, cooldown or limit on where it is left;
+  a player who joins later does not learn of it until it next moves; the place is not tested against boulders, trees
+  or foes (the engine pushes it out of the first two); with stacking and sticking it is a stair anywhere.
 - Gust and float: crates and barrels only (no stones, hero, glider, foes, grass); no standing wind or updraft; one
   floating object; no picture of the wind, no glow, no prompt, no cost; a floating object stuck to others does not
   lift them; it hangs 1 m over where it lay, not over the land beneath it; the hero's weight is not felt, so a
