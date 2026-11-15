@@ -74,14 +74,19 @@ test('a crate let go over the platform rests on the stone, and the ruin’s bodi
   ses.dispose();
 });
 
-test('a crate thrown at a pillar does not pass it', async () => {
+test('a crate thrown at a pillar does not pass it (thrown hard, it breaks on it)', async () => {
   const { ses, c } = await scene();
   // along the platform's width towards the pillar, from 4 m off, 0.6 m over the top
   const [pu, pv] = toBoxLocal(platform, pillar.x, pillar.z), side = pu > 0 ? -1 : 1;
   const [x, z] = at(pu + side * 4, pv), dx = (pillar.x - x) / 4, dz = (pillar.z - z) / 4;
-  let_go(c, x, site.top + 0.6, z, dx * 10, dz * 10);
+  let_go(c, x, site.top + 0.6, z, dx * 4, dz * 4);
   await step(ses, 5); await rested(ses, c);
   expect((c.x - x) * dx + (c.z - z) * dz).toBeLessThan(4 - 0.6);
+  expect(freeRocks()).toContain(c);
+  // at the 11 m/s the hero throws a crate at, it breaks on the stone
+  let_go(c, x, site.top + 0.6, z, dx * 11, dz * 11);
+  await step(ses, 60);
+  expect(freeRocks()).not.toContain(c);
   ses.dispose();
 });
 

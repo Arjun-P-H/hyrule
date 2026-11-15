@@ -329,11 +329,39 @@ only).
 Measured, the real game (`bun bench/physicsSync.ts --ruin`, the ruin 418 m from the spawn camp, two players, 1
 run): a crate conjured on the platform (1.72 m over the land at its middle) lay 0.02 m from its resting height on the
 stone; lifted and thrown at a 7.9 m pillar from 3.5 m it lay 2.50 m along the throw; the other player's 0.000 m from
-it both times.
+it both times. (Since crates break, that throw breaks it on the pillar: see "Breakable crates".)
 
 Not solid to loose objects, by choice: foes (frozen or not: `combat/world.ts` reads a thrown object's speed after
 its step to decide harm, and a solid foe would stop it first) and the colossus (its collision is a skinned mesh
 rebuilt every frame). Design: `docs/superpowers/specs/2026-11-15-ruins-solid-design.md`.
+
+## Breakable crates
+
+A 0.8 m crate (a camp's or the conjured one; not the 1.3 m crate, not a barrel) breaks when it loses speed at a
+stroke, and leaves the game as a sunk one does (`session.shatter`; the other players get the "gone" message, st 3).
+`PhysicsSession.stepRock` keeps, for each such crate of this game's own, the most speed, level speed and downward
+speed it had lately (`BREAK.fade`: forgotten at 25 m/s², more than gravity or the land's friction take), and breaks it
+when:
+
+- its speed is more than 10 m/s under that (a fall of 2.3 m or more), or
+- its level speed is more than 4.5 m/s under while its downward speed is less than 3 m/s under, and it is stuck to
+  nothing: stopped by what stands in its way (a pillar, a tree, the big crate), not by landing.
+
+`session.broke` names the crate for that one step, so the game can show it: `combat/world.ts` plays `shatter`
+there (the frozen foe's ice; that line is uncommitted, with the owner's work) and tests no harm for it. A camp's
+broken crate stays gone for the session; the conjured one is conjured again. Not another player's (its owner's game
+decides), nor the one rewinding. A crate conjured away, rewound or just made starts with no speed to lose.
+
+Measured, the tests (a crate at the 11 m/s the hero throws one at): into the 1.3 m crate it loses 6.2 m/s of level
+speed and breaks; landing on open land 3.1 level and 8.5 in all, and does not; a shove, a 0.5 m drop, a gust and a
+toppled stack lose 0.1 and 3.5.
+
+Measured, the real game (`bun bench/physicsSync.ts`, two players): `--break`, a crate let fall 6 m was gone from
+both games (5 runs of 5 with the final rule); `--ruin`, thrown at a 7.9 m pillar from 3.5 m it broke, gone from both
+games (4 of 4); `--portal` (3 of 3) and `--prop` (three throws onto the land), the thrown crate did not break.
+
+Not built: splinters as objects, loot, a plank model, breaking by sword, arrow, fire or on a foe. Design:
+`docs/superpowers/specs/2026-11-15-breakable-crates-design.md`.
 
 ## Hooks for what comes next
 

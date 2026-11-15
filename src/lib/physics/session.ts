@@ -41,6 +41,16 @@ const NEAR: RockBody[] = [];
  * high over the land it appears, how near another object's middle it may not appear, how many other players' are known.
  */
 const CONJURE = { from: 524288, size: 0.8, ahead: 1.6, over: 0.7, clear: 0.9, most: 16 };
+/**
+ * A crate (not the big one, not a barrel) breaks when it loses speed at a stroke: more than `wall` m/s of its level
+ * speed while it loses under `fall` m/s of its fall (thrown into something upright, not landing), or more than `blow`
+ * m/s in all (a fall of 2.3 m). Its speed is compared with
+ * the most it had lately, which is forgotten at `fade` m/s² (more than gravity or the land's friction take, so a throw
+ * upwards and a slide to rest are no blow; a blow spread over a few steps is one).
+ * Measured (tests, a crate at the 11 m/s the hero throws one at): into the 1.3 m crate it loses 6.2 m/s of level speed;
+ * landing on open land 3.1 level and 8.5 in all; a shove, a drop of 0.5 m, a gust and a toppled stack 0.1 and 3.5.
+ */
+const BREAK = { wall: 4.5, fall: 3, blow: 10, size: 0.8, fade: 25 };
 /** This player's conjured crate's name (ix), picked once a page: a session made anew (the seed changed, back from the clouds) keeps it, so the other players' copy is still the one crate. */
 let myName = 0;
 const NAME_KEY = 'hyrule.conjured';
@@ -79,6 +89,10 @@ export class PhysicsSession {
   portals: readonly PortalPair[] = [];
   /** The rock the last stepRock() put through a portal, or null: its path that frame is no line (the game tests no hit along it). */
   passed: RockBody | null = null;
+  /** The crate the last stepRock() broke, or null: it is out of the game, and the game may show it breaking where it is. */
+  broke: RockBody | null = null;
+  /** The most speed, level speed and downward speed each breakable crate had lately (see BREAK). */
+  private peak = new WeakMap<RockBody, [number, number, number]>();
   /** This player's conjured crate, and the other players' by name. */
   private mine: RockBody | null = null;
   private conjuredAt = -Infinity;
@@ -132,6 +146,8 @@ export class PhysicsSession {
   frame(dt: number, x: number, y: number, z: number, hero?: HeroBody): void {
     const w = this.world;
     // (the record is used once: a frame in which the hero was not stepped pushes and carries nothing)
+    // (each names a rock for one step of it only)
+    this.passed = null; this.broke = null;
     const m = hero && rockMeet(hero);
     const wall = m ? m.wall : null, floor = m ? m.floor : null;
     if (m) { m.wall = null; m.floor = null; }
@@ -198,7 +214,21 @@ export class PhysicsSession {
   stepRock = (b: RockBody, dt: number): 'water' | 'ground' | 'rest' | null => {
     const px = b.x, pz = b.z;
     this.passed = null;
+    this.broke = null;
     const what = this.rocks.step(b, dt);
+    // A blow that breaks it: this game's own crate, with a body, not the one rewinding (whose speeds are the record's).
+    if (b.tier === PROP_TIER && b.kind === ROCK_PROP_KIND && b.size <= BREAK.size) {
+      if (what === 'water' || what === 'rest' || !this.rocks.has(b) || this.puppets.has(b) || b === this.rewinds.now) this.peak.delete(b);
+      else {
+        const p = this.peak.get(b) ?? this.peak.set(b, [0, 0, 0]).get(b)!;
+        const v = Math.hypot(b.vx, b.vy, b.vz), l = Math.hypot(b.vx, b.vz);
+        p[0] = Math.max(v, p[0] - BREAK.fade * dt); p[1] = Math.max(l, p[1] - BREAK.fade * dt); p[2] = Math.max(-b.vy, p[2] - BREAK.fade * dt);
+        // (the level rule is for what stands in its way, not for the land it comes down on, where a thrown crate can dig in
+        // and stop as dead: so not while it is also losing its fall; and not one stuck to others, which share a shove
+        // among them at a stroke)
+        if (p[0] - v > BREAK.blow || (p[1] - l > BREAK.wall && p[2] + b.vy < BREAK.fall && !this.stuck.group(b).length)) { this.shatter(b); return 'ground'; }
+      }
+    }
     // Through a linked portal: the rock and its engine body are put where it comes out. Not another player's, the one rewinding, or one stuck to another.
     if (this.portals.length && what !== 'water' && (b.state === 'flying' || b.state === 'rolling') && !this.puppets.has(b) && b !== this.rewinds.now && !this.stuck.group(b).length) {
       const y = b.y;
@@ -221,6 +251,20 @@ export class PhysicsSession {
     if (what === 'water') this.stuck.forget(b);
     return what;
   };
+
+  // b is out of the game: what the session held of it ends, and the other players are told it is gone (as one that sank).
+  private shatter(b: RockBody): void {
+    this.weigh(b);
+    if (this.forces.now === b) this.forces.drop();
+    this.rewinds.forget(b);
+    this.stuck.forget(b);
+    if (this.armed === b) this.armed = null;
+    this.rocks.release(b);
+    if (b.ix < CONJURE.from) this.props.sunk(b);
+    dropRock(b);
+    this.owned.add(b);
+    this.broke = b;
+  }
 
   /** Arms b (a crate or barrel in the hero's hands): at its next rest it sticks to what it rests against. */
   stick(b: RockBody): void {
@@ -274,6 +318,7 @@ export class PhysicsSession {
     this.rocks.release(b);
     // (the record before the joints: a rewind of it stops what it was dragging)
     this.rewinds.forget(b, true);
+    this.peak.delete(b);
     if (this.stuck.forget(b)) this.notes.push(note(b, 5, null));
     if (this.armed === b) this.armed = null;
     b.x = x; b.y = land + CONJURE.over; b.z = z;

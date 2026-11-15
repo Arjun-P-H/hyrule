@@ -42,9 +42,11 @@ const CONJURE = process.argv.includes('--conjure');
 /** --portal --far: the second portal beyond the land the engine knows (60 m off); the hero follows the crate through. */
 const FAR = process.argv.includes('--far');
 const PORTAL = process.argv.includes('--portal');
+/** --break: a crate let fall 6 m breaks: gone from both players' games. */
+const BREAK = process.argv.includes('--break');
 /** --ruin: a crate conjured on the nearest ruin's platform rests on the stone; thrown at a pillar it does not pass. */
 const RUIN = process.argv.includes('--ruin');
-const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || PORTAL || RUIN || process.argv.includes('--prop');
+const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || PORTAL || RUIN || BREAK || process.argv.includes('--prop');
 const BASE = process.argv.slice(2).find((a) => a.startsWith('--base='))?.split('=')[1] ?? 'http://localhost:3100';
 
 async function evalIn<T>(cdp: CDPSession, expression: string): Promise<T> {
@@ -243,6 +245,22 @@ try {
       if (!good) ok = false;
       stones = [];
     }
+    if (BREAK) {
+      const A = free.find((f) => Math.abs(f.size - 0.8) < 0.01)!;
+      const before = [!!(await rockIn(a.cdp, A)), !!(await rockIn(b.cdp, A))];
+      // (let go 6 m up by the bench: no throw of the hero's is that sure a blow)
+      await evalIn(a.cdp, `(() => { const r = window.__hyrule.freeRocks().find((r) => r.tier === ${A.tier} && r.ix === ${A.ix} && r.iz === ${A.iz}); r.y += 6; r.vx = 0; r.vy = 0; r.vz = 0; r.still = 0; r.state = 'flying'; })()`);
+      let gone = false;
+      const until = Date.now() + 8000;
+      while (Date.now() < until && !gone) { gone = !(await rockIn(a.cdp, A)); await Bun.sleep(50); }
+      await Bun.sleep(1000);
+      const theirs = await rockIn(b.cdp, A);
+      console.log(`break: the 0.8 m crate let fall 6 m is ${gone ? 'gone' : 'still there'}; the other player's is ${theirs ? 'still there' : 'gone'}`);
+      const good = before[0] && before[1] && gone && !theirs;
+      console.log(`break: ${good ? 'ok' : 'FAILED'}`);
+      if (!good) ok = false;
+      stones = [];
+    }
     if (RUIN) {
       type P = { ix: number; state: string; x: number; y: number; z: number };
       const mine = (cdp: CDPSession) => evalIn<P | null>(cdp, `(() => { const r = window.__hyrule.freeRocks().find((r) => r.tier === ${PROP_TIER} && r.ix >= 524288); return r ? { ix: r.ix, state: r.state, x: r.x, y: r.y, z: r.z } : null; })()`);
@@ -277,14 +295,17 @@ try {
       while (Date.now() < until) {
         c2 = await mine(a.cdp);
         if (c2?.state === 'flying' || c2?.state === 'rolling') flew = true;
-        if (flew && c2?.state === 'loose') break;
+        if (flew && (!c2 || c2.state === 'loose')) break;
         await Bun.sleep(50);
       }
       await Bun.sleep(1000);
       c2 = await mine(a.cdp);
       const t2 = await mine(b.cdp), went = c2 ? (c2.x - from[0]) * dx + (c2.z - from[1]) * dz : NaN, gap2 = c2 && t2 ? Math.hypot(c2.x - t2.x, c2.y - t2.y, c2.z - t2.z) : Infinity;
       console.log(`lifted: ${lifted ? 'yes' : 'no'}; thrown at a pillar 3.5 m off (${(2 * pillar.hy).toFixed(1)} m tall): it ${flew ? 'flew' : 'did not fly'} and lies ${went.toFixed(2)} m along the throw; the other player's ${gap2.toFixed(3)} m from it`);
-      const good = !!c1 && c1.state === 'loose' && Math.abs(off) < 0.1 && gap1 <= 0.5 && lifted && flew && went < 3.5 - 0.6 && gap2 <= 0.5;
+      // (a throw square on the pillar can break the crate: then it is gone from both games)
+      const brokeIt = flew && !c2 && !t2;
+      if (brokeIt) console.log('it broke on the pillar: gone from both games');
+      const good = !!c1 && c1.state === 'loose' && Math.abs(off) < 0.1 && gap1 <= 0.5 && lifted && flew && (brokeIt || (went < 3.5 - 0.6 && gap2 <= 0.5));
       console.log(`ruin: ${good ? 'ok' : 'FAILED'}`);
       if (!good) ok = false;
       stones = [];
