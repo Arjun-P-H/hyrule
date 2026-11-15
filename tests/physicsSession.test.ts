@@ -423,12 +423,12 @@ test('walking into a crate pushes it ahead of the hero', async () => {
   ses.dispose();
 });
 
-test('the hero stops: the crate stops within 0.3 m', async () => {
+test('the hero stops: the crate stops within 0.15 m', async () => {
   const { ses, b, h, dx, dz } = await atProp(0.8);
   for (let i = 0; i < 60; i++) walk(ses, h, dx * 4, dz * 4);
   const at: [number, number] = [b.x, b.z];
   for (let i = 0; i < 60; i++) walk(ses, h, 0, 0);
-  expect(movedFrom(b, at)).toBeLessThan(0.3);
+  expect(movedFrom(b, at)).toBeLessThan(0.15);
   for (let i = 0; i < 180 && b.state !== 'loose'; i++) walk(ses, h, 0, 0);
   expect(b.state).toBe('loose');
   ses.dispose();

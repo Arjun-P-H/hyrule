@@ -53,7 +53,10 @@ export class Joints {
   sweep(): readonly RockBody[] {
     const lifted = this.lifted;
     lifted.length = 0;
-    for (const p of this.pairs) for (const o of [p.a, p.b]) if (o.state === 'carried' && !lifted.includes(o)) lifted.push(o);
+    for (const p of this.pairs) {
+      if (p.a.state === 'carried' && !lifted.includes(p.a)) lifted.push(p.a);
+      if (p.b.state === 'carried' && !lifted.includes(p.b)) lifted.push(p.b);
+    }
     for (const o of lifted) this.forget(o);
     for (const p of this.pairs) {
       const ha = this.rocks.handle(p.a) ?? -1, hb = this.rocks.handle(p.b) ?? -1;

@@ -75,7 +75,8 @@ export class Forces {
     const b = this.cur;
     if (!b) return;
     this.left -= dt;
-    if (this.left <= 0) { this.drop(); return; }
+    // (lifted, rewinding or another player's since the last frame: not one more step of force)
+    if (this.left <= 0 || b.state === 'carried' || skip(b)) { this.drop(); return; }
     const h = this.rocks.handle(b);
     // (between two bodies, as when the window left it and came back: the next body floats again)
     if (h === undefined) return;

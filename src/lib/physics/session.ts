@@ -42,9 +42,18 @@ const NEAR: RockBody[] = [];
 const CONJURE = { from: 524288, size: 0.8, ahead: 1.6, over: 0.7, clear: 0.9, most: 16 };
 /** This player's conjured crate's name (ix), picked once a page: a session made anew (the seed changed, back from the clouds) keeps it, so the other players' copy is still the one crate. */
 let myName = 0;
+const NAME_KEY = 'hyrule.conjured';
+/** The name, kept for the tab: a reload conjures the same crate, not a second one the others keep. */
+function conjuredName(): number {
+  if (myName) return myName;
+  try { myName = Number(globalThis.sessionStorage?.getItem(NAME_KEY)) || 0; } catch { /* no storage */ }
+  if (!Number.isInteger(myName) || myName < CONJURE.from || myName >= 2 * CONJURE.from) myName = CONJURE.from + Math.floor(Math.random() * CONJURE.from);
+  try { globalThis.sessionStorage?.setItem(NAME_KEY, String(myName)); } catch { /* no storage */ }
+  return myName;
+}
 const conjuredBody = (ix: number): RockBody => looseBody(PROP_TIER, ix, 0, ROCK_PROP_KIND, CONJURE.size, Math.floor(Math.random() * 2 ** 32));
 /** The hero: the object the game passes to collideRocks (its record is kept by object). */
-export type HeroBody = { x: number; y: number; z: number; yaw: number };
+export type HeroBody = { x: number; y: number; z: number; yaw: number; vx?: number; vz?: number };
 const near64 = (v: number) => Math.round(v / 64) * 64;
 
 export class PhysicsSession {
@@ -71,6 +80,7 @@ export class PhysicsSession {
   passed: RockBody | null = null;
   /** This player's conjured crate, and the other players' by name. */
   private mine: RockBody | null = null;
+  private conjuredAt = -Infinity;
   private theirs = new Map<number, RockBody>();
   /** Other players' crates that hang in the air (floated there): weightless here too, or they would sag between two messages. */
   private light = new Set<RockBody>();
@@ -142,7 +152,8 @@ export class PhysicsSession {
     // (every frame: its body can be a new one)
     for (const b of this.light) { const h = this.rocks.handle(b); if (h !== undefined) w.setGravityFactor(h, 0); }
     this.props.near(x, z);
-    for (const b of freeRocks()) if (b.tier === PROP_TIER && b.state === 'loose') this.rocks.ensure(b);
+    // (at rest it has harmed no one yet: rewound, conjured or once another player's, its next knock harms as a camp crate's does)
+    for (const b of freeRocks()) if (b.tier === PROP_TIER && b.state === 'loose') { b.struck = 0; this.rocks.ensure(b); }
     // (the collision moves the hero out of what it walks into, so it touches it only every other frame or so: the push
     // holds for 0.1 s after the last touch, or half the force would not shift a crate)
     // Only a crate or barrel with a body, and only one the hero faces (a boulder brushed in a sprint, a rolling stone, a
@@ -151,7 +162,8 @@ export class PhysicsSession {
       && -(Math.sin(hero!.yaw) * m!.nx + Math.cos(hero!.yaw) * m!.nz) > 0.5) { this.pushed = wall; this.pushedAt = this.clock; }
     // (touching it and no longer walking into it: the push ends at once)
     else if (wall && wall === this.pushed) this.pushed = null;
-    else if (!hero || !this.pushed || this.clock - this.pushedAt > 0.1 || this.puppets.has(this.pushed) || this.pushed.state === 'carried') this.pushed = null;
+    // (or the hero stands still: the push does not outlast the walk)
+    else if (!hero || !this.pushed || this.clock - this.pushedAt > 0.1 || this.puppets.has(this.pushed) || this.pushed.state === 'carried' || Math.hypot(hero.vx ?? 1, hero.vz ?? 0) < 0.1) this.pushed = null;
     if (this.pushed) {
       // (the way the hero faces, which is the way it walks: along the face touched, or away from the hero, a crate
       // touched off its middle slips aside and the hero walks past it)
@@ -173,6 +185,8 @@ export class PhysicsSession {
     this.forces.sweep(this.skipForce);
     if (this.forces.now && !free.includes(this.forces.now)) this.forces.drop();
     for (const b of this.stuck.sweep()) this.notes.push(note(b, 5, null));
+    // (playing alone nothing takes them)
+    if (this.notes.length > 64) this.notes.splice(0, this.notes.length - 64);
     if (this.armed && !free.includes(this.armed)) this.armed = null;
     else if (this.armed && this.armed.state === 'loose') this.rest(this.armed);
     for (const b of free) if (this.rocks.has(b) && b.state !== 'loose') this.obstacles.near(b.x, b.z);
@@ -244,16 +258,17 @@ export class PhysicsSession {
     for (const o of freeRocks()) if (o !== this.mine && o.tier === PROP_TIER && Math.hypot(o.x - x, o.y - (land + 0.4), o.z - z) < CONJURE.clear) return false;
     let b = this.mine;
     if (!b) {
-      b = this.mine = conjuredBody(myName ||= CONJURE.from + Math.floor(Math.random() * CONJURE.from));
+      b = this.mine = conjuredBody(conjuredName());
     }
     // what it was to this game where it lay ends there: the float, the body (which wakes what rested on it), the joints, the record
     this.puppets.delete(b);
     this.weigh(b);
     if (this.forces.now === b) this.forces.drop();
     this.rocks.release(b);
+    // (the record before the joints: a rewind of it stops what it was dragging)
+    this.rewinds.forget(b, true);
     if (this.stuck.forget(b)) this.notes.push(note(b, 5, null));
     if (this.armed === b) this.armed = null;
-    this.rewinds.forget(b, true);
     b.x = x; b.y = land + CONJURE.over; b.z = z;
     b.qx = 0; b.qy = Math.sin(hero.yaw / 2); b.qz = 0; b.qw = Math.cos(hero.yaw / 2);
     b.vx = 0; b.vy = 0; b.vz = 0; b.wx = 0; b.wy = 0; b.wz = 0;
@@ -263,6 +278,7 @@ export class PhysicsSession {
     movedRock(b);
     addFree(b, this.seed);
     this.rocks.own(b);
+    this.conjuredAt = this.clock;
     return true;
   }
   get conjured(): RockBody | null { return this.mine; }
@@ -273,8 +289,16 @@ export class PhysicsSession {
     if (iz !== 0 || worldOf(this.seed) !== 'land') return null;
     if (this.mine?.ix === ix) return this.mine;
     let b = this.theirs.get(ix) ?? null;
-    if (!b && make && this.theirs.size < CONJURE.most) this.theirs.set(ix, b = conjuredBody(ix));
-    if (b && make) addFree(b, this.seed);
+    if (!make) return b;
+    // (the one heard of longest ago makes way: a player who left, or reloaded under a new name)
+    if (!b && this.theirs.size >= CONJURE.most) {
+      const [old, o] = this.theirs.entries().next().value!;
+      this.theirs.delete(old);
+      this.light.delete(o); this.puppets.delete(o); this.stuck.forget(o); this.rocks.release(o); dropRock(o);
+    }
+    this.theirs.delete(ix);
+    this.theirs.set(ix, b ??= conjuredBody(ix));
+    addFree(b, this.seed);
     return b;
   }
 
@@ -287,11 +311,17 @@ export class PhysicsSession {
     this.armed = null;
     NEAR.length = 0;
     for (const o of freeRocks()) {
-      if (o === b || o.tier !== PROP_TIER || o.state === 'carried' || this.rocks.handle(o) === undefined) continue;
+      // (only what lies still: one that moves, or that another player moves, would be joined where it is not)
+      if (o === b || o.tier !== PROP_TIER || o.state !== 'loose' || this.puppets.has(o) || this.rocks.handle(o) === undefined) continue;
       if (Math.hypot(o.x - b.x, o.y - b.y, o.z - b.z) <= STICK.reach * 0.5 * (o.size + b.size)) NEAR.push(o);
     }
     NEAR.sort((p, q) => Math.hypot(p.x - b.x, p.y - b.y, p.z - b.z) - Math.hypot(q.x - b.x, q.y - b.y, q.z - b.z));
-    for (const o of NEAR.slice(0, STICK.most)) if (this.stuck.add(b, o)) this.notes.push(note(b, 4, o));
+    let said = false;
+    for (const o of NEAR.slice(0, STICK.most)) if (this.stuck.add(b, o)) {
+      // (where it rests first: the other player's copy may still be on its way, and the joint is made as the two lie)
+      if (!said) { this.notes.push(encode(b, 2)); said = true; }
+      this.notes.push(note(b, 4, o));
+    }
   }
 
   get bodies(): number { return this.world.count; }
@@ -340,13 +370,16 @@ export class PhysicsSession {
     if (Math.abs(Math.hypot(d[8], d[9], d[10], d[11]) - 1) > 0.01) return;
     const b = tier === PROP_TIER ? this.named(ix, iz, st !== 3) : rockOfCell(tier, ix, iz, this.seed);
     if (!b) return;
+    // (just conjured: another player who was moving it where it lay has not heard yet, and would take it back there)
+    if (b === this.mine && this.clock - this.conjuredAt < 0.3) return;
     if (b.state === 'ground') takeRock(b);
     if (b.state === 'carried') return;
     if (st === 3) { this.light.delete(b); this.puppets.delete(b); this.stuck.forget(b); if (tier === PROP_TIER && ix < CONJURE.from) this.props.sunk(b); this.rocks.release(b); dropRock(b); return; }
     // (the wake box goes where this game's body is, before it is moved to the sender's)
     if (st === 2) { this.light.delete(b); this.rocks.release(b); }
     // (rolling with no rise or fall in two messages running: it hangs, or lies on something; with a fall it has its weight)
-    else if (st === 1 && tier === PROP_TIER && this.puppets.has(b) && Math.abs(d[13]) < 0.5 && Math.abs(b.vy) < 0.5) this.light.add(b);
+    // (and clear of the land: one sliding on it keeps its weight)
+    else if (st === 1 && tier === PROP_TIER && this.puppets.has(b) && Math.abs(d[13]) < 0.5 && Math.abs(b.vy) < 0.5 && d[6] - elevation(d[5], d[7], this.seed, 0) > 0.5 * b.size + 0.3) this.light.add(b);
     else this.weigh(b);
     b.x = d[5]; b.y = d[6]; b.z = d[7];
     b.qx = d[8]; b.qy = d[9]; b.qz = d[10]; b.qw = d[11];

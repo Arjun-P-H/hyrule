@@ -216,7 +216,9 @@ test('another player’s conjured crate is made on its first message and follows
 test('a peer cannot make crates without end, nor a camp’s that is none', async () => {
   const s = await scene(), h = open(s), p = ahead(h), n = props().length, y = E(p[0], p[2]) + 0.4;
   for (let i = 0; i < 20; i++) s.ses.receive(msg(2, 600000 + i, p[0] + i * 2, y, p[2]));
+  // (sixteen at most: the ones heard of longest ago made way)
   expect(props().length).toBe(n + 16);
+  expect(named(600000)).toBeUndefined(); expect(named(600019)).toBeDefined();
   const m = props().length;
   s.ses.receive(msg(1, 5000, p[0], y, p[2]));
   s.ses.receive(msg(3, 700000, p[0], y, p[2]));
@@ -224,11 +226,11 @@ test('a peer cannot make crates without end, nor a camp’s that is none', async
   s.ses.receive(odd);
   expect(props().length).toBe(m);
   // one that sank is out of play, and its owner's next word brings the same one back
-  const o = named(600003)!;
-  s.ses.receive(msg(3, 600003, o.x, o.y, o.z));
-  expect(named(600003)).toBeUndefined();
-  s.ses.receive(msg(2, 600003, o.x, o.y, o.z));
-  expect(named(600003)).toBe(o);
+  const o = named(600010)!;
+  s.ses.receive(msg(3, 600010, o.x, o.y, o.z));
+  expect(named(600010)).toBeUndefined();
+  s.ses.receive(msg(2, 600010, o.x, o.y, o.z));
+  expect(named(600010)).toBe(o);
   await step(s.ses, 30);
   s.ses.dispose();
 });

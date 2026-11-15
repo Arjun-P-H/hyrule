@@ -6,8 +6,8 @@ import type { RockBody } from '../rocks/field';
 import type { RockBodies } from './rocks';
 import { RewindTrack, type PhysicsWorld } from './world';
 
-/** Seconds of movement kept; how far (m) from its record's first place an object must be to be rewound; the view's range (m) and cone (cosine). */
-const REWIND = { seconds: 8, least: 0.3, range: 30, cos: 0.95 } as const;
+/** Seconds of movement kept; how far (m) from its record's first place an object must be to be rewound; the view's range (m) and cone (cosine); a step longer than `jump` m is no movement. */
+const REWIND = { seconds: 8, least: 0.3, range: 30, cos: 0.95, jump: 2 } as const;
 
 type Rec = { track: RewindTrack; fx: number; fy: number; fz: number; last: Float64Array; settling: boolean };
 const S = new Float64Array(13);
@@ -52,6 +52,8 @@ export class Rewinds {
         r.settling = false; r.fx = S[0]; r.fy = S[1]; r.fz = S[2];
       }
       const l = r.last;
+      // (put elsewhere at a stroke, not moved there: the way back ends at where it was put)
+      if (Math.hypot(S[0] - l[0], S[1] - l[1], S[2] - l[2]) > REWIND.jump) { r.track = new RewindTrack(REWIND.seconds); r.fx = S[0]; r.fy = S[1]; r.fz = S[2]; }
       // (lying awake and still, as it is for a moment before it sleeps, is not movement)
       if (Math.hypot(S[0] - l[0], S[1] - l[1], S[2] - l[2]) < 1e-3 && Math.max(Math.abs(S[3] - l[3]), Math.abs(S[4] - l[4]), Math.abs(S[5] - l[5]), Math.abs(S[6] - l[6])) < 1e-4) continue;
       r.track.push(S);

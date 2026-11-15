@@ -212,7 +212,8 @@ driven from the session's step callback after the rewind.
   one never sleeps, so its owner sends it all the while; the other player's copy is a puppet with no forces.
   A copy would sag under its own weight between two messages (9 cm, measured), so a crate another player sends as
   rolling with no rise or fall in two messages running is weightless here until a message says it falls, it rests,
-  or it is this game's own again. (A crate sliding on the land is weightless between messages too; they correct it.)
+  or it is this game's own again. Only a crate clear of the land (its middle more than half its size + 0.3 m over it) is made weightless: one sliding on
+  the land keeps its weight.
 - **With the rest.** The walking push moves a floating object (the 1.3 m crate too). The hero rides one. Its journey
   is recorded and can be rewound.
 
@@ -251,8 +252,9 @@ Since 2026-11-15. Design: `docs/superpowers/specs/2026-11-15-conjure-design.md`.
   rested on it), its joints are forgotten ("unstuck" goes to the other players), a rewind or float of it ends and
   its record is thrown away. Its new record begins once it has come to rest (appearing is not movement).
 - **Other players.** No new message. `receive` takes a props' name with `ix ≥ 524288` as a conjured crate and makes
-  it on the first flying, rolling or at-rest message it hears of it; at most 16 such names a session, the rest are
-  dropped. A moved crate is, to the receiver, a rock whose next message puts it elsewhere. One that sank leaves
+  it on the first flying, rolling or at-rest message it hears of it; at most 16 such names a session: a seventeenth takes the place of
+  the one heard of longest ago, whose crate leaves this game. For 0.3 s after a player conjures theirs, others' word
+  of it is not heard (a peer who was pushing it where it lay would take it back). A moved crate is, to the receiver, a rock whose next message puts it elsewhere. One that sank leaves
   play, and its owner's next message brings the same object back.
 
 Measured, a throwaway script (boxes, flat ground): a crate appearing 0.6 m inside another is parted from it at
@@ -346,11 +348,17 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 - The hero and loose objects: objects do not feel the hero's weight; a flying crate is not stopped by the hero; no
   pushing pose; foes, rivals and horses neither push nor ride; a crate another player is moving is not pushed; the
   hero's facing does not turn with a spinning crate underfoot; a small crate is climbed only by jumping at it.
+- A crate or barrel at rest has harmed no one yet (`struck` is cleared): once rewound, conjured or another
+  player's, its next knock harms foes as a camp crate's does. A step of over 2 m in a rewind's record (the object
+  was put elsewhere at a stroke) begins the record anew there. The walking push ends when the hero stands still (a
+  pushed 0.8 m crate stops within 0.13 m, measured in a test; the design's 0.1 m is under what friction 0.5 allows
+  from 1.6 m/s, 0.12 m). An armed crate sticks only to objects lying still that are not another player's, and its
+  rest is sent before its joint, so the other player joins the two as they lie.
 - Sticking: no wheels, hinges or carts; no prompt or glow for armed or stuck; nothing sticks to rocks, trees, the
   land, foes or the hero; the partner is whatever is near at rest, not chosen; a player who joins later does not learn
   of joints made before; a joint cannot be broken by force.
-- Conjured crate: a page reload gives the player a new name, and the old crate stays in the other players' games;
-  the 16 names a session knows from others are never given back (after 16, a new player's crate is not seen);
+- Conjured crate: its name is kept for the browser tab (`sessionStorage`), so a reload conjures the same crate; a
+  new tab is a new name, and the old crate stays in the other players' games until 16 newer ones are heard of;
   one a player, one shape; drawn as a camp's crate; no cost, cooldown or limit on where it is left;
   a player who joins later does not learn of it until it next moves; the place is not tested against boulders, trees
   or foes (the engine pushes it out of the first two); with stacking and sticking it is a stair anywhere.
