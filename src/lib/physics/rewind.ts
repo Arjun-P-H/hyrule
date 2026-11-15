@@ -27,6 +27,7 @@ export function viewPick(props: readonly RockBody[], ex: number, ey: number, ez:
 export class Rewinds {
   private recs = new Map<RockBody, Rec>();
   private cur: RockBody | null = null;
+  private anew = new WeakSet<RockBody>();
   /** `stuckTo(b)`: the objects stuck to b. */
   constructor(private world: PhysicsWorld, private rocks: RockBodies, private stuckTo: (b: RockBody) => readonly RockBody[] = () => []) {}
 
@@ -45,7 +46,7 @@ export class Rewinds {
       let r = this.recs.get(b);
       // (a body made for an object lying still drops and slides a little as it settles: that is not the object's
       // movement, and its record begins once it has slept; one made in flight, a throw, is recorded from the start)
-      if (!r) this.recs.set(b, r = { track: new RewindTrack(REWIND.seconds), fx: S[0], fy: S[1], fz: S[2], last: new Float64Array(7).fill(NaN), settling: b.state === 'loose' });
+      if (!r) this.recs.set(b, r = { track: new RewindTrack(REWIND.seconds), fx: S[0], fy: S[1], fz: S[2], last: new Float64Array(7).fill(NaN), settling: this.anew.delete(b) || b.state === 'loose' });
       if (r.settling) {
         if (w.isActive(h)) continue;
         r.settling = false; r.fx = S[0]; r.fy = S[1]; r.fz = S[2];
@@ -80,6 +81,13 @@ export class Rewinds {
       const r = this.recs.get(b);
       return !!r && this.rocks.handle(b) !== undefined && Math.hypot(b.x - r.fx, b.y - r.fy, b.z - r.fz) >= REWIND.least;
     });
+  }
+
+  /** b's record is thrown away, and its rewind ended if it is the one rewinding. `anew`: it was put somewhere (conjured), and its next record begins once it has come to rest there. */
+  forget(b: RockBody, anew = false): void {
+    if (b === this.cur) this.stop();
+    this.recs.delete(b);
+    if (anew) this.anew.add(b);
   }
 
   start(b: RockBody): void {

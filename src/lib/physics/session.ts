@@ -12,15 +12,15 @@
  * set it moving), who sends its state ten times a second (outgoing); the others' is a puppet corrected by it (receive).
  */
 import { PLAYER } from '../constants';
-import { elevation } from '../terrainMath';
-import { ROCK_MSG, dropRock, freeRocks, movedRock, rockMeet, rockOfCell, takeRock, type RockBody } from '../rocks/field';
+import { elevation, slope, waterLevel } from '../terrainMath';
+import { ROCK_MSG, addFree, dropRock, freeRocks, looseBody, movedRock, rockMeet, rockOfCell, takeRock, type RockBody } from '../rocks/field';
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies } from './rocks';
 import { Joints } from './joints';
 import { Props } from './props';
 import { Rewinds, viewPick } from './rewind';
 import { Forces } from './forces';
-import { PROP_TIER } from '../rocks/tiers';
+import { PROP_TIER, ROCK_PROP_KIND } from '../rocks/tiers';
 import type { WindowReply, WindowRequest } from './windowWorker';
 
 /** n × n heights s apart from (x0, z0), each the land's height − oy, heights[z * n + x]. */
@@ -33,6 +33,12 @@ const B = new Float64Array(13);
 /** An armed object at rest sticks to the crates and barrels whose middles are within `reach` × the mean of the two sizes, at most `most`. */
 const STICK = { reach: 1.25, most: 3 };
 const NEAR: RockBody[] = [];
+/**
+ * A conjured crate: its names begin at `from` (a camp's ix is in the hundreds), its size, how far before the hero and how
+ * high over the land it appears, how near another object's middle it may not appear, how many other players' are known.
+ */
+const CONJURE = { from: 524288, size: 0.8, ahead: 1.6, over: 0.7, clear: 0.9, most: 16 };
+const conjuredBody = (ix: number): RockBody => looseBody(PROP_TIER, ix, 0, ROCK_PROP_KIND, CONJURE.size, Math.floor(Math.random() * 2 ** 32));
 /** The hero: the object the game passes to collideRocks (its record is kept by object). */
 export type HeroBody = { x: number; y: number; z: number; yaw: number };
 const near64 = (v: number) => Math.round(v / 64) * 64;
@@ -55,6 +61,9 @@ export class PhysicsSession {
   private stuck: Joints;
   private rewinds: Rewinds;
   private forces: Forces;
+  /** This player's conjured crate, and the other players' by name. */
+  private mine: RockBody | null = null;
+  private theirs = new Map<number, RockBody>();
   /** Other players' crates that hang in the air (floated there): weightless here too, or they would sag between two messages. */
   private light = new Set<RockBody>();
   private weigh(b: RockBody): void {
@@ -198,6 +207,47 @@ export class PhysicsSession {
   }
   get floating(): boolean { return !!this.forces.now; }
 
+  /** The key L: this player's crate appears before the hero (it vanishes from where it was). False if it cannot stand there or is in the hero's hands. */
+  conjure(hero: HeroBody): boolean {
+    const x = hero.x + Math.sin(hero.yaw) * CONJURE.ahead, z = hero.z + Math.cos(hero.yaw) * CONJURE.ahead, land = elevation(x, z, this.seed, 0);
+    if (this.mine?.state === 'carried' || land < waterLevel(x, z, this.seed) + 0.3 || slope(x, z, this.seed) > 0.5) return false;
+    for (const o of freeRocks()) if (o !== this.mine && o.tier === PROP_TIER && Math.hypot(o.x - x, o.y - (land + 0.4), o.z - z) < CONJURE.clear) return false;
+    let b = this.mine;
+    if (!b) {
+      let ix = 0;
+      do ix = CONJURE.from + Math.floor(Math.random() * CONJURE.from); while (this.theirs.has(ix));
+      b = this.mine = conjuredBody(ix);
+    }
+    // what it was to this game where it lay ends there: the float, the body (which wakes what rested on it), the joints, the record
+    this.puppets.delete(b);
+    this.weigh(b);
+    if (this.forces.now === b) this.forces.drop();
+    this.rocks.release(b);
+    if (this.stuck.forget(b)) this.notes.push(note(b, 5, null));
+    if (this.armed === b) this.armed = null;
+    this.rewinds.forget(b, true);
+    b.x = x; b.y = land + CONJURE.over; b.z = z;
+    b.qx = 0; b.qy = Math.sin(hero.yaw / 2); b.qz = 0; b.qw = Math.cos(hero.yaw / 2);
+    b.vx = 0; b.vy = 0; b.vz = 0; b.wx = 0; b.wy = 0; b.wz = 0;
+    b.state = 'flying'; b.still = 0; b.age = 0;
+    movedRock(b);
+    addFree(b, this.seed);
+    this.rocks.own(b);
+    return true;
+  }
+  get conjured(): RockBody | null { return this.mine; }
+
+  /** The crate or barrel named (ix, iz): a camp's, this player's conjured one, or another player's (`make`: made if it is new and there is room). */
+  private named(ix: number, iz: number, make: boolean): RockBody | null {
+    if (ix < CONJURE.from) return this.props.ofCell(ix, iz);
+    if (iz !== 0) return null;
+    if (this.mine?.ix === ix) return this.mine;
+    let b = this.theirs.get(ix) ?? null;
+    if (!b && make && this.theirs.size < CONJURE.most) this.theirs.set(ix, b = conjuredBody(ix));
+    if (b && make) addFree(b, this.seed);
+    return b;
+  }
+
   /** The pairs of stuck objects. */
   get joints(): number { return this.stuck.count; }
 
@@ -250,7 +300,7 @@ export class PhysicsSession {
       for (let i = st === 4 ? 8 : 5; i < 18; i++) if (d[i] !== 0) return;
       if (tier !== PROP_TIER) return;
       if (st === 4 && (d[5] !== PROP_TIER || !Number.isInteger(d[6]) || !Number.isInteger(d[7]))) return;
-      const a = this.props.ofCell(ix, iz), o = st === 4 ? this.props.ofCell(d[6], d[7]) : null;
+      const a = this.named(ix, iz, false), o = st === 4 ? this.named(d[6], d[7], false) : null;
       if (!a || (st === 4 && !o)) return;
       // (only objects that lie together here too: a peer cannot weld crates metres apart, nor grow the list without end)
       if (o && Math.hypot(o.x - a.x, o.y - a.y, o.z - a.z) > STICK.reach * 0.5 * (o.size + a.size) + 0.5) return;
@@ -258,11 +308,11 @@ export class PhysicsSession {
       return;
     }
     if (Math.abs(Math.hypot(d[8], d[9], d[10], d[11]) - 1) > 0.01) return;
-    const b = tier === PROP_TIER ? this.props.ofCell(ix, iz) : rockOfCell(tier, ix, iz, this.seed);
+    const b = tier === PROP_TIER ? this.named(ix, iz, st !== 3) : rockOfCell(tier, ix, iz, this.seed);
     if (!b) return;
     if (b.state === 'ground') takeRock(b);
     if (b.state === 'carried') return;
-    if (st === 3) { this.light.delete(b); this.puppets.delete(b); this.stuck.forget(b); if (tier === PROP_TIER) this.props.sunk(b); dropRock(b); return; }
+    if (st === 3) { this.light.delete(b); this.puppets.delete(b); this.stuck.forget(b); if (tier === PROP_TIER && ix < CONJURE.from) this.props.sunk(b); this.rocks.release(b); dropRock(b); return; }
     // (the wake box goes where this game's body is, before it is moved to the sender's)
     if (st === 2) { this.light.delete(b); this.rocks.release(b); }
     // (rolling with no rise or fall in two messages running: it hangs, or lies on something; with a fall it has its weight)
