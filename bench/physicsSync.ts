@@ -20,6 +20,8 @@
  *                                                                   walks into it (W, 2 s), and after 8 s it is back on the land.
  *   bun bench/physicsSync.ts --base=http://localhost:3100 --conjure ; makes the player's crate appear before the hero, on both screens; again 6 m on,
  *                                                                   it is there and nowhere else; then it is lifted (E).
+ *   bun bench/physicsSync.ts --base=http://localhost:3100 --portal  two linked portals 20 m apart are planted (the game's own plant(), called in the page);
+ *                                                                   a crate thrown into the first comes to rest by the second, for the other player too.
  */
 import { launchChrome, connectToPage, type CDPSession, type ChromeHandle } from './lib/chrome';
 import { CHARACTERS } from '../src/lib/hero/characters';
@@ -36,7 +38,8 @@ const STICK = process.argv.includes('--stick');
 const REWIND = process.argv.includes('--rewind');
 const FORCES = process.argv.includes('--forces');
 const CONJURE = process.argv.includes('--conjure');
-const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || process.argv.includes('--prop');
+const PORTAL = process.argv.includes('--portal');
+const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || PORTAL || process.argv.includes('--prop');
 const BASE = process.argv.slice(2).find((a) => a.startsWith('--base='))?.split('=')[1] ?? 'http://localhost:3100';
 
 async function evalIn<T>(cdp: CDPSession, expression: string): Promise<T> {
@@ -161,6 +164,57 @@ try {
       console.log(`lifted off and put down alone, not armed: A ${d2.toFixed(2)} m from B; walked into, A moved ${two.moved.toFixed(2)} m and is ${two.apart.toFixed(2)} m from B; the other player's crates within ${two.gap.toFixed(3)} m`);
       const good = Math.abs(one.apart - d1) < 0.05 && one.gap <= 0.5 && two.moved > 0.8 && two.gap <= 0.5;
       console.log(`stick: ${good ? 'ok' : 'FAILED'}`);
+      if (!good) ok = false;
+      stones = [];
+    }
+    if (PORTAL) {
+      type End = { x: number; y: number; z: number; yaw: number };
+      const stand = (x: number, z: number, yaw: number) => evalIn(a.cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${x}; h.y = ${elevation(x, z, seed, 0) + PLAYER.groundBias}; h.z = ${z}; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = ${yaw}; c.yaw = ${yaw}; c.pitch = 0.1; })()`);
+      const gentle = (t: number, ds: number[]) => ds.every((d) => slope(camp.x + Math.sin(t) * d, camp.z + Math.cos(t) * d, seed) < 0.3);
+      const mid = Math.atan2(free.reduce((m, r) => m + r.x, 0) / free.length - camp.x, free.reduce((m, r) => m + r.z, 0) / free.length - camp.z) + Math.PI;
+      const turns = [...Array(12)].map((_, k) => (k % 2 ? -1 : 1) * Math.ceil(k / 2) * Math.PI / 6);
+      const way = mid + (turns.find((t) => gentle(mid + t, [10.5, 13.5, 16])) ?? 0);
+      const way2 = way + Math.PI / 2 + (turns.find((t) => gentle(way + Math.PI / 2 + t, [16, 17.5, 22, 28])) ?? 0);
+      const at = (t: number, d: number): [number, number] => [camp.x + Math.sin(t) * d, camp.z + Math.cos(t) * d];
+      const plant = () => evalIn<End[]>(a.cdp, `(() => { const c = window.__hyrule.combat; c.portals.plant('veil', c.hero, c.time, window.__hyrule.seed); const p = c.portals.pairs[0]; return p ? [p.a, p.b].filter(Boolean).map((e) => ({ x: e.x, y: e.y, z: e.z, yaw: e.yaw })) : []; })()`);
+      // the crate in hand
+      const A = free.find((f) => Math.abs(f.size - 0.8) < 0.01)!, dA = Math.hypot(A.x - camp.x, A.z - camp.z), ax = (A.x - camp.x) / dA, az = (A.z - camp.z) / dA;
+      await stand(A.x - ax * (0.6 + A.reach), A.z - az * (0.6 + A.reach), Math.atan2(ax, az));
+      await Bun.sleep(500);
+      await tap(a.cdp, 'KeyE', 'e', 69);
+      await waitFor(a.cdp, `window.__hyrule.combat.act === 'carry'`, 'the crate in hand', 5000);
+      // the pair
+      await stand(...at(way, 12), way);
+      await Bun.sleep(400);
+      await plant();
+      await stand(...at(way2, 16), way2);
+      await Bun.sleep(400);
+      const ends = await plant(), linked = Date.now();
+      if (ends.length !== 2) throw new Error(`the pair is not linked (${ends.length} portals)`);
+      const [p1, p2] = ends;
+      await waitFor(b.cdp, `window.__hyrule.combat.portals.pairs.some((p) => p.b)`, 'the other player seeing the linked pair', 5000);
+      // the throw, from 3 m behind the first
+      await stand(...at(way, 10.5), way);
+      await Bun.sleep(500);
+      await tap(a.cdp, 'KeyJ', 'j', 74);
+      const threw = (Date.now() - linked) / 1000;
+      let flew = false, mine: Seen = null;
+      const until = Date.now() + 12_000;
+      while (Date.now() < until) {
+        mine = await rockIn(a.cdp, A);
+        if (mine?.state === 'flying' || mine?.state === 'rolling') flew = true;
+        if (flew && (!mine || mine.state === 'loose')) break;
+        await Bun.sleep(50);
+      }
+      await Bun.sleep(1000);
+      mine = await rockIn(a.cdp, A);
+      const theirs = await rockIn(b.cdp, A);
+      const d1 = mine ? Math.hypot(mine.x - p1.x, mine.z - p1.z) : NaN, d2 = mine ? Math.hypot(mine.x - p2.x, mine.z - p2.z) : NaN;
+      const front = mine ? (mine.x - p2.x) * Math.sin(p2.yaw) + (mine.z - p2.z) * Math.cos(p2.yaw) : NaN;
+      const gap = mine && theirs ? Math.hypot(mine.x - theirs.x, mine.y - theirs.y, mine.z - theirs.z) : Infinity;
+      const good = flew && threw <= 12 && d2 <= 15 && d1 > 12 && gap <= 0.5 && !!mine && mine.y - elevation(mine.x, mine.z, seed, 0) < 0.6;
+      console.log(`portals ${Math.hypot(p1.x - p2.x, p1.z - p2.z).toFixed(1)} m apart; thrown ${threw.toFixed(1)} s after the link; the crate lies ${d2.toFixed(2)} m from the second (${front.toFixed(2)} m before its front), ${d1.toFixed(2)} m from the first, its middle ${mine ? (mine.y - elevation(mine.x, mine.z, seed, 0)).toFixed(2) : '?'} m over the land; the other player's ${gap.toFixed(3)} m from it`);
+      console.log(`portal: ${good ? 'ok' : 'FAILED'}`);
       if (!good) ok = false;
       stones = [];
     }

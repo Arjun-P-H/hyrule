@@ -268,6 +268,41 @@ conjured again 6 m on, it lay 0.25 m from the new place, still one more object f
 Not checked: the refusal on water (there is none within 300 m of the spawn camp), a tree's trunk, a foe in the
 place, a stack falling or a stuck crate left behind in the real game (the tests cover both), the look and sound.
 
+## Objects through portals
+
+Since 2026-11-15. Design: `docs/superpowers/specs/2026-11-15-portal-objects-design.md`. Code: `physics/portalPass.ts`
+(the rule, pure) and `PhysicsSession.stepRock`.
+
+- **Which portals.** A linked pair of Shadowveil portals (`docs/PORTALS.md`). Not the land's portal to the clouds, a
+  lone portal, a void or a rift.
+- **The pairs** are given to the session as plain data: `combat/world.ts` sets `session.portals` to its portal
+  pairs before each frame (a pair with no second portal is skipped). The physics layer does not import the portal
+  code; the frame's numbers are written again in `portalPass.ts`.
+- **The rule** is the hero's (`crossing` in `combat/portals.ts`): after a moving stone, crate or barrel has been
+  stepped, its path that frame is tested against each linked portal. It passes if its middle went through the
+  portal's plane along the portal's normal (from the front only), within 0.9 m of the centre sideways and from
+  0.5 m under the base to 2.3 m over it.
+- **The map** is the hero's too (`portalCamera`): with `d` the difference of the two facings, a level vector
+  `(x, z)` about the near portal becomes `(x cos d + z sin d, −x sin d + z cos d)` about the far one. Its place is
+  mapped so, its height keeps its offset from the base, its velocity and spin are turned the same way, and its turn
+  by `d` about the vertical. The rock and its engine body are put there in the same frame.
+- **Then:** its rewind record is thrown away (a new one begins at the far side: no rewind across the gap), a float
+  of it hangs as high over the far base as it did over the near one, and it is this game's own, so it is sent.
+- **Does not pass:** another player's object (it goes where its owner says), the one rewinding, one stuck to
+  another, one carried (it goes with the hero). At most one passage a rock a frame.
+- **Other players.** Nothing new: the owner's next message puts the copy at the far side.
+- **Beyond the window.** The engine knows the land in a 63.5 m square about the hero. An object that comes out
+  where the window does not hold stops there at rest (in the air if it was), by the rule every moving object
+  follows, and falls when the window comes.
+
+Measured, the real game (`bun bench/physicsSync.ts --portal`, spawn camp, two players, 4 runs): two linked portals
+30.0 m apart; a 0.8 m crate thrown from 3 m behind the first came to rest 1.84–1.95 m before the front of the
+second, 31.7–31.8 m from the first, its middle 0.40 m over the land (checked in the fourth run); the other player's
+lay 0.000 m from it.
+
+Not checked in the real game: a stone, a pushed or blown crate, a floating one, the far portal beyond the window, a
+rewind after a passage (the tests cover the last three for a crate), how it looks as it passes.
+
 ## Hooks for what comes next
 
 A hinge (a wheel) is one more joint kind beside `joinFixed`; the registry in `physics/joints.ts` holds it unchanged.
@@ -276,7 +311,6 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 
 | `PhysicsWorld` | Use |
 | :--- | :--- |
-| `teleport(h, x, y, z, q…)` | elsewhere at once, speed and turning kept (through a portal) |
 | `wakeBox(x0, y0, z0, x1, y1, z1)` | wake what rested on a body that was removed |
 | `addActor`, `moveKinematic` | a kinematic capsule that pushes bodies (a hero or foe, should one ever be wanted in there) |
 
@@ -294,7 +328,10 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 ## Known limits
 
 - On cliffs the height field can sit tens of centimetres off `elevation()` (0.5 m samples).
-- No body spans a portal, and none follows the hero through one.
+- Through portals: an object passes whole when its middle does (nothing is drawn half through, and a 1.3 m
+  crate's edges overhang the ring); a stuck object does not pass; the far side beyond the window keeps no speed; two
+  portals set so that what leaves one enters the other keep passing it until the pair fades. Nothing follows the hero
+  through the land's portal to the clouds.
 - Not the same on two machines; see "Other players". Corrections snap, with no smoothing.
 - A rock lying still loses its body when the window leaves it (and a puppet's when it comes to rest): it is solid
   to other rocks again once it moves (a prop gets a body again the next frame).
