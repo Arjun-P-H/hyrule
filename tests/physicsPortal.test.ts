@@ -267,3 +267,21 @@ test('it is sent from the far side', async () => {
   expect(seen).toBe(true);
   s.ses.dispose();
 });
+
+test('the frame it passes is told to the game (no harm along the gap), and it moves on the very next frame', async () => {
+  const s = await scene(), A = s.A, P = pair(s, A);
+  s.ses.portals = [P];
+  shove(s, A, 5);
+  let told = 0;
+  for (let i = 0; i < 120 && flat(A, P.b) > 3; i++) {
+    s.ses.frame(DT, camp.x, CY, camp.z);
+    for (const r of freeRocks()) if (r.state === 'flying' || r.state === 'rolling') { s.ses.stepRock(r, DT); if (s.ses.passed === r) told++; else expect(s.ses.passed).toBeNull(); }
+    await Promise.resolve();
+  }
+  expect(told).toBe(1);
+  const at = place(A), v = Math.hypot(A.vx, A.vz);
+  await step(s.ses, 1);
+  expect(s.ses.passed).toBeNull();
+  expect(from(A, at)).toBeGreaterThan(0.5 * v * DT);
+  s.ses.dispose();
+});

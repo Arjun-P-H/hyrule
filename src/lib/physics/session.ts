@@ -67,6 +67,8 @@ export class PhysicsSession {
   private forces: Forces;
   /** The linked portals objects pass through (the game sets it each frame; a pair with no `b` is skipped). */
   portals: readonly PortalPair[] = [];
+  /** The rock the last stepRock() put through a portal, or null: its path that frame is no line (the game tests no hit along it). */
+  passed: RockBody | null = null;
   /** This player's conjured crate, and the other players' by name. */
   private mine: RockBody | null = null;
   private theirs = new Map<number, RockBody>();
@@ -180,6 +182,7 @@ export class PhysicsSession {
   /** One flying or rolling rock, after frame(). */
   stepRock = (b: RockBody, dt: number): 'water' | 'ground' | 'rest' | null => {
     const px = b.x, pz = b.z;
+    this.passed = null;
     const what = this.rocks.step(b, dt);
     // Through a linked portal: the rock and its engine body are put where it comes out. Not another player's, the one rewinding, or one stuck to another.
     if (this.portals.length && what !== 'water' && (b.state === 'flying' || b.state === 'rolling') && !this.puppets.has(b) && b !== this.rewinds.now && !this.stuck.group(b).length) {
@@ -191,8 +194,8 @@ export class PhysicsSession {
         b.vx = POSE[7]; b.vy = POSE[8]; b.vz = POSE[9]; b.wx = POSE[10]; b.wy = POSE[11]; b.wz = POSE[12];
         movedRock(b);
         // (the body at once, not at its next step: the record, read before that step, would begin at the near side)
-        const h = this.rocks.handle(b);
-        if (h !== undefined) { this.world.teleport(h, b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw); this.world.setVelocity(h, b.vx, b.vy, b.vz, b.wx, b.wy, b.wz); }
+        this.rocks.put(b);
+        this.passed = b;
         // (no record across the gap: a rewind would drag it through the air between the two)
         this.rewinds.forget(b);
         this.forces.moved(b, b.y - y);

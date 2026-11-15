@@ -150,6 +150,15 @@ export class RockBodies {
     }
   }
 
+  /** The game put b elsewhere with another velocity (through a portal): its engine body is there now, not at its next step. */
+  put(b: RockBody): void {
+    const h = this.of.get(b);
+    if (h === undefined) return;
+    this.world.teleport(h, b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw);
+    this.world.setVelocity(h, b.vx, b.vy, b.vz, b.wx, b.wy, b.wz);
+    this.remember(h, b);
+  }
+
   release(b: RockBody): void {
     const h = this.of.get(b);
     if (h === undefined) return;

@@ -292,8 +292,10 @@ Since 2026-11-15. Design: `docs/superpowers/specs/2026-11-15-portal-objects-desi
   another, one carried (it goes with the hero). At most one passage a rock a frame.
 - **Other players.** Nothing new: the owner's next message puts the copy at the far side.
 - **Beyond the window.** The engine knows the land in a 63.5 m square about the hero. An object that comes out
-  where the window does not hold stops there at rest (in the air if it was), by the rule every moving object
-  follows, and falls when the window comes.
+  where the window does not hold follows the rule every moving object does there: a crate or barrel stops at rest
+  (in the air if it was) and falls when the window comes; a stone flies on as the old, engine-less rock.
+- **Harm.** On the frame a rock passes, `session.passed` names it and `combat/world.ts` tests no hit for it: the
+  line from where it was to where it is crosses the land between the portals, not a path it took.
 
 Measured, the real game (`bun bench/physicsSync.ts --portal`, spawn camp, two players, 4 runs): two linked portals
 30.0 m apart; a 0.8 m crate thrown from 3 m behind the first came to rest 1.84–1.95 m before the front of the
