@@ -60,7 +60,7 @@ A is chosen.
 **Gust.** `session.gust(hero)` starts a gust: the hero's place and facing at that moment, lasting 0.3 s. Each engine
 step, every crate and barrel with an engine body, not another player's, not carried, whose middle is within 8 m of
 that place and within the cone (cosine ≥ 0.8 of the facing, level), gets a force along the facing, level:
-`28000 N/m² × size² × (1 − distance / 8)`. A press within 1 s of the last starts nothing.
+`41000 N/m² × size² × (1 − distance / 8)`. A press within 1 s of the last starts nothing.
 
 **Float.** `session.floatAt(eye, view)` picks as the rewind does (within 30 m, cosine ≥ 0.95 of the view line, the
 smallest angle wins; any crate or barrel with a body, not another player's, not carried, not rewinding). If an object

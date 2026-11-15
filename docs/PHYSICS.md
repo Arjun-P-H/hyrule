@@ -199,7 +199,7 @@ driven from the session's step callback after the rewind.
 - **Gust, key P** (`gust` in the key bindings; the design said U, which `tests/keybinds.test.ts` uses as its free
   key). `session.gust(hero)`: for 0.3 s every crate and barrel with an engine body, not carried, not another player's
   and not rewinding, whose middle is within 8 m of where the hero stood and within the cone about its facing (cosine
-  ≥ 0.8, level), gets a level force along the facing of `28000 N/m² × size² × (1 − distance / 8)`. A press within
+  ≥ 0.8, level), gets a level force along the facing of `41000 N/m² × size² × (1 − distance / 8)`. A press within
   1 s of the last starts nothing. Plays `swing`.
 - **Float, key O** (`float`). `session.floatAt(eye, view direction)` picks as the rewind does (30 m, cosine ≥ 0.95,
   `viewPick` in `physics/rewind.ts`) among crates and barrels with a body. For 8 s the body's gravity factor is 0 and
@@ -216,11 +216,13 @@ driven from the session's step callback after the rewind.
 - **With the rest.** The walking push moves a floating object (the 1.3 m crate too). The hero rides one. Its journey
   is recorded and can be rewound.
 
-Measured, a throwaway script (boxes, flat ground, full force): a gust moves a 0.8 m crate 3.35 m and a 1.3 m crate
-0.91 m; a floating one rises 0.92 m in 1 s with no overshoot, and a gust carries it 6.83 m / 4.20 m.
+Measured, a throwaway script (boxes, flat ground, full force, at the first pressure of 28000): a gust moves a 0.8 m
+crate 3.35 m and a 1.3 m crate 0.91 m; a floating one rises 0.92 m in 1 s with no overshoot, and a gust carries it
+6.83 m / 4.20 m. In the real game from 2 m (falloff 0.75, the camp's land) that pressure gave 1.12 m, so it was
+raised to 41000.
 
 Measured, the real game (`bun bench/physicsSync.ts --forces`, spawn camp, two players, 4 runs): a gust from 2 m moved
-the 0.8 m crate 1.12 m (every run); the floated 1.3 m crate hung 1.00 m up on both players' screens, went 1.73–1.77 m
+the 0.8 m crate 3.11 m and the 1.3 m crate 0.30 m (every run, at 41000); the floated 1.3 m crate hung 1.00 m up on both players' screens, went 1.73–1.77 m
 when walked into for 2 s, and after 8 s lay 0.01 m from its resting height over the land. The other player's crates
 lay 0.000 m from the first's.
 

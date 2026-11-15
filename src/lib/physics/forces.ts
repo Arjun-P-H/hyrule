@@ -7,7 +7,7 @@ import type { RockBodies } from './rocks';
 import type { PhysicsWorld } from './world';
 
 /** The gust: seconds it blows, its reach (m), its cone about the facing (cosine), its pressure on a face (N/m²), seconds between two. */
-const GUST = { seconds: 0.3, reach: 8, cos: 0.8, pressure: 28000, every: 1 };
+const GUST = { seconds: 0.3, reach: 8, cos: 0.8, pressure: 41000, every: 1 };
 /** The float: seconds, how far it rises (m), the spring (1/s²) and damping (1/s) that hold it there, its level drag (1/s). */
 const FLOAT = { seconds: 8, rise: 1, spring: 12, damp: 6, drag: 2 };
 const S = new Float64Array(13);

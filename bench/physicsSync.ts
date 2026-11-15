@@ -275,9 +275,18 @@ try {
       await Bun.sleep(1000);
       const nowA = (await rockIn(a.cdp, A))!, blown = Math.hypot(nowA.x - wasA.x, nowA.z - wasA.z), gapA = await gap(A);
       console.log(`gust: the 0.8 m crate went ${blown.toFixed(2)} m (${(nowA.y - wasA.y).toFixed(2)} m in height); the other player's ${gapA.toFixed(3)} m from it`);
-      // the float
+      // the gust on the big crate
       const C = free.find((f) => f.size > 1.2)!, [cx, cz] = out(C);
-      const wasC = (await rockIn(a.cdp, C))!;
+      await stand(C.x - cx * 2, C.z - cz * 2, Math.atan2(cx, cz));
+      await Bun.sleep(1200);
+      const C0 = (await rockIn(a.cdp, C))!;
+      await tap(a.cdp, 'KeyP', 'p', 80);
+      await Bun.sleep(500);
+      await waitFor(a.cdp, atRest(C), 'the blown big crate at rest', 10_000);
+      await Bun.sleep(1000);
+      const wasC = (await rockIn(a.cdp, C))!, blownC = Math.hypot(wasC.x - C0.x, wasC.z - C0.z);
+      console.log(`gust: the 1.3 m crate went ${blownC.toFixed(2)} m`);
+      // the float
       await stand(wasC.x - cx * 5, wasC.z - cz * 5, Math.atan2(cx, cz));
       await Bun.sleep(700);
       await tap(a.cdp, 'KeyO', 'o', 79);
@@ -295,7 +304,7 @@ try {
       await Bun.sleep(1000);
       const endC = (await rockIn(a.cdp, C))!, over = endC.y - elevation(endC.x, endC.z, seed, 0) - (wasC.y - elevation(wasC.x, wasC.z, seed, 0)), gapC = await gap(C);
       console.log(`float: the 1.3 m crate rose ${upA.toFixed(2)} m (the other player's ${upB.toFixed(2)} m); walked into for 2 s it went ${pushed.toFixed(2)} m; after 8 s it lay ${over.toFixed(2)} m off its resting height over the land; the other player's ${gapC.toFixed(3)} m from it`);
-      const good = blown >= 1 && blown <= 6 && gapA <= 0.5 && upA > 0.7 && upA < 1.3 && upB > 0.7 && upB < 1.3 && pushed > 1 && Math.abs(over) < 0.3 && gapC <= 0.5;
+      const good = blown >= 2.5 && blown <= 3.6 && blownC < 1 && gapA <= 0.5 && upA > 0.7 && upA < 1.3 && upB > 0.7 && upB < 1.3 && pushed > 1 && Math.abs(over) < 0.3 && gapC <= 0.5;
       console.log(`forces: ${good ? 'ok' : 'FAILED'}`);
       if (!good) ok = false;
       stones = [];
