@@ -541,11 +541,12 @@ export function takeRock(b: RockBody): void {
   }
 }
 
-/** A body named by the cell key (tier, ix, iz), made as it is drawn but not yet free (`addFree`): lying at the origin. */
-export function looseBody(tier: number, ix: number, iz: number, kind: number, size: number, rnd: number): RockBody {
+/** A body named by the cell key (tier, ix, iz), made as it is drawn but not yet free (`addFree`): lying at the origin. (ax, ay, az): its mesh's scale along its own axes. */
+export function looseBody(tier: number, ix: number, iz: number, kind: number, size: number, rnd: number, ax = 1, ay = 1, az = 1): RockBody {
   const b = newBody();
   b.key = cellKey(tier, ix, iz);
   b.tier = tier; b.ix = ix; b.iz = iz; b.kind = kind; b.size = size; b.rnd = rnd;
+  b.ax = ax; b.ay = ay; b.az = az;
   b.state = 'loose';
   b.struck = 0xffffffff;
   measure(b);

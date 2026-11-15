@@ -363,6 +363,32 @@ games (4 of 4); `--portal` (3 of 3) and `--prop` (three throws onto the land), t
 Not built: splinters as objects, loot, a plank model, breaking by sword, arrow, fire or on a foe. Design:
 `docs/superpowers/specs/2026-11-15-breakable-crates-design.md`.
 
+## Carts
+
+The key `'` makes this player's cart appear 2.4 m before the hero, facing as the hero does (`session.cart`,
+`physics/cart.ts`). It is six loose objects named by the player's conjured name with `iz` 1–6: a deck (1.0 × 0.2 ×
+1.6 m), four wheels (barrels 0.6 m across and 0.15 m wide, true cylinders in the engine) and a board at its back to
+push on. The wheels are hinged to the deck about their axles (`PhysicsWorld.joinHinge`, a friction of 40 N·m each);
+the board is stuck to it as crates are stuck. One cart a player: a second press moves it. Refused where the land is
+steeper than 0.3, wet under a wheel, or a crate or barrel is within 1.8 m, and while a part is in the hero's hands.
+
+It is made of ordinary objects, so the rest applies: walked into at the board it is pushed, a gust blows it, a crate
+rides its deck and an armed one sticks to the deck or the board (never to a wheel, which would stop turning). A part
+lifted by the hero comes off its joint. Its parts do not break. Other players are told of the parts as of any conjured
+object, the board's joint as st 4 and each wheel's hinge as st 6 (a wheel to its own deck only); a peer may name 16
+players' crates and carts at most (112 objects), the ones heard of longest ago making way.
+
+Measured, the tests: shoved at 3 m/s it rolls 3.21 m; walked into for 3 s it goes 4.23 m and 1.19 m more after the
+hero stops; a gust from 2 m behind sends it 16.41 m.
+
+Measured, the real game (`bun bench/physicsSync.ts --cart`, two players, land of slope 0.05 at most, 99 m from the
+camp, one run): 6 parts on both screens, the deck 0.09 m from its place; walked into for 3 s the deck went 4.54 m,
+its parts 0.000 m against it, the other player's parts 0.000 m from this one's.
+
+Not built: steering, a seat or riding it as a mount, a horse drawing it, brakes, parts to build one's own from. On
+a slope under 0.3 it rolls off by itself (the camp stands on such a slope). Design:
+`docs/superpowers/specs/2026-11-15-carts-design.md`.
+
 ## Hooks for what comes next
 
 A hinge (a wheel) is one more joint kind beside `joinFixed`; the registry in `physics/joints.ts` holds it unchanged.

@@ -24,6 +24,7 @@ import { portalPass, type PortalPair } from './portalPass';
 import { PROP_TIER, ROCK_PROP_KIND } from '../rocks/tiers';
 import { worldOf } from '../world';
 import { ruinSiteAt, toBoxLocal } from '../ruins';
+import { CART, CART_PARTS, isCartWheel } from './cart';
 import type { WindowReply, WindowRequest } from './windowWorker';
 
 /** n × n heights s apart from (x0, z0), each the land's height − oy, heights[z * n + x]. */
@@ -62,7 +63,11 @@ function conjuredName(): number {
   try { globalThis.sessionStorage?.setItem(NAME_KEY, String(myName)); } catch { /* no storage */ }
   return myName;
 }
-const conjuredBody = (ix: number): RockBody => looseBody(PROP_TIER, ix, 0, ROCK_PROP_KIND, CONJURE.size, Math.floor(Math.random() * 2 ** 32));
+/** The object named (ix, iz) of a player's conjured name: iz 0 the crate, 1–6 the cart's parts. */
+function conjuredBody(ix: number, iz = 0): RockBody {
+  const p = CART_PARTS[iz - 1], rnd = Math.floor(Math.random() * 2 ** 32);
+  return p ? looseBody(PROP_TIER, ix, iz, p.kind, p.size, rnd, p.ax, p.ay, p.az) : looseBody(PROP_TIER, ix, 0, ROCK_PROP_KIND, CONJURE.size, rnd);
+}
 /** The hero: the object the game passes to collideRocks (its record is kept by object). */
 export type HeroBody = { x: number; y: number; z: number; yaw: number; vx?: number; vz?: number };
 const near64 = (v: number) => Math.round(v / 64) * 64;
@@ -93,9 +98,12 @@ export class PhysicsSession {
   broke: RockBody | null = null;
   /** The most speed, level speed and downward speed each breakable crate had lately (see BREAK). */
   private peak = new WeakMap<RockBody, [number, number, number]>();
-  /** This player's conjured crate, and the other players' by name. */
+  /** This player's conjured crate, and the other players' conjured objects by name (ix × 8 + iz). */
   private mine: RockBody | null = null;
   private conjuredAt = -Infinity;
+  /** This player's cart: its parts in CART_PARTS' order (none until it is first made), and when it was last made. */
+  private myCart: RockBody[] = [];
+  private cartAt = -Infinity;
   private theirs = new Map<number, RockBody>();
   /** Other players' crates that hang in the air (floated there): weightless here too, or they would sag between two messages. */
   private light = new Set<RockBody>();
@@ -137,7 +145,7 @@ export class PhysicsSession {
     this.rocks = new RockBodies(this.world, seed);
     this.obstacles = new Obstacles(this.world, seed);
     this.props = new Props(seed);
-    this.stuck = new Joints(this.world, this.rocks);
+    this.stuck = new Joints(this.world, this.rocks, CART.friction);
     this.rewinds = new Rewinds(this.world, this.rocks, (b) => this.stuck.group(b));
     this.forces = new Forces(this.world, this.rocks);
   }
@@ -217,7 +225,7 @@ export class PhysicsSession {
     this.broke = null;
     const what = this.rocks.step(b, dt);
     // A blow that breaks it: this game's own crate, with a body, not the one rewinding (whose speeds are the record's).
-    if (b.tier === PROP_TIER && b.kind === ROCK_PROP_KIND && b.size <= BREAK.size) {
+    if (b.tier === PROP_TIER && b.kind === ROCK_PROP_KIND && b.size <= BREAK.size && !(b.ix >= CONJURE.from && b.iz > 0)) {
       if (what === 'water' || what === 'rest' || !this.rocks.has(b) || this.puppets.has(b) || b === this.rewinds.now) this.peak.delete(b);
       else {
         const p = this.peak.get(b) ?? this.peak.set(b, [0, 0, 0]).get(b)!;
@@ -311,16 +319,7 @@ export class PhysicsSession {
     if (!b) {
       b = this.mine = conjuredBody(conjuredName());
     }
-    // what it was to this game where it lay ends there: the float, the body (which wakes what rested on it), the joints, the record
-    this.puppets.delete(b);
-    this.weigh(b);
-    if (this.forces.now === b) this.forces.drop();
-    this.rocks.release(b);
-    // (the record before the joints: a rewind of it stops what it was dragging)
-    this.rewinds.forget(b, true);
-    this.peak.delete(b);
-    if (this.stuck.forget(b)) this.notes.push(note(b, 5, null));
-    if (this.armed === b) this.armed = null;
+    this.uproot(b);
     b.x = x; b.y = land + CONJURE.over; b.z = z;
     b.qx = 0; b.qy = Math.sin(hero.yaw / 2); b.qz = 0; b.qw = Math.cos(hero.yaw / 2);
     b.vx = 0; b.vy = 0; b.vz = 0; b.wx = 0; b.wy = 0; b.wz = 0;
@@ -335,21 +334,82 @@ export class PhysicsSession {
   }
   get conjured(): RockBody | null { return this.mine; }
 
+  // What b was to this game where it lay ends there: the float, the body (which wakes what rested on it), the record, the joints.
+  private uproot(b: RockBody): void {
+    this.puppets.delete(b);
+    this.weigh(b);
+    if (this.forces.now === b) this.forces.drop();
+    this.rocks.release(b);
+    // (the record before the joints: a rewind of it stops what it was dragging)
+    this.rewinds.forget(b, true);
+    this.peak.delete(b);
+    if (this.stuck.forget(b)) this.notes.push(note(b, 5, null));
+    if (this.armed === b) this.armed = null;
+  }
+
+  /** The key ': this player's cart appears before the hero, facing as the hero does (it vanishes from where it was). False if it cannot stand there or a part of it is in the hero's hands. */
+  cart(hero: HeroBody): boolean {
+    if (worldOf(this.seed) !== 'land' || this.myCart.some((b) => b.state === 'carried')) return false;
+    const s = Math.sin(hero.yaw), c = Math.cos(hero.yaw), cx = hero.x + s * CART.ahead, cz = hero.z + c * CART.ahead;
+    if (slope(cx, cz, this.seed) > CART.slope) return false;
+    // (the cart's frame to the world: z the way the hero faces, x to its right)
+    const wx = (p: { x: number; z: number }) => cx + c * p.x + s * p.z, wz = (p: { x: number; z: number }) => cz - s * p.x + c * p.z;
+    // the land under its wheels: dry, and it stands on the highest of them
+    let base = -Infinity;
+    for (const p of CART_PARTS) {
+      if (!isCartWheel(p.iz)) continue;
+      const land = elevation(wx(p), wz(p), this.seed, 0);
+      if (land < waterLevel(wx(p), wz(p), this.seed) + 0.3) return false;
+      base = Math.max(base, land);
+    }
+    for (const o of freeRocks()) if (o.tier === PROP_TIER && !this.myCart.includes(o) && Math.hypot(o.x - cx, o.z - cz) < CART.clear && Math.abs(o.y - base) < 3) return false;
+    if (!this.myCart.length) { const ix = conjuredName(); this.myCart = CART_PARTS.map((p) => conjuredBody(ix, p.iz)); }
+    const hy = Math.sin(hero.yaw / 2), hw = Math.cos(hero.yaw / 2);
+    for (let i = 0; i < CART_PARTS.length; i++) {
+      const b = this.myCart[i], p = CART_PARTS[i], [qx, qy, qz, qw] = p.q;
+      this.uproot(b);
+      b.x = wx(p); b.y = base + p.y + 0.03; b.z = wz(p);
+      // (the hero's turn about the vertical, then the part's own)
+      b.qx = hw * qx + hy * qz; b.qy = hw * qy + hy * qw; b.qz = hw * qz - hy * qx; b.qw = hw * qw - hy * qy;
+      b.vx = 0; b.vy = 0; b.vz = 0; b.wx = 0; b.wy = 0; b.wz = 0;
+      b.state = 'flying'; b.still = 0; b.age = 0;
+      b.struck = 0xffffffff;
+      movedRock(b);
+      addFree(b, this.seed);
+      this.rocks.own(b);
+      // (said at once, ahead of the joints: the other players must have the parts to join them)
+      this.notes.push(encode(b, 0));
+    }
+    const deck = this.myCart[0];
+    for (const b of this.myCart) {
+      if (b === deck) continue;
+      const hinge = isCartWheel(b.iz);
+      this.stuck.add(deck, b, hinge ? 'hinge' : 'fixed');
+      this.notes.push(note(b, hinge ? 6 : 4, deck));
+    }
+    this.cartAt = this.clock;
+    return true;
+  }
+  /** This player's cart's parts (the deck, four wheels, the board), or none yet. */
+  get carted(): readonly RockBody[] { return this.myCart; }
+
   /** The crate or barrel named (ix, iz): a camp's, this player's conjured one, or another player's (`make`: made if it is new and there is room). */
   private named(ix: number, iz: number, make: boolean): RockBody | null {
     if (ix < CONJURE.from) return this.props.ofCell(ix, iz);
-    if (iz !== 0 || worldOf(this.seed) !== 'land') return null;
-    if (this.mine?.ix === ix) return this.mine;
-    let b = this.theirs.get(ix) ?? null;
+    if (iz < 0 || iz > CART_PARTS.length || worldOf(this.seed) !== 'land') return null;
+    // (this player's own name: only what this game has made under it)
+    if (ix === myName) return (iz ? this.myCart[iz - 1] : this.mine) ?? null;
+    const key = ix * 8 + iz;
+    let b = this.theirs.get(key) ?? null;
     if (!make) return b;
     // (the one heard of longest ago makes way: a player who left, or reloaded under a new name)
-    if (!b && this.theirs.size >= CONJURE.most) {
+    if (!b && this.theirs.size >= CONJURE.most * (CART_PARTS.length + 1)) {
       const [old, o] = this.theirs.entries().next().value!;
       this.theirs.delete(old);
       this.light.delete(o); this.puppets.delete(o); this.stuck.forget(o); this.rocks.release(o); dropRock(o);
     }
-    this.theirs.delete(ix);
-    this.theirs.set(ix, b ??= conjuredBody(ix));
+    this.theirs.delete(key);
+    this.theirs.set(key, b ??= conjuredBody(ix, iz));
     addFree(b, this.seed);
     return b;
   }
@@ -360,13 +420,19 @@ export class PhysicsSession {
   // The armed object has come to rest: it sticks to the nearest crates and barrels in reach, and is armed no more.
   // shortcut: reach is by middles and sizes (the world has no "what touches this" yet), loose for barrels; upgrade with a contact query.
   private rest(b: RockBody): void {
-    this.armed = null;
+    // (another player's now: its joints are theirs to make)
+    if (this.puppets.has(b)) { this.armed = null; return; }
     NEAR.length = 0;
     for (const o of freeRocks()) {
-      // (only what lies still: one that moves, or that another player moves, would be joined where it is not)
-      if (o === b || o.tier !== PROP_TIER || o.state !== 'loose' || this.puppets.has(o) || this.rocks.handle(o) === undefined) continue;
-      if (Math.hypot(o.x - b.x, o.y - b.y, o.z - b.z) <= STICK.reach * 0.5 * (o.size + b.size)) NEAR.push(o);
+      if (o === b || o.tier !== PROP_TIER || o.state === 'carried' || this.puppets.has(o) || this.rocks.handle(o) === undefined) continue;
+      // (nor a cart's wheel: stuck fast it would not turn)
+      if (o.ix >= CONJURE.from && isCartWheel(o.iz)) continue;
+      if (Math.hypot(o.x - b.x, o.y - b.y, o.z - b.z) > STICK.reach * 0.5 * (o.size + b.size)) continue;
+      // (only what lies still is joined: while one in reach still moves, as what it landed on does for a moment, it waits, armed)
+      if (o.state !== 'loose') return;
+      NEAR.push(o);
     }
+    this.armed = null;
     NEAR.sort((p, q) => Math.hypot(p.x - b.x, p.y - b.y, p.z - b.z) - Math.hypot(q.x - b.x, q.y - b.y, q.z - b.z));
     let said = false;
     for (const o of NEAR.slice(0, STICK.most)) if (this.stuck.add(b, o)) {
@@ -406,24 +472,29 @@ export class PhysicsSession {
     if (d.length !== 18 || d[0] !== ROCK_MSG.state) return;
     for (let i = 1; i < 18; i++) if (!Number.isFinite(d[i])) return;
     const [, tier, ix, iz, st] = d;
-    if (!Number.isInteger(tier) || !Number.isInteger(ix) || !Number.isInteger(iz) || !Number.isInteger(st) || st < 0 || st > 5) return;
+    if (!Number.isInteger(tier) || !Number.isInteger(ix) || !Number.isInteger(iz) || !Number.isInteger(st) || st < 0 || st > 6) return;
     if (st >= 4) {
-      // stuck to (4: d[5..7] the other object's name) or unstuck from everything (5); the rest is 0
-      for (let i = st === 4 ? 8 : 5; i < 18; i++) if (d[i] !== 0) return;
+      // stuck to (4) or hinged to (6): d[5..7] the other object's name; unstuck from everything (5); the rest is 0
+      const joins = st !== 5;
+      for (let i = joins ? 8 : 5; i < 18; i++) if (d[i] !== 0) return;
       if (tier !== PROP_TIER) return;
-      if (st === 4 && (d[5] !== PROP_TIER || !Number.isInteger(d[6]) || !Number.isInteger(d[7]))) return;
-      const a = this.named(ix, iz, false), o = st === 4 ? this.named(d[6], d[7], false) : null;
-      if (!a || (st === 4 && !o)) return;
+      if (joins && (d[5] !== PROP_TIER || !Number.isInteger(d[6]) || !Number.isInteger(d[7]))) return;
+      // (a hinge is a cart's wheel on its own deck, nothing else)
+      if (st === 6 && (ix < CONJURE.from || !isCartWheel(iz) || d[6] !== ix || d[7] !== 1)) return;
+      const a = this.named(ix, iz, false), o = joins ? this.named(d[6], d[7], false) : null;
+      if (!a || (joins && !o)) return;
       // (only objects that lie together here too: a peer cannot weld crates metres apart, nor grow the list without end)
       if (o && Math.hypot(o.x - a.x, o.y - a.y, o.z - a.z) > STICK.reach * 0.5 * (o.size + a.size) + 0.5) return;
-      if (o) this.stuck.add(a, o); else this.stuck.forget(a);
+      if (!o) this.stuck.forget(a);
+      else if (st === 6) this.stuck.add(o, a, 'hinge');
+      else this.stuck.add(a, o);
       return;
     }
     if (Math.abs(Math.hypot(d[8], d[9], d[10], d[11]) - 1) > 0.01) return;
     const b = tier === PROP_TIER ? this.named(ix, iz, st !== 3) : rockOfCell(tier, ix, iz, this.seed);
     if (!b) return;
     // (just conjured: another player who was moving it where it lay has not heard yet, and would take it back there)
-    if (b === this.mine && this.clock - this.conjuredAt < 0.3) return;
+    if ((b === this.mine && this.clock - this.conjuredAt < 0.3) || (this.clock - this.cartAt < 0.3 && this.myCart.includes(b))) return;
     if (b.state === 'ground') takeRock(b);
     if (b.state === 'carried') return;
     if (st === 3) { this.light.delete(b); this.puppets.delete(b); this.stuck.forget(b); if (tier === PROP_TIER && ix < CONJURE.from) this.props.sunk(b); this.rocks.release(b); dropRock(b); return; }
@@ -502,7 +573,7 @@ export async function startPhysics(seed: number, x: number, y: number, z: number
   return new PhysicsSession(J, seed, ws.sample, x, y, z, ws.stop);
 }
 
-/** A joint for the other players: st 4, a is stuck to o; st 5, a is stuck to nothing any more. */
-function note(a: RockBody, st: 4 | 5, o: RockBody | null): number[] {
+/** A joint for the other players: st 4, a is stuck to o; st 6, a (a cart's wheel) is hinged to o (its deck); st 5, a is stuck to nothing any more. */
+function note(a: RockBody, st: 4 | 5 | 6, o: RockBody | null): number[] {
   return [ROCK_MSG.state, a.tier, a.ix, a.iz, st, o ? o.tier : 0, o ? o.ix : 0, o ? o.iz : 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 }

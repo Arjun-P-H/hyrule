@@ -177,9 +177,9 @@ export class PhysicsWorld {
     return this.add(new this.J.SphereShape(r, undefined), x, y, z, 0, 0, 0, 1, kind);
   }
 
-  /** An upright cylinder (a trunk): (x, y, z) its middle. */
-  addCylinder(halfHeight: number, radius: number, x: number, y: number, z: number, kind: BodyKind = 'static'): number {
-    return this.add(new this.J.CylinderShape(halfHeight, radius, Math.min(0.05, 0.5 * radius), undefined), x, y, z, 0, 0, 0, 1, kind);
+  /** A cylinder about its own y axis (upright: a trunk; turned: a wheel): (x, y, z) its middle. */
+  addCylinder(halfHeight: number, radius: number, x: number, y: number, z: number, kind: BodyKind = 'static', qx = 0, qy = 0, qz = 0, qw = 1, turnDamping = 0.05): number {
+    return this.add(new this.J.CylinderShape(halfHeight, radius, Math.min(0.05, 0.5 * radius, 0.5 * halfHeight), undefined), x, y, z, qx, qy, qz, qw, kind, turnDamping);
   }
 
   /** The convex hull of `points` (x, y, z triples about the body's origin): a rock. `turnDamping` (1/s) slows its rolling. */
@@ -405,6 +405,36 @@ export class PhysicsWorld {
     const J = this.J, A = this.bodies[a]!, B = this.bodies[b]!;
     const st = new J.FixedConstraintSettings();
     st.mAutoDetectPoint = true;
+    const c = st.Create(A, B);
+    J.destroy(st);
+    this.sys.AddConstraint(c);
+    this.bi.ActivateBody(A.GetID()); this.bi.ActivateBody(B.GetID());
+    const j = this.nextJoint++;
+    this.joints.set(j, { c, a, b });
+    return j;
+  }
+
+  /**
+   * A hinge: b turns on a about b's own y axis (a barrel's axle), through b's middle, as the two lie now.
+   * `friction` (N·m) is the most torque the hinge takes from the turning. Returns its handle.
+   */
+  joinHinge(a: number, b: number, friction = 0): number {
+    const J = this.J, A = this.bodies[a]!, B = this.bodies[b]!;
+    const p = B.GetPosition(), r = B.GetRotation(), x = r.GetX(), y = r.GetY(), z = r.GetZ(), q = r.GetW();
+    const ax = 2 * (x * y - q * z), ay = 1 - 2 * (x * x + z * z), az = 2 * (y * z + q * x);
+    // (a normal to the axle: across it and the world's x, or its z where the axle lies along x)
+    let nx = 0, ny = az, nz = -ay;
+    if (Math.hypot(ny, nz) < 0.1) { nx = ay; ny = -ax; nz = 0; }
+    const l = Math.hypot(nx, ny, nz);
+    const st = new J.HingeConstraintSettings();
+    st.mSpace = J.EConstraintSpace_WorldSpace;
+    this.rv.Set(p.GetX(), p.GetY(), p.GetZ());
+    st.mPoint1 = this.rv; st.mPoint2 = this.rv;
+    this.v.Set(ax, ay, az);
+    st.mHingeAxis1 = this.v; st.mHingeAxis2 = this.v;
+    this.w.Set(nx / l, ny / l, nz / l);
+    st.mNormalAxis1 = this.w; st.mNormalAxis2 = this.w;
+    st.mMaxFrictionTorque = friction;
     const c = st.Create(A, B);
     J.destroy(st);
     this.sys.AddConstraint(c);

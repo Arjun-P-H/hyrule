@@ -7,19 +7,20 @@ import type { RockBody } from '../rocks/field';
 import type { RockBodies } from './rocks';
 import type { PhysicsWorld } from './world';
 
-type Pair = { a: RockBody; b: RockBody; j: number; ha: number; hb: number };
+type Pair = { a: RockBody; b: RockBody; kind: 'fixed' | 'hinge'; j: number; ha: number; hb: number };
 
 export class Joints {
   private pairs: Pair[] = [];
   private lifted: RockBody[] = [];
-  constructor(private world: PhysicsWorld, private rocks: RockBodies) {}
+  /** `friction`: a hinge's (N·m). */
+  constructor(private world: PhysicsWorld, private rocks: RockBodies, private friction = 0) {}
 
   get count(): number { return this.pairs.length; }
 
-  /** a and b are stuck from now on (nothing if they are the same or already are). True if the pair is new. */
-  add(a: RockBody, b: RockBody): boolean {
+  /** a and b are stuck from now on (nothing if they are the same or already are): `fixed`, or b turning on a about b's own y axis (`hinge`). True if the pair is new. */
+  add(a: RockBody, b: RockBody, kind: 'fixed' | 'hinge' = 'fixed'): boolean {
     if (a === b || this.pairs.some((p) => (p.a === a && p.b === b) || (p.a === b && p.b === a))) return false;
-    this.pairs.push({ a, b, j: -1, ha: -1, hb: -1 });
+    this.pairs.push({ a, b, kind, j: -1, ha: -1, hb: -1 });
     return true;
   }
 
@@ -65,7 +66,7 @@ export class Joints {
       if (p.j >= 0) this.world.unjoin(p.j);
       p.j = -1;
       if (ha < 0 || hb < 0) continue;
-      p.j = this.world.joinFixed(ha, hb);
+      p.j = p.kind === 'hinge' ? this.world.joinHinge(ha, hb, this.friction) : this.world.joinFixed(ha, hb);
       p.ha = ha; p.hb = hb;
     }
     return lifted;

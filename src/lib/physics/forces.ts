@@ -68,7 +68,8 @@ export class Forces {
         const rx = b.x - this.gx, rz = b.z - this.gz, d = Math.hypot(rx, rz);
         if (d >= GUST.reach || d < 1e-6 || (rx * this.gs + rz * this.gc) / d < GUST.cos) continue;
         // (wind presses on a face: a big crate gets more force and still moves less)
-        const f = GUST.pressure * b.size * b.size * (1 - d / GUST.reach);
+        // (its face as it is scaled: a cart's deck and wheels are thin; a whole crate's is size²)
+        const f = GUST.pressure * b.size * b.size * b.ay * Math.min(b.ax, b.az) * (1 - d / GUST.reach);
         w.addForce(h, f * this.gs, 0, f * this.gc);
       }
     }

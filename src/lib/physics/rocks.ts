@@ -43,6 +43,7 @@ export function rockHull(b: RockBody): Float32Array {
 }
 
 const S = new Float64Array(13), SURF: [number, number] = [0, 0];
+const BARREL = ROCK_KINDS.indexOf('barrel');
 /** What is remembered of each rock's body: the place and velocity last written to the rock, its age at its last thud. */
 const KEPT = 7;
 
@@ -143,7 +144,10 @@ export class RockBodies {
 
   private make(b: RockBody): void {
     const w = this.world;
-    const h = w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCK_TURN_DAMPING);
+    // (a wheel, a barrel scaled thin, is a true cylinder: the mesh's ten-sided hull thumps along and stops in a metre, measured)
+    const h = b.kind === BARREL && b.ay < 0.5
+      ? w.addCylinder(0.5 * b.size * b.ay, 0.4 * b.size * Math.max(b.ax, b.az), b.x, b.y, b.z, 'dynamic', b.qx, b.qy, b.qz, b.qw, ROCK_TURN_DAMPING)
+      : w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCK_TURN_DAMPING);
     w.setVelocity(h, b.vx, b.vy, b.vz, b.wx, b.wy, b.wz);
     this.of.set(b, h);
     this.remember(h, b);

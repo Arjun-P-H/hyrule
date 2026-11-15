@@ -22,16 +22,19 @@
  *                                                                   it is there and nowhere else; then it is lifted (E).
  *   bun bench/physicsSync.ts --base=http://localhost:3100 --portal  two linked portals 20 m apart are planted (the game's own plant(), called in the page);
  *                                                                   a crate thrown into the first comes to rest by the second, for the other player too.
+ *   bun bench/physicsSync.ts --base=http://localhost:3100 --cart    ' makes the player's cart appear before the hero (a deck, four wheels, a board), on both
+ *                                                                   screens; walked into (W, 3 s) it rolls, for the other player too.
  */
 import { launchChrome, connectToPage, type CDPSession, type ChromeHandle } from './lib/chrome';
 import { CHARACTERS } from '../src/lib/hero/characters';
 import { PLAYER } from '../src/lib/constants';
-import { elevation, slope } from '../src/lib/terrainMath';
+import { elevation, slope, waterLevel } from '../src/lib/terrainMath';
 import { stoneClass } from '../src/lib/combat/stones';
 import { spawnCamp } from '../src/lib/combat/foes';
 import { PROP_TIER } from '../src/lib/rocks/tiers';
 import { ruinSitesNear, toBoxLocal } from '../src/lib/ruins';
 import { mkdirSync } from 'node:fs';
+import { trunksNear, type Trunk } from '../src/lib/forest/collision';
 import { rockBodiesNear, type RockBody } from '../src/lib/rocks/field';
 
 const PUSH = process.argv.includes('--push');
@@ -44,9 +47,10 @@ const FAR = process.argv.includes('--far');
 const PORTAL = process.argv.includes('--portal');
 /** --break: a crate let fall 6 m breaks: gone from both players' games. */
 const BREAK = process.argv.includes('--break');
+const CART_MODE = process.argv.includes('--cart');
 /** --ruin: a crate conjured on the nearest ruin's platform rests on the stone; thrown at a pillar it does not pass. */
 const RUIN = process.argv.includes('--ruin');
-const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || PORTAL || RUIN || BREAK || process.argv.includes('--prop');
+const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || PORTAL || RUIN || BREAK || CART_MODE || process.argv.includes('--prop');
 const BASE = process.argv.slice(2).find((a) => a.startsWith('--base='))?.split('=')[1] ?? 'http://localhost:3100';
 
 async function evalIn<T>(cdp: CDPSession, expression: string): Promise<T> {
@@ -307,6 +311,53 @@ try {
       if (brokeIt) console.log('it broke on the pillar: gone from both games');
       const good = !!c1 && c1.state === 'loose' && Math.abs(off) < 0.1 && gap1 <= 0.5 && lifted && flew && (brokeIt || (went < 3.5 - 0.6 && gap2 <= 0.5));
       console.log(`ruin: ${good ? 'ok' : 'FAILED'}`);
+      if (!good) ok = false;
+      stones = [];
+    }
+    if (CART_MODE) {
+      type P = { ix: number; iz: number; state: string; x: number; y: number; z: number };
+      const parts = (cdp: CDPSession) => evalIn<P[]>(cdp, `window.__hyrule.freeRocks().filter((r) => r.tier === ${PROP_TIER} && r.ix >= 524288 && r.iz > 0).map((r) => ({ ix: r.ix, iz: r.iz, state: r.state, x: r.x, y: r.y, z: r.z })).sort((p, q) => p.iz - q.iz)`);
+      // the flattest 11 m near the camp (it stands on a hillside: a cart let go there rolls off by itself)
+      let x = camp.x, z = camp.z, way = 0, flat = Infinity;
+      const out: RockBody[] = [], trunks: Trunk[] = [];
+      for (let dx = -120; dx <= 120; dx += 8) for (let dz = -120; dz <= 120; dz += 8) for (let k = 0; k < 4; k++) {
+        if (Math.hypot(dx, dz) < 12) continue;
+        const t = k * Math.PI / 2, px = camp.x + dx, pz = camp.z + dz;
+        const worst = Math.max(...[0, 2.4, 5, 8, 11].map((d) => slope(px + Math.sin(t) * d, pz + Math.cos(t) * d, seed)));
+        if (worst >= flat || elevation(px, pz, seed, 0) < waterLevel(px, pz, seed) + 1) continue;
+        // (nothing to climb or to stop the cart on the way: no rock, no tree)
+        let clear = true;
+        for (let d = 0; d <= 12 && clear; d += 2) {
+          const qx = px + Math.sin(t) * d, qz = pz + Math.cos(t) * d;
+          clear = rockBodiesNear(qx, qz, seed, 1, out).every((r) => Math.hypot(r.x - qx, r.z - qz) > r.reach + 2.5) && trunksNear(qx, qz, seed, trunks, false).every((r) => Math.hypot(r.x - qx, r.z - qz) > 3);
+        }
+        if (clear) { flat = worst; x = px; z = pz; way = t; }
+      }
+      console.log(`cart: ${Math.hypot(x - camp.x, z - camp.z).toFixed(0)} m from the camp, the land's slope at most ${flat.toFixed(2)} over 11 m`);
+      await evalIn(a.cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${x}; h.y = ${elevation(x, z, seed, 0) + PLAYER.groundBias}; h.z = ${z}; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = ${way}; c.yaw = ${way}; c.pitch = 0.1; })()`);
+      await Bun.sleep(500);
+      await tap(a.cdp, 'Quote', "'", 222);
+      await Bun.sleep(3000);
+      const gapOf = (m: P[], t: P[]) => m.length === t.length && m.length ? Math.max(...m.map((q, i) => Math.hypot(q.x - t[i].x, q.y - t[i].y, q.z - t[i].z))) : Infinity;
+      if (!(await parts(a.cdp)).length) console.log('no cart from the key; the hook: ' + await evalIn<string>(a.cdp, `(() => { const w = window.__hyrule.combat, p = w.rockPhysics; return !p ? 'no session' : !p.cart ? 'no cart()' : 'cart() says ' + p.cart(w.hero) + ', act ' + w.act; })()`));
+      const m1 = await parts(a.cdp), t1 = await parts(b.cdp), deck = m1.find((q) => q.iz === 1);
+      const off = deck ? Math.hypot(deck.x - (x + Math.sin(way) * 2.4), deck.z - (z + Math.cos(way) * 2.4)) : Infinity;
+      const over = deck ? deck.y - elevation(deck.x, deck.z, seed, 0) : NaN, gap1 = gapOf(m1, t1);
+      console.log(`cart: ${m1.length} / ${t1.length} parts (this player / the other); the deck ${off.toFixed(2)} m from the place, its middle ${over.toFixed(2)} m over the land; the other player's parts at most ${gap1.toFixed(3)} m from this one's`);
+      // walked into from behind
+      await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+      await Bun.sleep(3000);
+      await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+      await Bun.sleep(4000);
+      const m2 = await parts(a.cdp), t2 = await parts(b.cdp), deck2 = m2.find((q) => q.iz === 1);
+      const [hx2, hy2, hz2, act2] = await evalIn<[number, number, number, string]>(a.cdp, `[window.__hyrule.cam.hero.x, window.__hyrule.cam.hero.y, window.__hyrule.cam.hero.z, window.__hyrule.combat.act + '/' + window.__hyrule.combat.hero.move]`);
+      console.log(`the hero went ${((hx2 - x) * Math.sin(way) + (hz2 - z) * Math.cos(way)).toFixed(2)} m, is ${(hy2 - elevation(hx2, hz2, seed, 0)).toFixed(2)} m over the land (${act2})`);
+      const went = deck && deck2 ? (deck2.x - deck.x) * Math.sin(way) + (deck2.z - deck.z) * Math.cos(way) : NaN, gap2 = gapOf(m2, t2);
+      // (whole: each part as far from the deck as it was)
+      const bent = deck && deck2 && m2.length === m1.length ? Math.max(...m2.map((q, i) => Math.abs(Math.hypot(q.x - deck2.x, q.y - deck2.y, q.z - deck2.z) - Math.hypot(m1[i].x - deck.x, m1[i].y - deck.y, m1[i].z - deck.z)))) : Infinity;
+      console.log(`walked into for 3 s: the deck went ${went.toFixed(2)} m the way the hero walked, ${deck2 ? (deck2.y - elevation(deck2.x, deck2.z, seed, 0)).toFixed(2) : '?'} m over the land; its parts moved at most ${bent.toFixed(3)} m against the deck; the other player's parts at most ${gap2.toFixed(3)} m from this one's`);
+      const good = m1.length === 6 && t1.length === 6 && off <= 0.5 && over > 0.2 && over < 0.7 && gap1 <= 0.5 && went >= 1.5 && bent <= 0.1 && gap2 <= 0.5;
+      console.log(`cart: ${good ? 'ok' : 'FAILED'}`);
       if (!good) ok = false;
       stones = [];
     }

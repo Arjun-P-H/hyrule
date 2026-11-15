@@ -406,3 +406,54 @@ describe('fixed joints', () => {
     expect(() => w.dispose()).not.toThrow();
   });
 });
+
+describe('hinges', () => {
+  const R = Math.SQRT1_2;
+  /** A 1 m block at rest on a floor, and a small box in the air beside it with its own y axis lying along z, hinged to the block about that axis. */
+  const hung = (friction: number) => {
+    const w = new PhysicsWorld(J, G);
+    w.addBox(200, 1, 200, 0, -1, 0, 'static');
+    const a = w.addBox(0.5, 0.5, 0.5, 0, 0.5, 0);
+    run(w, 60);
+    const b = w.addBox(0.1, 0.1, 0.1, 0, 0.5, 0.8, 'dynamic', R, 0, 0, R);
+    const j = w.joinHinge(a, b, friction);
+    return { w, a, b, j };
+  };
+  /** b's own y axis in the world, from its turn. */
+  const axle = (w: PhysicsWorld, b: number): [number, number, number] => { const [, , , x, y, z, q] = w.read(b, S); return [2 * (x * y - q * z), 1 - 2 * (x * x + z * z), 2 * (y * z + q * x)]; };
+
+  test('the hinged box hangs where it was put, turns freely about its axle and about nothing else', () => {
+    const { w, b } = hung(0);
+    expect(axle(w, b)[2]).toBeCloseTo(1, 3);
+    // spun about the axle, and knocked about x
+    w.setVelocity(b, 0, 0, 0, 3, 0, 10);
+    run(w, 120);
+    w.read(b, S);
+    expect(Math.hypot(S[0], S[1] - 0.5, S[2] - 0.8)).toBeLessThan(0.03);
+    expect(S[12]).toBeGreaterThan(8);
+    expect(Math.abs(S[10])).toBeLessThan(0.3);
+    expect(axle(w, b)[2]).toBeGreaterThan(0.995);
+    w.dispose();
+  });
+
+  test('friction in the hinge stops the spin', () => {
+    const { w, b } = hung(2);
+    w.setVelocity(b, 0, 0, 0, 0, 0, 10);
+    run(w, 120);
+    expect(Math.abs(w.read(b, S)[12])).toBeLessThan(0.2);
+    w.dispose();
+  });
+
+  test('it is a joint like the fixed one: joined(), unjoin(), gone with a body', () => {
+    const { w, a, b, j } = hung(0);
+    expect(w.joined(j)).toBe(true);
+    w.unjoin(j);
+    expect(w.joined(j)).toBe(false);
+    run(w, 60);
+    expect(w.read(b, S)[1]).toBeLessThan(0.2); // (it fell)
+    const k = w.joinHinge(a, b, 0);
+    w.remove(b);
+    expect(w.joined(k)).toBe(false);
+    w.dispose();
+  });
+});
