@@ -99,3 +99,13 @@ test('conjured by a hero standing on the platform it rests on the stone', async 
   expect(Math.abs(c.y - (site.top + 0.4))).toBeLessThan(0.1);
   ses.dispose();
 });
+
+test('not conjured into a pillar', async () => {
+  const { ses, c } = await scene();
+  const was = [c.x, c.z];
+  // (a hero on the platform, 1.6 m from the pillar's middle and facing it)
+  const d = Math.hypot(pillar.x - site.x, pillar.z - site.z) || 1, ux = (pillar.x - site.x) / d, uz = (pillar.z - site.z) / d;
+  expect(ses.conjure({ x: pillar.x - ux * 1.6, y: site.top, z: pillar.z - uz * 1.6, yaw: Math.atan2(ux, uz) })).toBe(false);
+  expect([c.x, c.z]).toEqual(was);
+  ses.dispose();
+});

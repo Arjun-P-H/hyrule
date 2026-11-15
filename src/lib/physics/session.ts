@@ -97,7 +97,7 @@ export class PhysicsSession {
   /** The crate the last stepRock() broke, or null: it is out of the game, and the game may show it breaking where it is. */
   broke: RockBody | null = null;
   /** The most speed, level speed and downward speed each breakable crate had lately (see BREAK). */
-  private peak = new WeakMap<RockBody, [number, number, number]>();
+  private peak = new WeakMap<RockBody, [number, number, number, number, number, number]>();
   /** This player's conjured crate, and the other players' conjured objects by name (ix × 8 + iz). */
   private mine: RockBody | null = null;
   private conjuredAt = -Infinity;
@@ -223,12 +223,16 @@ export class PhysicsSession {
     const px = b.x, pz = b.z;
     this.passed = null;
     this.broke = null;
+    // (its velocity is not what this session left it with: the game turned it, off a foe say; that is no blow)
+    const p0 = this.peak.get(b);
+    if (p0 && (b.vx !== p0[3] || b.vy !== p0[4] || b.vz !== p0[5])) this.peak.delete(b);
     const what = this.rocks.step(b, dt);
+    const rw = this.rewinds.now;
     // A blow that breaks it: this game's own crate, with a body, not the one rewinding (whose speeds are the record's).
     if (b.tier === PROP_TIER && b.kind === ROCK_PROP_KIND && b.size <= BREAK.size && !(b.ix >= CONJURE.from && b.iz > 0)) {
-      if (what === 'water' || what === 'rest' || !this.rocks.has(b) || this.puppets.has(b) || b === this.rewinds.now) this.peak.delete(b);
+      if (what === 'water' || what === 'rest' || !this.rocks.has(b) || this.puppets.has(b) || b === rw || (rw && this.stuck.group(rw).includes(b))) this.peak.delete(b);
       else {
-        const p = this.peak.get(b) ?? this.peak.set(b, [0, 0, 0]).get(b)!;
+        const p = this.peak.get(b) ?? this.peak.set(b, [0, 0, 0, 0, 0, 0]).get(b)!;
         const v = Math.hypot(b.vx, b.vy, b.vz), l = Math.hypot(b.vx, b.vz);
         p[0] = Math.max(v, p[0] - BREAK.fade * dt); p[1] = Math.max(l, p[1] - BREAK.fade * dt); p[2] = Math.max(-b.vy, p[2] - BREAK.fade * dt);
         // (the level rule is for what stands in its way, not for the land it comes down on, where a thrown crate can dig in
@@ -257,6 +261,8 @@ export class PhysicsSession {
     }
     // (the message that it sank says the rest)
     if (what === 'water') this.stuck.forget(b);
+    const p1 = this.peak.get(b);
+    if (p1) { p1[3] = b.vx; p1[4] = b.vy; p1[5] = b.vz; }
     return what;
   };
 
@@ -310,6 +316,11 @@ export class PhysicsSession {
     for (const r of ruinSiteAt(x, z, this.seed)?.boxes ?? []) {
       const [u, v] = toBoxLocal(r, x, z), top = r.y + r.hy;
       if (Math.abs(u) <= r.hx && Math.abs(v) <= r.hz && top > land && top <= hero.y + 0.6) land = top;
+    }
+    // (nor inside a pillar, a wall or a shrine: stone that stands over the place and begins under the crate's top)
+    for (const r of ruinSiteAt(x, z, this.seed)?.boxes ?? []) {
+      const [u, v] = toBoxLocal(r, x, z);
+      if (Math.abs(u) < r.hx + 0.4 && Math.abs(v) < r.hz + 0.4 && r.y + r.hy > land + 0.05 && r.y - r.hy < land + 1.1) return false;
     }
     // (no rocks on the clouds, and rock messages are sent on the land only)
     if (worldOf(this.seed) !== 'land') return false;
@@ -404,7 +415,11 @@ export class PhysicsSession {
     if (!make) return b;
     // (the one heard of longest ago makes way: a player who left, or reloaded under a new name)
     if (!b && this.theirs.size >= CONJURE.most * (CART_PARTS.length + 1)) {
-      const [old, o] = this.theirs.entries().next().value!;
+      // (not one in this hero's hands, nor one this game has taken over and still tells of)
+      let old = -1;
+      for (const [k, o] of this.theirs) if (o.state !== 'carried' && !this.owned.has(o)) { old = k; break; }
+      if (old < 0) return null;
+      const o = this.theirs.get(old)!;
       this.theirs.delete(old);
       this.light.delete(o); this.puppets.delete(o); this.stuck.forget(o); this.rocks.release(o); dropRock(o);
     }
@@ -494,7 +509,7 @@ export class PhysicsSession {
     const b = tier === PROP_TIER ? this.named(ix, iz, st !== 3) : rockOfCell(tier, ix, iz, this.seed);
     if (!b) return;
     // (just conjured: another player who was moving it where it lay has not heard yet, and would take it back there)
-    if ((b === this.mine && this.clock - this.conjuredAt < 0.3) || (this.clock - this.cartAt < 0.3 && this.myCart.includes(b))) return;
+    if ((b === this.mine && this.clock - this.conjuredAt < 1) || (this.clock - this.cartAt < 1 && this.myCart.includes(b))) return;
     if (b.state === 'ground') takeRock(b);
     if (b.state === 'carried') return;
     if (st === 3) { this.light.delete(b); this.puppets.delete(b); this.stuck.forget(b); if (tier === PROP_TIER && ix < CONJURE.from) this.props.sunk(b); this.rocks.release(b); dropRock(b); return; }

@@ -212,14 +212,18 @@ test('conjured away while it rewinds, what was stuck to it stops there', async (
   s.ses.dispose();
 });
 
-test('for 0.3 s after it is conjured, another player’s word of it is not heard', async () => {
+test('for 1 s after it is conjured, another player’s word of it is not heard', async () => {
   const s = await scene(), h = open(s);
   s.ses.conjure(h);
   const c = s.ses.conjured!, p = ahead(h), q = ahead(h, 6);
   await step(s.ses, 2);
   s.ses.receive(msg(1, c.ix, q[0], E(q[0], q[2]) + 0.4, q[2]));
   expect(level(c, p)).toBeLessThan(0.3);
+  // (still unheard after the old 0.3 s)
   await step(s.ses, 30);
+  s.ses.receive(msg(1, c.ix, q[0], E(q[0], q[2]) + 0.4, q[2]));
+  expect(level(c, p)).toBeLessThan(0.3);
+  await step(s.ses, 45);
   s.ses.receive(msg(1, c.ix, q[0], E(q[0], q[2]) + 0.4, q[2]));
   expect(level(c, q)).toBeLessThan(0.01);
   s.ses.dispose();

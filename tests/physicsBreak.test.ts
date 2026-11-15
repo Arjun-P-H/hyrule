@@ -199,7 +199,8 @@ test('a rewind that ends, a crate conjured away in flight and one thrown up brea
   // thrown far and rewound: the way back is fast, and ends at a stroke
   A.y += 1; A.state = 'flying'; A.vx = -s.ux * 9; A.vz = -s.uz * 9; A.vy = 6; A.still = 0;
   await step(s.ses, 5); await rested(s, A);
-  if (aim(s, A)) await done(s);
+  expect(aim(s, A)).toBe(true);
+  await done(s);
   await rested(s, A);
   // thrown straight up
   A.state = 'flying'; A.vx = 0; A.vz = 0; A.vy = 9; A.still = 0;
@@ -232,6 +233,41 @@ test('thrown level at the hero’s throwing speed into something upright it brea
   clear();
   s.A.x = h.x; s.A.z = h.z; s.A.y = h.y + 1.5; s.A.state = 'flying'; s.A.vx = Math.sin(h.yaw) * 9; s.A.vz = Math.cos(h.yaw) * 9; s.A.vy = 6.3; s.A.still = 0;
   await step(s.ses, 5); await rested(s, s.A);
+  expect(broke).toEqual([]);
+  s.ses.dispose();
+});
+
+test('a crate the game turns back off a foe does not break of that', async () => {
+  const s = await scene(), h = open(s), A = s.A;
+  clear();
+  A.x = h.x; A.z = h.z; A.y = h.y + 1.5; A.state = 'flying'; A.vx = Math.sin(h.yaw) * 9; A.vz = Math.cos(h.yaw) * 9; A.vy = 6.3; A.still = 0;
+  await step(s.ses, 10);
+  // (combat's stone on a foe: its velocity turned back at a quarter)
+  A.vx *= -0.25; A.vz *= -0.25;
+  await step(s.ses, 5); await rested(s, A);
+  expect(broke).toEqual([]);
+  s.ses.dispose();
+});
+
+test('a crate dragged by its partner’s rewind does not break when the rewind ends', async () => {
+  const s = await scene(), { A, B } = s;
+  s.ses.stick(B);
+  B.x = A.x + s.ux * 0.84; B.z = A.z + s.uz * 0.84; B.y = E(B.x, B.z) + 0.45;
+  B.state = 'flying'; B.vx = 0; B.vy = 0; B.vz = 0; B.wx = 0; B.wy = 0; B.wz = 0; B.still = 0;
+  await step(s.ses, 240);
+  expect(s.ses.joints).toBe(1);
+  clear();
+  // thrown far together, and gently down
+  for (const b of [A, B]) { b.state = 'flying'; b.vx = s.uz * 9; b.vz = -s.ux * 9; b.vy = 7; b.still = 0; }
+  await step(s.ses, 5); await rested(s);
+  expect(broke).toEqual([]);
+  expect(aim(s, A)).toBe(true);
+  // (the way back ends at the throw, at its full speed, and stops there at a stroke)
+  let top = 0;
+  for (let i = 0; i < 900 && s.ses.rewinding; i++) { await step(s.ses, 1); top = Math.max(top, Math.hypot(B.vx, B.vy, B.vz)); }
+  expect(s.ses.rewinding).toBe(false);
+  expect(top).toBeGreaterThan(10.5);
+  await step(s.ses, 5); await rested(s); await rested(s, B);
   expect(broke).toEqual([]);
   s.ses.dispose();
 });

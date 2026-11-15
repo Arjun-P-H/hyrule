@@ -302,3 +302,14 @@ test('in the clouds there is no conjuring, and no other player’s conjured crat
   expect(props().length).toBe(n);
   ses.dispose();
 });
+
+test('the crate in the hero’s hands is not the one that makes way', async () => {
+  const s = await scene(), p = [s.A.x + s.ux * 30, 0, s.A.z + s.uz * 30], y = E(p[0], p[2]) + 0.4;
+  for (let i = 0; i < 112; i++) s.ses.receive(msg(2, 600000 + i, p[0] + i * 2, y, p[2]));
+  named(600000)!.state = 'carried';
+  s.ses.receive(msg(2, 600200, p[0] - 2, y, p[2]));
+  expect(named(600000)).toBeDefined();
+  expect(named(600001)).toBeUndefined();
+  expect(named(600200)).toBeDefined();
+  s.ses.dispose();
+});

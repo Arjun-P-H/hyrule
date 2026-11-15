@@ -253,7 +253,7 @@ Since 2026-11-15. Design: `docs/superpowers/specs/2026-11-15-conjure-design.md`.
   its record is thrown away. Its new record begins once it has come to rest (appearing is not movement).
 - **Other players.** No new message. `receive` takes a props' name with `ix ≥ 524288` as a conjured crate and makes
   it on the first flying, rolling or at-rest message it hears of it; at most 16 such names a session: a seventeenth takes the place of
-  the one heard of longest ago, whose crate leaves this game. For 0.3 s after a player conjures theirs, others' word
+  the one heard of longest ago (not one in this hero's hands or still moving under this game), whose crate leaves this game. For 1 s after a player conjures theirs, others' word
   of it is not heard (a peer who was pushing it where it lay would take it back). A moved crate is, to the receiver, a rock whose next message puts it elsewhere. One that sank leaves
   play, and its owner's next message brings the same object back.
 
@@ -324,7 +324,8 @@ stone has no body, and the stone is back before a woken crate has sunk (tested).
 
 A crate conjured where the hero stands on a ruin appears over the stone: the place's ground is the higher of the
 land and the top of a box under it that is no more than 0.6 m over the hero's feet (the slope rule is the land's
-only).
+only). Refused where stone stands in the place: a box within 0.4 m of it whose top is over that height and
+whose bottom is under the crate's top (a pillar, a wall, a shrine, the edge of a step).
 
 Measured, the real game (`bun bench/physicsSync.ts --ruin`, the ruin 418 m from the spawn camp, two players, 1
 run): a crate conjured on the platform (1.72 m over the land at its middle) lay 0.02 m from its resting height on the
@@ -359,6 +360,9 @@ toppled stack lose 0.1 and 3.5.
 Measured, the real game (`bun bench/physicsSync.ts`, two players): `--break`, a crate let fall 6 m was gone from
 both games (5 runs of 5 with the final rule); `--ruin`, thrown at a 7.9 m pillar from 3.5 m it broke, gone from both
 games (4 of 4); `--portal` (3 of 3) and `--prop` (three throws onto the land), the thrown crate did not break.
+
+No blow: a crate whose velocity the game itself rewrote since the last step (turned back off a foe), and one
+stuck to the crate that is rewinding (dragged at the record's speed, stopped at its end).
 
 Not built: splinters as objects, loot, a plank model, breaking by sword, arrow, fire or on a foe. Design:
 `docs/superpowers/specs/2026-11-15-breakable-crates-design.md`.
