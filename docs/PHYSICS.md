@@ -129,6 +129,24 @@ page): the barrel walked into for 2 s moved 0.89 m; the hero on the 1.3 m crate 
 it went and stood 0.05 m over its top after; a 0.8 m crate let go over the other rests 0.75 m over it (on the camp's
 slope), 0.28 m off its middle; the other player's copies 0.000 m off each time.
 
+**Struck by what rolls and flies** (since 2026-11-16; design `docs/superpowers/specs/2026-11-16-hero-knockdown-design.md`).
+`stepStones` in `combat/world.ts` sweeps each flying or rolling object against the hero as it does against foes
+(`strikeHero`): the hero's body is the segment hips (y + 0.55) to chest (y + 1.4), met within
+0.4 m + max(0.85 × the object's rolling radius, its reach). What counts is the object's speed toward the hero, at
+least `STONE.flyHarm` (3 m/s) flying or `STONE.rollHarm` (1.4 m/s) rolling, so walking into a crate or pushing the
+cart from its board is no hit.
+- **Light:** a stone of one hand, or anything under `STONE.heroHeavy` (6 m/s) toward the hero: 1 quarter heart and a
+  blow's stagger. A shield facing it blocks it (a `block` spark, no harm). The object bounces back at a quarter of its
+  speed, or rolls on at three quarters.
+- **Heavy:** a crate, barrel, boulder or cart part at 6 m/s or more: 2 quarters, and the hero thrown limp along it
+  (0.6 of its speed, 3 m/s up). Through a facing shield the hero is still thrown, without harm. On a horse it is
+  thrown off. The object keeps half its speed.
+- **What passes:** a dodge, a flurry, the moments after a blow (`invulnerable`), already thrown or dead, holding on to
+  a colossus, being in a portal's void. One hit per flight (`rockHit`, cleared when the object comes to rest).
+- **Whose objects:** a throw or push sets the hero bit (bit 30) in `b.struck`, so the hero's own objects never hit it.
+  Another player's objects are puppets here (`struck` 0xffffffff, which harms no foe); `isPuppet` lets them hit the
+  hero anyway, since each browser settles what strikes its own hero.
+
 ## Sticking objects together
 
 Since 2026-11-14. Design: `docs/superpowers/specs/2026-11-14-joints-design.md`.
@@ -472,7 +490,8 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
   player comes near; then it moves on as it was moving (time stood still for it).
 - The window lags a worker's reply behind the hero: a rock thrown in the first moments of a session, before the
   first window arrives, is the old rock.
-- The hero and loose objects: objects do not feel the hero's weight; a flying crate is not stopped by the hero; no
+- The hero and loose objects: objects do not feel the hero's weight; a flying crate is not stopped by the hero (a hit
+  slows it, but its engine body passes through); no
   pushing pose; foes, rivals and horses neither push nor ride; a crate another player is moving is not pushed; the
   hero's facing does not turn with a spinning crate underfoot; a small crate is climbed only by jumping at it.
 - A crate or barrel at rest has harmed no one yet (`struck` is cleared): once rewound, conjured or another
@@ -505,4 +524,9 @@ bun bench/physics.ts            # headless Chrome: off fetches no engine code, o
 bun bench/physics.ts --cost     # the frame's CPU time, off / on / on / off
 bun bench/physicsSync.ts        # two players, three throws (needs `node server.mjs` running)
 bun bench/physicsSync.ts --prop # the same with the spawn camp's crates and barrel; saves bench/out/props.png
+bun bench/physicsSync.ts --knock  # a camp barrel hurled at the hero 3 m off at 9 m/s throws it limp (2 quarters)
 ```
+
+Measured, the real game (`--knock`, one run): the barrel, hurled from 3 m up the camp's slope at 9 m/s, threw the hero
+limp and took 2 quarters. Hurled up the slope instead, it slid on the rising land to 4.6 m/s and only staggered the
+hero (1 quarter).

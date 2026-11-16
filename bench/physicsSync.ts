@@ -28,6 +28,7 @@
  *                                                                   from 3 m: it stays before it and gets up on the stone.
  *   bun bench/physicsSync.ts --base=http://localhost:3100 --more    what the other modes leave out: the barrel pushed, a crate stacked on another, the hero
  *                                                                   riding a crate that moves, a thrown crate rewound. (Rocks are set moving in the page.)
+ *   bun bench/physicsSync.ts --base=http://localhost:3100 --knock   a camp barrel hurled at the hero 3 m off at 9 m/s throws it limp (2 quarters)
  */
 import { launchChrome, connectToPage, type CDPSession, type ChromeHandle } from './lib/chrome';
 import { CHARACTERS } from '../src/lib/hero/characters';
@@ -54,9 +55,10 @@ const BREAK = process.argv.includes('--break');
 const CART_MODE = process.argv.includes('--cart');
 const LIMP = process.argv.includes('--limp');
 const MORE = process.argv.includes('--more');
+const KNOCK = process.argv.includes('--knock');
 /** --ruin: a crate conjured on the nearest ruin's platform rests on the stone; thrown at a pillar it does not pass. */
 const RUIN = process.argv.includes('--ruin');
-const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || PORTAL || RUIN || BREAK || CART_MODE || LIMP || MORE || process.argv.includes('--prop');
+const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || PORTAL || RUIN || BREAK || CART_MODE || LIMP || MORE || KNOCK || process.argv.includes('--prop');
 const BASE = process.argv.slice(2).find((a) => a.startsWith('--base='))?.split('=')[1] ?? 'http://localhost:3100';
 
 async function evalIn<T>(cdp: CDPSession, expression: string): Promise<T> {
@@ -320,13 +322,14 @@ try {
       if (!good) ok = false;
       stones = [];
     }
+    const find = (r: RockBody) => `window.__hyrule.freeRocks().find((r) => r.tier === ${r.tier} && r.ix === ${r.ix} && r.iz === ${r.iz})`;
+    const stand = (x: number, y: number, z: number, yaw: number) => evalIn(a.cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${x}; h.y = ${y}; h.z = ${z}; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = ${yaw}; c.yaw = ${yaw}; c.pitch = 0.1; })()`);
+    const land = (x: number, z: number) => elevation(x, z, seed, 0) + PLAYER.groundBias;
+    const barrel = free.find((f) => Math.abs(f.size - 0.9) < 0.01)!;
     if (MORE) {
-      const find = (r: RockBody) => `window.__hyrule.freeRocks().find((r) => r.tier === ${r.tier} && r.ix === ${r.ix} && r.iz === ${r.iz})`;
       const atRest = (r: RockBody) => waitFor(a.cdp, `${find(r)}?.state === 'loose'`, 'the object at rest', 12_000);
-      const stand = (x: number, y: number, z: number, yaw: number) => evalIn(a.cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${x}; h.y = ${y}; h.z = ${z}; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = ${yaw}; c.yaw = ${yaw}; c.pitch = 0.1; })()`);
-      const land = (x: number, z: number) => elevation(x, z, seed, 0) + PLAYER.groundBias;
       const gapOf = (m: Seen, t: Seen) => m && t ? Math.hypot(m.x - t.x, m.y - t.y, m.z - t.z) : Infinity;
-      const [A, B] = free.filter((f) => Math.abs(f.size - 0.8) < 0.01), C = free.find((f) => f.size > 1.2)!, barrel = free.find((f) => Math.abs(f.size - 0.9) < 0.01)!;
+      const [A, B] = free.filter((f) => Math.abs(f.size - 0.8) < 0.01), C = free.find((f) => f.size > 1.2)!;
       const out = (r: RockBody) => { const d = Math.hypot(r.x - camp.x, r.z - camp.z); return [(r.x - camp.x) / d, (r.z - camp.z) / d]; };
       let good = true;
       // the barrel, walked into from the fire's side
@@ -401,6 +404,28 @@ try {
       }
       console.log(`more: ${good ? 'ok' : 'FAILED'}`);
       if (!good) ok = false;
+      stones = [];
+    }
+    if (KNOCK) {
+      // the hero 3 m down the camp's slope from the barrel, which is hurled down at it (a standing barrel does not roll)
+      const was = (await rockIn(a.cdp, barrel))!, E = (x: number, z: number) => elevation(x, z, seed, 0);
+      const gx = E(was.x + 0.5, was.z) - E(was.x - 0.5, was.z), gz = E(was.x, was.z + 0.5) - E(was.x, was.z - 0.5), g = Math.hypot(gx, gz) || 1, dx = -gx / g, dz = -gz / g;
+      const hx = was.x + dx * 3, hz = was.z + dz * 3;
+      await stand(hx, land(hx, hz), hz, Math.atan2(-dx, -dz));
+      await Bun.sleep(500);
+      const h0 = await evalIn<number>(a.cdp, `window.__hyrule.combat.health`);
+      await evalIn(a.cdp, `(() => { const r = ${find(barrel)}; r.y = ${E(was.x, was.z) + 1} - r.roll; r.vx = ${dx * 9}; r.vy = 2; r.vz = ${dz * 9}; r.state = 'flying'; r.still = 0; r.struck = 0; })()`);
+      let thrown = false, h1 = h0;
+      for (const until = Date.now() + 4000; Date.now() < until;) {
+        const [act, health] = await evalIn<[string, number]>(a.cdp, `[window.__hyrule.combat.act, window.__hyrule.combat.health]`);
+        if (act === 'thrown') thrown = true;
+        h1 = Math.min(h1, health);
+        await Bun.sleep(30);
+      }
+      const fine = thrown && h0 - h1 === 2;
+      console.log(`knock: a barrel at 9 m/s ${thrown ? 'threw' : 'did not throw'} the hero; health −${h0 - h1} quarters`);
+      console.log(`knock: ${fine ? 'ok' : 'FAILED'}`);
+      if (!fine) ok = false;
       stones = [];
     }
     if (LIMP) {
