@@ -417,6 +417,25 @@ Not built: steering, a seat or riding it as a mount, a horse drawing it, brakes,
 a slope under 0.3 it rolls off by itself (the camp stands on such a slope). Design:
 `docs/superpowers/specs/2026-11-15-carts-design.md`.
 
+## Water
+
+Crates and barrels (and so a cart's parts) float; stones still sink and leave play as before. Before each engine step
+`RockBodies.buoy()` gives every awake `PROP_TIER` body that is partly under water (over land more than 0.3 m under
+it) the engine's own buoyancy (`ApplyBuoyancyImpulse`, buoyancy 1.6) and its drags, at the water's height from
+`surfaceAt()`. The engine's drags go as the speed squared, so a small bob or rocking would go on for a minute: the
+body's velocity and spin are also damped (2 / s). A floater moving under 0.03 m/s for 0.5 s is put to sleep
+(`PhysicsWorld.sleep`): the engine never does it for a buoyed body. Then it lies `'loose'` like a crate on the land. A
+knock wakes it and it floats on. `RockBodies.step()` no longer answers `'water'` for a crate or barrel. Another player's
+crate is buoyed too, as it is simulated between messages. The one being rewound is not.
+
+Measured (`tests/physicsWater.test.ts`, a lake 2.97 m deep, let fall from 2 m over it): a crate went under by 0.78 m,
+came up and slept 0.10 m below the water line after 5.5 s; a barrel 0.71 m and 5.1 s; shoved at 2 m/s when asleep, a
+crate drifted off (over 0.3 m, the test's bound) and slept again, floating.
+
+Not built: currents (rivers do not carry anything), a splash when a floater lands, waves; without the engine
+(`?physics=off`) crates and barrels still sink. `props.ts` still counts a camp prop missing from
+play whose place is under water as sunk.
+
 ## The limp body
 
 A hero thrown by a horse or a colossus goes limp (`hero/ragdoll.ts`: 17 points held by their bones, the game's own
@@ -519,7 +538,7 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 ## Checking it
 
 ```
-bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts
+bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts tests/physicsWater.test.ts
 bun bench/physics.ts            # headless Chrome: off fetches no engine code, on starts the session
 bun bench/physics.ts --cost     # the frame's CPU time, off / on / on / off
 bun bench/physicsSync.ts        # two players, three throws (needs `node server.mjs` running)

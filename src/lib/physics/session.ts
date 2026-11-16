@@ -117,6 +117,8 @@ export class PhysicsSession {
     if (h !== undefined) this.world.setGravityFactor(h, 1);
   }
   private skipForce = (b: RockBody): boolean => this.puppets.has(b) || b === this.rewinds.now;
+  /** Water holds up another player's crate too (simulated between its messages), not the one being rewound. */
+  private beingRewound = (b: RockBody): boolean => b === this.rewinds.now;
   /** The crates and barrels in play this frame, for the engine step's callback. */
   private propsNow: RockBody[] = [];
   /** Another player's object, shown here as it is there. */
@@ -136,6 +138,7 @@ export class PhysicsSession {
   private push = (): void => {
     this.rewinds.step(this.propsNow, this.isPuppet);
     this.forces.step(PHYS.dt, this.propsNow, this.skipForce);
+    this.rocks.buoy(PHYS.dt, this.propsNow, this.beingRewound);
     const h = this.pushed ? this.rocks.handle(this.pushed) : undefined;
     if (h === undefined) return;
     const w = this.world;

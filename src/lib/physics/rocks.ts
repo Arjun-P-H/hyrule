@@ -50,6 +50,13 @@ const KEPT = 7;
 /** How fast a rock's rolling dies away (1/s): the engine has no rolling resistance, and a hull on a slope rolls on and on. */
 const ROCK_TURN_DAMPING = 0.05; // (measured: 20 throws go 0.85 × as far as stepRock's on average, and rest as soon)
 
+/**
+ * Wood in water (docs/PHYSICS.md, "Water"): the engine's buoyancy (over 1 floats), its drag and its turning drag, a
+ * damping (1/s), and how slow (m/s) for how long (s) it lies calm and is put to sleep. (measured, a crate let fall 2 m:
+ * under by 0.78 m, up, asleep 0.10 m under the line after 5.5 s; damping 3 takes 4.0 s)
+ */
+const FLOAT = { buoyancy: 1.6, drag: 0.5, turnDrag: 0.05, damp: 2, calm: 0.03, calmFor: 0.5 };
+
 /** How far (m) a body woken by a neighbour must move before it is claimed: settling and touching are not a move (else two games wake each other for ever). */
 const PASSIVE_MOVE = 0.25;
 
@@ -107,7 +114,8 @@ export class RockBodies {
     this.remember(h, b);
     movedRock(b);
     const [land, water] = surfaceAt(b.x, b.z, this.seed, SURF);
-    if (b.y - b.roll < water && water > land + 0.3) { this.release(b); return 'water'; }
+    // (a crate or barrel floats: buoy() holds it up)
+    if (b.tier !== PROP_TIER && b.y - b.roll < water && water > land + 0.3) { this.release(b); return 'water'; }
     // (pressed under the land by a pile, measured at 2 in 1,000: back on top of it)
     if (b.y + b.reach < land - 0.5) {
       b.y = land + b.roll; b.vx = 0; b.vy = 0; b.vz = 0;
@@ -129,6 +137,26 @@ export class RockBodies {
       if (b.age - k[o + 6] > 0.3) { k[o + 6] = b.age; return 'ground'; }
     }
     return null;
+  }
+
+  /** Before each engine step (`dt` s): water holds up each crate and barrel of `props` in it (awake, not carried, not those `skip` says). */
+  buoy(dt: number, props: readonly RockBody[], skip: (b: RockBody) => boolean): void {
+    const w = this.world;
+    for (const b of props) {
+      const h = this.of.get(b);
+      // (not one asleep: the engine wakes what it buoys, and one floating still would never sleep)
+      if (h === undefined || b.state === 'carried' || skip(b) || !w.isActive(h)) continue;
+      w.read(h, S);
+      const [land, water] = surfaceAt(S[0], S[2], this.seed, SURF);
+      if (water <= land + 0.3 || S[1] - b.reach >= water) continue;
+      // (the engine's drags go as the speed squared: a bob or a rock of a centimetre would go on for a minute)
+      const k = Math.exp(-FLOAT.damp * dt);
+      w.setVelocity(h, S[7] * k, S[8] * k, S[9] * k, S[10] * k, S[11] * k, S[12] * k);
+      w.buoy(h, S[0], water, S[2], FLOAT.buoyancy, FLOAT.drag, FLOAT.turnDrag, dt);
+      // (and the engine never puts a buoyed body to sleep itself: still for calmFor s, it is put to sleep, and lies 'loose')
+      b.still = Math.hypot(S[7], S[8], S[9]) + Math.hypot(S[10], S[11], S[12]) * b.reach < FLOAT.calm ? b.still + dt : 0;
+      if (b.still > FLOAT.calmFor) w.sleep(h);
+    }
   }
 
   /** A body lying still gets its engine body (awake: it settles on the land, then sleeps), if it has none and the window holds it. */

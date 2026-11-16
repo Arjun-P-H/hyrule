@@ -85,6 +85,8 @@ export class PhysicsWorld {
   private winH: Float32Array | null = null;
   // scratch (made once)
   private v: Jolt.Vec3; private w: Jolt.Vec3; private rv: Jolt.RVec3; private q: Jolt.Quat;
+  /** The world's gravity, as a vector. */
+  private g: Jolt.Vec3;
   private ray: Jolt.RRayCast; private raySet: Jolt.RayCastSettings; private rayHit: Jolt.CastRayClosestHitCollisionCollector;
   private bpMoving: Jolt.DefaultBroadPhaseLayerFilter; private olMoving: Jolt.DefaultObjectLayerFilter;
   private anyBody: Jolt.BodyFilter; private anyShape: Jolt.ShapeFilter;
@@ -115,6 +117,7 @@ export class PhysicsWorld {
     ps.mNumPositionSteps = PHYS.posSteps;
     this.sys.SetPhysicsSettings(ps);
     this.v = new J.Vec3(0, 0, 0); this.w = new J.Vec3(0, 0, 0); this.rv = new J.RVec3(0, 0, 0); this.q = new J.Quat(0, 0, 0, 1);
+    this.g = new J.Vec3(0, 0, 0);
     this.ray = new J.RRayCast();
     this.raySet = new J.RayCastSettings();
     this.rayHit = new J.CastRayClosestHitCollisionCollector();
@@ -129,7 +132,7 @@ export class PhysicsWorld {
   dispose(): void {
     const J = this.J;
     for (let h = 0; h < this.bodies.length; h++) if (this.bodies[h]) this.remove(h);
-    for (const o of [this.v, this.w, this.rv, this.q, this.ray, this.raySet, this.rayHit, this.bpMoving, this.olMoving, this.anyBody, this.anyShape]) J.destroy(o);
+    for (const o of [this.v, this.w, this.rv, this.q, this.g, this.ray, this.raySet, this.rayHit, this.bpMoving, this.olMoving, this.anyBody, this.anyShape]) J.destroy(o);
     J.destroy(this.jolt);
   }
 
@@ -243,6 +246,19 @@ export class PhysicsWorld {
     this.v.Set(vx, vy, vz); this.w.Set(wx, wy, wz);
     this.bi.SetLinearAndAngularVelocity(this.bodies[h]!.GetID(), this.v, this.w);
   }
+
+  /**
+   * Still water whose surface is at height y over (x, z), on body h for one step of dt s: the engine's own buoyancy
+   * (`buoyancy` 1: it neither floats nor sinks; over 1 it floats) and its drags. False if no part of h is under it.
+   */
+  buoy(h: number, x: number, y: number, z: number, buoyancy: number, drag: number, turnDrag: number, dt: number): boolean {
+    this.rv.Set(x - this.ox, y - this.oy, z - this.oz);
+    this.v.Set(0, 1, 0); this.w.Set(0, 0, 0);
+    return this.bi.ApplyBuoyancyImpulse(this.bodies[h]!.GetID(), this.rv, this.v, buoyancy, drag, turnDrag, this.w, this.g, dt);
+  }
+
+  /** Puts body h to sleep now (a touch wakes it). */
+  sleep(h: number): void { this.bi.DeactivateBody(this.bodies[h]!.GetID()); }
 
   /** False once the engine has put the body to sleep (at rest). */
   isActive(h: number): boolean { return this.bodies[h]!.IsActive(); }
@@ -360,8 +376,8 @@ export class PhysicsWorld {
 
   // ---- hooks for the mechanics to come ----------------------------------------------------------------------
   setGravity(g: number): void {
-    this.v.Set(0, -g, 0);
-    this.sys.SetGravity(this.v);
+    this.g.Set(0, -g, 0);
+    this.sys.SetGravity(this.g);
   }
 
   /** × the world's gravity on one body (0: it floats; −1: it falls up). */
