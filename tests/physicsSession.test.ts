@@ -526,8 +526,12 @@ test('the real hero walks into a crate: with the session it pushes it and does n
     if (on) w.rockPhysics = ses; else addFree(b, SEED);
     inp.camYaw = yaw; inp.forward = 1;
     let climbed = false;
-    for (let i = 0; i < 120; i++) { w.step(DT, inp); climbed ||= hero.move === 'climb'; }
+    const acts = new Set<string>();
+    for (let i = 0; i < 120; i++) { w.step(DT, inp); climbed ||= hero.move === 'climb'; acts.add(w.act); }
     expect(climbed).toBe(!on);
+    // (the crate it walks ahead of it never strikes it)
+    expect(w.health).toBe(COMBAT.hearts * 4);
+    expect(acts.has('hurt') || acts.has('thrown')).toBe(false);
     if (on) expect(movedFrom(b, at)).toBeGreaterThan(0.8); else expect(movedFrom(b, at)).toBeLessThan(0.05);
     ses.dispose();
   }

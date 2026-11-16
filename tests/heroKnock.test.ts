@@ -96,15 +96,7 @@ test('a stone of one hand at 10 m/s staggers it by 1 quarter', () => {
   expect(t.w.act).not.toBe('thrown');
 });
 
-test('walking into a still crate does nothing', () => {
-  const t = arena();
-  thing('crate', 'loose', 0, 0, 1.5, 0, 0, 0);
-  t.inp.forward = 1;
-  const acts = new Set<string>();
-  run(t, 60, () => { acts.add(t.w.act); });
-  expect(t.w.health).toBe(full);
-  expect(acts.has('hurt') || acts.has('thrown')).toBe(false);
-});
+// (walking into a crate, and the cart walked from its board, never strike: tests/physicsSession.test.ts, physicsCart.test.ts)
 
 test('the hero’s own throw never hits it, even coming back', () => {
   const t = arena();
@@ -176,6 +168,20 @@ test('one hit per flight, and two objects in one frame harm once', () => {
   run(t, 120, () => { if (b.state === 'rolling' || b.state === 'flying') moving++; });
   expect(moving).toBeGreaterThan(0);
   expect(t.w.health).toBe(full - 2);
+  // up again and open to harm, the same barrel (kept rolling) comes back at it: nothing; a fresh stone still knocks
+  run(t, 900, () => {
+    b.state = 'rolling'; b.still = 0; b.vx = 0; b.vz = 0;
+    b.x = t.hero.x + 5; b.z = t.hero.z; b.y = E(b.x, b.z) + b.roll;
+    return t.w.act === 'idle' && t.w.invulnerable <= 0;
+  });
+  expect(t.w.act).toBe('idle');
+  b.x = t.hero.x; b.z = t.hero.z + 1.2; b.y = E(b.x, b.z) + b.roll; b.vz = -7;
+  run(t, 30);
+  expect(t.w.health).toBe(full - 2);
+  const st = thing('stone', 'flying', 0, 1, 2, 0, 0, -10);
+  st.x = t.hero.x; st.z = t.hero.z + 2; st.y = t.hero.y + 1;
+  run(t, 30);
+  expect(t.w.health).toBe(full - 3);
 
   resetRocks();
   const u = arena();

@@ -265,11 +265,16 @@ test('a session made anew finds its cart again: the same six objects, none made 
 });
 
 test('the hero who walks the cart from its board is never struck by it', async () => {
-  const { ses, parts } = await carted();
+  // (the world first: making it empties the free list, which would take the cart with it)
+  const { ses } = await scene();
   const h = hero(0.2), s = createHeroState(h.x, h.z, YAW, SEED);
   const w = new CombatWorld(s, SEED), inp = createCombatInput(), rig = createHeroRig();
   w.campsOn = false;
   w.rockPhysics = ses;
+  expect(ses.cart(hero())).toBe(true);
+  const parts = ses.carted, deck = parts[0];
+  await step(ses, 5); await rested(ses, parts);
+  const from = along(deck);
   inp.camYaw = YAW;
   updateHeroRig(rig, s, DT, w.pose);
   w.heroLocal = rig.local;
@@ -281,6 +286,7 @@ test('the hero who walks the cart from its board is never struck by it', async (
       await Promise.resolve();
     }
   } finally { heroPushes.on = false; }
+  expect(along(deck) - from).toBeGreaterThan(2);
   expect(w.health).toBe(COMBAT.hearts * 4);
   expect(acts.has('thrown')).toBe(false);
   expect(acts.has('hurt')).toBe(false);
