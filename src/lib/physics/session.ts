@@ -119,7 +119,8 @@ export class PhysicsSession {
   private skipForce = (b: RockBody): boolean => this.puppets.has(b) || b === this.rewinds.now;
   /** The crates and barrels in play this frame, for the engine step's callback. */
   private propsNow: RockBody[] = [];
-  private isPuppet = (b: RockBody): boolean => this.puppets.has(b);
+  /** Another player's object, shown here as it is there. */
+  isPuppet = (b: RockBody): boolean => this.puppets.has(b);
   /** The object armed in the hero's hands: at its next rest it sticks to what it rests against. */
   private armed: RockBody | null = null;
   /** Joints made and broken, for the other players: sent once. */

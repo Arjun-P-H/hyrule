@@ -49,6 +49,13 @@ export const STONE = {
   rollHarm: 1.4,
   /** A thrown stone harms from this speed (m/s). */
   flyHarm: 3,
+  /** What strikes the hero (combat/world.ts strikeHero): heavy (thrown limp) from this speed toward it (m/s), unless a stone of one hand. */
+  heroHeavy: 6,
+  /** Quarters a light hit and a heavy hit take from the hero. */
+  heroQuarters: [1, 2],
+  /** A heavy hit throws the hero along the object at this share of its speed, and up at `heroPop` m/s. */
+  heroThrow: 0.6,
+  heroPop: 3,
 } as const;
 
 /** What can be done with rock b: 0 nothing, 1 lift in one hand, 2 lift in both, 3 push into a roll. */

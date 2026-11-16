@@ -3,7 +3,10 @@
  */
 import { beforeAll, expect, test } from 'bun:test';
 import { elevation, waterLevel } from '../src/lib/terrainMath';
-import { DEFAULT_SEED as SEED, HERO, PLAYER } from '../src/lib/constants';
+import { COMBAT, DEFAULT_SEED as SEED, HERO, PLAYER } from '../src/lib/constants';
+import { CombatWorld, createCombatInput } from '../src/lib/combat/world';
+import { createHeroState, heroPushes } from '../src/lib/hero/locomotion';
+import { createHeroRig, updateHeroRig } from '../src/lib/hero/rig';
 import { spawnCamp } from '../src/lib/combat/foes';
 import { PROP_TIER } from '../src/lib/rocks/tiers';
 import { ROCK_MSG, collideRocks, freeRocks, resetRocks, type RockBody } from '../src/lib/rocks/field';
@@ -259,4 +262,27 @@ test('a session made anew finds its cart again: the same six objects, none made 
   expect(freeRocks().length).toBe(n);
   expect([...next.carted]).toEqual([...parts]);
   next.dispose();
+});
+
+test('the hero who walks the cart from its board is never struck by it', async () => {
+  const { ses, parts } = await carted();
+  const h = hero(0.2), s = createHeroState(h.x, h.z, YAW, SEED);
+  const w = new CombatWorld(s, SEED), inp = createCombatInput(), rig = createHeroRig();
+  w.campsOn = false;
+  w.rockPhysics = ses;
+  inp.camYaw = YAW;
+  updateHeroRig(rig, s, DT, w.pose);
+  w.heroLocal = rig.local;
+  const acts = new Set<string>();
+  try {
+    for (let i = 0; i < 900 && (i < 180 || moving(parts)); i++) {
+      inp.forward = i < 180 ? 1 : 0;
+      w.step(DT, inp); updateHeroRig(rig, w.hero, w.heroDt, w.pose); acts.add(w.act);
+      await Promise.resolve();
+    }
+  } finally { heroPushes.on = false; }
+  expect(w.health).toBe(COMBAT.hearts * 4);
+  expect(acts.has('thrown')).toBe(false);
+  expect(acts.has('hurt')).toBe(false);
+  ses.dispose();
 });

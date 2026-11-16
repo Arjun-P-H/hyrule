@@ -4,7 +4,7 @@
  */
 import { beforeAll, expect, test } from 'bun:test';
 import { elevation, slope } from '../src/lib/terrainMath';
-import { DEFAULT_SEED as SEED, HERO, PLAYER, SPAWN } from '../src/lib/constants';
+import { COMBAT, DEFAULT_SEED as SEED, HERO, PLAYER, SPAWN } from '../src/lib/constants';
 import { createHeroState } from '../src/lib/hero/locomotion';
 import { createHeroRig, heroLocalToWorld, updateHeroRig } from '../src/lib/hero/rig';
 import { CombatWorld, createCombatInput } from '../src/lib/combat/world';
@@ -531,4 +531,46 @@ test('the real hero walks into a crate: with the session it pushes it and does n
     if (on) expect(movedFrom(b, at)).toBeGreaterThan(0.8); else expect(movedFrom(b, at)).toBeLessThan(0.05);
     ses.dispose();
   }
+});
+
+/** The camp barrel at rest, and a hero 3 m beyond it on the far side from the fire, facing the fire. */
+async function heroByBarrel() {
+  const { ses, camp } = await campSession(4);
+  const barrel = propsNow().find((r) => Math.abs(r.size - 0.9) < 0.01)!;
+  expect(barrel).toBeDefined();
+  const d = Math.hypot(barrel.x - camp.x, barrel.z - camp.z), ux = (barrel.x - camp.x) / d, uz = (barrel.z - camp.z) / d;
+  const hero = createHeroState(barrel.x + ux * 3, barrel.z + uz * 3, Math.atan2(-ux, -uz), SEED);
+  const w = new CombatWorld(hero, SEED), inp = createCombatInput(), rig = createHeroRig();
+  w.campsOn = false;
+  w.rockPhysics = ses;
+  inp.camYaw = hero.yaw;
+  updateHeroRig(rig, hero, DT, w.pose);
+  w.heroLocal = rig.local;
+  const frame = async () => { w.step(DT, inp); updateHeroRig(rig, w.hero, w.heroDt, w.pose); await Promise.resolve(); };
+  return { ses, w, hero, barrel, ux, uz, frame };
+}
+
+test('another player’s barrel, flying at the hero, throws it', async () => {
+  const { ses, w, hero, barrel, ux, uz, frame } = await heroByBarrel();
+  // (a peer streams its object: from 2.5 m off, its middle 1 m over the land, coming on at 8 m/s)
+  for (let i = 0; i < 40 && w.act !== 'thrown'; i++) {
+    const x = hero.x - ux * (2.5 - 8 * DT * i), z = hero.z - uz * (2.5 - 8 * DT * i);
+    ses.receive(msg(barrel, 0, x, E(x, z) + 1 - barrel.roll, z, [8 * ux, 0, 8 * uz, 0, 0, 0]));
+    await frame();
+  }
+  expect(barrel.struck).toBe(0xffffffff);
+  expect(w.act).toBe('thrown');
+  expect(w.health).toBe(COMBAT.hearts * 4 - 2);
+  ses.dispose();
+});
+
+test('this game’s barrel hurled at the hero in the engine throws it, and the engine keeps its lost speed', async () => {
+  const { ses, w, barrel, ux, uz, frame } = await heroByBarrel();
+  // (thrown: off the land, so it flies the 3 m rather than sliding to a stop on them)
+  barrel.y += 0.6; barrel.state = 'flying'; barrel.vx = 8 * ux; barrel.vy = 3; barrel.vz = 8 * uz; barrel.still = 0; barrel.struck = 0;
+  for (let i = 0; i < 40 && w.act !== 'thrown'; i++) await frame();
+  expect(w.act).toBe('thrown');
+  await frame(); await frame();
+  expect(Math.hypot(barrel.vx, barrel.vy, barrel.vz)).toBeLessThan(5);
+  ses.dispose();
 });
