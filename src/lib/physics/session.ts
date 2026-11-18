@@ -90,6 +90,8 @@ function conjuredBody(ix: number, iz = 0): RockBody {
 }
 /** The hero: the object the game passes to collideRocks (its record is kept by object). */
 export type HeroBody = { x: number; y: number; z: number; yaw: number; vx?: number; vz?: number };
+/** A walker's push: the crate or barrel (b), the way (px, pz), when it last walked into it (at), when last passed (seen). */
+type Push = { b: RockBody | null; px: number; pz: number; at: number; seen: number };
 const near64 = (v: number) => Math.round(v / 64) * 64;
 
 export class PhysicsSession {
@@ -153,13 +155,11 @@ export class PhysicsSession {
   private armed: RockBody | null = null;
   /** Joints made and broken, for the other players: sent once. */
   private notes: number[][] = [];
-  /** The rock the hero is walking into this frame, and the way from the hero to it. */
-  private pushed: RockBody | null = null;
-  private px = 0;
-  private pushedAt = -Infinity;
+  /** What the hero is pushing; what each foe is (by its body, while the game passes it). */
+  private heroPush: Push = { b: null, px: 0, pz: 0, at: -Infinity, seen: 0 };
+  private foePush = new Map<object, Push>();
   /** The hero is pushing something (or was a moment ago): the game walks it, so it stays behind what it pushes and does not slide off its face. */
-  get pushing(): boolean { return this.clock - this.pushedAt < 0.25; }
-  private pz = 0;
+  get pushing(): boolean { return this.clock - this.heroPush.at < 0.25; }
   /** The floating crate or barrel the hero stands on this frame (its handle), and where their feet are. */
   private weighed: number | undefined = undefined;
   private wx = 0; private wy = 0; private wz = 0;
@@ -176,13 +176,33 @@ export class PhysicsSession {
       this.world.read(dh, B);
       this.world.addTorque(dh, 0, Math.max(-DRIVE.yaw, Math.min(DRIVE.yaw, DRIVE.yawGain * (this.want[1] - B[11]))), 0);
     }
-    const h = this.pushed ? this.rocks.handle(this.pushed) : undefined;
+    this.shove(this.heroPush);
+    for (const p of this.foePush.values()) this.shove(p);
+  };
+  private shove(p: Push): void {
+    const h = p.b ? this.rocks.handle(p.b) : undefined;
     if (h === undefined) return;
     const w = this.world;
     w.read(h, B);
-    const k = Math.min(1, (PUSH.speed - (B[7] * this.px + B[9] * this.pz)) / PUSH.ease);
-    if (k > 0) w.addForce(h, PUSH.force * k * this.px, 0, PUSH.force * k * this.pz);
-  };
+    const k = Math.min(1, (PUSH.speed - (B[7] * p.px + B[9] * p.pz)) / PUSH.ease);
+    if (k > 0) w.addForce(h, PUSH.force * k * p.px, 0, PUSH.force * k * p.pz);
+  }
+  /** Whether `body`, which met `wall` (record m), pushes it on, starts or stops (p). */
+  private judge(p: Push, body: HeroBody | undefined, wall: RockBody | null, m: { into: number; nx: number; nz: number } | undefined): void {
+    // (the collision moves the walker out of what it walks into, so it touches it only every other frame or so: the push
+    // holds for 0.1 s after the last touch, or half the force would not shift a crate)
+    // Only a crate or barrel with a body, and only one the walker faces (a boulder brushed in a sprint, a rolling stone, a
+    // crate backed into with the shield up are no push).
+    if (wall && m!.into > 0 && wall.tier === PROP_TIER && this.rocks.handle(wall) !== undefined && !this.puppets.has(wall)
+      && -(Math.sin(body!.yaw) * m!.nx + Math.cos(body!.yaw) * m!.nz) > 0.5) { p.b = wall; p.at = this.clock; }
+    // (touching it and no longer walking into it: the push ends at once)
+    else if (wall && wall === p.b) p.b = null;
+    // (or the walker stands still: the push does not outlast the walk)
+    else if (!body || !p.b || this.clock - p.at > 0.1 || this.puppets.has(p.b) || p.b.state === 'carried' || Math.hypot(body.vx ?? 1, body.vz ?? 0) < 0.1) p.b = null;
+    // (the way it faces, which is the way it walks: along the face touched, or away from the walker, a crate
+    // touched off its middle slips aside and the walker goes past it)
+    if (p.b) { p.px = Math.sin(body!.yaw); p.pz = Math.cos(body!.yaw); }
+  }
 
   /** `stop`: called on dispose (the sampler's worker goes with the session). */
   constructor(J: JoltModule, readonly seed: number, private sample: Sampler, x: number, y: number, z: number, private stop: () => void = () => {}) {
@@ -195,8 +215,8 @@ export class PhysicsSession {
     this.forces = new Forces(this.world, this.rocks);
   }
 
-  /** Once a frame, ahead of the rocks' steps: (x, y, z) the hero. */
-  frame(dt: number, x: number, y: number, z: number, hero?: HeroBody): void {
+  /** Once a frame, ahead of the rocks' steps: (x, y, z) the hero; `foes` the foes' bodies that walked this frame (they push too). */
+  frame(dt: number, x: number, y: number, z: number, hero?: HeroBody, foes?: Iterable<HeroBody>): void {
     const w = this.world;
     // (the record is used once: a frame in which the hero was not stepped pushes and carries nothing)
     // (each names a rock for one step of it only)
@@ -224,21 +244,17 @@ export class PhysicsSession {
     this.props.near(x, z);
     // (at rest it has harmed no one yet: rewound, conjured or once another player's, its next knock harms as a camp crate's does)
     for (const b of freeRocks()) if (b.tier === PROP_TIER && b.state === 'loose') { b.struck = 0; this.rocks.ensure(b); }
-    // (the collision moves the hero out of what it walks into, so it touches it only every other frame or so: the push
-    // holds for 0.1 s after the last touch, or half the force would not shift a crate)
-    // Only a crate or barrel with a body, and only one the hero faces (a boulder brushed in a sprint, a rolling stone, a
-    // crate backed into with the shield up are no push).
-    if (wall && m!.into > 0 && wall.tier === PROP_TIER && this.rocks.handle(wall) !== undefined && !this.puppets.has(wall)
-      && -(Math.sin(hero!.yaw) * m!.nx + Math.cos(hero!.yaw) * m!.nz) > 0.5) { this.pushed = wall; this.pushedAt = this.clock; }
-    // (touching it and no longer walking into it: the push ends at once)
-    else if (wall && wall === this.pushed) this.pushed = null;
-    // (or the hero stands still: the push does not outlast the walk)
-    else if (!hero || !this.pushed || this.clock - this.pushedAt > 0.1 || this.puppets.has(this.pushed) || this.pushed.state === 'carried' || Math.hypot(hero.vx ?? 1, hero.vz ?? 0) < 0.1) this.pushed = null;
-    if (this.pushed) {
-      // (the way the hero faces, which is the way it walks: along the face touched, or away from the hero, a crate
-      // touched off its middle slips aside and the hero walks past it)
-      this.px = Math.sin(hero!.yaw); this.pz = Math.cos(hero!.yaw);
+    this.judge(this.heroPush, hero, wall, m);
+    // (a foe's record, like the hero's, is used once; a foe not passed this frame pushes nothing more)
+    if (foes) for (const f of foes) {
+      const fm = rockMeet(f), fw = fm ? fm.wall : null;
+      if (fm) { fm.wall = null; fm.floor = null; }
+      let p = this.foePush.get(f);
+      if (!p) this.foePush.set(f, p = { b: null, px: 0, pz: 0, at: -Infinity, seen: 0 });
+      p.seen = this.clock;
+      this.judge(p, f, fw, fm);
     }
+    for (const [f, p] of this.foePush) if (p.seen !== this.clock) this.foePush.delete(f);
     // (on land a crate stood on stays asleep: only water gives under the hero's weight)
     this.weighed = floor && floor.afloat && !this.puppets.has(floor) && hero!.y - m!.top <= PUSH.onTop ? this.rocks.handle(floor) : undefined;
     if (this.weighed !== undefined) { floor!.still = 0; this.wx = hero!.x; this.wy = m!.top; this.wz = hero!.z; }

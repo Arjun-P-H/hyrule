@@ -537,6 +537,34 @@ test('the real hero walks into a crate: with the session it pushes it and does n
   }
 });
 
+test('a foe running at the hero through a crate pushes it ahead and does not climb it', async () => {
+  const { ses, camp } = await campSession(180);
+  const b = propsNow().find((r) => Math.abs(r.size - 0.8) < 0.01)!;
+  const d = Math.hypot(b.x - camp.x, b.z - camp.z), dx = (b.x - camp.x) / d, dz = (b.z - camp.z) / d, yaw = Math.atan2(dx, dz);
+  const at: [number, number] = [b.x, b.z];
+  // (the hero 3.5 m beyond the crate, the foe 1.2 m short of it, on one line)
+  const hero = createHeroState(b.x + dx * 3.5, b.z + dz * 3.5, yaw + Math.PI, SEED);
+  const w = new CombatWorld(hero, SEED), inp = createCombatInput();
+  w.campsOn = false;
+  w.rockPhysics = ses;
+  const f = w.spawnFoe(0, b.x - dx * 1.2, b.z - dz * 1.2, yaw)!;
+  f.roused = true; f.mind = 'chase'; f.t = 0;
+  let climbed = false, fastest = 0;
+  for (let i = 0; i < 60; i++) {
+    w.step(DT, inp);
+    await Promise.resolve();
+    climbed ||= f.body.move === 'climb';
+    fastest = Math.max(fastest, Math.hypot(b.vx, b.vz));
+  }
+  const moved = movedFrom(b, at), ahead = (b.x - at[0]) * dx + (b.z - at[1]) * dz;
+  console.log(`a foe ran into the 0.8 m crate for 1 s: it moved ${moved.toFixed(2)} m (${ahead.toFixed(2)} m on its way), at most ${fastest.toFixed(2)} m/s; the hero ${w.health} quarters`);
+  expect(climbed).toBe(false);
+  expect(ahead).toBeGreaterThan(0.4);
+  expect(fastest).toBeLessThan(1.9);
+  expect(w.health).toBe(COMBAT.hearts * 4);
+  ses.dispose();
+});
+
 /** The camp barrel at rest, and a hero 3 m beyond it on the far side from the fire, facing the fire. */
 async function heroByBarrel() {
   const { ses, camp } = await campSession(4);

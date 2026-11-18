@@ -114,6 +114,10 @@ carried by one that moves under it. Design: `docs/superpowers/specs/2026-11-14-h
   `?physics=off` it is climbed as before). A jump at it still grabs, and the 1.3 m crate is climbed as before.
 - **Ride.** After the engine has stepped, a hero whose feet are within 0.2 m of the top of a moving rock is moved by
   `(v + ω × r) · dt` (level part).
+- **Foes push too** (since 2026-11-18). `frame(…, hero, foes)` takes the bodies of the foes on their feet
+  (`combat/world.ts` passes them; a foe dead or knocked flat is left out) and judges each foe's record as it does the
+  hero's, with a push of its own per foe: the same force, the same 0.1 s hold, the same facing rule. A foe's push ends
+  when it is no longer passed in. Foes are not slowed to a walk behind the crate and do not ride.
 
 Measured, tests (flat ground, a throwaway script, 9000 N for 2 s): 0.8 m crate 2.57 m at a steady 1.35 m/s, coasts
 0.07 m; barrel upright 2.80 m; barrel on its side 3.05 m, rolls on 0.93 m; 1.3 m crate 0.00 m; bottom crate of two
@@ -123,6 +127,11 @@ Measured, the real game (`bun bench/physicsSync.ts --push`, spawn camp, 3 runs, 
 1.48 / 1.46 / 1.45 m with the hero 0.8 m behind it, and the other player's copy lay 0.000 m from the pusher's. The
 crate stands on a slope there (8° up the way pushed, 15° down to one side): it goes slower than on the flat and
 drifts downhill as it is pushed. The hero climbed the 1.3 m crate, which did not move (0.00 m, 3 runs).
+
+Measured, a foe (`tests/physicsSession.test.ts`, spawn camp, a foe set chasing the hero through the 0.8 m crate,
+1 s): the crate moved 1.06 m (0.98 m the way the foe ran), at most 1.47 m/s; the foe did not climb it; the crate did
+not reach the hero (20 quarters kept). Before the change it moved 0.00 m. The `combat/world.ts` lines that pass the
+foes stay uncommitted with the rest of its physics wiring (it is the owner's work in progress).
 
 Checked later in the real game (`bun bench/physicsSync.ts --more`, two players, one run, rocks set moving in the
 page): the barrel walked into for 2 s moved 0.89 m; the hero on the 1.3 m crate set sliding at 4 m/s went the 0.32 m
@@ -685,7 +694,9 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
   first window arrives, is the old rock.
 - The hero and loose objects: objects do not feel the hero's weight; a flying crate is not stopped by the hero (a hit
   slows it, but its engine body passes through); no
-  pushing pose; foes, rivals and horses neither push nor ride; a crate another player is moving is not pushed; the
+  pushing pose; foes push but are not slowed behind the crate and do not ride; rivals and horses
+  neither push nor ride; a foe-pushed crate goes about 1.45 m/s, over `STONE.rollHarm` (1.4), so one that reaches the
+  hero can harm; a crate another player is moving is not pushed; the
   hero's facing does not turn with a spinning crate underfoot; a small crate is climbed only by jumping at it.
 - A crate or barrel at rest has harmed no one yet (`struck` is cleared): once rewound, conjured or another
   player's, its next knock harms foes as a camp crate's does. A step of over 2 m in a rewind's record (the object
