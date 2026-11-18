@@ -8,8 +8,11 @@ import type { RockBodies } from './rocks';
 import type { PhysicsWorld } from './world';
 
 type Pair = { a: RockBody; b: RockBody; kind: 'fixed' | 'hinge'; j: number; ha: number; hb: number };
-/** A hinge to the world: about the axis (ax, ay, az) through (x, y, z), from `lo` to `hi` rad of the turn `q0` (the object's when pinned). */
-export type Pin = { x: number; y: number; z: number; ax: number; ay: number; az: number; lo: number; hi: number; q0: readonly [number, number, number, number] };
+/**
+ * A hinge to the world: about the axis (ax, ay, az) through (x, y, z), from `lo` to `hi` rad of the turn `q0` (the
+ * object's when pinned). `slide`: a slider instead, along the axis from `lo` to `hi` m of (x, y, z), its middle's then.
+ */
+export type Pin = { x: number; y: number; z: number; ax: number; ay: number; az: number; lo: number; hi: number; q0: readonly [number, number, number, number]; slide?: boolean };
 
 export class Joints {
   private pairs: Pair[] = [];
@@ -32,7 +35,7 @@ export class Joints {
     this.pins.push({ b, p, j: -1, hb: -1, at: 0 });
   }
 
-  /** b's hinge to the world this frame (j) and how far it had turned from its pin's q0 when joined (at, rad), or null. */
+  /** b's hinge to the world this frame (j) and how far it had turned from its pin's q0 when joined (at, rad; a slider's m), or null. */
   pinned(b: RockBody): { j: number; at: number } | null {
     const n = this.pins.find((n) => n.b === b);
     return n && n.j >= 0 && this.world.joined(n.j) ? n : null;
@@ -97,6 +100,12 @@ export class Joints {
       if (hb < 0) continue;
       // (its limits are from where it is now: back in play swung open, it is that far through them already)
       const { p, b } = n, [x0, y0, z0, w0] = p.q0;
+      if (p.slide) {
+        const now = (b.x - p.x) * p.ax + (b.y - p.y) * p.ay + (b.z - p.z) * p.az;
+        n.j = this.world.joinSliderAt(-1, hb, p.ax, p.ay, p.az, p.lo - now, p.hi - now, this.friction);
+        n.hb = hb; n.at = now;
+        continue;
+      }
       // (r = q·q0⁻¹, its turn since pinned in world axes; its twist about the axis is how far it has swung)
       const rx = w0 * b.qx - x0 * b.qw - b.qy * z0 + b.qz * y0, ry = w0 * b.qy - y0 * b.qw - b.qz * x0 + b.qx * z0;
       const rz = w0 * b.qz - z0 * b.qw - b.qx * y0 + b.qy * x0, rw = w0 * b.qw + x0 * b.qx + y0 * b.qy + z0 * b.qz;

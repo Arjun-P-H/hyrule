@@ -659,6 +659,27 @@ export class PhysicsWorld {
     return this.constrain(st, a, b);
   }
 
+  /**
+   * A portcullis in its groove: b slides on a along the world axis (ax, ay, az) and nothing else (no turning), from
+   * `lo` to `hi` m of where it is now. `friction` (N) slows it. Returns its handle.
+   */
+  joinSliderAt(a: number, b: number, ax: number, ay: number, az: number, lo: number, hi: number, friction = 0): number {
+    const J = this.J, st = new J.SliderConstraintSettings();
+    st.mSpace = J.EConstraintSpace_WorldSpace;
+    const p = this.bodies[b]!.GetCenterOfMassPosition();
+    st.mPoint1 = p; st.mPoint2 = p;
+    this.v.Set(ax, ay, az);
+    st.mSliderAxis1 = this.v; st.mSliderAxis2 = this.v;
+    const [px, py, pz] = across(ax, ay, az);
+    this.w.Set(px, py, pz);
+    st.mNormalAxis1 = this.w; st.mNormalAxis2 = this.w;
+    st.mLimitsMin = lo; st.mLimitsMax = hi;
+    st.mMaxFrictionForce = friction;
+    // (its motor's spring 15 Hz, not 2: at 2 a 200 kg portcullis held up sags 0.14 m under its weight; under half the 60 Hz step, stable)
+    st.mMotorSettings.mSpringSettings.mFrequency = 15;
+    return this.constrain(st, a, b);
+  }
+
   /** (a = −1: b is joined to the world itself, a gate on its post) */
   private constrain(st: Jolt.TwoBodyConstraintSettings, a: number, b: number): number {
     const A = a < 0 ? this.jolt.sGetFixedToWorldBody() :this.bodies[a]!, B = this.bodies[b]!;
@@ -686,38 +707,40 @@ export class PhysicsWorld {
     return this.joints.has(j);
   }
 
-  /** Hinge j's motor: b turned on a at `speed` rad/s about the hinge, with at most `torque` N·m (0: off, the hinge's friction holds it again). Nothing if j is gone or no hinge. */
+  /** Hinge (or slider) j's motor: b turned on a at `speed` rad/s about the hinge (slid m/s along it), with at most `torque` N·m (N) (0: off, its friction holds it again). Nothing if j is gone or neither. */
   motor(j: number, speed: number, torque: number): void {
-    const h = this.hinge(j, torque);
+    const h = this.driven(j, torque);
     if (!h) return;
-    h.SetTargetAngularVelocity(speed);
+    if (h instanceof this.J.SliderConstraint) h.SetTargetVelocity(speed); else h.SetTargetAngularVelocity(speed);
     h.SetMotorState(torque > 0 ? this.J.EMotorState_Velocity : this.J.EMotorState_Off);
   }
 
-  /** Hinge j's motor: b turned on a to `angle` (rad from where it was joined) and held there, with at most `torque` N·m. */
+  /** Hinge (or slider) j's motor: b turned on a to `angle` (rad from where it was joined; a slider's m) and held there, with at most `torque` N·m (N). */
   motorTo(j: number, angle: number, torque: number): void {
-    const h = this.hinge(j, torque);
+    const h = this.driven(j, torque);
     if (!h) return;
-    h.SetTargetAngle(angle);
+    if (h instanceof this.J.SliderConstraint) h.SetTargetPosition(angle); else h.SetTargetAngle(angle);
     h.SetMotorState(torque > 0 ? this.J.EMotorState_Position : this.J.EMotorState_Off);
   }
 
-  /** Hinge j's angle (rad from where it was joined), or NaN if it is gone. */
+  /** Hinge j's angle (rad from where it was joined; a slider's m along it), or NaN if it is gone. */
   angle(j: number): number {
     const o = this.joints.get(j);
-    return o ? this.J.castObject(o.c, this.J.HingeConstraint).GetCurrentAngle() : NaN;
+    if (!o) return NaN;
+    return o.c.GetSubType() === this.J.EConstraintSubType_Slider ? this.J.castObject(o.c, this.J.SliderConstraint).GetCurrentPosition() : this.J.castObject(o.c, this.J.HingeConstraint).GetCurrentAngle();
   }
 
-  private hinge(j: number, torque: number): Jolt.HingeConstraint | null {
-    const o = this.joints.get(j);
-    if (!o || o.c.GetSubType() !== this.J.EConstraintSubType_Hinge) return null;
-    const h = this.J.castObject(o.c, this.J.HingeConstraint), m = h.GetMotorSettings();
-    m.mMaxTorqueLimit = torque; m.mMinTorqueLimit = -torque;
+  private driven(j: number, limit: number): Jolt.HingeConstraint | Jolt.SliderConstraint | null {
+    const o = this.joints.get(j), t = o?.c.GetSubType();
+    if (!o || (t !== this.J.EConstraintSubType_Hinge && t !== this.J.EConstraintSubType_Slider)) return null;
+    const slider = t === this.J.EConstraintSubType_Slider;
+    const h = slider ? this.J.castObject(o.c, this.J.SliderConstraint) : this.J.castObject(o.c, this.J.HingeConstraint), m = h.GetMotorSettings();
+    if (slider) { m.mMaxForceLimit = limit; m.mMinForceLimit = -limit; } else { m.mMaxTorqueLimit = limit; m.mMinTorqueLimit = -limit; }
     // (a motor on wakes what it turns and keeps it awake: asleep at the top of an overshoot, it would stay there; off, it may sleep)
-    if (torque > 0) for (const b of [o.a, o.b]) { const body = this.bodies[b]; if (body) this.bi.ActivateBody(body.GetID()); }
+    if (limit > 0) for (const b of [o.a, o.b]) { const body = this.bodies[b]; if (body) this.bi.ActivateBody(body.GetID()); }
     // (set only when it changes: allowing sleep restarts the body's sleep timer)
     const body = this.bodies[o.b];
-    if (body && body.GetAllowSleeping() !== torque <= 0) body.SetAllowSleeping(torque <= 0);
+    if (body && body.GetAllowSleeping() !== limit <= 0) body.SetAllowSleeping(limit <= 0);
     return h;
   }
 

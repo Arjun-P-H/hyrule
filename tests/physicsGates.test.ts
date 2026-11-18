@@ -11,7 +11,7 @@ import { collideRocks, freeRocks, resetRocks, type RockBody } from '../src/lib/r
 import { ruinSiteAt, type RuinSite } from '../src/lib/ruins';
 import { PHYS, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
-import { DRAW, GATE, Props } from '../src/lib/physics/props';
+import { GATE, PORT, Props } from '../src/lib/physics/props';
 
 const DT = PHYS.dt, E = (x: number, z: number) => elevation(x, z, SEED, 0);
 let J: JoltModule;
@@ -22,7 +22,7 @@ const GATED: [number, number] = [18826.4, 20899.1];
 // (one 3 km off whose front pillars stand nowhere side by side)
 const UNGATED: [number, number] = [16014.7, 20969.5];
 
-const leaves = () => freeRocks().filter((b) => b.tier === PROP_TIER && b.ix >= GATE.from && b.ix < DRAW.from);
+const leaves = () => freeRocks().filter((b) => b.tier === PROP_TIER && b.ix >= GATE.from && b.ix < PORT.from);
 const step = (ses: PhysicsSession, x: number, y: number, z: number, h?: Walker) => {
   ses.frame(DT, x, y, z, h);
   for (const r of freeRocks()) if (r.state === 'flying' || r.state === 'rolling') ses.stepRock(r, DT);

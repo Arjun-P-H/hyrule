@@ -17,7 +17,7 @@ import { ROCK_MSG, addFree, dropRock, freeRocks, looseBody, movedRock, rockMeet,
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies } from './rocks';
 import { Joints, type Pin } from './joints';
-import { DRAW, PLATE, Props, WHEEL } from './props';
+import { DRAW, PLATE, PORT, Props, WHEEL } from './props';
 import { Rewinds, viewPick } from './rewind';
 import { Forces } from './forces';
 import { portalPass, type PortalPair } from './portalPass';
@@ -28,6 +28,9 @@ import { CART, CART_PARTS, isCartWheel } from './cart';
 import { LimpBody } from './limp';
 import type { Solids } from '../hero/ragdoll';
 import type { WindowReply, WindowRequest } from './windowWorker';
+
+/** A pressure plate: the sensor over it (its handle, made for the plate's handle `on`; −1 none) and whether it was weighed last frame. */
+type Plate = { b: RockBody; s: number; on: number; felt: boolean };
 
 /** n × n heights s apart from (x0, z0), each the land's height − oy, heights[z * n + x]. */
 export type Sampler = (x0: number, z0: number, n: number, s: number, oy: number, seed: number) => Promise<Float32Array>;
@@ -171,7 +174,9 @@ export class PhysicsSession {
    * driven. Its pressure plate, the sensor over it (its handle, made for the plate's handle `on`; −1 none) and whether
    * it was weighed last frame.
    */
-  private bridges = new Map<string, { parts: Array<{ b: RockBody; p: Pin; j: number; go: boolean }>; down: boolean; at: number; plate?: { b: RockBody; s: number; on: number; felt: boolean } }>();
+  private bridges = new Map<string, { parts: Array<{ b: RockBody; p: Pin; j: number; go: boolean }>; down: boolean; at: number; plate?: Plate }>();
+  /** The portcullises met, by ruin cell: the portcullis, its plate, whether it is held up, and the joint its motor was last set on. */
+  private ports = new Map<string, { b?: RockBody; plate?: Plate; up: boolean; j: number }>();
   /** Joints made and broken, for the other players: sent once. */
   private notes: number[][] = [];
   /** What the hero is pushing; what each foe is (by its body, while the game passes it). */
@@ -242,6 +247,12 @@ export class PhysicsSession {
     this.obstacles = new Obstacles(this.world, seed);
     this.props = new Props(seed, (b, p) => {
       this.stuck.pin(b, p);
+      if (b.ix >= PORT.from && b.ix < DRAW.from) {
+        const key = b.ix - PORT.from + ',' + (b.iz >> 1), g = this.ports.get(key) ?? { up: false, j: -1 };
+        if (b.iz & 1) g.plate = { b, s: -1, on: -1, felt: false }; else g.b = b;
+        this.ports.set(key, g);
+        return;
+      }
       if (b.ix < DRAW.from || b.ix >= WHEEL.from) return;
       const plate = b.ix >= PLATE.from;
       const key = plate ? b.ix - PLATE.from + DRAW.from + ',' + b.iz : b.ix + ',' + (b.iz >> 1), g = this.bridges.get(key) ?? { parts: [], down: false, at: -Infinity };
@@ -346,6 +357,7 @@ export class PhysicsSession {
     for (const b of this.stuck.sweep()) this.notes.push(note(b, 5, null));
     this.weighPlates();
     this.driveBridges();
+    this.liftPorts();
     // (playing alone nothing takes them)
     if (this.notes.length > 64) this.notes.splice(0, this.notes.length - 64);
     if (this.armed && !free.includes(this.armed)) this.armed = null;
@@ -692,29 +704,48 @@ export class PhysicsSession {
    * shortcut: not held (raised again as the weight leaves: a deck rising under the hero flings them); hold it if a puzzle wants it.
    */
   private weighPlates(): void {
-    const w = this.world;
     for (const g of this.bridges.values()) {
       const p = g.plate;
       if (!p) continue;
-      const h = this.rocks.handle(p.b);
-      if (p.s >= 0 && p.on !== h) { w.remove(p.s); p.s = -1; }
-      if (h === undefined) { p.felt = false; continue; }
-      if (p.s < 0) {
-        const b = p.b, top = b.y + PLATE.thick / 2;
-        p.s = w.addSensor(PLATE.wide / 2, 0.15, PLATE.wide / 2, b.x, top + 0.1, b.z, b.qx, b.qy, b.qz, b.qw);
-        p.on = h;
-      }
-      let felt = false;
-      for (const t of w.touching(p.s)) {
-        if (t === h) continue;
-        const r = this.rocks.rock(t);
-        if ((r && w.mass(t) >= PLATE.weight) || (!r && [...this.actors.values()].some((a) => a.h === t))) { felt = true; break; }
-      }
+      const felt = this.feel(p);
       if (felt && !p.felt && !g.down) {
         g.down = true; g.at = this.clock;
         for (const k of g.parts) { k.go = true; k.j = -1; }
       }
       p.felt = felt;
+    }
+  }
+
+  /** Whether plate p is weighed now (an actor, or an object of PLATE.weight kg or more, on it); its sensor kept over it while it is in play. */
+  private feel(p: Plate): boolean {
+    const w = this.world, h = this.rocks.handle(p.b);
+    if (p.s >= 0 && p.on !== h) { w.remove(p.s); p.s = -1; }
+    if (h === undefined) return false;
+    if (p.s < 0) {
+      const b = p.b, top = b.y + PLATE.thick / 2;
+      p.s = w.addSensor(PLATE.wide / 2, 0.15, PLATE.wide / 2, b.x, top + 0.1, b.z, b.qx, b.qy, b.qz, b.qw);
+      p.on = h;
+    }
+    for (const t of w.touching(p.s)) {
+      if (t === h) continue;
+      const r = this.rocks.rock(t);
+      if ((r && w.mass(t) >= PLATE.weight) || (!r && [...this.actors.values()].some((a) => a.h === t))) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Each frame: a portcullis is held up (its slider's motor, at twice its weight, drives it onto its top limit) while
+   * its plate is weighed; else its motor is off and it drops back down onto its low limit.
+   * shortcut: others are not told (each player's own plates lift theirs); send it if two players see one apart.
+   */
+  private liftPorts(): void {
+    for (const g of this.ports.values()) {
+      const up = g.plate ? this.feel(g.plate) : false, pin = g.b && this.stuck.pinned(g.b), h = g.b && this.rocks.handle(g.b);
+      if (!pin || h === undefined) { g.j = -1; continue; }
+      if (pin.j === g.j && up === g.up) continue;
+      this.world.motorTo(pin.j, PORT.lift - pin.at, up ? 2 * this.world.mass(h) * Math.abs(PLAYER.gravity) : 0);
+      g.j = pin.j; g.up = up;
     }
   }
 

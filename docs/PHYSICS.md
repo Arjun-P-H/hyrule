@@ -553,9 +553,41 @@ middle, not at 1 m, going in and coming out. At the ruin, the hero standing on t
 deck within 240 frames (its upright −0.339: past flat, down the slope); a 0.2 m crate (about 8 kg) and the hero standing
 2.5 m off did not; the lever raised the deck again with the crate still on the plate. Not run in the real game (no bench).
 
-Not built: a held plate (the deck raised again as the weight leaves: a deck rising under the hero would fling them);
-the plate sinking under weight (a slider joint with a spring); plates for gates; other players told (as a pull); the
-plate drawn as a stone slab (a flat crate).
+Not built: a held drawbridge plate (the deck raised again as the weight leaves: a deck rising under the hero would
+fling them; a portcullis's plate is held, below); the plate sinking under weight (a slider joint with a spring); other
+players told (as a pull); the plate drawn as a stone slab (a flat crate).
+
+## Portcullises
+
+The engine's slider joint: `PhysicsWorld.joinSliderAt(a, b, ax, ay, az, lo, hi, friction)` lets b move along the axis
+through its centre of mass and nothing else (no sideways, no turning), from `lo` to `hi` m of where it is (a = -1: to
+the world). The motor helpers drive it as they drive a hinge, in m and N: `motor(j, m/s, N)`, `motorTo(j, m, N)`,
+`angle(j)` its place in m. Its motor's spring is 15 Hz, not the engine's 2: at 2 a 200 kg slab held up sags 0.14 m
+under its weight (Jolt clamps the target to the limits, so aiming past it does not help). `Pin.slide` makes
+`Joints.pin` join a slider, its limits taken from how far the body already slid along the axis (as a hinge's from its
+twist).
+
+Half the ruins that would have a gate (`hash01` of the cell < `PORT.share`, 0.5) have a portcullis there instead of
+leaves: a slab as wide as the gap between the pillars' faces less 0.1 m, 2.8 m tall and 0.15 m thick, standing 0.05 m
+over the platform, on a slider to the world straight up from 0 to `PORT.lift` (2.4 m); and a plate (the drawbridge
+plate's slab) on the platform 1.5 m behind it, in line, pinned where it lies. Weight on the plate (the drawbridge
+plate's rule: an actor's capsule, or an object of 40 kg or more) raises the portcullis by its motor (`motorTo` the
+top, with 2 · its mass · g, `PhysicsSession.liftPorts`); weight gone, the motor is turned off and it drops back onto
+its low limit. Held, not latched: it is down unless something stands on the plate.
+
+- Made by `Props` (`PORT`), named ix = `PORT.from` (327680) + the ruin's cell x, iz = its cell z · 2 + 0 (the
+  portcullis) or 1 (the plate). `stoneClass` is 0 for both (it is for every name from `PORT.from` to `DRAW.to`).
+
+Measured, the tests (`tests/physicsPortcullis.test.ts`, the ruin at (22930, 23156); the gated ruin of physicsGates
+keeps its leaves): a 200 kg slab on a slider shoved 4000 × 3000 N sideways for 1 s stays within 0.01 m of its line,
+upright (≥ 0.9999), at its low limit; driven to 1.5 m with 10000 N it holds at 1.50 m, and off it drops back. At the
+ruin: no leaves, the portcullis 0.05 m up, upright; the hero on the plate raised it to 2.44 m and it stayed up 2 s more,
+and 2.5 m off the plate it was back down (0.05); a 0.8 m crate on the plate held it at 2.44 m, a 0.2 m crate at 0.04.
+Not run in the real game (no bench).
+
+Not built: other players told (each player's plates lift their own portcullis; one stood on by another player
+stays down here); a lever or a wheel to wind it; it dropping onto someone under it untested (it falls under gravity,
+and the engine's contacts strike the hero as a lowered deck does); the portcullis drawn as bars (a stretched crate).
 
 ## Water wheels
 
@@ -877,7 +909,7 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 ## Checking it
 
 ```
-bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts tests/physicsWater.test.ts tests/physicsImpacts.test.ts tests/physicsGates.test.ts tests/physicsBridges.test.ts tests/physicsWheels.test.ts tests/physicsBlows.test.ts tests/physicsPlates.test.ts
+bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts tests/physicsWater.test.ts tests/physicsImpacts.test.ts tests/physicsGates.test.ts tests/physicsBridges.test.ts tests/physicsWheels.test.ts tests/physicsBlows.test.ts tests/physicsPlates.test.ts tests/physicsPortcullis.test.ts
 bun bench/physics.ts            # headless Chrome: off fetches no engine code, on starts the session
 bun bench/physics.ts --cost     # the frame's CPU time, off / on / on / off
 bun bench/physicsSync.ts        # two players, three throws (needs `node server.mjs` running)
