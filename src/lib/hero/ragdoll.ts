@@ -7,6 +7,8 @@
  * from). The ground is the plane the caller samples under the pelvis each tick; a particle on it is held out of it
  * by its radius and rubs to a stop. At rest (every particle slower than REST_SPEED for REST_FOR s), or after
  * MAX_TIME s, `settled` is set.
+ * Where the physics engine's world is (Solids.limp), the body flies there instead after its first tick: twelve
+ * jointed capsules (physics/limp.ts) the engine moves, read back into the particles each tick.
  */
 
 import { PLAYER } from '../constants';
@@ -42,7 +44,12 @@ const MAX_TIME = 3.5;
 export type GroundPlane = { x: number; z: number; y: number; gx: number; gz: number };
 /** What else is solid (the physics engine's world, physics/session.ts): the height of the first solid under a point
  *  (−∞: none near), and how much of a segment (0..1) is free of solids. */
-export type Solids = { top(x: number, y: number, z: number): number; reach(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number };
+export type Solids = {
+  top(x: number, y: number, z: number): number;
+  reach(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number;
+  /** The engine's limp body: begun from the particles and their velocities (false: it cannot be), read back each tick (false: it is gone). */
+  limp?: { begin(p: Float64Array, v: Float64Array): boolean; read(p: Float64Array, v: Float64Array): boolean };
+};
 // how far before a solid a point blocked by it is put (m)
 const SKIN = 0.02;
 
@@ -55,6 +62,9 @@ export class Ragdoll {
   time = 0;
   settled = false;
   private still = 0;
+  private v = new Float64Array(RAG_N * 3);
+  /** Whether the engine moves the body (Solids.limp). */
+  private engine = false;
 
   /**
    * Thrown from the pose `local` (hero-local joints, rig.ts HeroRig.local) of a hero at (x, y, z) facing `yaw`
@@ -77,10 +87,36 @@ export class Ragdoll {
     this.time = 0;
     this.settled = false;
     this.still = 0;
+    this.engine = false;
   }
 
   /** One tick on the ground plane `g`, and among `solids` if there are any. */
   step(dt: number, g: GroundPlane, solids?: Solids | null): void {
+    const p = this.p, q = this.q, v = this.v, h = dt / SUBSTEPS, limp = solids?.limp;
+    if (this.engine && limp?.read(p, v)) {
+      let fastest = 0;
+      for (let i = 0; i < RAG_N * 3; i += 3) {
+        fastest = Math.max(fastest, Math.hypot(v[i], v[i + 1], v[i + 2]));
+        for (let k = 0; k < 3; k++) q[i + k] = p[i + k] - v[i + k] * h; // (so velocity() and a fall back to Verlet carry on from here)
+      }
+      this.rest(dt, fastest);
+      return;
+    }
+    this.engine = false;
+    this.verlet(dt, g, solids);
+    if (limp) {
+      for (let i = 0; i < RAG_N * 3; i++) v[i] = (p[i] - q[i]) / h;
+      this.engine = limp.begin(p, v);
+    }
+  }
+
+  private rest(dt: number, fastest: number): void {
+    this.time += dt;
+    this.still = fastest < REST_SPEED ? this.still + dt : 0;
+    if (this.still > REST_FOR || this.time > MAX_TIME) this.settled = true;
+  }
+
+  private verlet(dt: number, g: GroundPlane, solids?: Solids | null): void {
     const p = this.p, q = this.q, h = dt / SUBSTEPS, gh = PLAYER.gravity * h * h;
     let fastest = 0;
     for (let s = 0; s < SUBSTEPS; s++) {
@@ -132,9 +168,7 @@ export class Ragdoll {
       }
     }
     for (let i = 0; i < RAG_N * 3; i += 3) fastest = Math.max(fastest, Math.hypot(p[i] - q[i], p[i + 1] - q[i + 1], p[i + 2] - q[i + 2]) / h);
-    this.time += dt;
-    this.still = fastest < REST_SPEED ? this.still + dt : 0;
-    if (this.still > REST_FOR || this.time > MAX_TIME) this.settled = true;
+    this.rest(dt, fastest);
   }
 
   /** Joint j's world position into out. */

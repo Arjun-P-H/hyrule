@@ -556,7 +556,7 @@ in the stone, the pelvis got 2.36 m at most and came to rest 0.16 m over the pla
 solids); at a trunk of radius 0.46 m the pelvis, chest and head got 2.54 m at most; let fall on a crate no point sank
 more than 0.03 m into it.
 
-Measured, the real game (`bun bench/physicsSync.ts --limp`, one run): thrown at a pillar 3 m off at 9 m/s, the
+Measured, the real game (`bun bench/physicsSync.ts --limp`, one run, before the engine's body below; not re-run): thrown at a pillar 3 m off at 9 m/s, the
 hero's middle got 2.36 m at most and the hero got up with its feet 0.00 m over the stone.
 
 Known: a blocked point stops 2 cm before a solid whatever its own thickness (a limb can sink up to 0.14 m into a
@@ -564,10 +564,48 @@ wall); only the 17 points are tested, so a bone can straddle a thin board; on th
 ruins have no bodies yet unless something was moving by them. Without the engine the body is the same to the bit
 (the plane is read where each point is, every pass, as before).
 
-Not built: the body as engine bodies with joint angle limits; the body pushing crates (it meets them, they do not
-feel it); other players seeing the limp body (the 17 points are not in the hero's message); limp foes or horses.
-Cost while limp: 68 rays a tick, not measured in milliseconds. Design:
-`docs/superpowers/specs/2026-11-15-ragdoll-solids-design.md`.
+### As the engine's bodies
+
+Where the engine's ground window holds the hero, the limp body is the engine's after its first tick
+(`physics/limp.ts`, `LimpBody`): twelve capsules along the bones (torso, head, upper arms, forearms, thighs, shins,
+feet; each one's round ends reach past its joints), 99 kg in all. The joints have the limits of a body:
+
+- knees and elbows are hinges that fold one way only (knee 2.5 rad back about the hips' line, elbow 2.6 rad forward
+  about the shoulders'), their limits counted from how far each is bent when the throw begins;
+- ankles are hinges of ±0.5 rad;
+- hips (1.1 rad cone, 0.4 twist), shoulders (1.4, 0.8) and neck (0.6, 0.6) are swing-twist cones;
+- every joint has 1.5 N·m of friction and every limb's turning dies away at 0.8/s, so a body flops and lies still.
+
+Limbs that touch where they lie when it begins (a joint's two parts, an arm along the side) never collide with each
+other (`PhysicsWorld.partTable`, one Jolt group filter per body); all the others do, and all collide with the
+ground, the crates, carts, boulders, trunks and ruins. `Ragdoll.step` builds it from the 17 points and their
+velocities after its first Verlet tick (`Solids.limp.begin`), then each tick reads the points back from the bodies
+(`Solids.limp.read`: each point rides one part) and ends the throw on their velocities as before. The session
+removes the bodies 0.1 s after the last read (the hero has got up, or the session is gone); outside the window, or
+with no engine, the Verlet body above runs as it did.
+
+Measured, the tests (`tests/physicsLimp.test.ts`):
+
+- thrown on a floor at 8 m/s: the knees stayed within −4.0°..58.8° (a flipped hinge axis reads −58.7° and fails),
+  no bone stretched more than 2.7 cm, the lowest point stayed 0.020 m over the floor, and the body was at rest after
+  1.27 s, 4.55 m on;
+- thrown into the game's 512 kg crate from 1.2 m at 8 m/s, the crate slid 5.5 cm at most. With the Verlet body it
+  stays at 0.0, and from 2.4 m the body's tumble lifts its legs over the crate;
+- in `CombatWorld`, all 150 of 150 thrown frames were the engine's body, the hero got up (rising, then idle), and
+  the bodies were gone after.
+
+The ragdoll tests (`tests/physicsRagdoll.test.ts`) now run on the engine's body: at the pillar no point was deeper
+than 0.010 m in the stone, and the pelvis got 2.77 m at most.
+
+Cost, measured (bun, one engine step, the first second of 18 throws, both orders): 171–191 µs a step with the body,
+2.7–3.6 µs without. Not measured in the browser.
+
+Known: a crate is 512 kg, so a thrown hero shoves it centimetres, not metres. The bones can stretch up to 2.7 cm on
+a hard landing (the joints are solved, not exact). A throw outside the window is Verlet for all of it. The capsules
+are not drawn: the rig reads the 17 points as before.
+
+Not built: other players seeing the limp body (the 17 points are not in the hero's message); limp foes or horses.
+Design of the solids: `docs/superpowers/specs/2026-11-15-ragdoll-solids-design.md`.
 
 ## Hooks for what comes next
 

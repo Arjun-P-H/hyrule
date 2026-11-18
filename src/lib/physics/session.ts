@@ -25,6 +25,7 @@ import { PROP_TIER, ROCK_PROP_KIND } from '../rocks/tiers';
 import { worldOf } from '../world';
 import { ruinSiteAt, toBoxLocal } from '../ruins';
 import { CART, CART_PARTS, isCartWheel } from './cart';
+import { LimpBody } from './limp';
 import type { Solids } from '../hero/ragdoll';
 import type { WindowReply, WindowRequest } from './windowWorker';
 
@@ -188,6 +189,7 @@ export class PhysicsSession {
     this.obstacles = new Obstacles(this.world, seed);
     this.props = new Props(seed);
     this.stuck = new Joints(this.world, this.rocks, CART.friction);
+    this.limpBody = new LimpBody(this.world);
     this.rewinds = new Rewinds(this.world, this.rocks, (b) => this.stuck.group(b));
     this.forces = new Forces(this.world, this.rocks);
   }
@@ -276,6 +278,8 @@ export class PhysicsSession {
     else if (this.armed && this.armed.state === 'loose') this.rest(this.armed);
     for (const b of free) if (this.rocks.has(b) && b.state !== 'loose') this.obstacles.near(b.x, b.z);
     if (this.clock - this.limpAt < 0.5) this.obstacles.near(x, z);
+    // (a limp body no longer read is the hero up again, or gone)
+    if (this.limpBody.live && this.clock - this.limpReadAt > 0.1) this.limpBody.dispose();
     this.obstacles.sweep(dt);
   }
 
@@ -353,8 +357,17 @@ export class PhysicsSession {
     // (a ray that starts inside a solid meets it at once: that is no top over the point, and no wall on its way out)
     top: (x: number, y: number, z: number): number => { this.limpAt = this.clock; const t = this.world.rayDown(x, y + 0.05, z, 1.2); return t < y + 0.05 - 1e-6 ? t : -Infinity; },
     reach: (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number => this.world.rayTo(x0, y0, z0, x1, y1, z1) || 1,
+    // (the engine's limp body, only where the ground's window holds the hero)
+    limp: {
+      begin: (p: Float64Array, v: Float64Array): boolean => { this.limpAt = this.limpReadAt = this.clock; return this.world.windowHolds(p[0], p[2]) && this.limpBody.begin(p, v); },
+      read: (p: Float64Array, v: Float64Array): boolean => { this.limpAt = this.limpReadAt = this.clock; return this.limpBody.read(p, v); },
+    },
   };
   private limpAt = -Infinity;
+  private limpReadAt = -Infinity;
+  private readonly limpBody: LimpBody;
+  /** Whether the hero lies limp as the engine's bodies (physics/limp.ts). */
+  get limping(): boolean { return this.limpBody.live; }
 
   /** Arms b (a crate or barrel in the hero's hands): at its next rest it sticks to what it rests against. */
   stick(b: RockBody): void {
@@ -666,6 +679,7 @@ export class PhysicsSession {
   dispose(): void {
     this.live = false;
     this.stop();
+    this.limpBody.dispose();
     this.world.dispose();
   }
 }

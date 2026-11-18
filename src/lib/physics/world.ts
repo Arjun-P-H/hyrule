@@ -75,6 +75,8 @@ export class PhysicsWorld {
   // handle must not find a later joint under it)
   private joints = new Map<number, { c: Jolt.Constraint; a: number; b: number }>();
   private nextJoint = 0;
+  private tables = new Map<number, Jolt.GroupFilterTable>();
+  private nextTable = 1;
   private dyn: number[] = [];
   private prev = new Float64Array(64 * POSE);
   private cur = new Float64Array(64 * POSE);
@@ -163,13 +165,14 @@ export class PhysicsWorld {
   dispose(): void {
     const J = this.J;
     for (let h = 0; h < this.bodies.length; h++) if (this.bodies[h]) this.remove(h);
+    for (const k of [...this.tables.keys()]) this.dropTable(k);
     for (const o of [this.v, this.w, this.rv, this.q, this.g, this.ray, this.raySet, this.rayHit, this.bpMoving, this.olMoving, this.anyBody, this.anyShape]) J.destroy(o);
     J.destroy(this.jolt);
     J.destroy(this.listener);
   }
 
   // ---- bodies -----------------------------------------------------------------------------------------------
-  private add(shape: Jolt.Shape, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number, kind: BodyKind, turnDamping = 0.05): number {
+  private add(shape: Jolt.Shape, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number, kind: BodyKind, turnDamping = 0.05, group?: Jolt.CollisionGroup): number {
     const J = this.J;
     this.rv.Set(x - this.ox, y - this.oy, z - this.oz);
     this.q.Set(qx, qy, qz, qw);
@@ -184,6 +187,7 @@ export class PhysicsWorld {
       cs.mMotionQuality = J.EMotionQuality_LinearCast;
       cs.mEnhancedInternalEdgeRemoval = true;
     }
+    if (group) cs.mCollisionGroup = group;
     const body = this.bi.CreateBody(cs);
     J.destroy(cs);
     const h = this.spare.length ? this.spare.pop()! : this.bodies.length;
@@ -232,6 +236,36 @@ export class PhysicsWorld {
   /** A kinematic upright capsule (the hero, a foe): drive it with moveKinematic() from advance()'s step callback. */
   addActor(halfHeight: number, radius: number, x: number, y: number, z: number): number {
     return this.add(new this.J.CapsuleShape(halfHeight, radius, undefined), x, y, z, 0, 0, 0, 1, 'actor');
+  }
+
+  /**
+   * A dynamic capsule along its own y axis ((x, y, z) its middle): a limb. With a part table (partTable()) it is
+   * part `part` of that table's body, and leaves alone the parts the table keeps apart.
+   */
+  addCapsule(halfHeight: number, radius: number, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number, table = -1, part = 0, turnDamping = 0.05): number {
+    const J = this.J, t = this.tables.get(table);
+    const g = t ? new J.CollisionGroup(t, table, part) : undefined;
+    const h = this.add(new J.CapsuleShape(halfHeight, radius, undefined), x, y, z, qx, qy, qz, qw, 'dynamic', turnDamping, g);
+    if (g) J.destroy(g);
+    return h;
+  }
+
+  /** A table of `n` parts of one body (a limp hero) where each pair in `apart` never collides. Returns its handle; dropTable() it with the body. */
+  partTable(n: number, apart: [number, number][]): number {
+    const t = new this.J.GroupFilterTable(n);
+    t.AddRef();
+    for (const [a, b] of apart) t.DisableCollision(a, b);
+    const k = this.nextTable++;
+    this.tables.set(k, t);
+    return k;
+  }
+
+  /** Lets go of a part table (its bodies keep it alive until they are removed). */
+  dropTable(k: number): void {
+    const t = this.tables.get(k);
+    if (!t) return;
+    t.Release();
+    this.tables.delete(k);
   }
 
   remove(h: number): void {
@@ -517,6 +551,57 @@ export class PhysicsWorld {
     return j;
   }
 
+  /**
+   * A shoulder or hip: b swings on a about the world point (x, y, z) within a cone of `cone` rad about the
+   * direction (tx, ty, tz) it lies along now, and twists about it by at most `twist` rad either way. `friction` (N·m)
+   * slows its swinging. Returns its handle.
+   */
+  joinSwing(a: number, b: number, x: number, y: number, z: number, tx: number, ty: number, tz: number, cone: number, twist: number, friction = 0): number {
+    const J = this.J, st = new J.SwingTwistConstraintSettings();
+    st.mSpace = J.EConstraintSpace_WorldSpace;
+    this.rv.Set(x - this.ox, y - this.oy, z - this.oz);
+    st.mPosition1 = this.rv; st.mPosition2 = this.rv;
+    this.v.Set(tx, ty, tz);
+    st.mTwistAxis1 = this.v; st.mTwistAxis2 = this.v;
+    const [px, py, pz] = across(tx, ty, tz);
+    this.w.Set(px, py, pz);
+    st.mPlaneAxis1 = this.w; st.mPlaneAxis2 = this.w;
+    st.mNormalHalfConeAngle = cone; st.mPlaneHalfConeAngle = cone;
+    st.mTwistMinAngle = -twist; st.mTwistMaxAngle = twist;
+    st.mMaxFrictionTorque = friction;
+    return this.constrain(st, a, b);
+  }
+
+  /**
+   * A knee or elbow: b turns on a about the world axis (ax, ay, az) through (x, y, z), from `lo` to `hi` rad of
+   * where it is now (positive: the right-hand way about the axis). `friction` (N·m) slows it. Returns its handle.
+   */
+  joinHingeAt(a: number, b: number, x: number, y: number, z: number, ax: number, ay: number, az: number, lo: number, hi: number, friction = 0): number {
+    const J = this.J, st = new J.HingeConstraintSettings();
+    st.mSpace = J.EConstraintSpace_WorldSpace;
+    this.rv.Set(x - this.ox, y - this.oy, z - this.oz);
+    st.mPoint1 = this.rv; st.mPoint2 = this.rv;
+    this.v.Set(ax, ay, az);
+    st.mHingeAxis1 = this.v; st.mHingeAxis2 = this.v;
+    const [px, py, pz] = across(ax, ay, az);
+    this.w.Set(px, py, pz);
+    st.mNormalAxis1 = this.w; st.mNormalAxis2 = this.w;
+    st.mLimitsMin = lo; st.mLimitsMax = hi;
+    st.mMaxFrictionTorque = friction;
+    return this.constrain(st, a, b);
+  }
+
+  private constrain(st: Jolt.TwoBodyConstraintSettings, a: number, b: number): number {
+    const A = this.bodies[a]!, B = this.bodies[b]!;
+    const c = st.Create(A, B);
+    this.J.destroy(st);
+    this.sys.AddConstraint(c);
+    this.bi.ActivateBody(A.GetID()); this.bi.ActivateBody(B.GetID());
+    const j = this.nextJoint++;
+    this.joints.set(j, { c, a, b });
+    return j;
+  }
+
   /** Removes a joint (nothing if it is gone already). */
   unjoin(j: number): void {
     const o = this.joints.get(j);
@@ -571,6 +656,15 @@ export class PhysicsWorld {
 }
 
 /** The land's heights for setWindow(): n × n samples s apart from (x0, z0), less oy, by the world's own function. */
+/** A unit vector square to the unit vector (x, y, z). */
+function across(x: number, y: number, z: number): [number, number, number] {
+  // (across it and the world's axis it lies least along)
+  const ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z);
+  const [ux, uy, uz] = ax <= ay && ax <= az ? [1, 0, 0] : ay <= az ? [0, 1, 0] : [0, 0, 1];
+  const cx = y * uz - z * uy, cy = z * ux - x * uz, cz = x * uy - y * ux, l = Math.hypot(cx, cy, cz);
+  return [cx / l, cy / l, cz / l];
+}
+
 export function sampleWindow(elevation: (x: number, z: number) => number, x0: number, z0: number, n: number, s: number, oy: number): Float32Array {
   const h = new Float32Array(n * n);
   for (let zi = 0; zi < n; zi++) for (let xi = 0; xi < n; xi++) h[zi * n + xi] = elevation(x0 + xi * s, z0 + zi * s) - oy;
