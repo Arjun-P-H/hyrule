@@ -13,7 +13,7 @@ import { addFree, dropRock, freeRocks, looseBody, movedRock, type RockBody } fro
 import { PROP_TIER } from '../rocks/tiers';
 import { ruinSitesNear, siteInCell } from '../ruins';
 import type { Pin } from './joints';
-import { elevation, slope, surfaceAt, waterLevel } from '../terrainMath';
+import { elevation, lastFlow, lastIce, lastLava, slope, surfaceAt, waterLevel } from '../terrainMath';
 
 export const PROPS = { ring: 8.5, in: 96, out: 128 } as const;
 /**
@@ -30,6 +30,14 @@ export const GATE = { from: 262144, size: 0.9, tall: 2.8, thick: 0.15, gap: 0.1,
  * them `drive` s at most.
  */
 export const DRAW = { from: 393216, to: 524288, size: 0.9, deck: [0.2, 3, 2.4], lever: [0.12, 1, 0.12], at: [0.8, -1.8], out: 2.6, drop: [0.8, 1.9], lean: 0.02, past: 0.3, swing: 0.45, drive: 3 } as const;
+/**
+ * A water wheel: one to a `cell` (m) at most, where a river flows `flow` m/s or more, found on a `grid` × `grid` look
+ * over the cell; radius `r`, `wide` across, its foot `dip` under the water and `bed` over the bed (and as clear at
+ * its rims, up and down the river). Hinged to the world at its axle, across the flow; its turning eased toward the
+ * river's at the middle of its foot at `ease` /s. Named (from + its cell x, its
+ * cell z), up to `to` (the conjured).
+ */
+export const WHEEL = { from: 458752, to: 524288, cell: 256, grid: 8, r: 1.2, wide: 0.4, dip: 0.45, bed: 0.15, flow: 0.4, ease: 0.5 } as const;
 
 /** What object n of a camp is: [kind, size] (crate, crate, barrel, big crate). */
 const KIND: ReadonlyArray<readonly [number, number]> = [[8, 0.8], [8, 0.8], [9, 0.9], [8, 1.3]];
@@ -57,6 +65,9 @@ export class Props {
       const dx = ix - GATE.from + DRAW.from;
       this.make(dx, iz, true); this.make(dx, iz + 1, true);
     }
+    const c = WHEEL.cell, d = PROPS.in + WHEEL.r;
+    // shortcut: none west of x = 0 (a negative cell's name would fall among DRAW's), as gates; name them apart if the world goes there
+    for (let cx = Math.max(0, Math.floor((x - d) / c)); cx <= Math.floor((x + d) / c); cx++) for (let cz = Math.floor((z - d) / c); cz <= Math.floor((z + d) / c); cz++) this.make(WHEEL.from + cx, cz, true);
     const inPlay = freeRocks();
     // shortcut: every known object is looked at each frame (four a camp visited), upgrade to a grid if a session ever knows thousands.
     for (const k of this.known.values()) {
@@ -105,6 +116,7 @@ export class Props {
   }
 
   private build(ix: number, iz: number, out: boolean): Known | null {
+    if (ix >= WHEEL.from) return this.wheel(ix, iz, out);
     if (ix >= DRAW.from) return this.bridge(ix, iz, out);
     if (ix >= GATE.from) return this.leaf(ix, iz, out);
     const cz = Math.floor(iz / 8), n = ((iz % 8) + 8) % 8, m = n & 3, seed = this.seed;
@@ -172,5 +184,29 @@ export class Props {
     movedRock(b);
     this.pin?.(b, { x: px, y: y0, z: pz, ax: sn, ay: 0, az: cs, lo, hi, q0: [0, sy, 0, cy] });
     return { b, out };
+  }
+
+  /** The water wheel of cell (ix − WHEEL.from, iz): at the first place of its look where a river flows deep enough, or null. */
+  private wheel(ix: number, iz: number, out: boolean): Known | null {
+    const W = WHEEL, seed = this.seed, foot = W.dip + W.bed;
+    for (let i = 0; i < W.grid * W.grid; i++) {
+      const x = (ix - W.from + ((i % W.grid) + 0.5) / W.grid) * W.cell, z = (iz + (Math.floor(i / W.grid) + 0.5) / W.grid) * W.cell;
+      const [land, water] = surfaceAt(x, z, seed, SURF);
+      if (water - land < foot || lastIce() || lastLava() > 0) continue;
+      const [fx, fz, speed] = lastFlow();
+      if (speed < W.flow) continue;
+      // (as deep under its rims, up and down the river: no bank in its way)
+      const deep = (k: number) => { const [l, w] = surfaceAt(x + fx * k, z + fz * k, seed, SURF); return w - l >= foot && w > water - 0.1; };
+      if (!deep(W.r) || !deep(-W.r)) continue;
+      // (the cylinder's axis is its own y: turned a quarter about y × axle, where the axle (−fz, 0, fx) is across the flow)
+      const ax = -fz, az = fx, s = Math.SQRT1_2;
+      const b = looseBody(PROP_TIER, ix, iz, 9, 1, Math.floor(hash01(ix, iz, seed + 23002) * 2 ** 32), W.r / 0.4, W.wide, W.r / 0.4);
+      b.qx = s * az; b.qy = 0; b.qz = -s * ax; b.qw = s;
+      b.x = x; b.z = z; b.y = water - W.dip + W.r;
+      movedRock(b);
+      this.pin?.(b, { x, y: b.y, z, ax, ay: 0, az, lo: -Math.PI, hi: Math.PI, q0: [b.qx, b.qy, b.qz, b.qw] });
+      return { b, out };
+    }
+    return null;
   }
 }

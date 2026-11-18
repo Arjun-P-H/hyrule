@@ -12,12 +12,12 @@
  * set it moving), who sends its state ten times a second (outgoing); the others' is a puppet corrected by it (receive).
  */
 import { PLAYER } from '../constants';
-import { elevation, lastLava, slope, surfaceAt, waterLevel } from '../terrainMath';
+import { elevation, lastFlow, lastLava, slope, surfaceAt, waterLevel } from '../terrainMath';
 import { ROCK_MSG, addFree, dropRock, freeRocks, looseBody, movedRock, rockMeet, rockOfCell, takeRock, type RockBody } from '../rocks/field';
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies } from './rocks';
 import { Joints, type Pin } from './joints';
-import { DRAW, Props } from './props';
+import { DRAW, Props, WHEEL } from './props';
 import { Rewinds, viewPick } from './rewind';
 import { Forces } from './forces';
 import { portalPass, type PortalPair } from './portalPass';
@@ -57,7 +57,8 @@ const BODY = { half: 0.55, r: 0.35, mid: 0.9, min: 2.5, jump: 1 };
 /** Limp bodies the engine moves at once (each ~0.18 ms a step, docs/PHYSICS.md): the hero's and slain foes'; more lie Verlet. */
 const LIMP_MAX = 4;
 /** surfaceAt()'s out for a cart's wheels. */
-const CART_SURF: [number, number] = [0, 0];
+const CART_SURF: [number, number] = [0, 0], SURF2: [number, number] = [0, 0];
+const isWheel = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= WHEEL.from && b.ix < WHEEL.to;
 const B = new Float64Array(13), POSE = new Float64Array(13);
 /** An armed object at rest sticks to the crates and barrels whose middles are within `reach` × the mean of the two sizes, at most `most`. */
 const STICK = { reach: 1.25, most: 3 };
@@ -149,7 +150,7 @@ export class PhysicsSession {
   }
   private skipForce = (b: RockBody): boolean => this.puppets.has(b) || b === this.rewinds.now;
   /** Water holds up another player's crate too (simulated between its messages), not the one being rewound. */
-  private beingRewound = (b: RockBody): boolean => b === this.rewinds.now;
+  private beingRewound = (b: RockBody): boolean => b === this.rewinds.now || isWheel(b);
   /** The crates and barrels in play this frame, for the engine step's callback. */
   private propsNow: RockBody[] = [];
   /** This frame's blows (docs/PHYSICS.md, "Impacts"): a crate, barrel or rock of this game meeting the land, a tree,
@@ -180,6 +181,7 @@ export class PhysicsSession {
     this.rewinds.step(this.propsNow, this.isPuppet);
     this.forces.step(PHYS.dt, this.propsNow, this.skipForce);
     this.rocks.buoy(PHYS.dt, this.propsNow, this.beingRewound, this.clock);
+    this.turnWheels();
     // (the hero standing on it, where they stand: it sinks lower and tips toward them)
     if (this.weighed !== undefined) this.world.addForceAt(this.weighed, 0, -HERO_MASS * PLAYER.gravity, 0, this.wx, this.wy, this.wz);
     // (the driver hauls the deck round: its axles are fixed, so turning scrubs the wheels sideways, more than the wheels' motors can)
@@ -232,7 +234,7 @@ export class PhysicsSession {
     this.obstacles = new Obstacles(this.world, seed);
     this.props = new Props(seed, (b, p) => {
       this.stuck.pin(b, p);
-      if (b.ix < DRAW.from || b.ix >= DRAW.to) return;
+      if (b.ix < DRAW.from || b.ix >= WHEEL.from) return;
       const key = b.ix + ',' + (b.iz >> 1), g = this.bridges.get(key) ?? { parts: [], down: false, at: -Infinity };
       g.parts.push({ b, p, j: -1, go: false });
       this.bridges.set(key, g);
@@ -684,6 +686,27 @@ export class PhysicsSession {
     }
   }
 
+  /**
+   * Each engine step: each water wheel in play turned by its river, its turning eased toward the river's speed at the
+   * middle of its foot under the water, as a floater's motion is eased toward the current.
+   * shortcut: not the engine's buoyancy and drag: on a cylinder they rock it about a rest angle like a pendulum (the
+   * same at any drag; measured) and never turn it round.
+   */
+  private turnWheels(): void {
+    const k = 1 - Math.exp(-WHEEL.ease * PHYS.dt);
+    for (const b of this.propsNow) {
+      const h = isWheel(b) ? this.rocks.handle(b) : undefined;
+      if (h === undefined) continue;
+      surfaceAt(b.x, b.z, this.seed, SURF2);
+      const [fx, fz, speed] = lastFlow(), S = this.wheelState;
+      this.world.read(h, S);
+      // (the axle is across the flow, (−fz, 0, fx): turning that way at s rad/s, its foot goes downstream at s·r)
+      const s = speed / (WHEEL.r - WHEEL.dip / 2);
+      this.world.setVelocity(h, 0, 0, 0, S[10] + (-fz * s - S[10]) * k, S[11] * (1 - k), S[12] + (fx * s - S[12]) * k);
+    }
+  }
+  private wheelState = new Float64Array(16);
+
   /** The pairs of stuck objects. */
   get joints(): number { return this.stuck.count; }
 
@@ -730,7 +753,8 @@ export class PhysicsSession {
     }
     for (const b of free) {
       // (a rock without a cell has no name the others know)
-      if ((b.state !== 'flying' && b.state !== 'rolling') || b.key !== b.key || this.puppets.has(b) || this.rocks.passive(b)) continue;
+      // (nor a water wheel: each game turns its own, by the same river)
+      if ((b.state !== 'flying' && b.state !== 'rolling') || b.key !== b.key || this.puppets.has(b) || this.rocks.passive(b) || isWheel(b)) continue;
       this.owned.add(b);
       out.push(encode(b, b.state === 'flying' ? 0 : 1));
     }

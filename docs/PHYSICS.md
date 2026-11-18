@@ -471,9 +471,7 @@ against 0.98; to 90°: at 90.0°, 0.000 rad/s. The cart driven for 2 s on flat l
 In the game (the key, then the stick forward for 2 s): 5.25 m, the hero 0.00 m from the deck's middle, facing 0.000
 rad off the cart's way.
 
-Not built: a water wheel turned by the current (the motors would turn it; nothing in the world is placed for it); other
-players
-told of driving (they see the cart move, as they see it pushed); a driven cart up a slope over 0.3; reversing (the
+Not built: other players told of driving (they see the cart move, as they see it pushed); a driven cart up a slope over 0.3; reversing (the
 stick back turns it round).
 
 ## Gates
@@ -529,6 +527,30 @@ run in the real game (no bench).
 Not built: other players told of a pull (their deck is moved by the owner's messages like any object; a deck owned
 by no one there stays up); a slower, heavier lowering (the motor brings it down in under 0.5 s); the deck drawn as
 planks and the lever as a lever (stretched crates, kind 8); drawbridges on the sky ruins; foes using a lowered deck.
+
+## Water wheels
+
+A cell of 256 m whose river flows 0.4 m/s or more somewhere has a water wheel there: the first point of an 8 × 8 look
+over the cell where the water is 0.6 m deep (not ice, not lava) and as deep 1.2 m up and down the river. A wheel 1.2 m
+in radius and 0.4 m wide (a barrel stretched thin, which the engine makes a true cylinder), hinged to the world at its
+axle, level and across the flow, with no limits (`Joints.pin` with a full turn or more joins it with none); its foot
+0.45 m under the water. Each engine step its turning is eased (0.5 /s) toward the river's speed at the middle of its
+foot (`PhysicsSession.turnWheels`): it spins up as a floater is carried, and a hero or a crate in its way is pushed by it.
+
+- Made by `Props` (`WHEEL`), named ix = `WHEEL.from` (458752) + the cell x, iz = the cell z; looked for over the
+  cells within `PROPS.in` + its radius of the hero. Not liftable (`stoneClass` is 0 there, as for DRAW names).
+- Not the engine's buoyancy and drag: on the cylinder they rock it about a rest angle like a pendulum (about 5 s a
+  swing, at any drag from 0.5 to 50) and never turn it round; nor floated (`RockBodies.buoy` skips it).
+- Not sent: each game turns its own wheel by the same river, as it would be turned there.
+
+Measured, the tests (`tests/physicsWheels.test.ts`, the wheel 717 m from the spawn camp, river 1.79 m deep at 1.44 m/s):
+it turned 9.82 rad in 10 s, 1.175 rad/s at the end (rim 1.41 m/s; it is still short of the 1.48 rad/s it is eased to:
+the hinge's 40 N·m friction holds it back), its axle moved 0.012 m, never sent in 120 frames. A cell is looked over
+in 0.8 ms (once, when first met). Not run in the real game (no bench).
+
+Not built: a mill or posts (the axle is hinged to thin air); the wheel drawn as a wheel (a flat barrel, kind 9);
+anything it drives; wheels west of x = 0 (a negative cell's name would fall among DRAW's);
+other players seeing the same turn (each turns its own, so the angle differs between games).
 
 ## Water
 
@@ -791,7 +813,7 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 ## Checking it
 
 ```
-bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts tests/physicsWater.test.ts tests/physicsImpacts.test.ts tests/physicsGates.test.ts tests/physicsBridges.test.ts
+bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts tests/physicsWater.test.ts tests/physicsImpacts.test.ts tests/physicsGates.test.ts tests/physicsBridges.test.ts tests/physicsWheels.test.ts
 bun bench/physics.ts            # headless Chrome: off fetches no engine code, on starts the session
 bun bench/physics.ts --cost     # the frame's CPU time, off / on / on / off
 bun bench/physicsSync.ts        # two players, three throws (needs `node server.mjs` running)

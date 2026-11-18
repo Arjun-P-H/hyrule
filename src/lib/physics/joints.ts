@@ -101,7 +101,9 @@ export class Joints {
       const rx = w0 * b.qx - x0 * b.qw - b.qy * z0 + b.qz * y0, ry = w0 * b.qy - y0 * b.qw - b.qz * x0 + b.qx * z0;
       const rz = w0 * b.qz - z0 * b.qw - b.qx * y0 + b.qy * x0, rw = w0 * b.qw + x0 * b.qx + y0 * b.qy + z0 * b.qz;
       const now = 2 * Math.atan2(rx * p.ax + ry * p.ay + rz * p.az, rw);
-      n.j = this.world.joinHingeAt(-1, hb, p.x, p.y, p.z, p.ax, p.ay, p.az, p.lo - now, p.hi - now, this.friction);
+      // (a full turn or more: no limits, a wheel on its axle)
+      const free = p.hi - p.lo >= 2 * Math.PI;
+      n.j = this.world.joinHingeAt(-1, hb, p.x, p.y, p.z, p.ax, p.ay, p.az, free ? -Math.PI : p.lo - now, free ? Math.PI : p.hi - now, this.friction);
       n.hb = hb; n.at = now;
     }
     return lifted;
