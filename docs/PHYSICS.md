@@ -396,7 +396,7 @@ The key `'` makes this player's cart appear 2.4 m before the hero, facing as the
 1.6 m), four wheels (barrels 0.6 m across and 0.15 m wide, true cylinders in the engine) and a board at its back to
 push on. The wheels are hinged to the deck about their axles (`PhysicsWorld.joinHinge`, a friction of 40 N·m each);
 the board is stuck to it as crates are stuck. One cart a player: a second press moves it. Refused where the land is
-steeper than 0.3, wet under a wheel, a crate or barrel is within 1.8 m or a ruin's stone is (the cart stands on the
+steeper than 0.3, on lava (on water it is made afloat, "Water"), a crate or barrel is within 1.8 m or a ruin's stone is (the cart stands on the
 land, not on a platform), and while a part is in the hero's hands. A session made anew finds its crate and its cart
 still in play and takes them up again.
 
@@ -449,8 +449,9 @@ it (`climbFloater()` in `hero/locomotion.ts`). From there the ride on a loose ob
 drifts.
 
 A raft. A cart's parts are crates and barrels, so a cart on the water floats whole, jointed. The hero stands on its
-deck and rides it, and a river carries both downstream. The cart is still made only on dry, level land (`cart()`
-refuses water): to launch it, walk it in by its board or gust it in from the bank.
+deck and rides it, and a river carries both downstream. The cart can be made on the water too: a swimmer's
+`cart()` puts it in the water before them with its axles at the water line (a wheel over water 0.3 m deep or more
+stands it there, not on the bed; the slope rule is for dry land only), and it floats. Never on lava.
 
 Measured (`tests/physicsWater.test.ts`):
 - A lake 6.56 m deep, things let fall from 2 m over it: a crate went under by 0.78 m, came up and slept 0.10 m below
@@ -462,12 +463,12 @@ Measured (`tests/physicsWater.test.ts`):
   0.29 m over the water.
 - Swimming into a crate for 5 s pushed it 4.13 m. A jump beside one put the hero on its middle, 0.29 m over the water.
 - A cart on the lake: its deck rested 0.04 m below the water line, upright, and 0.06 m below with the hero on it. On
-  the river the hero rode it 5.38 m downstream in 4 s and never touched the water.
+  the river the hero rode it 5.38 m downstream in 4 s and never touched the water. Made by a swimmer on the lake, it
+  appeared with its deck 0.15 m over the water line and after 10 s rested 0.04 m under it, upright.
 
-Not built: a splash when a floater lands; waves that differ from place to place; making a cart on the water. Without
+Not built: a splash when a floater lands; waves that differ from place to place. Without
 the engine (`?physics=off`) crates and barrels still sink. `props.ts` still counts a camp prop missing from play whose
-place is under water as sunk. Not checked: a cart walked or gusted in from a real bank (the tests let it down on the
-water).
+place is under water as sunk. Not checked: a cart walked or gusted in from a real bank, or made half on a bank and half on the water.
 
 ## The limp body
 

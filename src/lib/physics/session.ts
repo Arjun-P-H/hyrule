@@ -12,7 +12,7 @@
  * set it moving), who sends its state ten times a second (outgoing); the others' is a puppet corrected by it (receive).
  */
 import { PLAYER } from '../constants';
-import { elevation, slope, waterLevel } from '../terrainMath';
+import { elevation, lastLava, slope, surfaceAt, waterLevel } from '../terrainMath';
 import { ROCK_MSG, addFree, dropRock, freeRocks, looseBody, movedRock, rockMeet, rockOfCell, takeRock, type RockBody } from '../rocks/field';
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies } from './rocks';
@@ -36,6 +36,8 @@ const O: [number, number] = [0, 0];
 const PUSH = { force: 9000, speed: 1.6, ease: 0.4, onTop: 0.2 };
 /** The hero's mass (kg): what they weigh on a crate or barrel afloat. */
 const HERO_MASS = 70;
+/** surfaceAt()'s out for a cart's wheels. */
+const CART_SURF: [number, number] = [0, 0];
 const B = new Float64Array(13), POSE = new Float64Array(13);
 /** An armed object at rest sticks to the crates and barrels whose middles are within `reach` × the mean of the two sizes, at most `most`. */
 const STICK = { reach: 1.25, most: 3 };
@@ -387,17 +389,19 @@ export class PhysicsSession {
   cart(hero: HeroBody): boolean {
     if (worldOf(this.seed) !== 'land' || this.myCart.some((b) => b.state === 'carried')) return false;
     const s = Math.sin(hero.yaw), c = Math.cos(hero.yaw), cx = hero.x + s * CART.ahead, cz = hero.z + c * CART.ahead;
-    if (slope(cx, cz, this.seed) > CART.slope) return false;
     // (the cart's frame to the world: z the way the hero faces, x to its right)
     const wx = (p: { x: number; z: number }) => cx + c * p.x + s * p.z, wz = (p: { x: number; z: number }) => cz - s * p.x + c * p.z;
-    // the land under its wheels: dry, and it stands on the highest of them
-    let base = -Infinity;
+    // what is under its wheels: never lava; it stands on the highest land, or sits in the water with its axles at the
+    // water line, a raft (crates and barrels float, docs/PHYSICS.md "Water")
+    let base = -Infinity, wet = false;
     for (const p of CART_PARTS) {
       if (!isCartWheel(p.iz)) continue;
-      const land = elevation(wx(p), wz(p), this.seed, 0);
-      if (land < waterLevel(wx(p), wz(p), this.seed) + 0.3) return false;
-      base = Math.max(base, land);
+      const [land, water] = surfaceAt(wx(p), wz(p), this.seed, CART_SURF);
+      if (water > land && lastLava() > 0) return false;
+      wet ||= land < water + 0.3;
+      base = Math.max(base, land, water - 0.3);
     }
+    if (!wet && slope(cx, cz, this.seed) > CART.slope) return false;
     // (not on or against a ruin: the cart stands on the land, which is under the stone there)
     for (const r of ruinSiteAt(cx, cz, this.seed)?.boxes ?? []) {
       const [u, v] = toBoxLocal(r, cx, cz);

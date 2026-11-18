@@ -304,3 +304,21 @@ test('the hero standing on the cart afloat on a river rides it downstream, kept 
   expect(Math.hypot(s.x - deck.x, s.z - deck.z)).toBeLessThan(0.8);
   ses.dispose();
 }, 30000);
+
+test('the cart made by a hero swimming on the lake appears afloat before them, and floats whole as a raft', async () => {
+  const { ses, run } = await lake();
+  const hero = { x: LX - 2.4, y: WATER - HERO.swimFloat, z: LZ, yaw: Math.PI / 2 };
+  expect(ses.cart(hero)).toBe(true);
+  const parts = ses.carted, deck = parts[0];
+  console.log(`made afloat: deck appeared ${(deck.y - WATER).toFixed(2)} m from the water line, ${Math.hypot(deck.x - LX, deck.z - LZ).toFixed(2)} m from where the hero faced`);
+  expect(Math.hypot(deck.x - LX, deck.z - LZ)).toBeLessThan(0.1);
+  expect(Math.abs(deck.y - WATER)).toBeLessThan(0.5);
+  const log = await run(600);
+  console.log(`made afloat: after 10 s the deck is ${(deck.y - WATER).toFixed(2)} m from the water line, upright ${(1 - 2 * (deck.qx ** 2 + deck.qz ** 2)).toFixed(2)}`);
+  expect(log).toEqual([]);
+  for (const b of parts) expect(freeRocks()).toContain(b);
+  expect(deck.afloat).toBe(true);
+  expect(Math.abs(deck.y - WATER)).toBeLessThan(0.5);
+  expect(1 - 2 * (deck.qx ** 2 + deck.qz ** 2)).toBeGreaterThan(0.9);
+  ses.dispose();
+}, 30000);

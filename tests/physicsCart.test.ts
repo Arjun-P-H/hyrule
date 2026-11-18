@@ -2,7 +2,7 @@
  * The hand cart (docs/PHYSICS.md, "Carts"): through a real session on the flattest ground near the spawn camp.
  */
 import { beforeAll, expect, test } from 'bun:test';
-import { elevation, waterLevel } from '../src/lib/terrainMath';
+import { elevation, lastLava, surfaceAt, waterLevel } from '../src/lib/terrainMath';
 import { COMBAT, DEFAULT_SEED as SEED, HERO, PLAYER } from '../src/lib/constants';
 import { CombatWorld, createCombatInput } from '../src/lib/combat/world';
 import { createHeroState, heroPushes } from '../src/lib/hero/locomotion';
@@ -174,18 +174,18 @@ test('a second press moves all of it and leaves nothing behind; a lifted wheel i
   ses.dispose();
 });
 
-test('refused where it could not stand: by a crate, on water', async () => {
+test('refused where it could not stand: by a crate, on lava (on water it floats: tests/physicsWater.test.ts)', async () => {
   const { ses } = await scene();
   expect(ses.conjure(hero(0.8))).toBe(true);
   await step(ses, 60);
   expect(ses.cart(hero())).toBe(false);
-  let wet: { x: number; z: number } | null = null;
-  for (let r = 10; r < 600 && !wet; r += 10) for (let k = 0; k < 16 && !wet; k++) {
-    const x = F.x + Math.sin(k * Math.PI / 8) * r, z = F.z + Math.cos(k * Math.PI / 8) * r;
-    if (E(x, z) < waterLevel(x, z, SEED) - 0.2) wet = { x, z };
+  let hot: { x: number; z: number } | null = null;
+  for (let r = 10; r < 8000 && !hot; r += 20) for (let k = 0; k < 32 && !hot; k++) {
+    const x = F.x + Math.sin(k * Math.PI / 16) * r, z = F.z + Math.cos(k * Math.PI / 16) * r, [land, top] = surfaceAt(x, z, SEED);
+    if (top > land + 0.5 && lastLava() > 0.5) hot = { x, z };
   }
-  expect(wet).not.toBeNull();
-  expect(ses.cart({ x: wet!.x - SX * 2.4, y: 0, z: wet!.z - CZ * 2.4, yaw: YAW })).toBe(false);
+  expect(hot).not.toBeNull();
+  expect(ses.cart({ x: hot!.x - SX * 2.4, y: 0, z: hot!.z - CZ * 2.4, yaw: YAW })).toBe(false);
   expect(ses.carted.length).toBe(0);
   ses.dispose();
 });
