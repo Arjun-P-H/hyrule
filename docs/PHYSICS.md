@@ -428,13 +428,46 @@ body's velocity and spin are also damped (2 / s). A floater moving under 0.03 m/
 knock wakes it and it floats on. `RockBodies.step()` no longer answers `'water'` for a crate or barrel. Another player's
 crate is buoyed too, as it is simulated between messages. The one being rewound is not.
 
-Measured (`tests/physicsWater.test.ts`, a lake 2.97 m deep, let fall from 2 m over it): a crate went under by 0.78 m,
-came up and slept 0.10 m below the water line after 5.5 s; a barrel 0.71 m and 5.1 s; shoved at 2 m/s when asleep, a
-crate drifted off (over 0.3 m, the test's bound) and slept again, floating.
+A river carries what floats on it. `buoy()` reads the flow at the body from `lastFlow()` (after the same
+`surfaceAt()` call; zero on a lake, a pond or lava) and gives it to the engine as the fluid's velocity, so the drags pull
+the body toward the current, not toward rest. The 2 / s damping works relative to the current too.
 
-Not built: currents (rivers do not carry anything), a splash when a floater lands, waves; without the engine
-(`?physics=off`) crates and barrels still sink. `props.ts` still counts a camp prop missing from
-play whose place is under water as sunk.
+Floaters bob on a swell (`bobAt()` in `rocks/field.ts`: 0.04 m, every 2.6 s, a long wave across the land). On a river
+the swell is physical: the water's height given to the engine is the water plus the swell, and the surface's normal
+leans with the swell's slope. On still water the floater still sleeps, so it costs nothing and sends nothing over the
+network. `packRocks()` draws a floater that lies asleep (`'loose'` and `afloat`, the flag `buoy()` sets) bobbing at
+the engine's clock. Another player sees that drawn bob only on their own floaters: a puppet is drawn where its messages
+put it.
+
+The hero's weight. When the hero stands on a floater, the session pushes it down each step with 70 kg × g at the
+hero's feet (`PhysicsWorld.addForceAt`, the engine's `AddForce` at a point), so it sinks lower and tips toward where
+they stand. The floater they stand on is kept awake. A crate stood on upon the land is not pushed, and still sleeps.
+
+From the water. Swimming into a floater pushes it, as walking into it does on the land. A jump while swimming within
+arm's reach of a floater whose top rides between 0.2 m under and 1 m over the water puts the hero standing on top of
+it (`climbFloater()` in `hero/locomotion.ts`). From there the ride on a loose object that moves carries them as it
+drifts.
+
+A raft. A cart's parts are crates and barrels, so a cart on the water floats whole, jointed. The hero stands on its
+deck and rides it, and a river carries both downstream. The cart is still made only on dry, level land (`cart()`
+refuses water): to launch it, walk it in by its board or gust it in from the bank.
+
+Measured (`tests/physicsWater.test.ts`):
+- A lake 6.56 m deep, things let fall from 2 m over it: a crate went under by 0.78 m, came up and slept 0.10 m below
+  the water line after 5.5 s; a barrel 0.71 m and 5.1 s.
+- Shoved at 2 m/s when asleep, a crate drifted off (over 0.3 m, the test's bound) and slept again, floating.
+- A river 2.18 m deep flowing 1.44 m/s carried a crate 6.13 m downstream in 5 s.
+- The bob: 0.080 m up and down drawn on the lake, and 0.096 m physical on the river.
+- A crate of 512 kg rested 0.10 m below the water line alone and 0.17 m below with the hero on it, the hero's feet
+  0.29 m over the water.
+- Swimming into a crate for 5 s pushed it 4.13 m. A jump beside one put the hero on its middle, 0.29 m over the water.
+- A cart on the lake: its deck rested 0.04 m below the water line, upright, and 0.06 m below with the hero on it. On
+  the river the hero rode it 5.38 m downstream in 4 s and never touched the water.
+
+Not built: a splash when a floater lands; waves that differ from place to place; making a cart on the water. Without
+the engine (`?physics=off`) crates and barrels still sink. `props.ts` still counts a camp prop missing from play whose
+place is under water as sunk. Not checked: a cart walked or gusted in from a real bank (the tests let it down on the
+water).
 
 ## The limp body
 

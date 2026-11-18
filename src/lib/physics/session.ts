@@ -34,6 +34,8 @@ export type Sampler = (x0: number, z0: number, n: number, s: number, oy: number,
 const O: [number, number] = [0, 0];
 /** The hero's push on what it walks into (N, eased to nothing over the last `ease` m/s under `speed`), and how far over a top (m) still rides it. */
 const PUSH = { force: 9000, speed: 1.6, ease: 0.4, onTop: 0.2 };
+/** The hero's mass (kg): what they weigh on a crate or barrel afloat. */
+const HERO_MASS = 70;
 const B = new Float64Array(13), POSE = new Float64Array(13);
 /** An armed object at rest sticks to the crates and barrels whose middles are within `reach` × the mean of the two sizes, at most `most`. */
 const STICK = { reach: 1.25, most: 3 };
@@ -134,11 +136,16 @@ export class PhysicsSession {
   /** The hero is pushing something (or was a moment ago): the game walks it, so it stays behind what it pushes and does not slide off its face. */
   get pushing(): boolean { return this.clock - this.pushedAt < 0.25; }
   private pz = 0;
+  /** The floating crate or barrel the hero stands on this frame (its handle), and where their feet are. */
+  private weighed: number | undefined = undefined;
+  private wx = 0; private wy = 0; private wz = 0;
   // (a limited force, not a kinematic hero: the big crate and a stack must not move by walking)
   private push = (): void => {
     this.rewinds.step(this.propsNow, this.isPuppet);
     this.forces.step(PHYS.dt, this.propsNow, this.skipForce);
-    this.rocks.buoy(PHYS.dt, this.propsNow, this.beingRewound);
+    this.rocks.buoy(PHYS.dt, this.propsNow, this.beingRewound, this.clock);
+    // (the hero standing on it, where they stand: it sinks lower and tips toward them)
+    if (this.weighed !== undefined) this.world.addForceAt(this.weighed, 0, -HERO_MASS * PLAYER.gravity, 0, this.wx, this.wy, this.wz);
     const h = this.pushed ? this.rocks.handle(this.pushed) : undefined;
     if (h === undefined) return;
     const w = this.world;
@@ -202,6 +209,9 @@ export class PhysicsSession {
       // touched off its middle slips aside and the hero walks past it)
       this.px = Math.sin(hero!.yaw); this.pz = Math.cos(hero!.yaw);
     }
+    // (on land a crate stood on stays asleep: only water gives under the hero's weight)
+    this.weighed = floor && floor.afloat && !this.puppets.has(floor) && hero!.y - m!.top <= PUSH.onTop ? this.rocks.handle(floor) : undefined;
+    if (this.weighed !== undefined) { floor!.still = 0; this.wx = hero!.x; this.wy = m!.top; this.wz = hero!.z; }
     this.propsNow.length = 0;
     for (const b of freeRocks()) if (b.tier === PROP_TIER) this.propsNow.push(b);
     w.advance(dt, this.push);

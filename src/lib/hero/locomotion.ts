@@ -25,6 +25,7 @@ import { floorHeight, skyFloorUnder, skyGround, skyWater } from '../skyworld/rea
 import { collideModelIsle } from '../skymodels';
 import { ruinSiteAt, toBoxLocal } from '../ruins';
 import { trunkSection, trunksNear, type Trunk } from '../forest/collision';
+import { PROP_TIER } from '../rocks/tiers';
 import { collideRocks, rockBodiesNear, rockFloorSlope, rockTopAt, type RockBody } from '../rocks/field';
 import { eyrieIfBuilt } from '../skyworld/eyrie/eyrie';
 import { collide } from '../skyworld/colliders';
@@ -547,6 +548,20 @@ function frameWall(s: HeroState, px: number, pz: number, y: number, nx: number, 
     // (on the same wall: halfway from the normal it had, so a bend comes round over a few reframings, not at once)
     const mx = 0.5 * (nx + s.wallNX), mz = 0.5 * (nz + s.wallNZ), ml = Math.sqrt(mx * mx + mz * mz);
     if (ml > 1e-3) { nx = mx / ml; nz = mz / ml; }
+/** A swimmer within arm's reach of a floater whose top rides near the water stands on top of it; true if so. */
+function climbFloater(s: HeroState, seed: number): boolean {
+  rocksFor(s.x, s.z, seed);
+  for (const b of climbRocks) {
+    if (b.tier !== PROP_TIER || !b.afloat) continue;
+    const top = rockTopAt(b, b.x, b.z), reach = b.reach + HERO_RADIUS + 0.4;
+    if ((s.x - b.x) ** 2 + (s.z - b.z) ** 2 > reach * reach || top < s.water - 0.2 || top > s.water + 1) continue;
+    s.x = b.x; s.z = b.z; s.y = top + PLAYER.groundBias;
+    s.vx = s.vz = s.vy = 0; s.move = 'ground'; s.jumpHeld = true;
+    return true;
+  }
+  return false;
+}
+
   }
   let R = FLAT;
   if (sides === 2) {
@@ -1348,6 +1363,8 @@ export function heroAction(s: HeroState): HeroAction {
       if (hv < 0.3) return 'idle';
       if (s.sneaking) return 'sneak';
       if (s.exhausted) return 'tired';
+      // (a jump beside a floating crate or barrel hauls the swimmer up on to it; docs/PHYSICS.md "Water")
+      if (jumpPressed && climbFloater(s, seed)) break;
       return hv < 3.0 ? 'walk' : 'run';
     case 'air':
       if (s.skydive) return s.dive > 0.5 ? 'dive' : 'skydive';

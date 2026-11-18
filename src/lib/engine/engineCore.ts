@@ -1215,7 +1215,7 @@ export function startEngine(
       },
       packRemotes: () => (netRef?.current ? remotes.pack(ds.x, ds.y, ds.z, MAX_REMOTE_HEROES) : NO_REMOTES),
       packCombat: () => (gpu ? combatScene.pack(combat, ds.x, ds.y, ds.z) : null),
-      packRocks: () => packRocks(ds.x, ds.z, rockFrame),
+      packRocks: () => packRocks(ds.x, ds.z, rockFrame, ds.time),
       packHorses: () => (gpu && world === 'land' ? horses.pack(ds.x, ds.y, ds.z, horseFrame) : null),
       packColossi: () => (gpu && world === 'land' ? colossi.pack(ds.x, ds.y, ds.z, colossusFrame) : null),
     };

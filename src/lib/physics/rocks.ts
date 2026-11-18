@@ -9,11 +9,11 @@
  * Crates and barrels (PROP_TIER) lie still too, but as bodies: ensure() gives each its body at rest, so they stack, and
  * a shove or a stone wakes them. The window not holding one freezes it where it is (never stepRock()'s rolling ball).
  */
-import { movedRock, rockBodiesNear, stepRock, type RockBody } from '../rocks/field';
+import { bobAt, movedRock, rockBodiesNear, stepRock, type RockBody } from '../rocks/field';
 import { buildRockModels, ROCK_KINDS, ROCK_LODS, ROCK_VERTEX_BYTES } from '../rocks/models';
 import { PROP_TIER } from '../rocks/tiers';
 import { trunksNear, type Trunk } from '../forest/collision';
-import { surfaceAt } from '../terrainMath';
+import { lastFlow, surfaceAt } from '../terrainMath';
 import { ruinSiteAt, toBoxLocal } from '../ruins';
 import type { PhysicsWorld } from './world';
 
@@ -42,7 +42,7 @@ export function rockHull(b: RockBody): Float32Array {
   return p;
 }
 
-const S = new Float64Array(13), SURF: [number, number] = [0, 0];
+const S = new Float64Array(13), SURF: [number, number] = [0, 0], SLOPE: [number, number] = [0, 0];
 const BARREL = ROCK_KINDS.indexOf('barrel');
 /** What is remembered of each rock's body: the place and velocity last written to the rock, its age at its last thud. */
 const KEPT = 7;
@@ -140,7 +140,7 @@ export class RockBodies {
   }
 
   /** Before each engine step (`dt` s): water holds up each crate and barrel of `props` in it (awake, not carried, not those `skip` says). */
-  buoy(dt: number, props: readonly RockBody[], skip: (b: RockBody) => boolean): void {
+  buoy(dt: number, props: readonly RockBody[], skip: (b: RockBody) => boolean, t: number): void {
     const w = this.world;
     for (const b of props) {
       const h = this.of.get(b);
@@ -148,11 +148,19 @@ export class RockBodies {
       if (h === undefined || b.state === 'carried' || skip(b) || !w.isActive(h)) continue;
       w.read(h, S);
       const [land, water] = surfaceAt(S[0], S[2], this.seed, SURF);
+      b.afloat = false;
       if (water <= land + 0.3 || S[1] - b.reach >= water) continue;
-      // (the engine's drags go as the speed squared: a bob or a rock of a centimetre would go on for a minute)
+      b.afloat = true;
+      // (a river's current, down its bed; none on a lake)
+      const [fx, fz, speed] = lastFlow(), cx = fx * speed, cz = fz * speed;
+      // (moving water swells under it, and it rides and rocks on the swell; still water lets it settle and sleep, and it
+      // is drawn on the swell: awake for ever, every floater on a lake would be sent to the other players 10 times a second)
+      const swell = speed > 0 ? bobAt(S[0], S[2], t, SLOPE) : (SLOPE[0] = SLOPE[1] = 0);
+      // (the engine's drags go as the speed squared: a bob or a rock of a centimetre would go on for a minute; so it is
+      // eased toward the water's own motion: still, or the current)
       const k = Math.exp(-FLOAT.damp * dt);
-      w.setVelocity(h, S[7] * k, S[8] * k, S[9] * k, S[10] * k, S[11] * k, S[12] * k);
-      w.buoy(h, S[0], water, S[2], FLOAT.buoyancy, FLOAT.drag, FLOAT.turnDrag, dt);
+      w.setVelocity(h, cx + (S[7] - cx) * k, S[8] * k, cz + (S[9] - cz) * k, S[10] * k, S[11] * k, S[12] * k);
+      w.buoy(h, S[0], water + swell, S[2], FLOAT.buoyancy, FLOAT.drag, FLOAT.turnDrag, dt, cx, cz, SLOPE[0], SLOPE[1]);
       // (and the engine never puts a buoyed body to sleep itself: still for calmFor s, it is put to sleep, and lies 'loose')
       b.still = Math.hypot(S[7], S[8], S[9]) + Math.hypot(S[10], S[11], S[12]) * b.reach < FLOAT.calm ? b.still + dt : 0;
       if (b.still > FLOAT.calmFor) w.sleep(h);

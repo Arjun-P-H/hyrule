@@ -248,12 +248,14 @@ export class PhysicsWorld {
   }
 
   /**
-   * Still water whose surface is at height y over (x, z), on body h for one step of dt s: the engine's own buoyancy
-   * (`buoyancy` 1: it neither floats nor sinks; over 1 it floats) and its drags. False if no part of h is under it.
+   * Water whose surface is at height y over (x, z), sloping by (sx, sz) there, flowing at (fx, fz) m/s, on body h for one
+   * step of dt s: the engine's own buoyancy (`buoyancy` 1: it neither floats nor sinks; over 1 it floats; a sloping
+   * surface rocks it) and its drags, which pull it toward the flow. False if no part of h is under it.
    */
-  buoy(h: number, x: number, y: number, z: number, buoyancy: number, drag: number, turnDrag: number, dt: number): boolean {
+  buoy(h: number, x: number, y: number, z: number, buoyancy: number, drag: number, turnDrag: number, dt: number, fx = 0, fz = 0, sx = 0, sz = 0): boolean {
     this.rv.Set(x - this.ox, y - this.oy, z - this.oz);
-    this.v.Set(0, 1, 0); this.w.Set(0, 0, 0);
+    const n = 1 / Math.hypot(sx, 1, sz);
+    this.v.Set(-sx * n, n, -sz * n); this.w.Set(fx, 0, fz);
     return this.bi.ApplyBuoyancyImpulse(this.bodies[h]!.GetID(), this.rv, this.v, buoyancy, drag, turnDrag, this.w, this.g, dt);
   }
 
@@ -395,6 +397,12 @@ export class PhysicsWorld {
   addForce(h: number, fx: number, fy: number, fz: number): void {
     this.v.Set(fx, fy, fz);
     this.bi.AddForce(this.bodies[h]!.GetID(), this.v, this.J.EActivation_Activate);
+  }
+
+  /** A force (N) on body h at the world point (px, py, pz) for the next step: it turns it as well as moving it (a weight stood on its edge). */
+  addForceAt(h: number, fx: number, fy: number, fz: number, px: number, py: number, pz: number): void {
+    this.v.Set(fx, fy, fz); this.rv.Set(px - this.ox, py - this.oy, pz - this.oz);
+    this.bi.AddForce(this.bodies[h]!.GetID(), this.v, this.rv, this.J.EActivation_Activate);
   }
 
   /** Puts a body elsewhere at once, its velocity and turning kept (through a portal). */

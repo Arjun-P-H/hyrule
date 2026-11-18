@@ -57,6 +57,8 @@ export type RockBody = {
   /** Foe slots it has struck since it was thrown or pushed (bits). */
   struck: number;
   shape: Shape | null;
+  /** Last buoyed by water (physics/rocks.ts): one lying still so is drawn bobbing on it. */
+  afloat: boolean;
   /** Its circle for the arrows and the foes (forest/collision.ts Trunk's shape), for the blocking tiers. */
   circle: RockCircle | null;
 };
@@ -86,7 +88,7 @@ function cellHash(ix: number, iz: number, salt: number): void {
 function newBody(): RockBody {
   return {
     key: NaN, tier: 0, ix: 0, iz: 0, kind: 0, size: 1, rnd: 0, x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, ax: 1, ay: 1, az: 1,
-    lift: 0, state: 'ground', vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0, reach: 1, roll: 0.5, height: 1, still: 0, age: 0, struck: 0,
+    lift: 0, state: 'ground', vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0, reach: 1, roll: 0.5, height: 1, still: 0, age: 0, struck: 0, afloat: false,
     shape: null, circle: null,
   };
 }
@@ -709,8 +711,17 @@ export function createRockFrame(): RockFrame {
   return { zone: new Int32Array(ROCK_TIERS.length * 4), taken: new Int32Array(ROCK_TAKEN_CAP * 4), nTaken: 0, list: new ArrayBuffer(ROCK_LIST_CAP * 64), nList: 0, nProps: 0 };
 }
 
-/** The field's rocks for a frame drawn from camera (camX, camZ) (its chunk origin): into `out`. */
-export function packRocks(camX: number, camZ: number, out: RockFrame): RockFrame {
+/** The swell on water (m, s, rad/m): what floats rises and falls on it, a rolling wave across the water. */
+const BOB = { a: 0.04, period: 2.6, k: 0.7 };
+/** The swell's height (m) over the water line at (x, z) at time t (s); `slope`, if given, gets its slope (d/dx, d/dz). */
+export function bobAt(x: number, z: number, t: number, slope?: [number, number]): number {
+  const p = 2 * Math.PI * t / BOB.period + BOB.k * (0.8 * x + 0.6 * z);
+  if (slope) { const c = BOB.a * BOB.k * Math.cos(p); slope[0] = 0.8 * c; slope[1] = 0.6 * c; }
+  return BOB.a * Math.sin(p);
+}
+
+/** The field's rocks for a frame drawn from camera (camX, camZ) (its chunk origin) at time t (s): into `out`. */
+export function packRocks(camX: number, camZ: number, out: RockFrame, t = 0): RockFrame {
   const ox = Math.floor(camX / CHUNK_SIZE) * CHUNK_SIZE, oz = Math.floor(camZ / CHUNK_SIZE) * CHUNK_SIZE;
   out.zone.set(zone.rect);
   let n = 0;
@@ -728,7 +739,8 @@ export function packRocks(camX: number, camZ: number, out: RockFrame): RockFrame
   const put = (b: RockBody, onCell: boolean) => {
     if (m >= ROCK_LIST_CAP) return;
     const o = m * 16;
-    f[o] = b.x - ox; f[o + 1] = onCell ? b.lift : b.y; f[o + 2] = b.z - oz; f[o + 3] = b.size;
+    // (one asleep afloat rides the swell as it is drawn: awake, the engine floats it on the swell itself)
+    f[o] = b.x - ox; f[o + 1] = onCell ? b.lift : b.afloat && b.state === 'loose' ? b.y + bobAt(b.x, b.z, t) : b.y; f[o + 2] = b.z - oz; f[o + 3] = b.size;
     f[o + 4] = b.qx; f[o + 5] = b.qy; f[o + 6] = b.qz; f[o + 7] = b.qw;
     f[o + 8] = b.ax; f[o + 9] = b.ay; f[o + 10] = b.az; f[o + 11] = 0;
     u[o + 12] = b.tier; u[o + 13] = b.kind; u[o + 14] = b.rnd; u[o + 15] = onCell ? 1 : 0;
