@@ -629,8 +629,30 @@ struck at 7.99 m/s, from 6 m at 15.48, each once, and made none in the second af
 still water it splashed once, at 9.43 m/s, at the water line. In the game, from 4 m: an `impact` at 12.29 m/s on land,
 a `splash` at 11.57 into water, no `thud`. The dust: 2 sprites at 2 m/s, 8 at 14.
 
-Not built: an impact harming the hero or foes (strikeHero still judges a hit from the step's own path); impacts from
-other players' objects (each browser sounds its own); sounds by material (wood, stone, metal: one sound for all).
+### Blows on the hero
+
+Contacts with the hero's capsule (`addActor`, see "The hero and loose objects") go to `PhysicsWorld.blows` instead:
+the actor and the body, where they met, and how fast the body's touching point came at the hero (v + ω × r there, not
+the middle's speed). The session admits a contact with the capsule only over `BODY.min` (2.5 m/s at that point), so a
+slow push is no blow. `PhysicsSession.blows` keeps those on the hero from this game's own objects (not puppets).
+
+With a session, `CombatWorld.stepStones` judges the hero's harm by these: a blow over `STONE.flyHarm` (3 m/s; 1.4
+rolling) hurts as a thrown crate's path hit did (a heavy body over `heroHeavy`, 6 m/s, throws them; a light one takes a
+quarter), and a heavy hit halves the body's speed after the step has read the engine's bounce. strikeHero's path check
+then stands aside for this game's objects; it still judges puppets and everything without the engine.
+
+`collideRocks` (rocks/field.ts) now keeps each node's underside too (`Shape.lo`), so a raised body (a deck swung up, a
+tilted board's high end) is no wall where all of it is over the head; before, the hero was swept out from under a
+raised deck across its whole footprint and never met it in the engine.
+
+Measured (`tests/physicsBlows.test.ts`): the camp's crate hurled at a standing hero at 8 m/s, one blow at 6.40 m/s.
+A drawbridge deck lowered onto a hero on the land 2 m out: the hardest blow 12.21 m/s while the deck's middle moved at
+9.09 m/s. A crate pushed into them at 1.5 m/s: no blow. In the game (a CombatWorld with a session), the lowered deck
+took 4 quarters (a heart).
+
+Not built: blows on foes (they have no capsule in the engine; the path check still judges stones flung at them);
+impacts from other players' objects (each browser sounds its own); sounds by material (wood, stone, metal: one sound
+for all). Changed with a session: a body rolling into the hero at 1.4 to 2.5 m/s no longer hurts (under `BODY.min`).
 
 ## The limp body
 
@@ -813,7 +835,7 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 ## Checking it
 
 ```
-bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts tests/physicsWater.test.ts tests/physicsImpacts.test.ts tests/physicsGates.test.ts tests/physicsBridges.test.ts tests/physicsWheels.test.ts
+bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts tests/physicsWater.test.ts tests/physicsImpacts.test.ts tests/physicsGates.test.ts tests/physicsBridges.test.ts tests/physicsWheels.test.ts tests/physicsBlows.test.ts
 bun bench/physics.ts            # headless Chrome: off fetches no engine code, on starts the session
 bun bench/physics.ts --cost     # the frame's CPU time, off / on / on / off
 bun bench/physicsSync.ts        # two players, three throws (needs `node server.mjs` running)

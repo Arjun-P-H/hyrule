@@ -29,7 +29,8 @@ import { ROCK_EXTENT, PROP_TIER, ROCK_PROP_KIND, ROCK_LIST_CAP, ROCK_SOLID_FROM,
 type RockState = 'ground' | 'loose' | 'carried' | 'flying' | 'rolling';
 
 /** A rock's solid: its top, a height per node of a square grid in world axes (relative to the rock's origin). */
-type Shape = { x0: number; z0: number; cell: number; n: number; m: number; h: Float32Array; top: number; base: number };
+/** h: each node's top, lo: its underside (+∞ where none of it is), both over b.y. */
+type Shape = { x0: number; z0: number; cell: number; n: number; m: number; h: Float32Array; lo: Float32Array; top: number; base: number };
 
 export type RockBody = {
   /** The cell's key (tier, ix, iz); a rock that never had a cell has none (NaN). */
@@ -315,7 +316,7 @@ function buildShape(b: RockBody): Shape {
   const ext = Math.max(x1 - x0, z1 - z0);
   const cell = Math.min(0.4, Math.max(0.05, ext / 40));
   const gn = Math.ceil((x1 - x0) / cell) + 1, gm = Math.ceil((z1 - z0) / cell) + 1;
-  const h = new Float32Array(gn * gm).fill(base);
+  const h = new Float32Array(gn * gm).fill(base), lo = new Float32Array(gn * gm).fill(Infinity);
   const inv = 1 / cell;
   for (let t = 0; t < n; t += 3) {
     const ax = WV[t * 3], ay = WV[t * 3 + 1], az = WV[t * 3 + 2];
@@ -325,6 +326,7 @@ function buildShape(b: RockBody): Shape {
     for (const [px, py, pz] of [[ax, ay, az], [bx, by, bz], [cx, cy, cz]] as const) {
       const k = Math.round((px - x0) * inv) + Math.round((pz - z0) * inv) * gn;
       if (py > h[k]) h[k] = py;
+      if (py < lo[k]) lo[k] = py;
     }
     const area = (bx - ax) * (cz - az) - (cx - ax) * (bz - az);
     if (Math.abs(area) < 1e-10) continue;
@@ -341,10 +343,11 @@ function buildShape(b: RockBody): Shape {
         const y = w0 * ay + w1 * by + w2 * cy;
         const k = i + j * gn;
         if (y > h[k]) h[k] = y;
+        if (y < lo[k]) lo[k] = y;
       }
     }
   }
-  return { x0, z0, cell, n: gn, m: gm, h, top, base };
+  return { x0, z0, cell, n: gn, m: gm, h, lo, top, base };
 }
 
 function shapeOf(b: RockBody): Shape {
@@ -429,7 +432,8 @@ export function collideRocks(s: Body, feetY: number, seed: number, radius: numbe
         for (let i = i0; i <= i1; i++) {
           const k = i + j * n;
           const y = b.y + h[k];
-          if (y <= low) continue;
+          // (none of it here, or all of it over the head: a deck swung up, a tilted board's raised end)
+          if (y <= low || b.y + sh.lo[k] > feetY + height) continue;
           if (y <= thr) {
             // (between a step and the knees: a wall only where the face is steep)
             const dn = Math.max(

@@ -103,6 +103,13 @@ export class PhysicsWorld {
    */
   readonly contacts: number[] = [];
   /**
+   * The blows on actors in the last advance(): per contact begun, six numbers: the actor's handle, the other body's,
+   * where they met (x, y, z), and how fast the other's point there was coming at the actor (m/s, over PHYS.contactMin).
+   */
+  readonly blows: number[] = [];
+  /** A body's velocity at a point (vAt's). */
+  private pv = [0, 0, 0];
+  /**
    * Whether actor `actor` meets moving body `other` (its handle, its speed in m/s), asked as the two first touch in a
    * step; null: an actor meets everything. (Called inside the step: it must not call back into the engine.)
    */
@@ -145,33 +152,42 @@ export class PhysicsWorld {
     this.setGravity(gravity);
     // (called inside the engine's step: it only notes numbers, and never calls back into the engine)
     const L = this.listener = new J.ContactListenerJS();
-    L.OnContactValidate = (p1: number, p2: number) => {
+    L.OnContactValidate = (p1: number, p2: number, off: number, cr: number) => {
       const yes = J.ValidateResult_AcceptAllContactsForThisBodyPair;
       if (!this.admit) return yes;
       const b1 = J.wrapPointer(p1, J.Body), b2 = J.wrapPointer(p2, J.Body), h1 = b1.GetUserData() - 1, h2 = b2.GetUserData() - 1;
       const a1 = this.kinds[h1] === 'actor';
       if (!a1 && this.kinds[h2] !== 'actor') return yes;
-      const v = (a1 ? b2 : b1).GetLinearVelocity();
-      return this.admit(a1 ? h2 : h1, a1 ? h1 : h2, Math.hypot(v.GetX(), v.GetY(), v.GetZ())) ? yes : J.ValidateResult_RejectAllContactsForThisBodyPair;
+      // (the speed of the other's point that touches: a crate turning in place strikes with its corner)
+      const r = J.wrapPointer(cr, J.CollideShapeResult), o = J.wrapPointer(off, J.RVec3), p = a1 ? r.mContactPointOn2 : r.mContactPointOn1;
+      const v = this.vAt(a1 ? b2 : b1, o.GetX() + p.GetX(), o.GetY() + p.GetY(), o.GetZ() + p.GetZ());
+      return this.admit(a1 ? h2 : h1, a1 ? h1 : h2, Math.hypot(v[0], v[1], v[2])) ? yes : J.ValidateResult_RejectAllContactsForThisBodyPair;
     };
     L.OnContactPersisted = () => {};
     L.OnContactRemoved = () => {};
     L.OnContactAdded = (p1: number, p2: number, pm: number) => {
-      if (this.contacts.length >= PHYS.contactMax * 6) return;
       const b1 = J.wrapPointer(p1, J.Body), b2 = J.wrapPointer(p2, J.Body), m = J.wrapPointer(pm, J.ContactManifold);
-      const h1 = b1.GetUserData() - 1, h2 = b2.GetUserData() - 1;
-      if (this.kinds[h1] === 'actor' || this.kinds[h2] === 'actor') return;
+      const h1 = b1.GetUserData() - 1, h2 = b2.GetUserData() - 1, a1 = this.kinds[h1] === 'actor', a2 = this.kinds[h2] === 'actor';
+      const out = a1 || a2 ? this.blows : this.contacts;
+      if ((a1 && a2) || out.length >= PHYS.contactMax * 6) return;
       const p = m.GetWorldSpaceContactPointOn1(0), px = p.GetX(), py = p.GetY(), pz = p.GetZ(), n = m.mWorldSpaceNormal;
-      // (each body's velocity at the point, v + ω × r; the normal points from body 1 to body 2)
-      const along = (b: Jolt.Body) => {
-        const v = b.GetLinearVelocity(), w = b.GetAngularVelocity(), c = b.GetCenterOfMassPosition();
-        const rx = px - c.GetX(), ry = py - c.GetY(), rz = pz - c.GetZ();
-        return (v.GetX() + w.GetY() * rz - w.GetZ() * ry) * n.GetX() + (v.GetY() + w.GetZ() * rx - w.GetX() * rz) * n.GetY() + (v.GetZ() + w.GetX() * ry - w.GetY() * rx) * n.GetZ();
-      };
-      const speed = along(b1) - along(b2);
-      if (speed > PHYS.contactMin) this.contacts.push(h1, h2, px + this.ox, py + this.oy, pz + this.oz, speed);
+      // (each body's velocity at the point along the normal, which points from body 1 to body 2)
+      const along = (b: Jolt.Body) => { const v = this.vAt(b, px, py, pz); return v[0] * n.GetX() + v[1] * n.GetY() + v[2] * n.GetZ(); };
+      // (on an actor: the other's coming at it alone; the actor's own walk into it is no blow)
+      const speed = a1 ? -along(b2) : a2 ? along(b1) : along(b1) - along(b2);
+      if (speed <= PHYS.contactMin) return;
+      if (a2) out.push(h2, h1); else out.push(h1, h2);
+      out.push(px + this.ox, py + this.oy, pz + this.oz, speed);
     };
     this.sys.SetContactListener(L);
+  }
+
+  /** b's velocity at the engine-space point (x, y, z), v + ω × r, in pv. */
+  private vAt(b: Jolt.Body, x: number, y: number, z: number): number[] {
+    const v = b.GetLinearVelocity(), w = b.GetAngularVelocity(), c = b.GetCenterOfMassPosition(), o = this.pv;
+    const rx = x - c.GetX(), ry = y - c.GetY(), rz = z - c.GetZ();
+    o[0] = v.GetX() + w.GetY() * rz - w.GetZ() * ry; o[1] = v.GetY() + w.GetZ() * rx - w.GetX() * rz; o[2] = v.GetZ() + w.GetX() * ry - w.GetY() * rx;
+    return o;
   }
 
   /** Frees the bodies, the scratch objects and the engine's world. The instance is dead after this. */
@@ -352,7 +368,7 @@ export class PhysicsWorld {
    */
   advance(dt: number, beforeStep?: () => void): number {
     this.acc = Math.min(this.acc + dt, PHYS.maxSteps * PHYS.dt);
-    this.contacts.length = 0;
+    this.contacts.length = 0; this.blows.length = 0;
     let steps = 0;
     while (this.acc >= PHYS.dt) {
       if (beforeStep) beforeStep();

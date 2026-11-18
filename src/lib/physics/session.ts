@@ -37,6 +37,8 @@ const O: [number, number] = [0, 0];
 /** A contact is an impact at over `min` m/s, each rock once in `every` s, at most `max` a frame. */
 const IMPACT = { min: 1.5, every: 0.2, max: 8 };
 export type Impact = { x: number; y: number; z: number; speed: number; water: boolean };
+/** A blow on the hero's body: what struck them, where, how fast its point there was coming at them (m/s). */
+export type Blow = { b: RockBody; x: number; y: number; z: number; speed: number };
 const PUSH = { force: 9000, speed: 1.6, ease: 0.4, onTop: 0.2 };
 /**
  * Driving the cart (docs/PHYSICS.md, "Motors"): its top speed (m/s) and turn (rad/s), each wheel's motor torque (N·m),
@@ -156,6 +158,8 @@ export class PhysicsSession {
   /** This frame's blows (docs/PHYSICS.md, "Impacts"): a crate, barrel or rock of this game meeting the land, a tree,
    * a wall or another of them, and a floater falling into water; how fast it closed (m/s). */
   readonly impacts: Impact[] = [];
+  /** This frame's blows on the hero's body (docs/PHYSICS.md, "Impacts"): an object of this game meeting its capsule. */
+  readonly blows: Blow[] = [];
   /** When each rock last made an impact: a rock rattling to rest is one sound, not twenty. */
   private hitAt = new WeakMap<RockBody, number>();
   /** Another player's object, shown here as it is there. */
@@ -315,6 +319,12 @@ export class PhysicsSession {
       this.impacts.push({ x: c[k + 2], y: c[k + 3], z: c[k + 4], speed: c[k + 5], water: false });
     }
     for (let k = 0; k < sp.length && this.impacts.length < IMPACT.max; k += 4) this.impacts.push({ x: sp[k], y: sp[k + 1], z: sp[k + 2], speed: sp[k + 3], water: true });
+    this.blows.length = 0;
+    const ah = hero && this.actors.get(hero)?.h, bw = w.blows;
+    for (let k = 0; k < bw.length; k += 6) {
+      const b = bw[k] === ah ? this.rocks.rock(bw[k + 1]) : undefined;
+      if (b) this.blows.push({ b, x: bw[k + 2], y: bw[k + 3], z: bw[k + 4], speed: bw[k + 5] });
+    }
     // the hero standing on a rock that moves goes with it (v + ω × r, level)
     const fh = floor ? this.rocks.handle(floor) : undefined;
     if (fh !== undefined && w.isActive(fh) && hero!.y - m!.top <= PUSH.onTop) {
