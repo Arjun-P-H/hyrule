@@ -46,6 +46,8 @@ const PUSH = { force: 9000, speed: 1.6, ease: 0.4, onTop: 0.2 };
 const DRIVE = { speed: 4, turn: 1.6, torque: 150, steer: 3, off: 0.3, yaw: 5000, yawGain: 5000 };
 /** The hero's mass (kg): what they weigh on a crate or barrel afloat. */
 const HERO_MASS = 70;
+/** Limp bodies the engine moves at once (each ~0.18 ms a step, docs/PHYSICS.md): the hero's and slain foes'; more lie Verlet. */
+const LIMP_MAX = 4;
 /** surfaceAt()'s out for a cart's wheels. */
 const CART_SURF: [number, number] = [0, 0];
 const B = new Float64Array(13), POSE = new Float64Array(13);
@@ -189,7 +191,6 @@ export class PhysicsSession {
     this.obstacles = new Obstacles(this.world, seed);
     this.props = new Props(seed);
     this.stuck = new Joints(this.world, this.rocks, CART.friction);
-    this.limpBody = new LimpBody(this.world);
     this.rewinds = new Rewinds(this.world, this.rocks, (b) => this.stuck.group(b));
     this.forces = new Forces(this.world, this.rocks);
   }
@@ -278,8 +279,8 @@ export class PhysicsSession {
     else if (this.armed && this.armed.state === 'loose') this.rest(this.armed);
     for (const b of free) if (this.rocks.has(b) && b.state !== 'loose') this.obstacles.near(b.x, b.z);
     if (this.clock - this.limpAt < 0.5) this.obstacles.near(x, z);
-    // (a limp body no longer read is the hero up again, or gone)
-    if (this.limpBody.live && this.clock - this.limpReadAt > 0.1) this.limpBody.dispose();
+    // (a limp body no longer read is the hero (or a foe) up again, or gone)
+    for (const l of this.limps) if (l.body.live && this.clock - l.readAt > 0.1) { l.body.dispose(); l.owner = null; }
     this.obstacles.sweep(dt);
   }
 
@@ -352,22 +353,51 @@ export class PhysicsSession {
     this.broke = b;
   }
 
+  /** The engine's limp bodies (physics/limp.ts), each with the handle that holds it (null: free) and when it was last read. */
+  private readonly limps: { body: LimpBody; owner: object | null; readAt: number }[] = [];
+
   /** For the hero's limp body (hero/ragdoll.ts): the top of the first solid under a point (from 5 cm over it, so that what hangs over it is not taken for its floor; 1.2 m down; −∞ if none), and the share of a segment free of solids. While it is asked, the trees, boulders and ruins about the hero have their bodies. */
   readonly solids: Solids = {
     // (a ray that starts inside a solid meets it at once: that is no top over the point, and no wall on its way out)
     top: (x: number, y: number, z: number): number => { this.limpAt = this.clock; const t = this.world.rayDown(x, y + 0.05, z, 1.2); return t < y + 0.05 - 1e-6 ? t : -Infinity; },
     reach: (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number => this.world.rayTo(x0, y0, z0, x1, y1, z1) || 1,
-    // (the engine's limp body, only where the ground's window holds the hero)
-    limp: {
-      begin: (p: Float64Array, v: Float64Array): boolean => { this.limpAt = this.limpReadAt = this.clock; return this.world.windowHolds(p[0], p[2]) && this.limpBody.begin(p, v); },
-      read: (p: Float64Array, v: Float64Array): boolean => { this.limpAt = this.limpReadAt = this.clock; return this.limpBody.read(p, v); },
-    },
+    limp: this.limpHandle(),
   };
   private limpAt = -Infinity;
-  private limpReadAt = -Infinity;
-  private readonly limpBody: LimpBody;
+
+  /** Solids for one more limp body (a slain foe's, combat/foeLimp.ts): the same solids, and an engine body of its own while one is free. */
+  limpSolids(): Solids {
+    return { top: this.solids.top, reach: this.solids.reach, limp: this.limpHandle() };
+  }
+
+  /** A limp body's hold on one of the engine's (LIMP_MAX at most: past that it stays Verlet), only where the ground's window holds it. */
+  private limpHandle(): NonNullable<Solids['limp']> {
+    const mine = () => this.limps.find((l) => l.owner === h);
+    const h: NonNullable<Solids['limp']> = {
+      begin: (p, v) => {
+        this.limpAt = this.clock;
+        if (!this.world.windowHolds(p[0], p[2])) return false;
+        let l = mine() ?? this.limps.find((k) => !k.body.live);
+        if (!l && this.limps.length < LIMP_MAX) this.limps.push(l = { body: new LimpBody(this.world), owner: null, readAt: 0 });
+        if (!l) return false;
+        l.owner = h; l.readAt = this.clock;
+        return l.body.begin(p, v);
+      },
+      read: (p, v) => {
+        this.limpAt = this.clock;
+        const l = mine();
+        if (!l) return false;
+        l.readAt = this.clock;
+        return l.body.read(p, v);
+      },
+    };
+    return h;
+  }
+
   /** Whether the hero lies limp as the engine's bodies (physics/limp.ts). */
-  get limping(): boolean { return this.limpBody.live; }
+  get limping(): boolean { return this.limps.some((l) => l.owner === this.solids.limp && l.body.live); }
+  /** How many limp bodies (the hero's, slain foes') the engine moves. */
+  get limpCount(): number { return this.limps.reduce((n, l) => n + (l.body.live ? 1 : 0), 0); }
 
   /** Arms b (a crate or barrel in the hero's hands): at its next rest it sticks to what it rests against. */
   stick(b: RockBody): void {
@@ -679,7 +709,7 @@ export class PhysicsSession {
   dispose(): void {
     this.live = false;
     this.stop();
-    this.limpBody.dispose();
+    for (const l of this.limps) l.body.dispose();
     this.world.dispose();
   }
 }

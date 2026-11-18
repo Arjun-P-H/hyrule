@@ -618,7 +618,35 @@ Measured (`tests/netLimp.test.ts`): played back between two messages, the points
 were (the rounding to centimetres), and the drawn pelvis was where the limp body's was. Not tried between two
 browsers.
 
-Not built: limp foes or horses.
+### Limp foes
+
+A foe slain or knocked flat by a heavy blow goes limp the same way (`combat/foeLimp.ts`, ahead of `stepFoe`): the
+hero's `Ragdoll`, started from the foe's rig and its body's velocity (the blow's knock), its root following the
+pelvis and its rig drawn from the body. Where the engine's world is, each limp foe is an engine body of its own: the
+session keeps up to four (`LIMP_MAX`, the hero's included, `PhysicsSession.limpSolids`), each owned by whoever asked
+for it and removed 0.1 s after its last read; a fifth limp body, or one outside the window, stays Verlet. A corpse
+lies limp till it goes up in smoke. A foe knocked flat is handed back to its rig once the body is at rest, or 0.8 s
+before it gets up at the latest: facing from the head toward the feet, the root where the knockdown pose (on its
+back) has its feet, and the rig takes the body back over 0.3 s. A foe that falls into deep water is left as it was.
+`combat/world.ts` calls it for each live foe and passes the session's `limpSolids` (four lines, uncommitted with the
+owner's work).
+
+`Ragdoll.start` counts a velocity twice (its last point a tick back, its steps half ticks), and the hero's throws are
+tuned with that, so a foe's is started with half the tick (a `shortcut:` in `foeLimp.ts`).
+
+Measured, the tests (`tests/physicsLimp.test.ts`, `CombatWorld`):
+
+- two foes slain while the hero was thrown: at most 3 engine bodies at once, the foes drawn limp 106 of 106 frames,
+  knocked on 3.63 and 3.55 m (at twice the velocity, before the halving, about 15 m);
+- a foe knocked flat: limp 43 frames on 1 engine body, knocked on 2.92 m, the drawn pelvis moved at most 14.9 cm in
+  a frame, it lay 0.7 cm from where the body lay once handed back (159.3 cm with the root put on the wrong side),
+  it got up, and its body was gone after.
+
+Cost: not measured for foes; one limp body cost the hero 171–191 µs an engine step (above), so four would be about
+0.7 ms (inferred). Known: obstacles load around the hero, not the foe, so a foe limp far off lies on the ground
+alone. Foes are each player's own, so the others do not see them limp.
+
+Not built: limp horses (a 44-bone skinned quadruped; it would need its own body of parts and joints).
 Design of the solids: `docs/superpowers/specs/2026-11-15-ragdoll-solids-design.md`.
 
 ## Hooks for what comes next

@@ -7,7 +7,7 @@ import { beforeAll, expect, test } from 'bun:test';
 import { elevation, waterLevel } from '../src/lib/terrainMath';
 import { DEFAULT_SEED as SEED, PLAYER } from '../src/lib/constants';
 import { CombatWorld, createCombatInput } from '../src/lib/combat/world';
-import { spawnCamp } from '../src/lib/combat/foes';
+import { harmFoe, spawnCamp } from '../src/lib/combat/foes';
 import { freeRocks, resetRocks } from '../src/lib/rocks/field';
 import { trunksNear } from '../src/lib/forest/collision';
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
@@ -180,5 +180,95 @@ test('in the game: thrown, the hero is the engine’s limp body till it gets up,
   expect(ses.limping).toBe(false);
   // (it went the way it was thrown)
   expect((s.x - F.x) * SX + (s.z - F.z) * CZ).toBeGreaterThan(1.5);
+  ses.dispose();
+});
+
+test('in the game: two foes slain as the hero is thrown lie limp, each its own engine body, drawn from it; gone with the corpses', async () => {
+  const ses = await scene();
+  const s = createHeroState(F.x, F.z, F.yaw, SEED), w = new CombatWorld(s, SEED), inp = createCombatInput(), rig = createHeroRig();
+  w.campsOn = false;
+  w.rockPhysics = ses;
+  // (two foes 4 m ahead, 1.5 m either side, facing the hero; a few frames to stand them in their rigs)
+  const foes = [-1, 1].map((side) => w.spawnFoe(0, F.x + SX * 4 + CZ * side * 1.5, F.z + CZ * 4 - SX * side * 1.5, F.yaw + Math.PI)!);
+  for (const f of foes) { f.roused = true; f.mind = 'stun'; f.t = -1e3; }
+  for (let k = 0; k < 10; k++) { w.step(DT, inp); await Promise.resolve(); }
+  const at = foes.map((f) => (f.body.x - F.x) * SX + (f.body.z - F.z) * CZ);
+  for (const f of foes) expect(harmFoe(f, 999, F.x, F.z, 6, false)).toBe(true);
+  updateHeroRig(rig, s, DT, w.pose);
+  w.heroLocal = rig.local;
+  w.throwHero(-SX * 5, 3, -CZ * 5, rig.local);
+  let most = 0, drawn = 0, frames = 0;
+  const far = [0, 0];
+  for (let k = 0; k < 60 * 8 && (foes.some((f) => f.live) || w.act !== 'idle'); k++) {
+    w.step(DT, inp); updateHeroRig(rig, w.hero, w.heroDt, w.pose);
+    // (the world steps the engine: CombatWorld.stepStones)
+    await Promise.resolve();
+    most = Math.max(most, ses.limpCount);
+    foes.forEach((f, i) => {
+      if (!f.live) return;
+      frames++;
+      // (drawn from its body: the rig's pelvis is the limp body's)
+      const R = f.pose.rag, P = 3 * JOINT.pelvis, L = f.rig.local, b = f.body, yaw = b.yaw + f.rig.spin;
+      const x = b.x + Math.cos(yaw) * L[P] + Math.sin(yaw) * L[P + 2], z = b.z - Math.sin(yaw) * L[P] + Math.cos(yaw) * L[P + 2];
+      if (R && f.pose.ragW === 1 && Math.hypot(x - R[P], z - R[P + 2]) < 0.05) drawn++;
+      far[i] = Math.max(far[i], (f.body.x - F.x) * SX + (f.body.z - F.z) * CZ - at[i]);
+    });
+  }
+  console.log(`two foes slain, the hero thrown: at most ${most} engine bodies; foes drawn limp ${drawn} of ${frames} frames, knocked on ${far.map((d) => d.toFixed(2)).join(', ')} m`);
+  expect(most).toBe(3);
+  expect(foes.every((f) => !f.live)).toBe(true);
+  expect(drawn).toBeGreaterThanOrEqual(frames - 4);
+  // (flung at the blow's knock, 6 m/s: a few metres, not twice as far)
+  for (const d of far) { expect(d).toBeGreaterThan(0.5); expect(d).toBeLessThan(6); }
+  for (let i = 0; i < 12; i++) await step(ses, s.x, s.y, s.z);
+  expect(ses.limpCount).toBe(0);
+  ses.dispose();
+});
+
+test('in the game: a foe knocked flat goes limp, is handed back to its rig without a jump, and gets up', async () => {
+  const ses = await scene();
+  const s = createHeroState(F.x, F.z, F.yaw, SEED), w = new CombatWorld(s, SEED), inp = createCombatInput();
+  w.campsOn = false;
+  w.rockPhysics = ses;
+  const f = w.spawnFoe(0, F.x + SX * 4, F.z + CZ * 4, F.yaw + Math.PI)!;
+  f.roused = true; f.mind = 'stun'; f.t = -1e3;
+  for (let k = 0; k < 10; k++) { w.step(DT, inp); await Promise.resolve(); }
+  const at = (f.body.x - F.x) * SX + (f.body.z - F.z) * CZ;
+  harmFoe(f, 1, F.x, F.z, 6, true);
+  // (read through a call: TypeScript still thinks it 'stun', as set above)
+  const mind = (): string => f.mind;
+  expect(mind()).toBe('down');
+  const pelvis = () => {
+    const P = 3 * JOINT.pelvis, L = f.rig.local, b = f.body, yaw = b.yaw + f.rig.spin;
+    return [b.x + Math.cos(yaw) * L[P] + Math.sin(yaw) * L[P + 2], b.y + L[P + 1], b.z - Math.sin(yaw) * L[P] + Math.cos(yaw) * L[P + 2]];
+  };
+  let last: number[] | null = null, jump = 0, limp = 0, most = 0, lyingLimp = 0, lay: number[] | null = null, handed = Infinity;
+  for (let k = 0; k < 60 * 3 && mind() === 'down'; k++) {
+    w.step(DT, inp);
+    await Promise.resolve();
+    most = Math.max(most, ses.limpCount);
+    if (f.pose.ragW === 1) limp++;
+    // (still limp when it starts getting up: it would rise from where its rig lay, not its body)
+    if (f.pose.act !== 'down' && f.pose.ragW > 0) lyingLimp++;
+    const p = pelvis();
+    // (the first frame takes it from its standing rig; after that the drawn pelvis moves as a body does)
+    if (last && limp > 1) jump = Math.max(jump, Math.hypot(p[0] - last[0], p[1] - last[1], p[2] - last[2]));
+    last = p;
+    // (where the body last lay, and how far from it the rig lies once it has the body back)
+    if (f.pose.ragW === 1) lay = p;
+    else if (lay && f.pose.ragW === 0 && handed === Infinity) handed = Math.hypot(p[0] - lay[0], p[2] - lay[2]);
+  }
+  const on = (f.body.x - F.x) * SX + (f.body.z - F.z) * CZ - at;
+  console.log(`knocked flat: limp ${limp} frames on ${most} engine body, knocked on ${on.toFixed(2)} m, drawn pelvis moved at most ${(jump * 100).toFixed(1)} cm a frame, lying ${(handed * 100).toFixed(1)} cm from where the body lay once handed back`);
+  expect(f.live).toBe(true);
+  expect(mind()).not.toBe('down');
+  expect(most).toBe(1);
+  expect(limp).toBeGreaterThan(20);
+  expect(lyingLimp).toBe(0);
+  expect(on).toBeGreaterThan(0.5);
+  expect(jump).toBeLessThan(0.25);
+  expect(handed).toBeLessThan(0.4);
+  for (let i = 0; i < 12; i++) { w.step(DT, inp); await Promise.resolve(); }
+  expect(ses.limpCount).toBe(0);
   ses.dispose();
 });
