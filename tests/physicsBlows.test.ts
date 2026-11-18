@@ -10,7 +10,7 @@ import { PROP_TIER } from '../src/lib/rocks/tiers';
 import { freeRocks, resetRocks, type RockBody } from '../src/lib/rocks/field';
 import { PHYS, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
-import { DRAW } from '../src/lib/physics/props';
+import { DRAW, PLATE } from '../src/lib/physics/props';
 import { ruinSiteAt } from '../src/lib/ruins';
 
 // (a ruin whose platform's −u end stands 1.02 m over the land, as in physicsBridges.test.ts)
@@ -67,7 +67,7 @@ test('a drawbridge deck lowered onto a hero on the land strikes them as fast as 
   const ses = new PhysicsSession(J, SEED, async (x0, z0, n, s, oy) => sampleWindow(E, x0, z0, n, s, oy), site.x, site.top, site.z);
   const idle = (h?: Hero) => { ses.frame(DT, site.x, site.top, site.z, h); for (const r of freeRocks()) if (r.state === 'flying' || r.state === 'rolling') ses.stepRock(r, DT); };
   for (let i = 0; i < 120; i++) { idle(); await Promise.resolve(); }
-  const parts = freeRocks().filter((r) => r.tier === PROP_TIER && r.ix >= DRAW.from && r.ix < DRAW.from + 65536);
+  const parts = freeRocks().filter((r) => r.tier === PROP_TIER && r.ix >= DRAW.from && r.ix < PLATE.from);
   const deck = parts.find((r) => (r.iz & 1) === 0)!, lever = parts.find((r) => (r.iz & 1) === 1)!;
   // (on the land 2 m out from the platform's end, under where the deck comes down: u along the front, from the site's middle)
   const yaw = site.boxes[0].yaw, cs = Math.cos(yaw), sn = Math.sin(yaw), u = -site.boxes[0].hx - 2;

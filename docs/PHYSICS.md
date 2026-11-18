@@ -528,6 +528,35 @@ Not built: other players told of a pull (their deck is moved by the owner's mess
 by no one there stays up); a slower, heavier lowering (the motor brings it down in under 0.5 s); the deck drawn as
 planks and the lever as a lever (stretched crates, kind 8); drawbridges on the sky ruins; foes using a lowered deck.
 
+## Pressure plates
+
+The engine's sensors: `PhysicsWorld.addSensor(hx, hy, hz, x, y, z, q…)`, a box that holds nothing up and feels what is
+in it; `touching(h)` is the set of handles in it as of the last step. Its own object layer (`LAYER.SENSOR`) meets the
+moving bodies and the actors' capsules, not the land or static boxes. It is kinematic, never asleep, with
+`mCollideKinematicVsNonDynamic`: a static or sleeping sensor feels only bodies awake, and this one must feel a crate at
+rest and a kinematic capsule. The listener keeps the sets: a contact begun adds, a contact removed takes out (it names
+only engine ids, so the world keeps a handle per id), `remove()` takes the body out of every set. A sensor's contacts
+are not in `contacts` nor `blows`, and `admit` is not asked of them.
+
+A drawbridge's plate: a slab 0.9 × 0.08 × 0.9 m (a flat crate, kind 8; about 65 kg) on the land 1.5 m past the
+platform's −u end and 2.3 m to +v, beside where the deck comes down and clear of it (the lever is at −v), level on the
+highest land under its corners; only where that land is 0.3 m over the water and its slope ≤ 0.5. Pinned where it lies
+(a y hinge of ±0.001 rad), so weight does not shove it. Named ix = `PLATE.from` (`DRAW.from` + 32768) + the ruin's cell
+x, iz = its cell z; `stoneClass` is 0 for it (a DRAW name). Each frame the session keeps a sensor over each plate in
+play (0.9 × 0.3 × 0.9 m, from 0.05 m under its top to 0.25 over), remade when the plate's handle changes. Weight coming
+onto it (an actor's capsule, or an object of 40 kg or more that is not the plate) lowers the deck as a pull does. It
+only lowers: the lever raises it again, weight or not, and weight held on it does nothing more.
+
+Measured (`tests/physicsPlates.test.ts`, the drawbridge ruin of physicsBridges): a 0.4 m box dropped through a sensor
+onto a floor is felt there at rest and asleep, and not once removed; a capsule walked in is felt at 0.4 m off the
+middle, not at 1 m, going in and coming out. At the ruin, the hero standing on the plate, and a 0.8 m crate dropped on it, each lowered the
+deck within 240 frames (its upright −0.339: past flat, down the slope); a 0.2 m crate (about 8 kg) and the hero standing
+2.5 m off did not; the lever raised the deck again with the crate still on the plate. Not run in the real game (no bench).
+
+Not built: a held plate (the deck raised again as the weight leaves: a deck rising under the hero would fling them);
+the plate sinking under weight (a slider joint with a spring); plates for gates; other players told (as a pull); the
+plate drawn as a stone slab (a flat crate).
+
 ## Water wheels
 
 A cell of 256 m whose river flows 0.4 m/s or more somewhere has a water wheel there: the first point of an 8 × 8 look
@@ -848,7 +877,7 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 ## Checking it
 
 ```
-bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts tests/physicsWater.test.ts tests/physicsImpacts.test.ts tests/physicsGates.test.ts tests/physicsBridges.test.ts tests/physicsWheels.test.ts tests/physicsBlows.test.ts
+bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts tests/physicsWater.test.ts tests/physicsImpacts.test.ts tests/physicsGates.test.ts tests/physicsBridges.test.ts tests/physicsWheels.test.ts tests/physicsBlows.test.ts tests/physicsPlates.test.ts
 bun bench/physics.ts            # headless Chrome: off fetches no engine code, on starts the session
 bun bench/physics.ts --cost     # the frame's CPU time, off / on / on / off
 bun bench/physicsSync.ts        # two players, three throws (needs `node server.mjs` running)

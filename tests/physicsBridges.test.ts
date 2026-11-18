@@ -11,7 +11,7 @@ import { collideRocks, freeRocks, resetRocks, type RockBody } from '../src/lib/r
 import { ruinSiteAt, type RuinSite } from '../src/lib/ruins';
 import { PHYS, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
-import { DRAW, Props } from '../src/lib/physics/props';
+import { DRAW, PLATE, Props } from '../src/lib/physics/props';
 
 const DT = PHYS.dt, E = (x: number, z: number) => elevation(x, z, SEED, 0);
 let J: JoltModule;
@@ -22,7 +22,7 @@ const BRIDGED: [number, number] = [16014.7, 20969.5];
 // (the ruin 418 m from the spawn: 0.29 m)
 const UNBRIDGED: [number, number] = [18826.4, 20899.1];
 
-const pieces = () => freeRocks().filter((b) => b.tier === PROP_TIER && b.ix >= DRAW.from && b.ix < DRAW.from + 65536);
+const pieces = () => freeRocks().filter((b) => b.tier === PROP_TIER && b.ix >= DRAW.from && b.ix < PLATE.from);
 const deckOf = () => pieces().find((b) => (b.iz & 1) === 0)!;
 const leverOf = () => pieces().find((b) => (b.iz & 1) === 1)!;
 const step = (ses: PhysicsSession, x: number, y: number, z: number) => {

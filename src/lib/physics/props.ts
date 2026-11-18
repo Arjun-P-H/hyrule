@@ -11,7 +11,7 @@ import { campInCell, campsNear, spawnCamp, type Camp } from '../combat/foes';
 import { hash01 } from '../noise';
 import { addFree, dropRock, freeRocks, looseBody, movedRock, type RockBody } from '../rocks/field';
 import { PROP_TIER } from '../rocks/tiers';
-import { ruinSitesNear, siteInCell } from '../ruins';
+import { ruinSitesNear, siteInCell, type RuinSite } from '../ruins';
 import type { Pin } from './joints';
 import { elevation, lastFlow, lastIce, lastLava, slope, surfaceAt, waterLevel } from '../terrainMath';
 
@@ -37,6 +37,12 @@ export const DRAW = { from: 393216, to: 524288, size: 0.9, deck: [0.2, 3, 2.4], 
  * river's at the middle of its foot at `ease` /s. Named (from + its cell x, its
  * cell z), up to `to` (the conjured).
  */
+/**
+ * A drawbridge's pressure plate: a slab `wide` × `thick` × `wide` m on the land `at` (u past the platform's −u end, v
+ * off the middle) beside where the deck comes down, pinned where it lies; `weight` kg or an actor on it lowers the
+ * deck. Only where the land there is dry and gentle. Named (from + the ruin's cell x, its cell z), up to WHEEL.from.
+ */
+export const PLATE = { from: DRAW.from + 32768, size: 0.9, wide: 0.9, thick: 0.08, at: [1.5, 2.3], weight: 40 } as const;
 export const WHEEL = { from: 458752, to: 524288, cell: 256, grid: 8, r: 1.2, wide: 0.4, dip: 0.45, bed: 0.15, flow: 0.4, ease: 0.5 } as const;
 
 /** What object n of a camp is: [kind, size] (crate, crate, barrel, big crate). */
@@ -64,6 +70,7 @@ export class Props {
       this.make(ix, iz, true); this.make(ix, iz + 1, true);
       const dx = ix - GATE.from + DRAW.from;
       this.make(dx, iz, true); this.make(dx, iz + 1, true);
+      this.make(dx - DRAW.from + PLATE.from, iz / 2, true);
     }
     const c = WHEEL.cell, d = PROPS.in + WHEEL.r;
     // shortcut: none west of x = 0 (a negative cell's name would fall among DRAW's), as gates; name them apart if the world goes there
@@ -117,6 +124,7 @@ export class Props {
 
   private build(ix: number, iz: number, out: boolean): Known | null {
     if (ix >= WHEEL.from) return this.wheel(ix, iz, out);
+    if (ix >= PLATE.from) return this.plate(ix, iz, out);
     if (ix >= DRAW.from) return this.bridge(ix, iz, out);
     if (ix >= GATE.from) return this.leaf(ix, iz, out);
     const cz = Math.floor(iz / 8), n = ((iz % 8) + 8) % 8, m = n & 3, seed = this.seed;
@@ -164,11 +172,9 @@ export class Props {
   /** The deck (n 0) or lever (n 1) of the drawbridge of the ruin in cell (ix − DRAW.from, ⌊iz/2⌋), or null. */
   private bridge(ix: number, iz: number, out: boolean): Known | null {
     const cz = Math.floor(iz / 2), n = iz - 2 * cz, s = siteInCell(ix - DRAW.from, cz, this.seed), D = DRAW;
-    if (!s) return null;
+    const g = s ? this.landing(s) : null;
+    if (!s || g === null) return null;
     const yaw = s.boxes[0].yaw, cs = Math.cos(yaw), sn = Math.sin(yaw), hx = s.boxes[0].hx, y0 = s.top + 0.05;
-    // (a sky island's ruin stands far over the land below: never in the drop)
-    const fx = s.x - cs * (hx + D.out), fz = s.z + sn * (hx + D.out), g = elevation(fx, fz, this.seed, 0);
-    if (s.top - g < D.drop[0] || s.top - g > D.drop[1] || g < waterLevel(fx, fz, this.seed) + 0.3) return null;
     const [w, h, t] = n === 0 ? D.deck : D.lever, [pu, pv] = n === 0 ? [-hx, 0] : [-hx + D.at[0], D.at[1]];
     // (lowered, the deck's outer face lies on the land: its far end 3 m down the slope from its foot)
     const down = Math.PI / 2 + Math.asin(Math.min(1, (y0 - g) / h));
@@ -183,6 +189,33 @@ export class Props {
     b.x = px + cs * du; b.z = pz - sn * du; b.y = y0 + dy;
     movedRock(b);
     this.pin?.(b, { x: px, y: y0, z: pz, ax: sn, ay: 0, az: cs, lo, hi, q0: [0, sy, 0, cy] });
+    return { b, out };
+  }
+
+  /** The land's height `DRAW.out` m off ruin s's −u end, where its drawbridge's deck comes down, or null: it has none. */
+  private landing(s: RuinSite): number | null {
+    const cs = Math.cos(s.boxes[0].yaw), sn = Math.sin(s.boxes[0].yaw), o = s.boxes[0].hx + DRAW.out, D = DRAW;
+    // (a sky island's ruin stands far over the land below: never in the drop)
+    const fx = s.x - cs * o, fz = s.z + sn * o, g = elevation(fx, fz, this.seed, 0);
+    return s.top - g < D.drop[0] || s.top - g > D.drop[1] || g < waterLevel(fx, fz, this.seed) + 0.3 ? null : g;
+  }
+
+  /** The pressure plate of the drawbridge of the ruin in cell (ix − PLATE.from, iz), or null. */
+  private plate(ix: number, iz: number, out: boolean): Known | null {
+    const s = siteInCell(ix - PLATE.from, iz, this.seed), P = PLATE, seed = this.seed;
+    if (!s || this.landing(s) === null) return null;
+    const yaw = s.boxes[0].yaw, cs = Math.cos(yaw), sn = Math.sin(yaw), u = -s.boxes[0].hx - P.at[0], v = P.at[1];
+    const x = s.x + cs * u + sn * v, z = s.z - sn * u + cs * v;
+    if (elevation(x, z, seed, 0) < waterLevel(x, z, seed) + 0.3 || slope(x, z, seed) > 0.5) return null;
+    // (it rests on the highest of the land under its corners)
+    let top = -Infinity;
+    for (const [a, c] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) top = Math.max(top, elevation(x + (cs * a + sn * c) * P.wide / 2, z + (cs * c - sn * a) * P.wide / 2, seed, 0));
+    const b = looseBody(PROP_TIER, ix, iz, 8, P.size, Math.floor(hash01(ix, iz, seed + 23002) * 2 ** 32), P.wide / P.size, P.thick / P.size, P.wide / P.size);
+    b.x = x; b.z = z; b.y = top + P.thick / 2 + 0.01;
+    b.qy = Math.sin(yaw / 2); b.qw = Math.cos(yaw / 2);
+    movedRock(b);
+    // (pinned where it lies, a hinge with no play: weight on it does not shove it off)
+    this.pin?.(b, { x, y: b.y, z, ax: 0, ay: 1, az: 0, lo: -0.001, hi: 0.001, q0: [0, b.qy, 0, b.qw] });
     return { b, out };
   }
 

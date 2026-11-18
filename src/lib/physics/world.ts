@@ -43,9 +43,9 @@ export const PHYS = {
 
 /** Object layers. STATIC: the land, trunks, rocks that never moved. MOVING: dynamic bodies. ACTOR: the kinematic
  *  stand-ins of the hero, foes and beasts, which push MOVING bodies and touch nothing else. */
-export const LAYER = { STATIC: 0, MOVING: 1, ACTOR: 2 } as const;
+export const LAYER = { STATIC: 0, MOVING: 1, ACTOR: 2, SENSOR: 3 } as const;
 
-type BodyKind = 'dynamic' | 'static' | 'actor';
+type BodyKind = 'dynamic' | 'static' | 'actor' | 'sensor';
 
 /** Loads the engine (its own chunk: nothing of it is fetched until this is called). */
 export async function loadJolt(): Promise<JoltModule> {
@@ -70,6 +70,10 @@ export class PhysicsWorld {
   private bi: Jolt.BodyInterface;
   private bodies: (Jolt.Body | null)[] = [];
   private kinds: BodyKind[] = [];
+  /** A body's handle by its engine id (index and sequence), for the listener's removed contacts, which name only ids. */
+  private byId = new Map<number, number>();
+  /** What each sensor holds now (handles), kept by the listener. */
+  private sensed = new Map<number, Set<number>>();
   private spare: number[] = [];
   // (a joint's handle is never given out twice: a body's removal takes its joints, and whoever still holds such a
   // handle must not find a later joint under it)
@@ -119,19 +123,22 @@ export class PhysicsWorld {
     this.J = J;
     this.ox = ox; this.oy = oy; this.oz = oz;
     const s = new J.JoltSettings();
-    const pair = new J.ObjectLayerPairFilterTable(3);
+    const pair = new J.ObjectLayerPairFilterTable(4);
     pair.EnableCollision(LAYER.STATIC, LAYER.MOVING);
     pair.EnableCollision(LAYER.MOVING, LAYER.MOVING);
     pair.EnableCollision(LAYER.ACTOR, LAYER.MOVING);
+    pair.EnableCollision(LAYER.SENSOR, LAYER.MOVING);
+    pair.EnableCollision(LAYER.SENSOR, LAYER.ACTOR);
     const bpStill = new J.BroadPhaseLayer(0), bpMove = new J.BroadPhaseLayer(1);
-    const bp = new J.BroadPhaseLayerInterfaceTable(3, 2);
+    const bp = new J.BroadPhaseLayerInterfaceTable(4, 2);
     bp.MapObjectToBroadPhaseLayer(LAYER.STATIC, bpStill);
     bp.MapObjectToBroadPhaseLayer(LAYER.MOVING, bpMove);
     bp.MapObjectToBroadPhaseLayer(LAYER.ACTOR, bpMove);
+    bp.MapObjectToBroadPhaseLayer(LAYER.SENSOR, bpMove);
     J.destroy(bpStill); J.destroy(bpMove);
     s.mObjectLayerPairFilter = pair;
     s.mBroadPhaseLayerInterface = bp;
-    s.mObjectVsBroadPhaseLayerFilter = new J.ObjectVsBroadPhaseLayerFilterTable(s.mBroadPhaseLayerInterface, 2, s.mObjectLayerPairFilter, 3);
+    s.mObjectVsBroadPhaseLayerFilter = new J.ObjectVsBroadPhaseLayerFilterTable(s.mBroadPhaseLayerInterface, 2, s.mObjectLayerPairFilter, 4);
     this.jolt = new J.JoltInterface(s);
     J.destroy(s);
     this.sys = this.jolt.GetPhysicsSystem();
@@ -156,6 +163,7 @@ export class PhysicsWorld {
       const yes = J.ValidateResult_AcceptAllContactsForThisBodyPair;
       if (!this.admit) return yes;
       const b1 = J.wrapPointer(p1, J.Body), b2 = J.wrapPointer(p2, J.Body), h1 = b1.GetUserData() - 1, h2 = b2.GetUserData() - 1;
+      if (this.kinds[h1] === 'sensor' || this.kinds[h2] === 'sensor') return yes;
       const a1 = this.kinds[h1] === 'actor';
       if (!a1 && this.kinds[h2] !== 'actor') return yes;
       // (the speed of the other's point that touches: a crate turning in place strikes with its corner)
@@ -164,10 +172,18 @@ export class PhysicsWorld {
       return this.admit(a1 ? h2 : h1, a1 ? h1 : h2, Math.hypot(v[0], v[1], v[2])) ? yes : J.ValidateResult_RejectAllContactsForThisBodyPair;
     };
     L.OnContactPersisted = () => {};
-    L.OnContactRemoved = () => {};
+    L.OnContactRemoved = (pp: number) => {
+      const p = J.wrapPointer(pp, J.SubShapeIDPair);
+      const h1 = this.byId.get(p.GetBody1ID().GetIndexAndSequenceNumber()), h2 = this.byId.get(p.GetBody2ID().GetIndexAndSequenceNumber());
+      if (h1 === undefined || h2 === undefined) return;
+      this.sensed.get(h1)?.delete(h2);
+      this.sensed.get(h2)?.delete(h1);
+    };
     L.OnContactAdded = (p1: number, p2: number, pm: number) => {
       const b1 = J.wrapPointer(p1, J.Body), b2 = J.wrapPointer(p2, J.Body), m = J.wrapPointer(pm, J.ContactManifold);
       const h1 = b1.GetUserData() - 1, h2 = b2.GetUserData() - 1, a1 = this.kinds[h1] === 'actor', a2 = this.kinds[h2] === 'actor';
+      const s1 = this.sensed.get(h1), s2 = this.sensed.get(h2);
+      if (s1 || s2) { s1?.add(h2); s2?.add(h1); return; }
       const out = a1 || a2 ? this.blows : this.contacts;
       if ((a1 && a2) || out.length >= PHYS.contactMax * 6) return;
       const p = m.GetWorldSpaceContactPointOn1(0), px = p.GetX(), py = p.GetY(), pz = p.GetZ(), n = m.mWorldSpaceNormal;
@@ -205,9 +221,15 @@ export class PhysicsWorld {
     const J = this.J;
     this.rv.Set(x - this.ox, y - this.oy, z - this.oz);
     this.q.Set(qx, qy, qz, qw);
-    const type = kind === 'dynamic' ? J.EMotionType_Dynamic : kind === 'actor' ? J.EMotionType_Kinematic : J.EMotionType_Static;
-    const layer = kind === 'dynamic' ? LAYER.MOVING : kind === 'actor' ? LAYER.ACTOR : LAYER.STATIC;
+    const type = kind === 'dynamic' ? J.EMotionType_Dynamic : kind === 'actor' || kind === 'sensor' ? J.EMotionType_Kinematic : J.EMotionType_Static;
+    const layer = kind === 'dynamic' ? LAYER.MOVING : kind === 'actor' ? LAYER.ACTOR : kind === 'sensor' ? LAYER.SENSOR : LAYER.STATIC;
     const cs = new J.BodyCreationSettings(shape, this.rv, this.q, type, layer);
+    if (kind === 'sensor') {
+      // (kinematic and never asleep: a sensor that sleeps, or is static, feels only bodies awake; this one feels a crate at rest, and the actors)
+      cs.mIsSensor = true;
+      cs.mCollideKinematicVsNonDynamic = true;
+      cs.mAllowSleeping = false;
+    }
     cs.mFriction = 0.5;
     cs.mRestitution = 0;
     if (kind === 'dynamic') {
@@ -224,6 +246,8 @@ export class PhysicsWorld {
     this.bi.AddBody(body.GetID(), kind === 'static' ? J.EActivation_DontActivate : J.EActivation_Activate);
     this.bodies[h] = body;
     this.kinds[h] = kind;
+    this.byId.set(body.GetID().GetIndexAndSequenceNumber(), h);
+    if (kind === 'sensor') this.sensed.set(h, new Set());
     if (kind === 'dynamic') {
       this.dyn.push(h);
       if ((h + 1) * POSE > this.cur.length) {
@@ -241,6 +265,18 @@ export class PhysicsWorld {
     this.v.Set(hx, hy, hz);
     return this.add(new this.J.BoxShape(this.v, Math.min(0.05, 0.2 * Math.min(hx, hy, hz)), undefined), x, y, z, qx, qy, qz, qw, kind);
   }
+
+  /**
+   * A box that holds nothing up and feels what is in it (touching()): moving bodies, awake or at rest, and actors.
+   * Its contacts are not in `contacts` nor `blows`.
+   */
+  addSensor(hx: number, hy: number, hz: number, x: number, y: number, z: number, qx = 0, qy = 0, qz = 0, qw = 1): number {
+    this.v.Set(hx, hy, hz);
+    return this.add(new this.J.BoxShape(this.v, 0, undefined), x, y, z, qx, qy, qz, qw, 'sensor');
+  }
+
+  /** The handles of what sensor h holds now (as of the last step). */
+  touching(h: number): ReadonlySet<number> { return this.sensed.get(h)!; }
 
   addSphere(r: number, x: number, y: number, z: number, kind: BodyKind = 'dynamic'): number {
     return this.add(new this.J.SphereShape(r, undefined), x, y, z, 0, 0, 0, 1, kind);
@@ -302,6 +338,9 @@ export class PhysicsWorld {
     if (!b) return;
     // (the engine wants a joint gone before either of its bodies)
     for (const [j, o] of this.joints) if (o.a === h || o.b === h) this.unjoin(j);
+    this.byId.delete(b.GetID().GetIndexAndSequenceNumber());
+    this.sensed.delete(h);
+    for (const s of this.sensed.values()) s.delete(h);
     this.bi.RemoveBody(b.GetID());
     this.bi.DestroyBody(b.GetID());
     this.bodies[h] = null;

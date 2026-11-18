@@ -17,7 +17,7 @@ import { ROCK_MSG, addFree, dropRock, freeRocks, looseBody, movedRock, rockMeet,
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies } from './rocks';
 import { Joints, type Pin } from './joints';
-import { DRAW, Props, WHEEL } from './props';
+import { DRAW, PLATE, Props, WHEEL } from './props';
 import { Rewinds, viewPick } from './rewind';
 import { Forces } from './forces';
 import { portalPass, type PortalPair } from './portalPass';
@@ -166,8 +166,12 @@ export class PhysicsSession {
   isPuppet = (b: RockBody): boolean => this.puppets.has(b);
   /** The object armed in the hero's hands: at its next rest it sticks to what it rests against. */
   private armed: RockBody | null = null;
-  /** The drawbridges met (deck and lever), whether each is down, and when its lever was last pulled; `go`: a part still driven. */
-  private bridges = new Map<string, { parts: Array<{ b: RockBody; p: Pin; j: number; go: boolean }>; down: boolean; at: number }>();
+  /**
+   * The drawbridges met (deck and lever), whether each is down, and when its lever was last pulled; `go`: a part still
+   * driven. Its pressure plate, the sensor over it (its handle, made for the plate's handle `on`; −1 none) and whether
+   * it was weighed last frame.
+   */
+  private bridges = new Map<string, { parts: Array<{ b: RockBody; p: Pin; j: number; go: boolean }>; down: boolean; at: number; plate?: { b: RockBody; s: number; on: number; felt: boolean } }>();
   /** Joints made and broken, for the other players: sent once. */
   private notes: number[][] = [];
   /** What the hero is pushing; what each foe is (by its body, while the game passes it). */
@@ -239,8 +243,9 @@ export class PhysicsSession {
     this.props = new Props(seed, (b, p) => {
       this.stuck.pin(b, p);
       if (b.ix < DRAW.from || b.ix >= WHEEL.from) return;
-      const key = b.ix + ',' + (b.iz >> 1), g = this.bridges.get(key) ?? { parts: [], down: false, at: -Infinity };
-      g.parts.push({ b, p, j: -1, go: false });
+      const plate = b.ix >= PLATE.from;
+      const key = plate ? b.ix - PLATE.from + DRAW.from + ',' + b.iz : b.ix + ',' + (b.iz >> 1), g = this.bridges.get(key) ?? { parts: [], down: false, at: -Infinity };
+      if (plate) g.plate = { b, s: -1, on: -1, felt: false }; else g.parts.push({ b, p, j: -1, go: false });
       this.bridges.set(key, g);
     });
     this.stuck = new Joints(this.world, this.rocks, CART.friction);
@@ -339,6 +344,7 @@ export class PhysicsSession {
     this.forces.sweep(this.skipForce);
     if (this.forces.now && !free.includes(this.forces.now)) this.forces.drop();
     for (const b of this.stuck.sweep()) this.notes.push(note(b, 5, null));
+    this.weighPlates();
     this.driveBridges();
     // (playing alone nothing takes them)
     if (this.notes.length > 64) this.notes.splice(0, this.notes.length - 64);
@@ -678,6 +684,38 @@ export class PhysicsSession {
       return true;
     }
     return false;
+  }
+
+  /**
+   * Each frame: a sensor kept over each pressure plate in play; weight coming onto one (an actor, or an object of
+   * PLATE.weight kg or more) lowers its drawbridge as a pull does. It only lowers: the lever raises it, weight or not.
+   * shortcut: not held (raised again as the weight leaves: a deck rising under the hero flings them); hold it if a puzzle wants it.
+   */
+  private weighPlates(): void {
+    const w = this.world;
+    for (const g of this.bridges.values()) {
+      const p = g.plate;
+      if (!p) continue;
+      const h = this.rocks.handle(p.b);
+      if (p.s >= 0 && p.on !== h) { w.remove(p.s); p.s = -1; }
+      if (h === undefined) { p.felt = false; continue; }
+      if (p.s < 0) {
+        const b = p.b, top = b.y + PLATE.thick / 2;
+        p.s = w.addSensor(PLATE.wide / 2, 0.15, PLATE.wide / 2, b.x, top + 0.1, b.z, b.qx, b.qy, b.qz, b.qw);
+        p.on = h;
+      }
+      let felt = false;
+      for (const t of w.touching(p.s)) {
+        if (t === h) continue;
+        const r = this.rocks.rock(t);
+        if ((r && w.mass(t) >= PLATE.weight) || (!r && [...this.actors.values()].some((a) => a.h === t))) { felt = true; break; }
+      }
+      if (felt && !p.felt && !g.down) {
+        g.down = true; g.at = this.clock;
+        for (const k of g.parts) { k.go = true; k.j = -1; }
+      }
+      p.felt = felt;
+    }
   }
 
   /**
