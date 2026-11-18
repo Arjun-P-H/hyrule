@@ -444,6 +444,21 @@ describe('hinges', () => {
     w.dispose();
   });
 
+  test('a door hinged to the world (−1) at its edge turns about that edge to its limit and does not fall', () => {
+    const w = new PhysicsWorld(J, G);
+    // a 2 × 2 × 0.1 m door in the air, its edge on the y axis through (0, 2, 0)
+    const d = w.addBox(1, 1, 0.05, 1, 2, 0);
+    const j = w.joinHingeAt(-1, d, 0, 2, 0, 0, 1, 0, -1, 1);
+    w.setVelocity(d, 0, 0, 0, 0, 3, 0);
+    run(w, 120);
+    w.read(d, S);
+    expect(Math.hypot(S[0], S[2])).toBeCloseTo(1, 1);
+    expect(S[1]).toBeCloseTo(2, 1);
+    expect(Math.atan2(-S[2], S[0])).toBeCloseTo(1, 1);
+    expect(w.angle(j)).toBeCloseTo(1, 1);
+    w.dispose();
+  });
+
   test('it is a joint like the fixed one: joined(), unjoin(), gone with a body', () => {
     const { w, a, b, j } = hung(0);
     expect(w.joined(j)).toBe(true);

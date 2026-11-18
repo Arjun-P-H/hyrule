@@ -33,7 +33,8 @@ async function rested(ses: PhysicsSession, b: RockBody): Promise<void> {
 async function scene(): Promise<{ ses: PhysicsSession; c: RockBody }> {
   resetRocks();
   const ses = new PhysicsSession(J, SEED, async (x0, z0, n, s, oy) => sampleWindow(E, x0, z0, n, s, oy), site.x, site.top, site.z);
-  await step(ses, 60);
+  // (the ruin's gate settles on its hinges in its first second, and the stone it woke goes 2 s after)
+  await step(ses, 200);
   let c: RockBody | null = null;
   for (let k = 0; k < 16 && !c; k++) {
     const yaw = k * Math.PI / 8, x = site.x + Math.sin(yaw) * (site.radius + 4), z = site.z + Math.cos(yaw) * (site.radius + 4);

@@ -8,10 +8,13 @@ import type { RockBodies } from './rocks';
 import type { PhysicsWorld } from './world';
 
 type Pair = { a: RockBody; b: RockBody; kind: 'fixed' | 'hinge'; j: number; ha: number; hb: number };
+/** A hinge to the world: about the axis (ax, ay, az) through (x, y, z), from `lo` to `hi` rad of the turn `q0` (the object's when pinned). */
+export type Pin = { x: number; y: number; z: number; ax: number; ay: number; az: number; lo: number; hi: number; q0: readonly [number, number, number, number] };
 
 export class Joints {
   private pairs: Pair[] = [];
   private lifted: RockBody[] = [];
+  private pins: Array<{ b: RockBody; p: Pin; j: number; hb: number }> = [];
   /** `friction`: a hinge's (N·m). */
   constructor(private world: PhysicsWorld, private rocks: RockBodies, private friction = 0) {}
 
@@ -22,6 +25,11 @@ export class Joints {
     if (a === b || this.pairs.some((p) => (p.a === a && p.b === b) || (p.a === b && p.b === a))) return false;
     this.pairs.push({ a, b, kind, j: -1, ha: -1, hb: -1 });
     return true;
+  }
+
+  /** b turns on the world from now on (a gate's leaf on its post): not a pair, so not in `count`, `group` or `forget`. */
+  pin(b: RockBody, p: Pin): void {
+    this.pins.push({ b, p, j: -1, hb: -1 });
   }
 
   /** The engine's joint of the pair (a, b) this frame, or −1 (no such pair, or one of them has no body). */
@@ -74,6 +82,21 @@ export class Joints {
       if (ha < 0 || hb < 0) continue;
       p.j = p.kind === 'hinge' ? this.world.joinHinge(ha, hb, this.friction) : this.world.joinFixed(ha, hb);
       p.ha = ha; p.hb = hb;
+    }
+    for (const n of this.pins) {
+      const hb = this.rocks.handle(n.b) ?? -1;
+      if (n.j >= 0 && this.world.joined(n.j) && hb === n.hb) continue;
+      if (n.j >= 0) this.world.unjoin(n.j);
+      n.j = -1;
+      if (hb < 0) continue;
+      // (its limits are from where it is now: back in play swung open, it is that far through them already)
+      const { p, b } = n, [x0, y0, z0, w0] = p.q0;
+      // (r = q·q0⁻¹, its turn since pinned in world axes; its twist about the axis is how far it has swung)
+      const rx = w0 * b.qx - x0 * b.qw - b.qy * z0 + b.qz * y0, ry = w0 * b.qy - y0 * b.qw - b.qz * x0 + b.qx * z0;
+      const rz = w0 * b.qz - z0 * b.qw - b.qx * y0 + b.qy * x0, rw = w0 * b.qw + x0 * b.qx + y0 * b.qy + z0 * b.qz;
+      const now = 2 * Math.atan2(rx * p.ax + ry * p.ay + rz * p.az, rw);
+      n.j = this.world.joinHingeAt(-1, hb, p.x, p.y, p.z, p.ax, p.ay, p.az, p.lo - now, p.hi - now, this.friction);
+      n.hb = hb;
     }
     return lifted;
   }

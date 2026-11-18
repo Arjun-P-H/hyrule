@@ -152,7 +152,7 @@ function ringOf(seed: number): RuinSite | null {
 // direct-mapped cache (no allocation on a hit: the hero asks every tick).
 type Slot = { ix: number; iz: number; seed: number; site: RuinSite | null };
 const slots: Array<Slot | undefined> = new Array(256);
-function siteInCell(ix: number, iz: number, seed: number): RuinSite | null {
+export function siteInCell(ix: number, iz: number, seed: number): RuinSite | null {
   const k = (Math.imul(ix, 73856093) ^ Math.imul(iz, 19349663) ^ Math.imul(seed, 83492791)) & 255;
   const hit = slots[k];
   if (hit && hit.ix === ix && hit.iz === iz && hit.seed === seed) return hit.site;

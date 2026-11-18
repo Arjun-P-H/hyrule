@@ -6,14 +6,22 @@
  * beyond PROPS.out, where they are left. One missing from play that lies under water sank here: near() never brings it
  * back, but a message from its owner (ofCell) does. One another player says sank (sunk) is gone for good.
  */
-import { FOE } from '../constants';
+import { FOE, RUINS } from '../constants';
 import { campInCell, campsNear, spawnCamp, type Camp } from '../combat/foes';
 import { hash01 } from '../noise';
 import { addFree, dropRock, freeRocks, looseBody, movedRock, type RockBody } from '../rocks/field';
 import { PROP_TIER } from '../rocks/tiers';
+import { ruinSitesNear, siteInCell } from '../ruins';
+import type { Pin } from './joints';
 import { elevation, slope, surfaceAt, waterLevel } from '../terrainMath';
 
 export const PROPS = { ring: 8.5, in: 96, out: 128 } as const;
+/**
+ * A ruin's gate: two leaves between the standing front pillars side by side nearest its middle, each hinged to the
+ * world at its pillar (`gap` m off its face), swinging `swing` rad either way. Named (from + the ruin's cell x, its
+ * cell z·2 + 0 or 1). Size 0.9: too big to break, too tall to take, pushed not climbed.
+ */
+export const GATE = { from: 262144, size: 0.9, tall: 2.8, thick: 0.15, gap: 0.1, swing: 1.5 } as const;
 
 /** What object n of a camp is: [kind, size] (crate, crate, barrel, big crate). */
 const KIND: ReadonlyArray<readonly [number, number]> = [[8, 0.8], [8, 0.8], [9, 0.9], [8, 1.3]];
@@ -25,7 +33,8 @@ export class Props {
   private known = new Map<string, Known | null>();
   private camps: Camp[] = [];
 
-  constructor(private seed: number) {}
+  /** `pin`: told of each gate leaf made, to hinge it to the world. */
+  constructor(private seed: number, private pin?: (b: RockBody, p: Pin) => void) {}
 
   /** Once a frame, (x, z) the hero: makes the objects of camps coming into range, brings in those within PROPS.in, takes out those lying still beyond PROPS.out. */
   near(x: number, z: number): void {
@@ -33,6 +42,10 @@ export class Props {
     for (const c of this.camps) {
       const ix = Math.floor(c.x / FOE.campCell), cz = Math.floor(c.z / FOE.campCell), n0 = c.key < 0 ? 4 : 0;
       for (let n = n0; n < n0 + 4; n++) this.make(ix, cz * 8 + n, true);
+    }
+    for (const r of ruinSitesNear(x, z, PROPS.in + 16, this.seed, 4)) {
+      const ix = GATE.from + Math.floor(r.x / RUINS.cell), iz = Math.floor(r.z / RUINS.cell) * 2;
+      this.make(ix, iz, true); this.make(ix, iz + 1, true);
     }
     const inPlay = freeRocks();
     // shortcut: every known object is looked at each frame (four a camp visited), upgrade to a grid if a session ever knows thousands.
@@ -82,6 +95,7 @@ export class Props {
   }
 
   private build(ix: number, iz: number, out: boolean): Known | null {
+    if (ix >= GATE.from) return this.leaf(ix, iz, out);
     const cz = Math.floor(iz / 8), n = ((iz % 8) + 8) % 8, m = n & 3, seed = this.seed;
     const camp = n < 4 ? campInCell(ix, cz, seed) : spawnCamp(seed);
     if (!camp || Math.floor(camp.x / FOE.campCell) !== ix || Math.floor(camp.z / FOE.campCell) !== cz) return null;
@@ -94,6 +108,33 @@ export class Props {
     b.x = x; b.z = z; b.y = elevation(x, z, seed, 0) + 0.5 * size;
     b.qy = Math.sin(t / 2); b.qw = Math.cos(t / 2);
     movedRock(b);
+    return { b, out };
+  }
+
+  /** Leaf n (0: at the left pillar, 1: the right) of the gate of the ruin in cell (ix − GATE.from, ⌊iz/2⌋), or null. */
+  private leaf(ix: number, iz: number, out: boolean): Known | null {
+    const cz = Math.floor(iz / 2), n = iz - 2 * cz, s = siteInCell(ix - GATE.from, cz, this.seed);
+    if (!s) return null;
+    const yaw = s.boxes[0].yaw, cs = Math.cos(yaw), sn = Math.sin(yaw);
+    // (its pillars are its only 0.6 m-square boxes; the front row is at −v; broken ones are at most 4 m, whole ones 6–9)
+    const row: Array<{ u: number; v: number; up: boolean }> = [];
+    for (const p of s.boxes) {
+      if (p.hx !== 0.6 || p.hz !== 0.6) continue;
+      const dx = p.x - s.x, dz = p.z - s.z, v = sn * dx + cs * dz;
+      if (v < 0) row.push({ u: cs * dx - sn * dz, v, up: p.hy > 2.5 });
+    }
+    row.sort((a, b) => a.u - b.u);
+    let i = -1;
+    for (let k = 0; k + 1 < row.length; k++) if (row[k].up && row[k + 1].up && (i < 0 || Math.abs(row[k].u + row[k + 1].u) < Math.abs(row[i].u + row[i + 1].u))) i = k;
+    if (i < 0) return null;
+    const ua = row[i].u, ub = row[i + 1].u, v = row[i].v, G = GATE;
+    const w = (ub - ua - 1.2 - 2 * G.gap) / 2 - 0.02;
+    const post = n === 0 ? ua + 0.6 + G.gap : ub - 0.6 - G.gap, u = n === 0 ? post + w / 2 : post - w / 2;
+    const b = looseBody(PROP_TIER, ix, iz, 8, G.size, Math.floor(hash01(ix, iz, this.seed + 23002) * 2 ** 32), w / G.size, G.tall / G.size, G.thick / G.size);
+    b.x = s.x + cs * u + sn * v; b.z = s.z - sn * u + cs * v; b.y = s.top + 0.05 + G.tall / 2;
+    b.qy = Math.sin(yaw / 2); b.qw = Math.cos(yaw / 2);
+    movedRock(b);
+    this.pin?.(b, { x: s.x + cs * post + sn * v, y: b.y, z: s.z - sn * post + cs * v, ax: 0, ay: 1, az: 0, lo: -G.swing, hi: G.swing, q0: [0, b.qy, 0, b.qw] });
     return { b, out };
   }
 }

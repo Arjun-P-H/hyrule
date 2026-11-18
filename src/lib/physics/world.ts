@@ -604,12 +604,14 @@ export class PhysicsWorld {
     return this.constrain(st, a, b);
   }
 
+  /** (a = −1: b is joined to the world itself, a gate on its post) */
   private constrain(st: Jolt.TwoBodyConstraintSettings, a: number, b: number): number {
-    const A = this.bodies[a]!, B = this.bodies[b]!;
+    const A = a < 0 ? this.jolt.sGetFixedToWorldBody() :this.bodies[a]!, B = this.bodies[b]!;
     const c = st.Create(A, B);
     this.J.destroy(st);
     this.sys.AddConstraint(c);
-    this.bi.ActivateBody(A.GetID()); this.bi.ActivateBody(B.GetID());
+    if (a >= 0) this.bi.ActivateBody(A.GetID());
+    this.bi.ActivateBody(B.GetID());
     const j = this.nextJoint++;
     this.joints.set(j, { c, a, b });
     return j;

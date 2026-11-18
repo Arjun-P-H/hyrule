@@ -471,10 +471,35 @@ against 0.98; to 90°: at 90.0°, 0.000 rad/s. The cart driven for 2 s on flat l
 In the game (the key, then the stick forward for 2 s): 5.25 m, the hero 0.00 m from the deck's middle, facing 0.000
 rad off the cart's way.
 
-Not built: a water wheel turned by the current, a drawbridge, a gate on hinges (the motors would turn them; nothing
-in the world is placed for them, and `joinHinge` pivots about the second body's middle, not an edge); other players
+Not built: a water wheel turned by the current, a drawbridge (the motors would turn them; nothing in the world is
+placed for them); other players
 told of driving (they see the cart move, as they see it pushed); a driven cart up a slope over 0.3; reversing (the
 stick back turns it round).
+
+## Gates
+
+A ruin whose front row of pillars (its 0.6 m-square boxes at −v in the site's frame) has two standing side by side
+(over 5 m tall) has a gate between them, the pair nearest its middle: two wooden leaves, each 2.8 m tall, 0.15 m thick
+and half the gap between the pillars' faces less 0.1 m at its post and 0.02 m at the middle, standing 0.05 m over the
+platform. Each hangs on its pillar side and swings ±1.5 rad either way (in or out), with the cart's hinge friction (40
+N·m); walking into one swings it open, as the hero pushes a crate (`session.ts`'s shove, nothing new).
+
+- Made by `Props` (`physics/props.ts`, `GATE`), as the camps' crates are: loaded with the ruins within 16 m of the
+  props' reach, named ix = `GATE.from` (262144) + the ruin's cell x, iz = its cell z · 2 + the leaf (0 or 1), so
+  another player names the same leaf from the seed (`ofCell`). Not liftable (`stoneClass` 0), not breakable (0.9 m, over
+  the crate's 0.8).
+- The hinge is to the world: `joinHingeAt(-1, b, …)` joins b to the engine's fixed body (`PhysicsWorld.constrain`), and
+  `Joints.pin(b, p)` keeps it, as it keeps pairs: a leaf that gets a new engine body (back in play) is pinned again, with
+  its limits taken from how far it has already swung (its twist about the axis since it was made). Pins are not pairs:
+  not in `count`, `group` or `forget`.
+
+Measured, the tests (`tests/physicsGates.test.ts`, the ruin 416 m from the spawn, front pillars at u = −10.1 (broken),
+−3.4, 3.4, 10.1): two leaves 2.68 m wide; after 4 s untouched they rest 0.006 m under where they were made, upright
+(tilt 0.0000); walked into at 4 m/s for 1.5 s, a leaf swung 1.504 rad (to its limit) and its hinged edge moved 0.008
+m. A ruin 3 km off with no two standing front pillars side by side has none. Not run in the real game (no bench).
+
+Not built: a lock or a bar; foes and gates untested (foes shove props, so they would likely swing a leaf); the gate drawn as planks
+(it is a stretched crate, kind 8); gates on the portal's ring or the sky ruins.
 
 ## Water
 
@@ -737,7 +762,7 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 ## Checking it
 
 ```
-bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts tests/physicsWater.test.ts tests/physicsImpacts.test.ts
+bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts tests/physicsWater.test.ts tests/physicsImpacts.test.ts tests/physicsGates.test.ts
 bun bench/physics.ts            # headless Chrome: off fetches no engine code, on starts the session
 bun bench/physics.ts --cost     # the frame's CPU time, off / on / on / off
 bun bench/physicsSync.ts        # two players, three throws (needs `node server.mjs` running)

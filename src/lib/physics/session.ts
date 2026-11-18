@@ -228,7 +228,7 @@ export class PhysicsSession {
     this.world = new PhysicsWorld(J, PLAYER.gravity, near64(x), Math.round(y), near64(z));
     this.rocks = new RockBodies(this.world, seed);
     this.obstacles = new Obstacles(this.world, seed);
-    this.props = new Props(seed);
+    this.props = new Props(seed, (b, p) => this.stuck.pin(b, p));
     this.stuck = new Joints(this.world, this.rocks, CART.friction);
     this.rewinds = new Rewinds(this.world, this.rocks, (b) => this.stuck.group(b));
     this.forces = new Forces(this.world, this.rocks);
