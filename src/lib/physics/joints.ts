@@ -24,6 +24,12 @@ export class Joints {
     return true;
   }
 
+  /** The engine's joint of the pair (a, b) this frame, or −1 (no such pair, or one of them has no body). */
+  joint(a: RockBody, b: RockBody): number {
+    const p = this.pairs.find((p) => p.a === a && p.b === b);
+    return p && p.j >= 0 && this.world.joined(p.j) ? p.j : -1;
+  }
+
   /** Every object stuck to b, directly or through others (not b itself). */
   group(b: RockBody): RockBody[] {
     const out = [b];

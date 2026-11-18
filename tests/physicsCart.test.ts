@@ -5,7 +5,7 @@ import { beforeAll, expect, test } from 'bun:test';
 import { elevation, lastLava, surfaceAt, waterLevel } from '../src/lib/terrainMath';
 import { COMBAT, DEFAULT_SEED as SEED, HERO, PLAYER } from '../src/lib/constants';
 import { CombatWorld, createCombatInput } from '../src/lib/combat/world';
-import { createHeroState, heroPushes } from '../src/lib/hero/locomotion';
+import { createHeroState, heroPushes, placeHero } from '../src/lib/hero/locomotion';
 import { createHeroRig, updateHeroRig } from '../src/lib/hero/rig';
 import { spawnCamp } from '../src/lib/combat/foes';
 import { PROP_TIER } from '../src/lib/rocks/tiers';
@@ -292,3 +292,117 @@ test('the hero who walks the cart from its board is never struck by it', async (
   expect(acts.has('hurt')).toBe(false);
   ses.dispose();
 });
+
+// ---- driving (docs/PHYSICS.md, "Motors") ----
+/** A hero standing on the deck's middle: not walking, carried by the cart as the session carries them. */
+type Rider = { x: number; y: number; z: number; vx: number; vz: number; yaw: number };
+const rider = (deck: RockBody): Rider => ({ x: deck.x, y: deck.y + 0.1 + PLAYER.groundBias, z: deck.z, vx: 0, vz: 0, yaw: YAW });
+/** The way the deck faces (its own z). */
+const heading = (b: RockBody) => Math.atan2(2 * (b.qx * b.qz + b.qw * b.qy), 1 - 2 * (b.qx * b.qx + b.qy * b.qy));
+const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
+/** n frames of the rider on the cart, the stick held at (forward, strafe) with the camera looking along cam. */
+function ride(ses: PhysicsSession, h: Rider, n: number, forward = 0, strafe = 0, cam = YAW): void {
+  for (let i = 0; i < n; i++) {
+    const floor = collideRocks(h, h.y, SEED, 0.35, 0.5, 1.7, HERO.walkSlope);
+    h.y = Math.max(E(h.x, h.z), floor) + PLAYER.groundBias;
+    const face = ses.steer(forward, strafe, cam);
+    if (!Number.isNaN(face)) h.yaw = face;
+    ses.frame(DT, h.x, h.y, h.z, h);
+    for (const b of freeRocks()) if (b.state === 'flying' || b.state === 'rolling') ses.stepRock(b, DT);
+  }
+}
+
+test('the hero on the deck drives the cart the way the camera looks, at a steady speed, riding along; let go, it coasts to rest', async () => {
+  const { ses, parts, deck } = await carted();
+  const h = rider(deck);
+  ride(ses, h, 10);
+  expect(ses.steer(1, 0, YAW)).toBeNaN();
+  expect(ses.drive()).toBe(true);
+  expect(ses.driving).toBe(true);
+  const from = along(deck);
+  ride(ses, h, 120, 1);
+  const speed = deck.vx * SX + deck.vz * CZ;
+  console.log(`drive: ${(along(deck) - from).toFixed(2)} m in 2 s, ${speed.toFixed(2)} m/s, heading off by ${wrap(heading(deck) - YAW).toFixed(3)} rad, upright ${up(deck).toFixed(3)}, the hero ${Math.hypot(h.x - deck.x, h.z - deck.z).toFixed(2)} m from the deck's middle`);
+  expect(along(deck) - from).toBeGreaterThan(4);
+  expect(speed).toBeGreaterThan(2.5);
+  expect(speed).toBeLessThan(5);
+  expect(Math.abs(wrap(heading(deck) - YAW))).toBeLessThan(0.2);
+  expect(up(deck)).toBeGreaterThan(0.95);
+  expect(Math.hypot(h.x - deck.x, h.z - deck.z)).toBeLessThan(0.6);
+  expect(h.yaw).toBeCloseTo(heading(deck), 1);
+  expect(ses.driving).toBe(true);
+  // (the stick let go: it slows to a stop under the driver, still driven)
+  ride(ses, h, 90);
+  expect(Math.hypot(deck.vx, deck.vz)).toBeLessThan(0.3);
+  // (pressed again: no longer driven, it rests)
+  expect(ses.drive()).toBe(true);
+  expect(ses.driving).toBe(false);
+  for (let i = 0; i < 600 && moving(parts); i++) ride(ses, h, 1);
+  expect(moving(parts)).toBe(false);
+  ses.dispose();
+}, 30000);
+
+test('the stick held to the side turns it round toward that way', async () => {
+  const { ses, deck } = await carted();
+  const h = rider(deck);
+  ride(ses, h, 10);
+  expect(ses.drive()).toBe(true);
+  ride(ses, h, 90, 0, 1);
+  const turned = wrap(heading(deck) - YAW);
+  console.log(`steer right: turned ${(turned * 180 / Math.PI).toFixed(1)}° in 1.5 s, upright ${up(deck).toFixed(3)}`);
+  expect(turned).toBeGreaterThan(1.0);
+  expect(turned).toBeLessThan(2.2);
+  expect(up(deck)).toBeGreaterThan(0.95);
+  ses.dispose();
+}, 30000);
+
+test('stepping off the deck ends the drive; off it, or with no cart, the press is no drive', async () => {
+  const { ses, deck } = await carted();
+  const h = rider(deck);
+  ride(ses, h, 10);
+  expect(ses.drive()).toBe(true);
+  ride(ses, h, 30, 1);
+  // (off beside it)
+  h.x += CZ * 3; h.z -= SX * 3; h.y = E(h.x, h.z) + PLAYER.groundBias;
+  ride(ses, h, 30, 1);
+  expect(ses.driving).toBe(false);
+  expect(ses.drive()).toBe(false);
+  ses.dispose();
+  const { ses: none } = await scene();
+  expect(none.drive()).toBe(false);
+  none.dispose();
+}, 30000);
+
+test('in the game the cart key on the deck drives it: the hero rides it, facing the way it goes, and does not walk off it', async () => {
+  const { ses } = await scene();
+  const s = createHeroState(F.x, F.z, YAW, SEED);
+  const w = new CombatWorld(s, SEED), inp = createCombatInput(), rig = createHeroRig();
+  w.campsOn = false;
+  w.rockPhysics = ses;
+  expect(ses.cart(hero())).toBe(true);
+  const parts = ses.carted, deck = parts[0];
+  await step(ses, 5); await rested(ses, parts);
+  placeHero(s, deck.x, deck.y + 0.2, deck.z, 0, 0, 0, YAW, SEED);
+  updateHeroRig(rig, s, DT, w.pose);
+  w.heroLocal = rig.local;
+  inp.camYaw = YAW;
+  const go = async (n: number, f: (i: number) => void) => {
+    for (let i = 0; i < n; i++) { f(i); w.step(DT, inp); updateHeroRig(rig, w.hero, w.heroDt, w.pose); await Promise.resolve(); }
+  };
+  const poofs: string[] = [];
+  try {
+    await go(20, () => {});
+    await go(2, (i) => { inp.cart = i === 0; poofs.push(...w.events.slice(0, w.eventCount).map((e) => e.type)); });
+    expect(ses.driving).toBe(true);
+    expect(poofs).not.toContain('poof');
+    const from = along(deck);
+    await go(120, () => { inp.forward = 1; });
+    console.log(`game drive: the cart went ${(along(deck) - from).toFixed(2)} m, the hero ${s.move} ${Math.hypot(s.x - deck.x, s.z - deck.z).toFixed(2)} m from the deck's middle, facing ${wrap(s.yaw - heading(deck)).toFixed(3)} rad off its way`);
+    expect(along(deck) - from).toBeGreaterThan(4);
+    expect(s.move).toBe('ground');
+    expect(Math.hypot(s.x - deck.x, s.z - deck.z)).toBeLessThan(0.6);
+    expect(Math.abs(wrap(s.yaw - heading(deck)))).toBeLessThan(0.3);
+    expect(w.health).toBe(COMBAT.hearts * 4);
+  } finally { heroPushes.on = false; }
+  ses.dispose();
+}, 30000);

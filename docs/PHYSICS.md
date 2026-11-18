@@ -414,9 +414,43 @@ Measured, the real game (`bun bench/physicsSync.ts --cart`, two players, land of
 camp, one run): 6 parts on both screens, the deck 0.09 m from its place; walked into for 3 s the deck went 4.54 m,
 its parts 0.000 m against it, the other player's parts 0.000 m from this one's.
 
-Not built: steering, a seat or riding it as a mount, a horse drawing it, brakes, parts to build one's own from. On
-a slope under 0.3 it rolls off by itself (the camp stands on such a slope). Design:
-`docs/superpowers/specs/2026-11-15-carts-design.md`.
+Not built: a seat, a horse drawing it, parts to build one's own from. On a slope under 0.3 it rolls off by itself
+(the camp stands on such a slope). Driving it: "Motors". Design: `docs/superpowers/specs/2026-11-15-carts-design.md`.
+
+## Motors
+
+A hinge can be driven (`PhysicsWorld`): `motor(j, speed, torque)` turns it at `speed` rad/s with at most `torque` N·m,
+`motorTo(j, angle, torque)` turns it to an angle and holds it there (a spring of 2 Hz, critically damped), `angle(j)` is
+where it stands (NaN for a joint that is gone, on which the others do nothing). A torque of 0 turns the motor off and
+the hinge's friction holds it again. A driven hinge keeps its two bodies awake; turned off, they may sleep (the sleep
+flag is set only when it changes: setting it resets the engine's sleep timer). `addTorque(h, x, y, z)` turns a body
+for the next step. `Joints.joint(a, b)` is the engine's joint between two objects, or -1.
+
+**Driving the cart.** On the deck of its own cart the cart key drives it, and stops it (`session.drive`); elsewhere it
+brings the cart as before. While driving, the stick moves the cart, not the hero (`session.steer`, `DRIVE` in
+`physics/session.ts`): the cart turns towards where the stick points, as seen by the camera, at most 1.6 rad/s, and
+goes at 4 m/s × the stick × how far it already faces that way (none while it faces away). The four wheel hinges are
+motors (150 N·m each, the outer side faster when it turns); the stick let go, they hold the wheels at 0, a brake. The
+hero faces the cart's way and is carried on it. Off the deck for over 0.3 s, or a part taken in hand, and it stops
+driving. The deck it stands on is no blow (`rides`: the rolling-rock strike would hurt its rider over 1.4 m/s). The key, the
+stick and `rides` reach the session from `combat/world.ts` (a few lines, uncommitted with the owner's work).
+
+Why a torque on the deck: the axles are fixed, the wheelbase (1.1 m) is about the track (1.22 m) and the wheels' grip
+is 0.5, so the wheels turning at different speeds scrub and the cart goes straight (measured: 0.0° turned). A yaw
+torque on the deck (5000 · the turn wanted less the turn it has, at most 5000 N·m) turns it, as a driver leaning it
+round would.
+
+Measured, the tests (`tests/physicsMotors.test.ts`, `tests/physicsCart.test.ts`): a wheel on a hinge, 6 rad/s at 20
+N·m: 6.00 rad/s after 1 s and after 2; off, 0.000 rad/s 4 s later; half a second at 0.5 N·m against 5 N·m: 0.10 rad/s
+against 0.98; to 90°: at 90.0°, 0.000 rad/s. The cart driven for 2 s on flat land: 5.26 m, 3.99 m/s, its heading
+0.001 rad off, upright 1.000, the hero 0.00 m from the deck's middle; the stick to the right: 75.3° turned in 1.5 s.
+In the game (the key, then the stick forward for 2 s): 5.25 m, the hero 0.00 m from the deck's middle, facing 0.000
+rad off the cart's way.
+
+Not built: a water wheel turned by the current, a drawbridge, a gate on hinges (the motors would turn them; nothing
+in the world is placed for them, and `joinHinge` pivots about the second body's middle, not an edge); other players
+told of driving (they see the cart move, as they see it pushed); a driven cart up a slope over 0.3; reversing (the
+stick back turns it round).
 
 ## Water
 
@@ -536,8 +570,6 @@ Cost while limp: 68 rays a tick, not measured in milliseconds. Design:
 `docs/superpowers/specs/2026-11-15-ragdoll-solids-design.md`.
 
 ## Hooks for what comes next
-
-A hinge (a wheel) is one more joint kind beside `joinFixed`; the registry in `physics/joints.ts` holds it unchanged.
 
 Tested in `tests/physics.test.ts`, used by nothing yet.
 

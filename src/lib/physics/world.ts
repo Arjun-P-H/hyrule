@@ -439,6 +439,12 @@ export class PhysicsWorld {
     this.bi.AddForce(this.bodies[h]!.GetID(), this.v, this.rv, this.J.EActivation_Activate);
   }
 
+  /** A torque (N·m) on a body for the next step: it turns it without moving it. Call it every step it acts. */
+  addTorque(h: number, tx: number, ty: number, tz: number): void {
+    this.v.Set(tx, ty, tz);
+    this.bi.AddTorque(this.bodies[h]!.GetID(), this.v, this.J.EActivation_Activate);
+  }
+
   /** Puts a body elsewhere at once, its velocity and turning kept (through a portal). */
   teleport(h: number, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number): void {
     this.rv.Set(x - this.ox, y - this.oy, z - this.oz);
@@ -523,6 +529,41 @@ export class PhysicsWorld {
   /** Whether joint j still exists (remove() of either body removes it). */
   joined(j: number): boolean {
     return this.joints.has(j);
+  }
+
+  /** Hinge j's motor: b turned on a at `speed` rad/s about the hinge, with at most `torque` N·m (0: off, the hinge's friction holds it again). Nothing if j is gone or no hinge. */
+  motor(j: number, speed: number, torque: number): void {
+    const h = this.hinge(j, torque);
+    if (!h) return;
+    h.SetTargetAngularVelocity(speed);
+    h.SetMotorState(torque > 0 ? this.J.EMotorState_Velocity : this.J.EMotorState_Off);
+  }
+
+  /** Hinge j's motor: b turned on a to `angle` (rad from where it was joined) and held there, with at most `torque` N·m. */
+  motorTo(j: number, angle: number, torque: number): void {
+    const h = this.hinge(j, torque);
+    if (!h) return;
+    h.SetTargetAngle(angle);
+    h.SetMotorState(torque > 0 ? this.J.EMotorState_Position : this.J.EMotorState_Off);
+  }
+
+  /** Hinge j's angle (rad from where it was joined), or NaN if it is gone. */
+  angle(j: number): number {
+    const o = this.joints.get(j);
+    return o ? this.J.castObject(o.c, this.J.HingeConstraint).GetCurrentAngle() : NaN;
+  }
+
+  private hinge(j: number, torque: number): Jolt.HingeConstraint | null {
+    const o = this.joints.get(j);
+    if (!o || o.c.GetSubType() !== this.J.EConstraintSubType_Hinge) return null;
+    const h = this.J.castObject(o.c, this.J.HingeConstraint), m = h.GetMotorSettings();
+    m.mMaxTorqueLimit = torque; m.mMinTorqueLimit = -torque;
+    // (a motor on wakes what it turns and keeps it awake: asleep at the top of an overshoot, it would stay there; off, it may sleep)
+    if (torque > 0) for (const b of [o.a, o.b]) { const body = this.bodies[b]; if (body) this.bi.ActivateBody(body.GetID()); }
+    // (set only when it changes: allowing sleep restarts the body's sleep timer)
+    const body = this.bodies[o.b];
+    if (body && body.GetAllowSleeping() !== torque <= 0) body.SetAllowSleeping(torque <= 0);
+    return h;
   }
 
   /** Bytes of the engine's heap in use (of a fixed 128 MB): for leak tests. */
