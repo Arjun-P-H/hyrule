@@ -81,7 +81,9 @@ export class CombatSfx {
       case 'fire': this.tone(g, t, 'triangle', 240, 170, 0.16, 0.35); this.burst(g, t, 0.025, 'highpass', 2500, 0.2); break;
       case 'draw': this.burst(g, t, 0.22, 'bandpass', 320, 0.14); break;
       case 'thud': this.burst(g, t, 0.07, 'lowpass', 700, e.a ? 0.45 : 0.3); this.thump(g, t, 110, 0.18); break;
-      case 'splash': this.burst(g, t, 0.35, 'bandpass', 900, 0.35); break;
+      case 'splash': { const k = e.a ? Math.min(1, e.a / 10) : 0.7; this.burst(g, t, 0.2 + 0.2 * k, 'bandpass', 900, 0.1 + 0.35 * k); break; }
+      // (a = closing speed: a tap is a soft knock, a crash a deep boom)
+      case 'impact': { const k = Math.min(1, e.a / 12); this.burst(g, t, 0.05 + 0.05 * k, 'lowpass', 500 + 600 * k, 0.1 + 0.4 * k); this.thump(g, t, 130 - 40 * k, 0.05 + 0.3 * k); break; }
       case 'alert': this.tone(g, t, 'square', 660, 660, 0.07, 0.12); this.tone(g, t + 0.08, 'square', 990, 990, 0.11, 0.12); break;
       case 'down': this.thump(g, t, 90, 0.45); break;
       case 'quake': this.tone(g, t, 'sine', 55, 28, 0.9, 0.9); this.burst(g, t, 0.7, 'lowpass', 260, 0.7); this.thump(g, t, 70, 0.6); break;

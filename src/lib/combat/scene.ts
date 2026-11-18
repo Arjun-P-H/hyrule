@@ -152,14 +152,23 @@ export class CombatScene {
         case 'down': case 'thud': case 'surf':
           this.smoke(e.x, e.y - (e.type === 'down' ? 0.8 : 0), e.z, e.type === 'thud' ? 2 : 4, e.type === 'thud' ? 0.25 : 0.55, 0.36, 0.31, 0.24, 0.55, 0.6, 0.7);
           break;
-        case 'splash':
-          for (let i = 0; i < 10; i++) {
+        case 'impact': {
+          // (as hard as it struck: a nudge puffs, a fall from a cliff throws up a cloud)
+          const k = Math.min(e.a, 16);
+          this.smoke(e.x, e.y, e.z, 1 + Math.round(k / 2), 0.15 + 0.03 * k, 0.36, 0.31, 0.24, 0.55, 0.3 + 0.05 * k, 0.7);
+          break;
+        }
+        case 'splash': {
+          // (a stone or arrow's splash has no a; a floater's is as high as it fell fast)
+          const k = e.a ? Math.min(1.6, e.a / 8) : 1;
+          for (let i = 0; i < Math.round(10 * k); i++) {
             const th = rnd() * 6.283;
-            this.emit(SPRITE.streak, e.x, e.y, e.z, Math.cos(th) * 1.5, 3 + 2 * rnd(), Math.sin(th) * 1.5, 0.45, 0.02, 0.01, 0.9, 0.95, 1, 0.8, 9.8, 0.5);
+            this.emit(SPRITE.streak, e.x, e.y, e.z, Math.cos(th) * 1.5 * k, (3 + 2 * rnd()) * k, Math.sin(th) * 1.5 * k, 0.45, 0.02, 0.01, 0.9, 0.95, 1, 0.8, 9.8, 0.5);
           }
-          this.emit(SPRITE.ring, e.x, e.y + 0.02, e.z, 0, 0, 0, 0.5, 0.1, 0.8, 0.8, 0.9, 1, 0.6);
+          this.emit(SPRITE.ring, e.x, e.y + 0.02, e.z, 0, 0, 0, 0.5, 0.1, 0.8 * k, 0.8, 0.9, 1, 0.6);
           break;
         case 'dodge':
+        }
           if (e.a === 2) this.emit(SPRITE.ring, e.x, e.y, e.z, 0, 0, 0, 0.45, 0.4, 2.2, 0.6, 2.4, 3.2, 0);
           else this.smoke(e.x, e.y - 0.4, e.z, 3, 0.4, 0.36, 0.31, 0.24, 0.45, 0.4, 0.5);
           break;

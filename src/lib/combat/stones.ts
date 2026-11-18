@@ -53,6 +53,9 @@ export const STONE = {
   heroHeavy: 6,
   /** Quarters a light hit and a heavy hit take from the hero. */
   heroQuarters: [1, 2],
+  /** A heavy hit takes a quarter more for each `heroPer` m/s over `heroHeavy`, at most `heroMost` (a heart). */
+  heroPer: 3,
+  heroMost: 4,
   /** A heavy hit throws the hero along the object at this share of its speed, and up at `heroPop` m/s. */
   heroThrow: 0.6,
   heroPop: 3,

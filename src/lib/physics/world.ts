@@ -36,6 +36,9 @@ export const PHYS = {
   /** The origin moves once the player is this far from it (m, across and up). */
   rebaseXZ: 2048,
   rebaseY: 512,
+  /** A contact is a blow (world.contacts) at over this closing speed (m/s); at most `contactMax` of them a frame. */
+  contactMin: 1,
+  contactMax: 32,
 } as const;
 
 /** Object layers. STATIC: the land, trunks, rocks that never moved. MOVING: dynamic bodies. ACTOR: the kinematic
@@ -90,6 +93,13 @@ export class PhysicsWorld {
   private ray: Jolt.RRayCast; private raySet: Jolt.RayCastSettings; private rayHit: Jolt.CastRayClosestHitCollisionCollector;
   private bpMoving: Jolt.DefaultBroadPhaseLayerFilter; private olMoving: Jolt.DefaultObjectLayerFilter;
   private anyBody: Jolt.BodyFilter; private anyShape: Jolt.ShapeFilter;
+  private listener: Jolt.ContactListenerJS;
+  /**
+   * The blows of the last advance(): per contact begun at a closing speed over PHYS.contactMin m/s, six numbers: the
+   * two bodies' handles (−1: one not made here), where they met (x, y, z), and the speed at which they closed (m/s).
+   * An actor's contacts are its own walk, and are not in it.
+   */
+  readonly contacts: number[] = [];
 
   constructor(J: JoltModule, gravity: number, ox = 0, oy = 0, oz = 0) {
     this.J = J;
@@ -126,6 +136,27 @@ export class PhysicsWorld {
     this.anyBody = new J.BodyFilter();
     this.anyShape = new J.ShapeFilter();
     this.setGravity(gravity);
+    // (called inside the engine's step: it only notes numbers, and never calls back into the engine)
+    const L = this.listener = new J.ContactListenerJS();
+    L.OnContactValidate = () => J.ValidateResult_AcceptAllContactsForThisBodyPair;
+    L.OnContactPersisted = () => {};
+    L.OnContactRemoved = () => {};
+    L.OnContactAdded = (p1: number, p2: number, pm: number) => {
+      if (this.contacts.length >= PHYS.contactMax * 6) return;
+      const b1 = J.wrapPointer(p1, J.Body), b2 = J.wrapPointer(p2, J.Body), m = J.wrapPointer(pm, J.ContactManifold);
+      const h1 = b1.GetUserData() - 1, h2 = b2.GetUserData() - 1;
+      if (this.kinds[h1] === 'actor' || this.kinds[h2] === 'actor') return;
+      const p = m.GetWorldSpaceContactPointOn1(0), px = p.GetX(), py = p.GetY(), pz = p.GetZ(), n = m.mWorldSpaceNormal;
+      // (each body's velocity at the point, v + ω × r; the normal points from body 1 to body 2)
+      const along = (b: Jolt.Body) => {
+        const v = b.GetLinearVelocity(), w = b.GetAngularVelocity(), c = b.GetCenterOfMassPosition();
+        const rx = px - c.GetX(), ry = py - c.GetY(), rz = pz - c.GetZ();
+        return (v.GetX() + w.GetY() * rz - w.GetZ() * ry) * n.GetX() + (v.GetY() + w.GetZ() * rx - w.GetX() * rz) * n.GetY() + (v.GetZ() + w.GetX() * ry - w.GetY() * rx) * n.GetZ();
+      };
+      const speed = along(b1) - along(b2);
+      if (speed > PHYS.contactMin) this.contacts.push(h1, h2, px + this.ox, py + this.oy, pz + this.oz, speed);
+    };
+    this.sys.SetContactListener(L);
   }
 
   /** Frees the bodies, the scratch objects and the engine's world. The instance is dead after this. */
@@ -134,6 +165,7 @@ export class PhysicsWorld {
     for (let h = 0; h < this.bodies.length; h++) if (this.bodies[h]) this.remove(h);
     for (const o of [this.v, this.w, this.rv, this.q, this.g, this.ray, this.raySet, this.rayHit, this.bpMoving, this.olMoving, this.anyBody, this.anyShape]) J.destroy(o);
     J.destroy(this.jolt);
+    J.destroy(this.listener);
   }
 
   // ---- bodies -----------------------------------------------------------------------------------------------
@@ -154,8 +186,9 @@ export class PhysicsWorld {
     }
     const body = this.bi.CreateBody(cs);
     J.destroy(cs);
-    this.bi.AddBody(body.GetID(), kind === 'static' ? J.EActivation_DontActivate : J.EActivation_Activate);
     const h = this.spare.length ? this.spare.pop()! : this.bodies.length;
+    body.SetUserData(h + 1);
+    this.bi.AddBody(body.GetID(), kind === 'static' ? J.EActivation_DontActivate : J.EActivation_Activate);
     this.bodies[h] = body;
     this.kinds[h] = kind;
     if (kind === 'dynamic') {
@@ -272,6 +305,7 @@ export class PhysicsWorld {
    */
   advance(dt: number, beforeStep?: () => void): number {
     this.acc = Math.min(this.acc + dt, PHYS.maxSteps * PHYS.dt);
+    this.contacts.length = 0;
     let steps = 0;
     while (this.acc >= PHYS.dt) {
       if (beforeStep) beforeStep();

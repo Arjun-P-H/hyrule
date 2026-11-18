@@ -138,7 +138,8 @@ cart from its board is no hit.
 - **Light:** a stone of one hand, or anything under `STONE.heroHeavy` (6 m/s) toward the hero: 1 quarter heart and a
   blow's stagger. A shield facing it blocks it (a `block` spark, no harm). The object bounces back at a quarter of its
   speed, or rolls on at three quarters.
-- **Heavy:** a crate, barrel, boulder or cart part at 6 m/s or more: 2 quarters, and the hero thrown limp along it
+- **Heavy:** a crate, barrel, boulder or cart part at 6 m/s or more: 2 quarters, a quarter more for each 3 m/s over 6
+  (`STONE.heroPer`) up to a heart (`heroMost`, 4: 7 m/s takes 2, 11 takes 3, 15 and up 4), and the hero thrown limp along it
   (0.6 of its speed, 3 m/s up). Through a facing shield the hero is still thrown, without harm. On a horse it is
   thrown off. The object keeps half its speed.
 - **What passes:** a dodge, a flurry, the moments after a blow (`invulnerable`), already thrown or dead, holding on to
@@ -470,6 +471,33 @@ Not built: a splash when a floater lands; waves that differ from place to place.
 the engine (`?physics=off`) crates and barrels still sink. `props.ts` still counts a camp prop missing from play whose
 place is under water as sunk. Not checked: a cart walked or gusted in from a real bank, or made half on a bank and half on the water.
 
+## Impacts
+
+The engine's contact listener (`PhysicsWorld.contacts`, filled in each `advance`) records every new contact between
+two bodies that close at over `PHYS.contactMin` (1 m/s): the two handles, where they met, and the closing speed, (v +
+ω × r) of each along the contact normal, before the solver stops them. Contacts with a kinematic capsule (`addActor`)
+are left out; at most `contactMax` (32) a frame. Every body carries its handle as user data, so the listener knows what
+met what.
+
+`PhysicsSession.impacts`, each frame: those contacts where one side is a rock, crate or barrel of this game (not
+another player's puppet), at over `IMPACT.min` (1.5 m/s), each object once in `IMPACT.every` (0.2 s, so a crate
+rattling to rest is one sound), at most `IMPACT.max` (8) a frame. A crate or barrel that falls into water at over 1.5
+m/s downward (`SPLASH_FALL`, from `RockBodies.buoy`) is one more, `water: true`, at the water line.
+
+The game emits each as an `impact` event (a = the speed), or a `splash` with its speed. The sound gets louder and lower
+up to 12 m/s (`sfx.ts`), the dust thicker up to 16 m/s (2 puffs at 1.5 m/s, 9 at 16), a splash higher up to
+12.8 m/s. With the engine on, its impact replaces the step's old landing `thud`. Stones falling into water, arrows and
+everything without the engine keep their old fixed sounds.
+
+Measured (`tests/physicsImpacts.test.ts`; game gravity 22 m/s²): a box dropped 3 m in a bare engine world closed at
+7.69 m/s (√(2gh) = 7.67 at 9.81 m/s²) and made no more contacts asleep. The big crate dropped from 2 m over flat land
+struck at 7.99 m/s, from 6 m at 15.48, each once, and made none in the second after it came to rest. Dropped 3 m into
+still water it splashed once, at 9.43 m/s, at the water line. In the game, from 4 m: an `impact` at 12.29 m/s on land,
+a `splash` at 11.57 into water, no `thud`. The dust: 2 sprites at 2 m/s, 8 at 14.
+
+Not built: an impact harming the hero or foes (strikeHero still judges a hit from the step's own path); impacts from
+other players' objects (each browser sounds its own); sounds by material (wood, stone, metal: one sound for all).
+
 ## The limp body
 
 A hero thrown by a horse or a colossus goes limp (`hero/ragdoll.ts`: 17 points held by their bones, the game's own
@@ -572,7 +600,7 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 ## Checking it
 
 ```
-bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts tests/physicsWater.test.ts
+bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts tests/physicsWater.test.ts tests/physicsImpacts.test.ts
 bun bench/physics.ts            # headless Chrome: off fetches no engine code, on starts the session
 bun bench/physics.ts --cost     # the frame's CPU time, off / on / on / off
 bun bench/physicsSync.ts        # two players, three throws (needs `node server.mjs` running)
@@ -581,5 +609,6 @@ bun bench/physicsSync.ts --knock  # a camp barrel hurled at the hero 3 m off at 
 ```
 
 Measured, the real game (`--knock`, one run): the barrel, hurled from 3 m up the camp's slope at 9 m/s, threw the hero
-limp and took 2 quarters. Hurled up the slope instead, it slid on the rising land to 4.6 m/s and only staggered the
+limp and took 2 quarters (measured before a heavy hit took more the faster it struck; not run since, and a barrel
+meeting the hero at 9 m/s or more would now take 3). Hurled up the slope instead, it slid on the rising land to 4.6 m/s and only staggered the
 hero (1 quarter).

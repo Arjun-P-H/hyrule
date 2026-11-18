@@ -87,6 +87,15 @@ test('a barrel rolling at the hero at 7 m/s throws it limp: 2 quarters, and the 
   expect(Math.hypot(b.vx, b.vz)).toBeLessThan(4);
 });
 
+test('the harder a heavy object strikes, the more it takes: a quarter more each 3 m/s over 6, at most a heart', () => {
+  for (const [speed, quarters] of [[7, 2], [11, 3], [15, 4], [25, 4]]) {
+    const t = arena();
+    thing('barrel', 'rolling', 0, 0, 1.2, 0, 0, -speed);
+    run(t, 30, () => t.w.act === 'thrown');
+    expect(`${speed} m/s: ${full - t.w.health}`).toBe(`${speed} m/s: ${quarters}`);
+  }
+});
+
 test('a stone of one hand at 10 m/s staggers it by 1 quarter', () => {
   const t = arena();
   const b = thing('stone', 'flying', 0, 1, 2, 0, 0, -10);

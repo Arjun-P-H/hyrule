@@ -55,6 +55,8 @@ const ROCK_TURN_DAMPING = 0.05; // (measured: 20 throws go 0.85 × as far as ste
  * damping (1/s), and how slow (m/s) for how long (s) it lies calm and is put to sleep. (measured, a crate let fall 2 m:
  * under by 0.78 m, up, asleep 0.10 m under the line after 5.5 s; damping 3 takes 4.0 s)
  */
+/** A floater meeting the water at over this downward speed (m/s) splashes. */
+const SPLASH_FALL = 1.5;
 const FLOAT = { buoyancy: 1.6, drag: 0.5, turnDrag: 0.05, damp: 2, calm: 0.03, calmFor: 0.5 };
 
 /** How far (m) a body woken by a neighbour must move before it is claimed: settling and touching are not a move (else two games wake each other for ever). */
@@ -74,6 +76,11 @@ export class RockBodies {
   has(b: RockBody): boolean { return this.of.has(b); }
   /** Its engine body, if it has one. */
   handle(b: RockBody): number | undefined { return this.of.get(b); }
+  /** The rock an engine body is, if it is one. */
+  rock(h: number): RockBody | undefined { return this.at[h]; }
+  private at: (RockBody | undefined)[] = [];
+  /** Floaters that fell into water since the last clear: four numbers each (x, the water line, z, downward speed). */
+  readonly splashes: number[] = [];
 
   /** The game itself moves b now: it is not a rock merely woken by a neighbour (so it is sent to the other players). */
   own(b: RockBody): void { this.woken.delete(b); }
@@ -148,9 +155,12 @@ export class RockBodies {
       if (h === undefined || b.state === 'carried' || skip(b) || !w.isActive(h)) continue;
       w.read(h, S);
       const [land, water] = surfaceAt(S[0], S[2], this.seed, SURF);
+      const was = b.afloat;
       b.afloat = false;
       if (water <= land + 0.3 || S[1] - b.reach >= water) continue;
       b.afloat = true;
+      // (falling in, not bobbing: a swell's dip is well under this)
+      if (!was && S[8] < -SPLASH_FALL) this.splashes.push(S[0], water, S[2], -S[8]);
       // (a river's current, down its bed; none on a lake)
       const [fx, fz, speed] = lastFlow(), cx = fx * speed, cz = fz * speed;
       // (moving water swells under it, and it rides and rocks on the swell; still water lets it settle and sleep, and it
@@ -186,6 +196,7 @@ export class RockBodies {
       : w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCK_TURN_DAMPING);
     w.setVelocity(h, b.vx, b.vy, b.vz, b.wx, b.wy, b.wz);
     this.of.set(b, h);
+    this.at[h] = b;
     this.remember(h, b);
     this.wrote[h * KEPT + 6] = -1;
   }
@@ -218,6 +229,7 @@ export class RockBodies {
     this.world.wakeBox(b.x - r, b.y - r, b.z - r, b.x + r, b.y + r, b.z + r);
     this.world.remove(h);
     this.of.delete(b);
+    this.at[h] = undefined;
   }
 
   private remember(h: number, b: RockBody): void {

@@ -33,6 +33,9 @@ export type Sampler = (x0: number, z0: number, n: number, s: number, oy: number,
 
 const O: [number, number] = [0, 0];
 /** The hero's push on what it walks into (N, eased to nothing over the last `ease` m/s under `speed`), and how far over a top (m) still rides it. */
+/** A contact is an impact at over `min` m/s, each rock once in `every` s, at most `max` a frame. */
+const IMPACT = { min: 1.5, every: 0.2, max: 8 };
+export type Impact = { x: number; y: number; z: number; speed: number; water: boolean };
 const PUSH = { force: 9000, speed: 1.6, ease: 0.4, onTop: 0.2 };
 /** The hero's mass (kg): what they weigh on a crate or barrel afloat. */
 const HERO_MASS = 70;
@@ -125,6 +128,11 @@ export class PhysicsSession {
   private beingRewound = (b: RockBody): boolean => b === this.rewinds.now;
   /** The crates and barrels in play this frame, for the engine step's callback. */
   private propsNow: RockBody[] = [];
+  /** This frame's blows (docs/PHYSICS.md, "Impacts"): a crate, barrel or rock of this game meeting the land, a tree,
+   * a wall or another of them, and a floater falling into water; how fast it closed (m/s). */
+  readonly impacts: Impact[] = [];
+  /** When each rock last made an impact: a rock rattling to rest is one sound, not twenty. */
+  private hitAt = new WeakMap<RockBody, number>();
   /** Another player's object, shown here as it is there. */
   isPuppet = (b: RockBody): boolean => this.puppets.has(b);
   /** The object armed in the hero's hands: at its next rest it sticks to what it rests against. */
@@ -216,7 +224,19 @@ export class PhysicsSession {
     if (this.weighed !== undefined) { floor!.still = 0; this.wx = hero!.x; this.wy = m!.top; this.wz = hero!.z; }
     this.propsNow.length = 0;
     for (const b of freeRocks()) if (b.tier === PROP_TIER) this.propsNow.push(b);
+    this.rocks.splashes.length = 0;
     w.advance(dt, this.push);
+    this.impacts.length = 0;
+    const c = w.contacts, sp = this.rocks.splashes;
+    for (let k = 0; k < c.length && this.impacts.length < IMPACT.max; k += 6) {
+      if (c[k + 5] < IMPACT.min) continue;
+      const r1 = this.rocks.rock(c[k]), r2 = this.rocks.rock(c[k + 1]);
+      // (both looked at: two rocks meeting is one blow for each)
+      const f1 = this.fresh(r1), f2 = this.fresh(r2);
+      if (!f1 && !f2) continue;
+      this.impacts.push({ x: c[k + 2], y: c[k + 3], z: c[k + 4], speed: c[k + 5], water: false });
+    }
+    for (let k = 0; k < sp.length && this.impacts.length < IMPACT.max; k += 4) this.impacts.push({ x: sp[k], y: sp[k + 1], z: sp[k + 2], speed: sp[k + 3], water: true });
     // the hero standing on a rock that moves goes with it (v + ω × r, level)
     const fh = floor ? this.rocks.handle(floor) : undefined;
     if (fh !== undefined && w.isActive(fh) && hero!.y - m!.top <= PUSH.onTop) {
@@ -237,6 +257,13 @@ export class PhysicsSession {
     for (const b of free) if (this.rocks.has(b) && b.state !== 'loose') this.obstacles.near(b.x, b.z);
     if (this.clock - this.limpAt < 0.5) this.obstacles.near(x, z);
     this.obstacles.sweep(dt);
+  }
+
+  /** b is a rock of this game that has not made an impact lately (and now has). */
+  private fresh(b: RockBody | undefined): boolean {
+    if (!b || this.puppets.has(b) || this.clock - (this.hitAt.get(b) ?? -Infinity) < IMPACT.every) return false;
+    this.hitAt.set(b, this.clock);
+    return true;
   }
 
   /** One flying or rolling rock, after frame(). */
