@@ -650,8 +650,21 @@ A drawbridge deck lowered onto a hero on the land 2 m out: the hardest blow 12.2
 9.09 m/s. A crate pushed into them at 1.5 m/s: no blow. In the game (a CombatWorld with a session), the lowered deck
 took 4 quarters (a heart).
 
-Not built: blows on foes (they have no capsule in the engine; the path check still judges stones flung at them);
-impacts from other players' objects (each browser sounds its own); sounds by material (wood, stone, metal: one sound
+### Blows on foes
+
+Each foe walking (passed to `frame`, not down or dead) has the hero's capsule too (`BODY`; foes are 0.92-1.04 the hero's
+size), standing on what it stands on, and `PhysicsSession.blows` names whom each blow was on (`on`). So what is thrown
+at a foe stops against them, as at the hero. With a session, `stepStones` harms a foe by a blow over `STONE.flyHarm`
+(1.4 rolling) with the path check's own damage at the blow's speed (`rockHitsFoe`), halves the body's speed after the
+step, and marks the foe struck; the path check then runs as before and takes a foe already struck as done, so a hit it
+finds (its sphere is wider than the capsule) still counts.
+
+Measured: a crate hurled at a foe at 8 m/s, one blow at 6.40 m/s, at rest 0.75 m short of the foe's middle. With
+capsules but the path check alone, 16 of 78 crates hurled at a foe (two kinds, 5 to 12 m/s, across 1.8 m) struck its
+body at 3.8 to 11.5 m/s and harmed it not: the capsule stopped them short of where the path check looks. With the
+blows judging, of 13 crates at 12 m/s across the smallest foe 6 struck its body and all 6 harmed it.
+
+Not built: impacts from other players' objects (each browser sounds its own); sounds by material (wood, stone, metal: one sound
 for all). Changed with a session: a body rolling into the hero at 1.4 to 2.5 m/s no longer hurts (under `BODY.min`).
 
 ## The limp body

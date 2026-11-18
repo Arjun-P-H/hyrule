@@ -37,8 +37,8 @@ const O: [number, number] = [0, 0];
 /** A contact is an impact at over `min` m/s, each rock once in `every` s, at most `max` a frame. */
 const IMPACT = { min: 1.5, every: 0.2, max: 8 };
 export type Impact = { x: number; y: number; z: number; speed: number; water: boolean };
-/** A blow on the hero's body: what struck them, where, how fast its point there was coming at them (m/s). */
-export type Blow = { b: RockBody; x: number; y: number; z: number; speed: number };
+/** A blow on the hero's or a foe's body (`on`, as passed to frame): what struck them, where, how fast its point there was coming at them (m/s). */
+export type Blow = { on: HeroBody; b: RockBody; x: number; y: number; z: number; speed: number };
 const PUSH = { force: 9000, speed: 1.6, ease: 0.4, onTop: 0.2 };
 /**
  * Driving the cart (docs/PHYSICS.md, "Motors"): its top speed (m/s) and turn (rad/s), each wheel's motor torque (N·m),
@@ -52,8 +52,8 @@ const HERO_MASS = 70;
  * The hero's body in the engine: an upright kinematic capsule (half its straight part, its radius, its middle over
  * the feet, m), following the hero on their feet. It meets only what comes at it faster than `min` m/s (a crate
  * walked into, or pushed, passes into it and is pushed by force, as before); farther than `jump` m in a frame it is
- * put there, not swept there. Foes have none: thrown things harm them by their speed after the step, and a capsule
- * that stopped one first spared the smallest foe 2 hits in 36.
+ * put there, not swept there. Foes walking have the same (their sizes are 0.92-1.04 the hero's), and are harmed by
+ * its blows as the hero is.
  */
 const BODY = { half: 0.55, r: 0.35, mid: 0.9, min: 2.5, jump: 1 };
 /** Limp bodies the engine moves at once (each ~0.18 ms a step, docs/PHYSICS.md): the hero's and slain foes'; more lie Verlet. */
@@ -158,7 +158,7 @@ export class PhysicsSession {
   /** This frame's blows (docs/PHYSICS.md, "Impacts"): a crate, barrel or rock of this game meeting the land, a tree,
    * a wall or another of them, and a floater falling into water; how fast it closed (m/s). */
   readonly impacts: Impact[] = [];
-  /** This frame's blows on the hero's body (docs/PHYSICS.md, "Impacts"): an object of this game meeting its capsule. */
+  /** This frame's blows on the hero's and foes' bodies (docs/PHYSICS.md, "Impacts"): an object of this game meeting a capsule. */
   readonly blows: Blow[] = [];
   /** When each rock last made an impact: a rock rattling to rest is one sound, not twenty. */
   private hitAt = new WeakMap<RockBody, number>();
@@ -173,8 +173,8 @@ export class PhysicsSession {
   /** What the hero is pushing; what each foe is (by its body, while the game passes it). */
   private heroPush: Push = { b: null, px: 0, pz: 0, at: -Infinity, seen: 0 };
   private foePush = new Map<object, Push>();
-  /** The hero's capsule (BODY), by their body: where each is to be this frame, what it stands on, when last placed. */
-  private actors = new Map<object, { h: number; x: number; y: number; z: number; ride: RockBody | null; seen: number }>();
+  /** The hero's and walking foes' capsules (BODY), by their body: where each is to be this frame, what it stands on, when last placed. */
+  private actors = new Map<HeroBody, { h: number; x: number; y: number; z: number; ride: RockBody | null; seen: number }>();
   /** The hero is pushing something (or was a moment ago): the game walks it, so it stays behind what it pushes and does not slide off its face. */
   get pushing(): boolean { return this.clock - this.heroPush.at < 0.25; }
   /** The floating crate or barrel the hero stands on this frame (its handle), and where their feet are. */
@@ -295,6 +295,7 @@ export class PhysicsSession {
       if (!p) this.foePush.set(f, p = { b: null, px: 0, pz: 0, at: -Infinity, seen: 0 });
       p.seen = this.clock;
       this.judge(p, f, fw, fm);
+      this.stand(f, fm?.floor && f.y - fm.top <= PUSH.onTop ? fm.floor : null);
     }
     for (const [f, p] of this.foePush) if (p.seen !== this.clock) this.foePush.delete(f);
     for (const [k, a] of this.actors) if (a.seen !== this.clock) { w.remove(a.h); this.actors.delete(k); }
@@ -320,10 +321,10 @@ export class PhysicsSession {
     }
     for (let k = 0; k < sp.length && this.impacts.length < IMPACT.max; k += 4) this.impacts.push({ x: sp[k], y: sp[k + 1], z: sp[k + 2], speed: sp[k + 3], water: true });
     this.blows.length = 0;
-    const ah = hero && this.actors.get(hero)?.h, bw = w.blows;
+    const bw = w.blows;
     for (let k = 0; k < bw.length; k += 6) {
-      const b = bw[k] === ah ? this.rocks.rock(bw[k + 1]) : undefined;
-      if (b) this.blows.push({ b, x: bw[k + 2], y: bw[k + 3], z: bw[k + 4], speed: bw[k + 5] });
+      const b = this.rocks.rock(bw[k + 1]);
+      if (b) for (const [on, a] of this.actors) if (a.h === bw[k]) this.blows.push({ on, b, x: bw[k + 2], y: bw[k + 3], z: bw[k + 4], speed: bw[k + 5] });
     }
     // the hero standing on a rock that moves goes with it (v + ω × r, level)
     const fh = floor ? this.rocks.handle(floor) : undefined;

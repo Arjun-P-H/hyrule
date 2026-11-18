@@ -36,13 +36,14 @@ async function atCrate(): Promise<{ ses: PhysicsSession; b: RockBody; dx: number
   const d = Math.hypot(b.x - camp.x, b.z - camp.z);
   return { ses, b, dx: (b.x - camp.x) / d, dz: (b.z - camp.z) / d };
 }
-/** n frames of a hero standing still at h; the hardest blow on them from b (m/s), and how many there were. */
-function stand(ses: PhysicsSession, h: Hero, b: RockBody, n: number): { hardest: number; count: number } {
+/** n frames of a hero (or, with `foe`, a foe beside one far off) standing still at h; the hardest blow on them from b (m/s), and how many there were. */
+function stand(ses: PhysicsSession, h: Hero, b: RockBody, n: number, foe = false): { hardest: number; count: number } {
   let hardest = 0, count = 0;
+  const far = { x: h.x + 30, y: h.y, z: h.z, yaw: 0 };
   for (let i = 0; i < n; i++) {
-    ses.frame(DT, h.x, h.y, h.z, h);
+    if (foe) ses.frame(DT, h.x, h.y, h.z, far, [h]); else ses.frame(DT, h.x, h.y, h.z, h);
     for (const r of freeRocks()) if (r.state === 'flying' || r.state === 'rolling') ses.stepRock(r, DT);
-    for (const k of ses.blows) if (k.b === b) { count++; hardest = Math.max(hardest, k.speed); }
+    for (const k of ses.blows) if (k.b === b && k.on === h) { count++; hardest = Math.max(hardest, k.speed); }
   }
   return { hardest, count };
 }
@@ -92,5 +93,19 @@ test('a crate pushed slowly into the hero is no blow', async () => {
   b.state = 'flying'; b.vx = 1.5 * dx; b.vy = 0; b.vz = 1.5 * dz; b.still = 0;
   const { count } = stand(ses, h, b, 60);
   expect(count).toBe(0);
+  ses.dispose();
+});
+
+test('a crate hurled at a foe stops against the foe’s body, one blow on them', async () => {
+  const { ses, b, dx, dz } = await atCrate();
+  const f = { x: b.x + dx * 2.5, y: 0, z: b.z + dz * 2.5, yaw: Math.atan2(-dx, -dz) };
+  f.y = E(f.x, f.z) + PLAYER.groundBias;
+  b.y += 0.5; b.state = 'flying'; b.vx = 8 * dx; b.vy = 1.5; b.vz = 8 * dz; b.still = 0;
+  const { hardest, count } = stand(ses, f, b, 60, true);
+  const past = (b.x - f.x) * dx + (b.z - f.z) * dz;
+  console.log(`a crate hurled at a foe at 8 m/s: ${count} blow(s), the hardest ${hardest.toFixed(2)} m/s; it rests ${past.toFixed(2)} m past the foe's middle (− short)`);
+  expect(count).toBe(1);
+  expect(hardest).toBeGreaterThan(5);
+  expect(past).toBeLessThan(-0.4);
   ses.dispose();
 });
