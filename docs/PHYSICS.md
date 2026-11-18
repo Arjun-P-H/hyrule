@@ -604,7 +604,21 @@ Known: a crate is 512 kg, so a thrown hero shoves it centimetres, not metres. Th
 a hard landing (the joints are solved, not exact). A throw outside the window is Verlet for all of it. The capsules
 are not drawn: the rig reads the 17 points as before.
 
-Not built: other players seeing the limp body (the 17 points are not in the hero's message); limp foes or horses.
+### Seen by the others
+
+While the hero is thrown (and while it gets up, as the body is handed back), the hero's message also carries how far
+the body is the limp body's and the 17 points, each from the hero's root, in centimetres: 52 numbers more, about
+15 times a second, only then (`net/remoteHeroes.ts`). The others play them back like the rest of the hero: 120 ms
+late, between the two messages around that time when both are limp, the root added back. Their rig draws the hero
+from them as the thrower's own does. A message from an older build has none, so that hero is not limp. The relay
+(`server.mjs`) passes on up to 96 numbers in a message (48 before); an older relay drops a thrown hero's messages,
+so the others see it stop until it is up again.
+
+Measured (`tests/netLimp.test.ts`): played back between two messages, the points were within 0.49 cm of where they
+were (the rounding to centimetres), and the drawn pelvis was where the limp body's was. Not tried between two
+browsers.
+
+Not built: limp foes or horses.
 Design of the solids: `docs/superpowers/specs/2026-11-15-ragdoll-solids-design.md`.
 
 ## Hooks for what comes next

@@ -19,6 +19,7 @@ import { COMBAT } from '../constants';
 import type { Rival } from '../combat/pvp';
 import { characterOf } from '../hero/characters';
 import { createHeroState, type HeroMove, type HeroState } from '../hero/locomotion';
+import { RAG_N } from '../hero/ragdoll';
 import { createCombatPose, createHeroRig, packHeroUniforms, updateHeroRig, HERO_UNIFORM, type CombatPose, type HeroRig, type PoseAct } from '../hero/rig';
 import type { NetLink } from './link';
 
@@ -34,11 +35,15 @@ const ACTS: readonly PoseAct[] = ['none', 'swing', 'charge', 'guard', 'aim', 'th
  * it climbs (its centre, radius and top; radius 0: none, as from an older build), how far through a vault
  * onto its top, and the trunk's taper and lean above and below the hips; then a skydive's posture (without it:
  * spread); then its world (0 the land, 1 the cloud world: world.ts; without it, the land).
+ * Thrown (hero/ragdoll.ts), and only then, the limp body follows: how far the body is its, and its 17 points
+ * from the root (cm), so the others draw it as it falls (without them: not limp).
  */
 const S = {
   t: 0, x: 1, y: 2, z: 3, vx: 4, vy: 5, vz: 6, yaw: 7, move: 8, flags: 9, landings: 10, impact: 11, ground: 12, gx: 13, gz: 14,
   pose: 15, weapon: 15, act: 16, cmove: 17, cu: 18, pitch: 19, draw: 20, glow: 21, spin: 22, flip: 23, roll: 24,
   health: 25, hearts: 26, shield: 27, bow: 28, climbX: 29, climbZ: 30, climbR: 31, climbTop: 32, mantle: 33, taper: 34, leanX: 35, leanZ: 36, taperDown: 37, leanDownX: 38, leanDownZ: 39, dive: 40, world: 41, length: 42,
+  // (only while limp: how far the body is the limp body's, then its 17 points from the root; none: not limp)
+  ragW: 42, rag: 43, limp: 43 + 3 * RAG_N,
 } as const;
 const SPRINT = 1, SNEAK = 2, SLIDE = 4, TIRED = 8, SURFING = 16, ARMED = 32, SHIELD = 64, SKYDIVE = 128, FLARE = 256, ROLL = 512;
 
@@ -92,6 +97,15 @@ export function encodeSnapshot(s: HeroState, t: number, out: number[], pose: Com
   out[S.taperDown] = round(s.climbTaperDown, 1000); out[S.leanDownX] = round(s.climbLeanDownX, 1000); out[S.leanDownZ] = round(s.climbLeanDownZ, 1000);
   out[S.dive] = round(s.dive, 100);
   out[S.world] = world === 'clouds' ? 1 : 0;
+  if (pose.ragW > 0 && pose.rag) {
+    out.length = S.limp;
+    out[S.ragW] = round(pose.ragW, 100);
+    for (let j = 0; j < RAG_N; j++) {
+      out[S.rag + 3 * j] = round(pose.rag[3 * j] - s.x, 100);
+      out[S.rag + 3 * j + 1] = round(pose.rag[3 * j + 1] - s.y, 100);
+      out[S.rag + 3 * j + 2] = round(pose.rag[3 * j + 2] - s.z, 100);
+    }
+  }
   return out;
 }
 
@@ -131,7 +145,7 @@ export class RemoteHeroes {
       if (!p) {
         const body = createHeroState(d[S.x], d[S.z], d[S.yaw], 0);
         p = {
-          id, char, snaps: [], offset: at - d[S.t], body, pose: createCombatPose(), rig: createHeroRig(),
+          id, char, snaps: [], offset: at - d[S.t], body, pose: { ...createCombatPose(), rag: new Float64Array(3 * RAG_N) }, rig: createHeroRig(),
           packed: new Float32Array(HERO_UNIFORM.length), dist2: 0,
           health: COMBAT.hearts * 4, hearts: COMBAT.hearts, clock: -Infinity, hitSwing: -1, hitShot: -1,
         };
@@ -141,7 +155,7 @@ export class RemoteHeroes {
       const last = p.snaps[p.snaps.length - 1];
       if (last && d[S.t] <= last[S.t]) return; // (one socket, in order: only a sender's clock jumping back)
       p.offset = Math.min(at - d[S.t], p.offset + 1);
-      const snap = d.slice(0, S.length);
+      const snap = d.slice(0, d.length >= S.limp ? S.limp : S.length);
       // (from an older build: without a pose, at peace with the sword and shield on the back; without
       // its hearts, all there)
       for (let k = d.length; k < S.length; k++) {
@@ -157,6 +171,9 @@ export class RemoteHeroes {
     for (const p of this.peers.values()) {
       if (!this.inHere(p)) continue;
       this.sample(p, now - p.offset - DELAY);
+      // (the limp body's points, sampled from the root, put where the root is)
+      const rag = p.pose.rag!, b = p.body;
+      if (p.pose.ragW > 0) for (let j = 0; j < RAG_N; j++) { rag[3 * j] += b.x; rag[3 * j + 1] += b.y; rag[3 * j + 2] += b.z; }
       updateHeroRig(p.rig, p.body, dt, p.pose);
       seen.push(p);
     }
@@ -239,6 +256,11 @@ export class RemoteHeroes {
     c.roll = l(S.roll);
     p.health = d[S.health];
     p.hearts = d[S.hearts];
+    // (limp: from the root, between the two when both are limp, else the one that is)
+    const la = a.length >= S.limp, lb = b.length >= S.limp;
+    c.ragW = la && lb ? l(S.ragW) : la ? a[S.ragW] : lb ? b[S.ragW] : 0;
+    const from = la && lb ? null : la ? a : b;
+    if (c.ragW > 0) for (let k = 0; k < 3 * RAG_N; k++) c.rag![k] = from ? from[S.rag + k] : l(S.rag + k);
   }
 
   /** Up to `max` heroes nearest the camera, packed camera-relative (rig.ts HERO_UNIFORM) in their dresses. */
