@@ -14,7 +14,7 @@ export type Pin = { x: number; y: number; z: number; ax: number; ay: number; az:
 export class Joints {
   private pairs: Pair[] = [];
   private lifted: RockBody[] = [];
-  private pins: Array<{ b: RockBody; p: Pin; j: number; hb: number }> = [];
+  private pins: Array<{ b: RockBody; p: Pin; j: number; hb: number; at: number }> = [];
   /** `friction`: a hinge's (N·m). */
   constructor(private world: PhysicsWorld, private rocks: RockBodies, private friction = 0) {}
 
@@ -29,7 +29,13 @@ export class Joints {
 
   /** b turns on the world from now on (a gate's leaf on its post): not a pair, so not in `count`, `group` or `forget`. */
   pin(b: RockBody, p: Pin): void {
-    this.pins.push({ b, p, j: -1, hb: -1 });
+    this.pins.push({ b, p, j: -1, hb: -1, at: 0 });
+  }
+
+  /** b's hinge to the world this frame (j) and how far it had turned from its pin's q0 when joined (at, rad), or null. */
+  pinned(b: RockBody): { j: number; at: number } | null {
+    const n = this.pins.find((n) => n.b === b);
+    return n && n.j >= 0 && this.world.joined(n.j) ? n : null;
   }
 
   /** The engine's joint of the pair (a, b) this frame, or −1 (no such pair, or one of them has no body). */
@@ -96,7 +102,7 @@ export class Joints {
       const rz = w0 * b.qz - z0 * b.qw - b.qx * y0 + b.qy * x0, rw = w0 * b.qw + x0 * b.qx + y0 * b.qy + z0 * b.qz;
       const now = 2 * Math.atan2(rx * p.ax + ry * p.ay + rz * p.az, rw);
       n.j = this.world.joinHingeAt(-1, hb, p.x, p.y, p.z, p.ax, p.ay, p.az, p.lo - now, p.hi - now, this.friction);
-      n.hb = hb;
+      n.hb = hb; n.at = now;
     }
     return lifted;
   }

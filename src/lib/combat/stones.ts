@@ -14,6 +14,7 @@
 import type { HeroState } from '../hero/locomotion';
 import { rockBodiesNear, type RockBody } from '../rocks/field';
 import { PROP_TIER } from '../rocks/tiers';
+import { DRAW } from '../physics/props';
 
 export const STONE = {
   /** m from the hero to a rock's edge within which it is lifted or pushed. */
@@ -65,6 +66,8 @@ export const STONE = {
 export function stoneClass(b: RockBody): 0 | 1 | 2 | 3 {
   if (b.state !== 'ground' && b.state !== 'loose') return 0;
   if (b.tier === 1) return b.reach <= STONE.handMax ? 1 : b.reach <= STONE.liftMax ? 2 : 0;
+  // (a drawbridge's deck and lever: hinged to the world, pulled not taken)
+  if (b.tier === PROP_TIER && b.ix >= DRAW.from && b.ix < DRAW.to) return 0;
   if (b.tier === PROP_TIER) return b.reach <= STONE.handMax ? 1 : b.reach <= STONE.liftMax ? 2 : b.reach <= STONE.rollMax && b.height <= STONE.rollTall ? 3 : 0;
   if (b.tier === 2) return b.reach <= STONE.rollMax && b.height <= STONE.rollTall ? 3 : 0;
   return 0;

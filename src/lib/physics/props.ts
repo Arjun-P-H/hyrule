@@ -22,6 +22,14 @@ export const PROPS = { ring: 8.5, in: 96, out: 128 } as const;
  * cell z·2 + 0 or 1). Size 0.9: too big to break, too tall to take, pushed not climbed.
  */
 export const GATE = { from: 262144, size: 0.9, tall: 2.8, thick: 0.15, gap: 0.1, swing: 1.5 } as const;
+/**
+ * A ruin's drawbridge: a `deck` (thick × long × wide, m) standing at the platform's −u end, hinged to the world at
+ * its outer foot, with a `lever` post `at` (u from the end, v) on the platform; only where the land `out` m off the
+ * end lies `drop` m below the top. Named (from + the ruin's cell x, its cell z·2 + 0 deck or 1 lever), up to `to`
+ * (the conjured). Each leans `lean` rad inward when up, onto its limit; the lever swings to ±`swing`; a pull drives
+ * them `drive` s at most.
+ */
+export const DRAW = { from: 393216, to: 524288, size: 0.9, deck: [0.2, 3, 2.4], lever: [0.12, 1, 0.12], at: [0.8, -1.8], out: 2.6, drop: [0.8, 1.9], lean: 0.02, past: 0.3, swing: 0.45, drive: 3 } as const;
 
 /** What object n of a camp is: [kind, size] (crate, crate, barrel, big crate). */
 const KIND: ReadonlyArray<readonly [number, number]> = [[8, 0.8], [8, 0.8], [9, 0.9], [8, 1.3]];
@@ -46,6 +54,8 @@ export class Props {
     for (const r of ruinSitesNear(x, z, PROPS.in + 16, this.seed, 4)) {
       const ix = GATE.from + Math.floor(r.x / RUINS.cell), iz = Math.floor(r.z / RUINS.cell) * 2;
       this.make(ix, iz, true); this.make(ix, iz + 1, true);
+      const dx = ix - GATE.from + DRAW.from;
+      this.make(dx, iz, true); this.make(dx, iz + 1, true);
     }
     const inPlay = freeRocks();
     // shortcut: every known object is looked at each frame (four a camp visited), upgrade to a grid if a session ever knows thousands.
@@ -95,6 +105,7 @@ export class Props {
   }
 
   private build(ix: number, iz: number, out: boolean): Known | null {
+    if (ix >= DRAW.from) return this.bridge(ix, iz, out);
     if (ix >= GATE.from) return this.leaf(ix, iz, out);
     const cz = Math.floor(iz / 8), n = ((iz % 8) + 8) % 8, m = n & 3, seed = this.seed;
     const camp = n < 4 ? campInCell(ix, cz, seed) : spawnCamp(seed);
@@ -135,6 +146,31 @@ export class Props {
     b.qy = Math.sin(yaw / 2); b.qw = Math.cos(yaw / 2);
     movedRock(b);
     this.pin?.(b, { x: s.x + cs * post + sn * v, y: b.y, z: s.z - sn * post + cs * v, ax: 0, ay: 1, az: 0, lo: -G.swing, hi: G.swing, q0: [0, b.qy, 0, b.qw] });
+    return { b, out };
+  }
+
+  /** The deck (n 0) or lever (n 1) of the drawbridge of the ruin in cell (ix − DRAW.from, ⌊iz/2⌋), or null. */
+  private bridge(ix: number, iz: number, out: boolean): Known | null {
+    const cz = Math.floor(iz / 2), n = iz - 2 * cz, s = siteInCell(ix - DRAW.from, cz, this.seed), D = DRAW;
+    if (!s) return null;
+    const yaw = s.boxes[0].yaw, cs = Math.cos(yaw), sn = Math.sin(yaw), hx = s.boxes[0].hx, y0 = s.top + 0.05;
+    // (a sky island's ruin stands far over the land below: never in the drop)
+    const fx = s.x - cs * (hx + D.out), fz = s.z + sn * (hx + D.out), g = elevation(fx, fz, this.seed, 0);
+    if (s.top - g < D.drop[0] || s.top - g > D.drop[1] || g < waterLevel(fx, fz, this.seed) + 0.3) return null;
+    const [w, h, t] = n === 0 ? D.deck : D.lever, [pu, pv] = n === 0 ? [-hx, 0] : [-hx + D.at[0], D.at[1]];
+    // (lowered, the deck's outer face lies on the land: its far end 3 m down the slope from its foot)
+    const down = Math.PI / 2 + Math.asin(Math.min(1, (y0 - g) / h));
+    const lo = -D.lean, hi = n === 0 ? down + D.past : D.swing;
+    const b = looseBody(PROP_TIER, ix, iz, 8, D.size, Math.floor(hash01(ix, iz, this.seed + 23002) * 2 ** 32), w / D.size, h / D.size, t / D.size);
+    // (q: yaw, then tipped `lo` about the site's v axis (sn, 0, cs); + tips its top to −u)
+    const sy = Math.sin(yaw / 2), cy = Math.cos(yaw / 2), st = Math.sin(lo / 2), ct = Math.cos(lo / 2);
+    b.qx = st * sy; b.qy = ct * sy; b.qz = st * cy; b.qw = ct * cy;
+    // (its middle from its pivot (the deck's outer foot, the lever's foot): (ox, h/2) in its own (u, up), tipped)
+    const ox = n === 0 ? w / 2 : 0, du = ox * Math.cos(lo) - (h / 2) * Math.sin(lo), dy = ox * Math.sin(lo) + (h / 2) * Math.cos(lo);
+    const px = s.x + cs * pu + sn * pv, pz = s.z - sn * pu + cs * pv;
+    b.x = px + cs * du; b.z = pz - sn * du; b.y = y0 + dy;
+    movedRock(b);
+    this.pin?.(b, { x: px, y: y0, z: pz, ax: sn, ay: 0, az: cs, lo, hi, q0: [0, sy, 0, cy] });
     return { b, out };
   }
 }

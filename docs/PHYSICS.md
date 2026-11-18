@@ -471,8 +471,8 @@ against 0.98; to 90°: at 90.0°, 0.000 rad/s. The cart driven for 2 s on flat l
 In the game (the key, then the stick forward for 2 s): 5.25 m, the hero 0.00 m from the deck's middle, facing 0.000
 rad off the cart's way.
 
-Not built: a water wheel turned by the current, a drawbridge (the motors would turn them; nothing in the world is
-placed for them); other players
+Not built: a water wheel turned by the current (the motors would turn it; nothing in the world is placed for it); other
+players
 told of driving (they see the cart move, as they see it pushed); a driven cart up a slope over 0.3; reversing (the
 stick back turns it round).
 
@@ -500,6 +500,35 @@ m. A ruin 3 km off with no two standing front pillars side by side has none. Not
 
 Not built: a lock or a bar; foes and gates untested (foes shove props, so they would likely swing a leaf); the gate drawn as planks
 (it is a stretched crate, kind 8); gates on the portal's ring or the sky ruins.
+
+## Drawbridges
+
+A ruin whose platform's −u end stands 0.8–1.9 m over the land 2.6 m out (and that land over the water) has a
+drawbridge there: a deck 0.2 m thick, 3 m long and 2.4 m wide standing on the end at v = 0, hinged to the world along
+its outer foot (the site's v axis), and a lever post (0.12 × 1 × 0.12 m) on the platform 0.8 m in and 1.8 m to −v,
+hinged at its foot about the same axis. Up, each leans 0.02 rad inward onto its lower limit (friction 40 N·m and the
+limit hold it; upright on the hinge it would fall either way). The action key within 1.6 m of the lever (and 1.5 m of
+its height) pulls it: `PhysicsSession.pull`, called from combat's idle action key before a lift. The deck is then
+lowered by its hinge's motor (`motorTo`) to π/2 + asin(drop / 3), its outer face on the land; the lever to +0.45. Again,
+and both go back up. A part is let go (motor off) once within 0.03 rad of where it is driven, or 3 s after the pull,
+so friction and the limit, or the land, hold it and it sleeps; a motor left on keeps its body awake.
+
+- Made by `Props` (`DRAW`), as the gates are: named ix = `DRAW.from` (393216) + the ruin's cell x, iz = its cell z · 2
+  + 0 (deck) or 1 (lever), pinned by `Joints.pin` (its upper limit the lowered angle + 0.3, so the land, not the hinge,
+  stops it). `Joints.pinned(b)` gives the live joint and its twist when joined, so the session drives the motor to the
+  angle from the pin's own zero. A sky island's ruin stands far over the land below it, so never in the drop: none there.
+- Not liftable: `stoneClass` is 0 for DRAW names (the lever is small enough to take otherwise).
+- Torque: the body's mass · g · its length (twice what lifting it from flat takes).
+
+Measured, the tests (`tests/physicsBridges.test.ts`, the ruin 3.1 km from the spawn, drop 1.02 m): pulled, the deck
+was down (tilt 1.92 rad) by 0.5 s, its far end's middle 0.14 m over the land (half its thickness is 0.1), the lever at
+0.45, both asleep by 1 s; its middle is a floor `collideRocks` stands the hero on. Pulled again it was up (tilt 0.020,
+its middle 0.13 m in from the end) by 1 s and asleep by 2 s. The ruin 418 m from the spawn (drop 0.29 m) has none. Not
+run in the real game (no bench).
+
+Not built: other players told of a pull (their deck is moved by the owner's messages like any object; a deck owned
+by no one there stays up); a slower, heavier lowering (the motor brings it down in under 0.5 s); the deck drawn as
+planks and the lever as a lever (stretched crates, kind 8); drawbridges on the sky ruins; foes using a lowered deck.
 
 ## Water
 
@@ -762,7 +791,7 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 ## Checking it
 
 ```
-bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts tests/physicsWater.test.ts tests/physicsImpacts.test.ts tests/physicsGates.test.ts
+bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts tests/physicsWater.test.ts tests/physicsImpacts.test.ts tests/physicsGates.test.ts tests/physicsBridges.test.ts
 bun bench/physics.ts            # headless Chrome: off fetches no engine code, on starts the session
 bun bench/physics.ts --cost     # the frame's CPU time, off / on / on / off
 bun bench/physicsSync.ts        # two players, three throws (needs `node server.mjs` running)

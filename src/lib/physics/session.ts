@@ -16,8 +16,8 @@ import { elevation, lastLava, slope, surfaceAt, waterLevel } from '../terrainMat
 import { ROCK_MSG, addFree, dropRock, freeRocks, looseBody, movedRock, rockMeet, rockOfCell, takeRock, type RockBody } from '../rocks/field';
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies } from './rocks';
-import { Joints } from './joints';
-import { Props } from './props';
+import { Joints, type Pin } from './joints';
+import { DRAW, Props } from './props';
 import { Rewinds, viewPick } from './rewind';
 import { Forces } from './forces';
 import { portalPass, type PortalPair } from './portalPass';
@@ -161,6 +161,8 @@ export class PhysicsSession {
   isPuppet = (b: RockBody): boolean => this.puppets.has(b);
   /** The object armed in the hero's hands: at its next rest it sticks to what it rests against. */
   private armed: RockBody | null = null;
+  /** The drawbridges met (deck and lever), whether each is down, and when its lever was last pulled; `go`: a part still driven. */
+  private bridges = new Map<string, { parts: Array<{ b: RockBody; p: Pin; j: number; go: boolean }>; down: boolean; at: number }>();
   /** Joints made and broken, for the other players: sent once. */
   private notes: number[][] = [];
   /** What the hero is pushing; what each foe is (by its body, while the game passes it). */
@@ -228,7 +230,13 @@ export class PhysicsSession {
     this.world = new PhysicsWorld(J, PLAYER.gravity, near64(x), Math.round(y), near64(z));
     this.rocks = new RockBodies(this.world, seed);
     this.obstacles = new Obstacles(this.world, seed);
-    this.props = new Props(seed, (b, p) => this.stuck.pin(b, p));
+    this.props = new Props(seed, (b, p) => {
+      this.stuck.pin(b, p);
+      if (b.ix < DRAW.from || b.ix >= DRAW.to) return;
+      const key = b.ix + ',' + (b.iz >> 1), g = this.bridges.get(key) ?? { parts: [], down: false, at: -Infinity };
+      g.parts.push({ b, p, j: -1, go: false });
+      this.bridges.set(key, g);
+    });
     this.stuck = new Joints(this.world, this.rocks, CART.friction);
     this.rewinds = new Rewinds(this.world, this.rocks, (b) => this.stuck.group(b));
     this.forces = new Forces(this.world, this.rocks);
@@ -318,6 +326,7 @@ export class PhysicsSession {
     this.forces.sweep(this.skipForce);
     if (this.forces.now && !free.includes(this.forces.now)) this.forces.drop();
     for (const b of this.stuck.sweep()) this.notes.push(note(b, 5, null));
+    this.driveBridges();
     // (playing alone nothing takes them)
     if (this.notes.length > 64) this.notes.splice(0, this.notes.length - 64);
     if (this.armed && !free.includes(this.armed)) this.armed = null;
@@ -641,6 +650,38 @@ export class PhysicsSession {
     this.theirs.set(key, b ??= conjuredBody(ix, iz));
     addFree(b, this.seed);
     return b;
+  }
+
+  /**
+   * The action key at (hero): a drawbridge's lever within reach is pulled, its deck lowered (or raised). True if one was.
+   * shortcut: the others are not told (their deck stays as it was, a puppet moved by its owner's messages); send the pull if decks disagree in play.
+   */
+  pull(hero: HeroBody): boolean {
+    for (const g of this.bridges.values()) {
+      const l = g.parts.find((k) => k.b.iz & 1)?.b;
+      if (!l || !freeRocks().includes(l) || Math.hypot(l.x - hero.x, l.z - hero.z) > 1.6 || Math.abs(l.y - hero.y) > 1.5) continue;
+      g.down = !g.down; g.at = this.clock;
+      for (const k of g.parts) { k.go = true; k.j = -1; }
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Each frame: a pulled bridge's parts turned by their hinges' motors to up (onto the limit they lean on) or down
+   * (the deck onto the land, the lever onto its other limit); a part there, or driven DRAW.drive s, is let go (motor
+   * off: friction and the limit or the land hold it, so it sleeps).
+   */
+  private driveBridges(): void {
+    for (const g of this.bridges.values()) for (const k of g.parts) {
+      if (!k.go) continue;
+      const pin = this.stuck.pinned(k.b), h = this.rocks.handle(k.b);
+      if (!pin || h === undefined) continue;
+      const lever = k.b.iz & 1, want = (g.down ? (lever ? k.p.hi : k.p.hi - DRAW.past) : k.p.lo) - pin.at;
+      if (this.clock - g.at > DRAW.drive || Math.abs(this.world.angle(pin.j) - want) < 0.03) { this.world.motorTo(pin.j, want, 0); k.go = false; continue; }
+      // (enough to lift it from lying flat twice over)
+      if (pin.j !== k.j) { this.world.motorTo(pin.j, want, this.world.mass(h) * Math.abs(PLAYER.gravity) * k.b.size * k.b.ay); k.j = pin.j; }
+    }
   }
 
   /** The pairs of stuck objects. */
