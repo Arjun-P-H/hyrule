@@ -96,8 +96,8 @@ Not done (the spec's "Not in this slice"):
 
 ## The hero and loose objects
 
-The hero is not a body of the engine. Since 2026-11-14 it pushes crates and barrels by walking into them and is
-carried by one that moves under it. Design: `docs/superpowers/specs/2026-11-14-hero-body-design.md`.
+Since 2026-11-14 the hero pushes crates and barrels by walking into them and is carried by one that moves under it;
+since 2026-11-18 it has a body in the engine that stops what is thrown at it. Design: `docs/superpowers/specs/2026-11-14-hero-body-design.md`.
 
 - **What the hero met.** `collideRocks(s, …)` keeps a record per body `s` (`rockMeet(s)` in `rocks/field.ts`): the rock
   it moved `s` out of and how fast `s` was moving into it, and the rock whose top `s` stands on. A crate or barrel is
@@ -118,6 +118,13 @@ carried by one that moves under it. Design: `docs/superpowers/specs/2026-11-14-h
   (`combat/world.ts` passes them; a foe dead or knocked flat is left out) and judges each foe's record as it does the
   hero's, with a push of its own per foe: the same force, the same 0.1 s hold, the same facing rule. A foe's push ends
   when it is no longer passed in. Foes are not slowed to a walk behind the crate and do not ride.
+- **The hero's body** (since 2026-11-18). `frame(…, hero)` keeps a kinematic capsule (`addActor`, 0.55 m half its
+  straight part, radius 0.35 m, its middle 0.9 m over the feet) where the hero stands and moves it there each engine
+  step (`moveKinematic`; more than 1 m in a frame, a portal or a respawn, it is put there). It is removed while the hero
+  is thrown limp (the limp body's parts are the body then) and when no hero is passed. `PhysicsWorld.admit` is asked
+  at each first touch of an actor and a moving body: the session lets through anything slower than 2.5 m/s (a crate
+  walked into or pushed, at most about 1.5 m/s, is still pushed by force: the big crate and a stack must not move by
+  walking), the rock the hero stands on, another player's object and a limp body. Foes have no capsule (below).
 
 Measured, tests (flat ground, a throwaway script, 9000 N for 2 s): 0.8 m crate 2.57 m at a steady 1.35 m/s, coasts
 0.07 m; barrel upright 2.80 m; barrel on its side 3.05 m, rolls on 0.93 m; 1.3 m crate 0.00 m; bottom crate of two
@@ -359,13 +366,21 @@ land and the top of a box under it that is no more than 0.6 m over the hero's fe
 only). Refused where stone stands in the place: a box within 0.4 m of it whose top is over that height and
 whose bottom is under the crate's top (a pillar, a wall, a shrine, the edge of a step).
 
+Measured, the hero's body (`tests/physicsSession.test.ts`, spawn camp): the 0.8 m crate hurled at a standing hero
+at 8 m/s stops with its middle 0.75 m short of theirs and rests there; without the capsule it slid 0.64 m past them.
+Harm is unchanged: 18 barrel throws at the hero (4 to 10 m/s, from three heights) hurt them in the same 7 with the
+capsule and without it, and the hero's own throws (9 in the 500 m sprint test, the combat stone) never touched it. With
+a capsule each, foes lost hits: of 36 crate and barrel throws at the three kinds (6 to 10 m/s), 2 at the Emberling
+(0.92 of the hero's size) no longer hurt it, since `combat/world.ts` judges a foe's harm by the object's speed after
+its step and a smaller hit radius than the capsule stops it at. So foes have none.
+
 Measured, the real game (`bun bench/physicsSync.ts --ruin`, the ruin 418 m from the spawn camp, two players, 1
 run): a crate conjured on the platform (1.72 m over the land at its middle) lay 0.02 m from its resting height on the
 stone; lifted and thrown at a 7.9 m pillar from 3.5 m it lay 2.50 m along the throw; the other player's 0.000 m from
 it both times. (Since crates break, that throw breaks it on the pillar: see "Breakable crates".)
 
 Not solid to loose objects, by choice: foes (frozen or not: `combat/world.ts` reads a thrown object's speed after
-its step to decide harm, and a solid foe would stop it first) and the colossus (its collision is a skinned mesh
+its step to decide harm, and a solid foe would stop it first; measured under "The hero and loose objects") and the colossus (its collision is a skinned mesh
 rebuilt every frame). Design: `docs/superpowers/specs/2026-11-15-ruins-solid-design.md`.
 
 ## Breakable crates
@@ -665,7 +680,6 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 | `PhysicsWorld` | Use |
 | :--- | :--- |
 | `wakeBox(x0, y0, z0, x1, y1, z1)` | wake what rested on a body that was removed |
-| `addActor`, `moveKinematic` | a kinematic capsule that pushes bodies (a hero or foe, should one ever be wanted in there) |
 
 ## Rules for a new kind of body
 
@@ -692,9 +706,9 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
   player comes near; then it moves on as it was moving (time stood still for it).
 - The window lags a worker's reply behind the hero: a rock thrown in the first moments of a session, before the
   first window arrives, is the old rock.
-- The hero and loose objects: objects do not feel the hero's weight; a flying crate is not stopped by the hero (a hit
-  slows it, but its engine body passes through); no
-  pushing pose; foes push but are not slowed behind the crate and do not ride; rivals and horses
+- The hero and loose objects: objects on land do not feel the hero's weight (only floaters do); the hero's capsule is
+  upright and full height whatever they do (crouched, climbing, swimming, on horseback); foes, rivals and horses have
+  no body, so what is thrown at them passes through (a hit slows it); no pushing pose; foes push but are not slowed behind the crate and do not ride; rivals and horses
   neither push nor ride; a foe-pushed crate goes about 1.45 m/s, over `STONE.rollHarm` (1.4), so one that reaches the
   hero can harm; a crate another player is moving is not pushed; the
   hero's facing does not turn with a spinning crate underfoot; a small crate is climbed only by jumping at it.

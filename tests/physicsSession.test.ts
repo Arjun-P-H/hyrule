@@ -565,6 +565,18 @@ test('a foe running at the hero through a crate pushes it ahead and does not cli
   ses.dispose();
 });
 
+test('a crate thrown at the hero stops against the hero’s body', async () => {
+  const { ses, b, h, dx, dz } = await atProp(0.8);
+  // (the hero 2.5 m beyond the crate, facing it; the crate hurled at the hero's middle at 8 m/s)
+  h.x = b.x + dx * 2.5; h.z = b.z + dz * 2.5; h.y = E(h.x, h.z) + PLAYER.groundBias; h.yaw = Math.atan2(-dx, -dz);
+  b.y += 0.5; b.state = 'flying'; b.vx = 8 * dx; b.vy = 1.5; b.vz = 8 * dz; b.still = 0;
+  let beyond = -Infinity;
+  for (let i = 0; i < 90; i++) { idle(ses, h); beyond = Math.max(beyond, (b.x - h.x) * dx + (b.z - h.z) * dz); }
+  console.log(`a crate hurled at a standing hero at 8 m/s: its middle came ${beyond.toFixed(2)} m past the hero's (− short of it), it rests ${Math.hypot(b.x - h.x, b.z - h.z).toFixed(2)} m from them`);
+  expect(beyond).toBeLessThan(-0.4);
+  ses.dispose();
+});
+
 /** The camp barrel at rest, and a hero 3 m beyond it on the far side from the fire, facing the fire. */
 async function heroByBarrel() {
   const { ses, camp } = await campSession(4);

@@ -102,6 +102,11 @@ export class PhysicsWorld {
    * An actor's contacts are its own walk, and are not in it.
    */
   readonly contacts: number[] = [];
+  /**
+   * Whether actor `actor` meets moving body `other` (its handle, its speed in m/s), asked as the two first touch in a
+   * step; null: an actor meets everything. (Called inside the step: it must not call back into the engine.)
+   */
+  admit: ((other: number, actor: number, speed: number) => boolean) | null = null;
 
   constructor(J: JoltModule, gravity: number, ox = 0, oy = 0, oz = 0) {
     this.J = J;
@@ -140,7 +145,15 @@ export class PhysicsWorld {
     this.setGravity(gravity);
     // (called inside the engine's step: it only notes numbers, and never calls back into the engine)
     const L = this.listener = new J.ContactListenerJS();
-    L.OnContactValidate = () => J.ValidateResult_AcceptAllContactsForThisBodyPair;
+    L.OnContactValidate = (p1: number, p2: number) => {
+      const yes = J.ValidateResult_AcceptAllContactsForThisBodyPair;
+      if (!this.admit) return yes;
+      const b1 = J.wrapPointer(p1, J.Body), b2 = J.wrapPointer(p2, J.Body), h1 = b1.GetUserData() - 1, h2 = b2.GetUserData() - 1;
+      const a1 = this.kinds[h1] === 'actor';
+      if (!a1 && this.kinds[h2] !== 'actor') return yes;
+      const v = (a1 ? b2 : b1).GetLinearVelocity();
+      return this.admit(a1 ? h2 : h1, a1 ? h1 : h2, Math.hypot(v.GetX(), v.GetY(), v.GetZ())) ? yes : J.ValidateResult_RejectAllContactsForThisBodyPair;
+    };
     L.OnContactPersisted = () => {};
     L.OnContactRemoved = () => {};
     L.OnContactAdded = (p1: number, p2: number, pm: number) => {

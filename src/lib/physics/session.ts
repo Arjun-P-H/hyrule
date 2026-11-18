@@ -46,6 +46,14 @@ const PUSH = { force: 9000, speed: 1.6, ease: 0.4, onTop: 0.2 };
 const DRIVE = { speed: 4, turn: 1.6, torque: 150, steer: 3, off: 0.3, yaw: 5000, yawGain: 5000 };
 /** The hero's mass (kg): what they weigh on a crate or barrel afloat. */
 const HERO_MASS = 70;
+/**
+ * The hero's body in the engine: an upright kinematic capsule (half its straight part, its radius, its middle over
+ * the feet, m), following the hero on their feet. It meets only what comes at it faster than `min` m/s (a crate
+ * walked into, or pushed, passes into it and is pushed by force, as before); farther than `jump` m in a frame it is
+ * put there, not swept there. Foes have none: thrown things harm them by their speed after the step, and a capsule
+ * that stopped one first spared the smallest foe 2 hits in 36.
+ */
+const BODY = { half: 0.55, r: 0.35, mid: 0.9, min: 2.5, jump: 1 };
 /** Limp bodies the engine moves at once (each ~0.18 ms a step, docs/PHYSICS.md): the hero's and slain foes'; more lie Verlet. */
 const LIMP_MAX = 4;
 /** surfaceAt()'s out for a cart's wheels. */
@@ -158,6 +166,8 @@ export class PhysicsSession {
   /** What the hero is pushing; what each foe is (by its body, while the game passes it). */
   private heroPush: Push = { b: null, px: 0, pz: 0, at: -Infinity, seen: 0 };
   private foePush = new Map<object, Push>();
+  /** The hero's capsule (BODY), by their body: where each is to be this frame, what it stands on, when last placed. */
+  private actors = new Map<object, { h: number; x: number; y: number; z: number; ride: RockBody | null; seen: number }>();
   /** The hero is pushing something (or was a moment ago): the game walks it, so it stays behind what it pushes and does not slide off its face. */
   get pushing(): boolean { return this.clock - this.heroPush.at < 0.25; }
   /** The floating crate or barrel the hero stands on this frame (its handle), and where their feet are. */
@@ -178,7 +188,16 @@ export class PhysicsSession {
     }
     this.shove(this.heroPush);
     for (const p of this.foePush.values()) this.shove(p);
+    for (const a of this.actors.values()) this.world.moveKinematic(a.h, a.x, a.y, a.z);
   };
+  /** The hero `body`'s capsule this frame, made the first time; `ride` the rock it stands on. */
+  private stand(body: HeroBody, ride: RockBody | null): void {
+    const y = body.y + BODY.mid;
+    let a = this.actors.get(body);
+    if (!a) this.actors.set(body, a = { h: this.world.addActor(BODY.half, BODY.r, body.x, y, body.z), x: body.x, y, z: body.z, ride, seen: 0 });
+    else if (Math.hypot(body.x - a.x, y - a.y, body.z - a.z) > BODY.jump) this.world.teleport(a.h, body.x, y, body.z, 0, 0, 0, 1);
+    a.x = body.x; a.y = y; a.z = body.z; a.ride = ride; a.seen = this.clock;
+  }
   private shove(p: Push): void {
     const h = p.b ? this.rocks.handle(p.b) : undefined;
     if (h === undefined) return;
@@ -213,6 +232,13 @@ export class PhysicsSession {
     this.stuck = new Joints(this.world, this.rocks, CART.friction);
     this.rewinds = new Rewinds(this.world, this.rocks, (b) => this.stuck.group(b));
     this.forces = new Forces(this.world, this.rocks);
+    // (what the hero stands on, another player's object and a limp body pass)
+    this.world.admit = (o, ah, speed) => {
+      const b = this.rocks.rock(o);
+      if (speed < BODY.min || !b || this.puppets.has(b)) return false;
+      for (const a of this.actors.values()) if (a.h === ah) return b !== a.ride;
+      return true;
+    };
   }
 
   /** Once a frame, ahead of the rocks' steps: (x, y, z) the hero; `foes` the foes' bodies that walked this frame (they push too). */
@@ -246,6 +272,8 @@ export class PhysicsSession {
     for (const b of freeRocks()) if (b.tier === PROP_TIER && b.state === 'loose') { b.struck = 0; this.rocks.ensure(b); }
     this.judge(this.heroPush, hero, wall, m);
     // (a foe's record, like the hero's, is used once; a foe not passed this frame pushes nothing more)
+    // (the hero thrown limp is a body of parts: no capsule then)
+    if (hero && !this.limping) this.stand(hero, floor && hero.y - m!.top <= PUSH.onTop ? floor : null);
     if (foes) for (const f of foes) {
       const fm = rockMeet(f), fw = fm ? fm.wall : null;
       if (fm) { fm.wall = null; fm.floor = null; }
@@ -255,6 +283,7 @@ export class PhysicsSession {
       this.judge(p, f, fw, fm);
     }
     for (const [f, p] of this.foePush) if (p.seen !== this.clock) this.foePush.delete(f);
+    for (const [k, a] of this.actors) if (a.seen !== this.clock) { w.remove(a.h); this.actors.delete(k); }
     // (on land a crate stood on stays asleep: only water gives under the hero's weight)
     this.weighed = floor && floor.afloat && !this.puppets.has(floor) && hero!.y - m!.top <= PUSH.onTop ? this.rocks.handle(floor) : undefined;
     if (this.weighed !== undefined) { floor!.still = 0; this.wx = hero!.x; this.wy = m!.top; this.wz = hero!.z; }
