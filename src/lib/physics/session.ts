@@ -44,11 +44,13 @@ export type Impact = { x: number; y: number; z: number; speed: number; water: bo
 export type Blow = { on: HeroBody; b: RockBody; x: number; y: number; z: number; speed: number };
 const PUSH = { force: 9000, speed: 1.6, ease: 0.4, onTop: 0.2 };
 /**
- * Driving the cart (docs/PHYSICS.md, "Motors"): its top speed (m/s) and turn (rad/s), each wheel's motor torque (N·m),
- * how fast it turns toward the stick (1/s), how long the driver may be off the deck before the drive ends (s), and the
- * driver's most turning torque on the deck (N·m) and its gain (N·m per rad/s short of the turn wanted).
+ * Hauling the cart (docs/PHYSICS.md, "Hauling"): the engine's distance joint as a rope from the hauler's hands (their
+ * capsule's middle) to the board's middle. Taken within `reach` m of it (`ride`: from the saddle, a horse's length off),
+ * never shorter than `least` m; let go past `most` N held over about `ease` s (wedged fast, or yanked faster than a
+ * walker goes; hitched to a horse, `hitch` N: setting off into a canter pulls 15–16 kN) or `slip` m
+ * beyond its length (put somewhere else).
  */
-const DRIVE = { speed: 4, turn: 1.6, torque: 150, steer: 3, off: 0.3, yaw: 5000, yawGain: 5000 };
+const HAUL = { reach: 1.3, ride: 3, least: 0.6, most: 6000, hitch: 40000, slip: 1.5, ease: 0.3 };
 /** The hero's mass (kg): what they weigh on a crate or barrel afloat. */
 const HERO_MASS = 70;
 /**
@@ -108,7 +110,7 @@ function conjuredBody(ix: number, iz = 0): RockBody {
   return p ? looseBody(PROP_TIER, ix, iz, p.kind, p.size, rnd, p.ax, p.ay, p.az) : looseBody(PROP_TIER, ix, 0, ROCK_PROP_KIND, CONJURE.size, rnd);
 }
 /** The hero: the object the game passes to collideRocks (its record is kept by object). Hung from a zipline, the session places it (clinging; its own steps stand aside). */
-export type HeroBody = { x: number; y: number; z: number; yaw: number; vx?: number; vy?: number; vz?: number; clinging?: boolean; move?: string };
+export type HeroBody = { x: number; y: number; z: number; yaw: number; vx?: number; vy?: number; vz?: number; clinging?: boolean; move?: string; riding?: boolean };
 /** A walker's push: the crate or barrel (b), the way (px, pz), when it last walked into it (at), when last passed (seen). */
 type Push = { b: RockBody | null; px: number; pz: number; at: number; seen: number };
 const near64 = (v: number) => Math.round(v / 64) * 64;
@@ -145,11 +147,10 @@ export class PhysicsSession {
   /** This player's cart: its parts in CART_PARTS' order (none until it is first made), and when it was last made. */
   private myCart: RockBody[] = [];
   private cartAt = -Infinity;
-  /** Driving this player's cart: the hero on its deck last frame, how long off it while driving, the wheels' speed and turn wanted. */
+  /** The hero on this player's cart's deck last frame. */
   private onDeck = false;
-  private drove = false;
-  private offFor = 0;
-  private want = [0, 0];
+  /** Hauling it: the rope (j) from the hauler's capsule to the board's body (hb), its length, its pull last step (N). */
+  private hauled: { j: number; a: HeroBody; hb: number; len: number; f: number } | null = null;
   private theirs = new Map<number, RockBody>();
   /** Other players' crates that hang in the air (floated there): weightless here too, or they would sag between two messages. */
   private light = new Set<RockBody>();
@@ -214,12 +215,6 @@ export class PhysicsSession {
     this.turnWheels();
     // (the hero standing on it, where they stand: it sinks lower and tips toward them)
     if (this.weighed !== undefined) this.world.addForceAt(this.weighed, 0, -HERO_MASS * PLAYER.gravity, 0, this.wx, this.wy, this.wz);
-    // (the driver hauls the deck round: its axles are fixed, so turning scrubs the wheels sideways, more than the wheels' motors can)
-    const dh = this.drove && this.want[1] !== 0 ? this.rocks.handle(this.myCart[0]) : undefined;
-    if (dh !== undefined) {
-      this.world.read(dh, B);
-      this.world.addTorque(dh, 0, Math.max(-DRIVE.yaw, Math.min(DRIVE.yaw, DRIVE.yawGain * (this.want[1] - B[11]))), 0);
-    }
     this.shove(this.heroPush);
     for (const p of this.foePush.values()) this.shove(p);
     for (const a of this.actors.values()) this.world.moveKinematic(a.h, a.x, a.y, a.z);
@@ -344,8 +339,7 @@ export class PhysicsSession {
     this.propsNow.length = 0;
     for (const b of freeRocks()) if (b.tier === PROP_TIER) this.propsNow.push(b);
     if (hero) this.onDeck = floor !== null && floor === this.myCart[0] && hero.y - m!.top <= PUSH.onTop;
-    if (this.drove && ((this.offFor = this.onDeck ? 0 : this.offFor + dt) > DRIVE.off || this.myCart.some((b) => b.state === 'carried'))) this.drive();
-    this.wheels();
+    this.keepHaul(dt);
     this.rocks.splashes.length = 0;
     w.advance(dt, this.push);
     this.impacts.length = 0;
@@ -613,6 +607,7 @@ export class PhysicsSession {
     // (its own parts are not in its way: those of this session, or of one before it, still in play)
     const ix = conjuredName(), parts = this.myCart.length ? this.myCart : CART_PARTS.map((p) => conjuredBody(ix, p.iz));
     for (const o of freeRocks()) if (o.tier === PROP_TIER && !parts.includes(o) && Math.hypot(o.x - cx, o.z - cz) < CART.clear && Math.abs(o.y - base) < 3) return false;
+    this.letHaul();
     this.myCart = parts;
     const hy = Math.sin(hero.yaw / 2), hw = Math.cos(hero.yaw / 2);
     for (let i = 0; i < CART_PARTS.length; i++) {
@@ -640,47 +635,40 @@ export class PhysicsSession {
     this.cartAt = this.clock;
     return true;
   }
-  /** The cart key on this player's cart's deck: drive it, or (driving) stop. False if it is no drive (off the deck, no cart). */
-  drive(): boolean {
-    if (this.drove) { this.drove = false; this.want[0] = this.want[1] = 0; return true; }
-    if (!this.onDeck) return false;
-    this.drove = true; this.offFor = 0;
+  /**
+   * The cart key by this player's cart's board: take it in hand (a rope from the hands to the board), or (hauling) let
+   * go. False if there is nothing to take: no cart, a part of it in the hands, or the board out of reach.
+   */
+  haul(hero: HeroBody): boolean {
+    if (this.hauled) { this.letHaul(); return true; }
+    // (the board is the cart's last part, CART_PARTS' iz 6)
+    const a = this.actors.get(hero), board = this.myCart[5];
+    if (!a || !board || this.myCart.some((b) => b.state === 'carried')) return false;
+    const hb = this.rocks.handle(board), d = Math.hypot(a.x - board.x, a.y - board.y, a.z - board.z);
+    if (hb === undefined || d > (hero.riding ? HAUL.ride : HAUL.reach)) return false;
+    const len = Math.max(HAUL.least, d);
+    this.hauled = { j: this.world.joinRope(a.h, hb, a.x, a.y, a.z, board.x, board.y, board.z, len), a: hero, hb, len, f: 0 };
     return true;
   }
-  get driving(): boolean { return this.drove; }
-  /** b is a part of this player's cart and the hero stands on its deck (riding it, driven or not). */
+  get hauling(): boolean { return this.hauled !== null; }
+  /** The rope's pull (N, over about HAUL.ease s), 0 if not hauling. */
+  get haulForce(): number { return this.hauled?.f ?? 0; }
+  private letHaul(): void {
+    if (this.hauled) this.world.unjoin(this.hauled.j);
+    this.hauled = null;
+  }
+  /** Every frame: the rope lets go when its hauler or board is gone or put elsewhere, a part is in the hands, or it pulls past HAUL.most. */
+  private keepHaul(dt: number): void {
+    const r = this.hauled;
+    if (!r) return;
+    const a = this.actors.get(r.a), board = this.myCart[5];
+    // (the pull judged over HAUL.ease s: setting off jerks the cart to walking pace in one step, tens of kN for a frame)
+    r.f += (this.world.force(r.j) - r.f) * Math.min(1, dt / HAUL.ease);
+    if (!a || !this.world.joined(r.j) || this.rocks.handle(board) !== r.hb || this.myCart.some((b) => b.state === 'carried')
+      || r.f > (r.a.riding ? HAUL.hitch : HAUL.most) || Math.hypot(a.x - board.x, a.y - board.y, a.z - board.z) > r.len + HAUL.slip) this.letHaul();
+  }
+  /** b is a part of this player's cart and the hero stands on its deck (riding it). */
   rides(b: RockBody): boolean { return this.onDeck && this.myCart.includes(b); }
-
-  /**
-   * Driving, the stick (forward, strafe) with the camera looking along camYaw: the cart turns toward the way the stick
-   * points and goes that way as it comes round (held straight across, it turns where it stands; let go, it brakes). The
-   * way the cart faces, for the driver to face; NaN if not driving.
-   */
-  steer(forward: number, strafe: number, camYaw: number): number {
-    if (!this.drove) return NaN;
-    const d = this.myCart[0], hd = Math.atan2(2 * (d.qx * d.qz + d.qw * d.qy), 1 - 2 * (d.qx * d.qx + d.qy * d.qy));
-    const s = Math.sin(camYaw), c = Math.cos(camYaw), wx = s * forward + c * strafe, wz = c * forward - s * strafe;
-    const mag = Math.min(1, Math.hypot(wx, wz));
-    if (mag < 0.1) { this.want[0] = this.want[1] = 0; return hd; }
-    let err = Math.atan2(wx, wz) - hd;
-    err -= 2 * Math.PI * Math.round(err / (2 * Math.PI));
-    this.want[0] = DRIVE.speed * mag * Math.max(0, Math.cos(err));
-    this.want[1] = Math.max(-DRIVE.turn, Math.min(DRIVE.turn, err * DRIVE.steer));
-    return hd;
-  }
-
-  /** The wheels' motors, every frame (a joint made anew has none): the left side faster to turn right, off when not driving. */
-  private wheels(): void {
-    if (this.myCart.length !== CART_PARTS.length) return;
-    const deck = this.myCart[0], [v, turn] = this.want;
-    for (let i = 1; i < this.myCart.length; i++) {
-      const p = CART_PARTS[i];
-      if (!isCartWheel(p.iz)) continue;
-      const j = this.stuck.joint(deck, this.myCart[i]);
-      // (a wheel's axle is its own y, along the cart's x: turning it forward rolls the cart forward)
-      if (j >= 0) this.world.motor(j, (v - turn * p.x) / p.y, this.drove ? DRIVE.torque : 0);
-    }
-  }
 
   /** This player's cart's parts (the deck, four wheels, the board), or none yet. */
   get carted(): readonly RockBody[] { return this.myCart; }

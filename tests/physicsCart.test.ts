@@ -3,7 +3,7 @@
  */
 import { beforeAll, expect, test } from 'bun:test';
 import { elevation, lastLava, surfaceAt, waterLevel } from '../src/lib/terrainMath';
-import { COMBAT, DEFAULT_SEED as SEED, HERO, PLAYER } from '../src/lib/constants';
+import { COMBAT, DEFAULT_SEED as SEED, HERO, HORSE, PLAYER } from '../src/lib/constants';
 import { CombatWorld, createCombatInput } from '../src/lib/combat/world';
 import { createHeroState, heroPushes, placeHero } from '../src/lib/hero/locomotion';
 import { createHeroRig, updateHeroRig } from '../src/lib/hero/rig';
@@ -293,87 +293,152 @@ test('the hero who walks the cart from its board is never struck by it', async (
   ses.dispose();
 });
 
-// ---- driving (docs/PHYSICS.md, "Motors") ----
-/** A hero standing on the deck's middle: not walking, carried by the cart as the session carries them. */
-type Rider = { x: number; y: number; z: number; vx: number; vz: number; yaw: number };
-const rider = (deck: RockBody): Rider => ({ x: deck.x, y: deck.y + 0.1 + PLAYER.groundBias, z: deck.z, vx: 0, vz: 0, yaw: YAW });
+// ---- hauling (docs/PHYSICS.md, "Hauling") ----
+/** A walker the session sees (not the game's hero): moved by hand, on the land. */
+type Walker = { x: number; y: number; z: number; vx: number; vz: number; yaw: number; riding?: boolean };
+/** A walker `d` m along the way from F, facing back along it (away from the cart ahead). */
+const walker = (d: number): Walker => ({ ...hero(d), vx: 0, vz: 0, yaw: YAW + Math.PI });
 /** The way the deck faces (its own z). */
 const heading = (b: RockBody) => Math.atan2(2 * (b.qx * b.qz + b.qw * b.qy), 1 - 2 * (b.qx * b.qx + b.qy * b.qy));
 const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
-/** n frames of the rider on the cart, the stick held at (forward, strafe) with the camera looking along cam. */
-function ride(ses: PhysicsSession, h: Rider, n: number, forward = 0, strafe = 0, cam = YAW): void {
+/** n frames of the walker going at (vx, vz) m/s; its most distance from the board's middle (its capsule's middle, 0.9 m over its feet). */
+function walk(ses: PhysicsSession, h: Walker, board: RockBody, n: number, vx = 0, vz = 0): number {
+  let most = 0;
   for (let i = 0; i < n; i++) {
-    const floor = collideRocks(h, h.y, SEED, 0.35, 0.5, 1.7, HERO.walkSlope);
-    h.y = Math.max(E(h.x, h.z), floor) + PLAYER.groundBias;
-    const face = ses.steer(forward, strafe, cam);
-    if (!Number.isNaN(face)) h.yaw = face;
+    h.x += vx * DT; h.z += vz * DT; h.vx = vx; h.vz = vz;
+    if (vx || vz) h.yaw = Math.atan2(vx, vz);
+    h.y = E(h.x, h.z) + PLAYER.groundBias;
     ses.frame(DT, h.x, h.y, h.z, h);
     for (const b of freeRocks()) if (b.state === 'flying' || b.state === 'rolling') ses.stepRock(b, DT);
+    most = Math.max(most, Math.hypot(h.x - board.x, h.y + 0.9 - board.y, h.z - board.z));
   }
+  return most;
 }
 
-test('the hero on the deck drives the cart the way the camera looks, at a steady speed, riding along; let go, it coasts to rest', async () => {
-  const { ses, parts, deck } = await carted();
-  const h = rider(deck);
-  ride(ses, h, 10);
-  expect(ses.steer(1, 0, YAW)).toBeNaN();
-  expect(ses.drive()).toBe(true);
-  expect(ses.driving).toBe(true);
+test('the cart key by the board takes it in hand: walked away from, the cart follows a steady way behind; pressed again it is let go and stays', async () => {
+  const { ses, parts, deck, board } = await carted();
+  const h = walker(0.9);
+  walk(ses, h, board, 10);
+  expect(ses.hauling).toBe(false);
+  expect(ses.haul(h)).toBe(true);
+  expect(ses.hauling).toBe(true);
   const from = along(deck);
-  ride(ses, h, 120, 1);
-  const speed = deck.vx * SX + deck.vz * CZ;
-  console.log(`drive: ${(along(deck) - from).toFixed(2)} m in 2 s, ${speed.toFixed(2)} m/s, heading off by ${wrap(heading(deck) - YAW).toFixed(3)} rad, upright ${up(deck).toFixed(3)}, the hero ${Math.hypot(h.x - deck.x, h.z - deck.z).toFixed(2)} m from the deck's middle`);
-  expect(along(deck) - from).toBeGreaterThan(4);
-  expect(speed).toBeGreaterThan(2.5);
-  expect(speed).toBeLessThan(5);
+  // (2.5 s straight back along the way at 2.5 m/s)
+  const most = walk(ses, h, board, 150, -SX * 2.5, -CZ * 2.5);
+  const went = from - along(deck), speed = -(deck.vx * SX + deck.vz * CZ);
+  console.log(`hauled: ${went.toFixed(2)} m in 2.5 s, ${speed.toFixed(2)} m/s, the hand at most ${most.toFixed(2)} m from the board, heading off ${wrap(heading(deck) - YAW).toFixed(3)} rad, upright ${up(deck).toFixed(3)}, the rope's pull ${ses.haulForce.toFixed(0)} N`);
+  expect(went).toBeGreaterThan(5);
+  expect(speed).toBeGreaterThan(2);
+  expect(most).toBeLessThan(1.6);
   expect(Math.abs(wrap(heading(deck) - YAW))).toBeLessThan(0.2);
   expect(up(deck)).toBeGreaterThan(0.95);
-  expect(Math.hypot(h.x - deck.x, h.z - deck.z)).toBeLessThan(0.6);
-  expect(h.yaw).toBeCloseTo(heading(deck), 1);
-  expect(ses.driving).toBe(true);
-  // (the stick let go: it slows to a stop under the driver, still driven)
-  ride(ses, h, 90);
-  expect(Math.hypot(deck.vx, deck.vz)).toBeLessThan(0.3);
-  // (pressed again: no longer driven, it rests)
-  expect(ses.drive()).toBe(true);
-  expect(ses.driving).toBe(false);
-  for (let i = 0; i < 600 && moving(parts); i++) ride(ses, h, 1);
+  // (let go, it rolls to a stop, and stays when the walker goes on)
+  expect(ses.haul(h)).toBe(true);
+  expect(ses.hauling).toBe(false);
+  for (let i = 0; i < 600 && moving(parts); i++) walk(ses, h, board, 1);
   expect(moving(parts)).toBe(false);
+  const at = along(deck);
+  walk(ses, h, board, 60, -SX * 2.5, -CZ * 2.5);
+  expect(Math.abs(along(deck) - at)).toBeLessThan(0.1);
   ses.dispose();
 }, 30000);
 
-test('the stick held to the side turns it round toward that way', async () => {
-  const { ses, deck } = await carted();
-  const h = rider(deck);
-  ride(ses, h, 10);
-  expect(ses.drive()).toBe(true);
-  ride(ses, h, 90, 0, 1);
+test('hauled round a bend the cart turns after the walker', async () => {
+  const { ses, deck, board } = await carted();
+  const h = walker(0.9);
+  walk(ses, h, board, 10);
+  expect(ses.haul(h)).toBe(true);
+  // (1 s back along the way, then 3 s on a quarter circle of 4 m to the right, at 2 m/s)
+  walk(ses, h, board, 60, -SX * 2, -CZ * 2);
+  for (let i = 0; i < 180; i++) {
+    const a = YAW + Math.PI + (Math.PI / 2) * (i / 180);
+    walk(ses, h, board, 1, Math.sin(a) * 2, Math.cos(a) * 2);
+  }
+  walk(ses, h, board, 30, Math.sin(YAW + 1.5 * Math.PI) * 2, Math.cos(YAW + 1.5 * Math.PI) * 2);
   const turned = wrap(heading(deck) - YAW);
-  console.log(`steer right: turned ${(turned * 180 / Math.PI).toFixed(1)}° in 1.5 s, upright ${up(deck).toFixed(3)}`);
-  expect(turned).toBeGreaterThan(1.0);
-  expect(turned).toBeLessThan(2.2);
-  expect(up(deck)).toBeGreaterThan(0.95);
+  console.log(`hauled round a bend: the cart turned ${(turned * 180 / Math.PI).toFixed(1)}°, upright ${up(deck).toFixed(3)}, still in hand ${ses.hauling}`);
+  expect(Math.abs(Math.abs(turned) - Math.PI / 2)).toBeLessThan(0.6);
+  expect(up(deck)).toBeGreaterThan(0.9);
+  expect(ses.hauling).toBe(true);
   ses.dispose();
 }, 30000);
 
-test('stepping off the deck ends the drive; off it, or with no cart, the press is no drive', async () => {
-  const { ses, deck } = await carted();
-  const h = rider(deck);
-  ride(ses, h, 10);
-  expect(ses.drive()).toBe(true);
-  ride(ses, h, 30, 1);
-  // (off beside it)
-  h.x += CZ * 3; h.z -= SX * 3; h.y = E(h.x, h.z) + PLAYER.groundBias;
-  ride(ses, h, 30, 1);
-  expect(ses.driving).toBe(false);
-  expect(ses.drive()).toBe(false);
+test('too far from the board, or with no cart, the press takes nothing; riding, a horse\'s length off is near enough', async () => {
+  const { ses, board } = await carted();
+  const far = walker(-1);
+  walk(ses, far, board, 5);
+  expect(ses.haul(far)).toBe(false);
+  expect(ses.hauling).toBe(false);
+  // (in the saddle, 1.6 m over the land, a horse's length from the board)
+  const rider = { ...walker(-0.6), riding: true };
+  rider.y += 1.6;
+  ses.frame(DT, rider.x, rider.y, rider.z, rider);
+  expect(ses.haul(rider)).toBe(true);
+  expect(ses.hauling).toBe(true);
   ses.dispose();
   const { ses: none } = await scene();
-  expect(none.drive()).toBe(false);
+  expect(none.haul(walker(0.9))).toBe(false);
   none.dispose();
 }, 30000);
 
-test('in the game the cart key on the deck drives it: the hero rides it, facing the way it goes, and does not walk off it', async () => {
+test('hitched from the saddle, a horse setting off into a canter hauls it along, upright, the rope holding', async () => {
+  const { ses, parts, deck, board } = await carted();
+  const rider: Walker = { ...walker(-0.6), riding: true };
+  const seat = () => { rider.y = E(rider.x, rider.z) + PLAYER.groundBias + 1.6; };
+  seat();
+  for (let i = 0; i < 5; i++) ses.frame(DT, rider.x, rider.y, rider.z, rider);
+  expect(ses.haul(rider)).toBe(true);
+  // (the horse eases toward a canter, HORSE.gaitSpeed[3], at HORSE.accel, for 1.5 s)
+  let v = 0, most = 0;
+  for (let i = 0; i < 90; i++) {
+    v += (HORSE.gaitSpeed[3] - v) * (1 - Math.exp(-HORSE.accel * DT));
+    rider.x -= SX * v * DT; rider.z -= CZ * v * DT; rider.vx = -SX * v; rider.vz = -CZ * v;
+    seat();
+    ses.frame(DT, rider.x, rider.y, rider.z, rider);
+    for (const b of freeRocks()) if (b.state === 'flying' || b.state === 'rolling') ses.stepRock(b, DT);
+    most = Math.max(most, ses.haulForce);
+  }
+  const speed = Math.hypot(deck.vx, deck.vz);
+  console.log(`horse haul: the horse at ${v.toFixed(2)} m/s, the cart at ${speed.toFixed(2)} m/s, upright ${up(deck).toFixed(3)}, the rope's pull at most ${most.toFixed(0)} N, in hand ${ses.hauling}`);
+  expect(ses.hauling).toBe(true);
+  expect(speed).toBeGreaterThan(5);
+  expect(up(deck)).toBeGreaterThan(0.9);
+  expect(parts.every((p) => p.state !== 'carried')).toBe(true);
+  ses.dispose();
+}, 30000);
+
+test('yanked away faster than any walker the grip gives: the cart is let go, not flung', async () => {
+  const { ses, deck, board } = await carted();
+  const h = walker(0.9);
+  walk(ses, h, board, 10);
+  expect(ses.haul(h)).toBe(true);
+  walk(ses, h, board, 20, -SX * 40, -CZ * 40);
+  console.log(`yanked at 40 m/s: still in hand ${ses.hauling}, the deck at ${Math.hypot(deck.vx, deck.vy, deck.vz).toFixed(2)} m/s`);
+  expect(ses.hauling).toBe(false);
+  expect(Math.hypot(deck.vx, deck.vy, deck.vz)).toBeLessThan(12);
+  ses.dispose();
+}, 30000);
+
+test('remade, or a part of it taken in the hands, the cart is let go', async () => {
+  const { ses, parts, board } = await carted();
+  const h = walker(0.9);
+  walk(ses, h, board, 10);
+  expect(ses.haul(h)).toBe(true);
+  parts[1].state = 'carried';
+  walk(ses, h, board, 2);
+  expect(ses.hauling).toBe(false);
+  parts[1].state = 'loose';
+  ses.dispose();
+  const again = await carted();
+  const g = walker(0.9);
+  walk(again.ses, g, again.board, 10);
+  expect(again.ses.haul(g)).toBe(true);
+  expect(again.ses.cart(hero(-3))).toBe(true);
+  expect(again.ses.hauling).toBe(false);
+  again.ses.dispose();
+}, 30000);
+
+test('in the game the cart key by the board takes it in hand: the hero walks it away slower, no sprint, and the key again lets go', async () => {
   const { ses } = await scene();
   const s = createHeroState(F.x, F.z, YAW, SEED);
   const w = new CombatWorld(s, SEED), inp = createCombatInput(), rig = createHeroRig();
@@ -382,10 +447,11 @@ test('in the game the cart key on the deck drives it: the hero rides it, facing 
   expect(ses.cart(hero())).toBe(true);
   const parts = ses.carted, deck = parts[0];
   await step(ses, 5); await rested(ses, parts);
-  placeHero(s, deck.x, deck.y + 0.2, deck.z, 0, 0, 0, YAW, SEED);
+  const h = hero(0.9);
+  placeHero(s, h.x, h.y, h.z, 0, 0, 0, YAW, SEED);
   updateHeroRig(rig, s, DT, w.pose);
   w.heroLocal = rig.local;
-  inp.camYaw = YAW;
+  inp.camYaw = YAW + Math.PI;
   const go = async (n: number, f: (i: number) => void) => {
     for (let i = 0; i < n; i++) { f(i); w.step(DT, inp); updateHeroRig(rig, w.hero, w.heroDt, w.pose); await Promise.resolve(); }
   };
@@ -393,16 +459,19 @@ test('in the game the cart key on the deck drives it: the hero rides it, facing 
   try {
     await go(20, () => {});
     await go(2, (i) => { inp.cart = i === 0; poofs.push(...w.events.slice(0, w.eventCount).map((e) => e.type)); });
-    expect(ses.driving).toBe(true);
+    expect(ses.hauling).toBe(true);
     expect(poofs).not.toContain('poof');
-    const from = along(deck);
-    await go(120, () => { inp.forward = 1; });
-    console.log(`game drive: the cart went ${(along(deck) - from).toFixed(2)} m, the hero ${s.move} ${Math.hypot(s.x - deck.x, s.z - deck.z).toFixed(2)} m from the deck's middle, facing ${wrap(s.yaw - heading(deck)).toFixed(3)} rad off its way`);
-    expect(along(deck) - from).toBeGreaterThan(4);
-    expect(s.move).toBe('ground');
-    expect(Math.hypot(s.x - deck.x, s.z - deck.z)).toBeLessThan(0.6);
-    expect(Math.abs(wrap(s.yaw - heading(deck)))).toBeLessThan(0.3);
+    const from = along(deck), x0 = s.x, z0 = s.z;
+    await go(120, () => { inp.forward = 1; inp.sprint = true; });
+    const pace = Math.hypot(s.x - x0, s.z - z0) / 2;
+    console.log(`game haul: the hero at ${pace.toFixed(2)} m/s (sprint held), the cart ${(from - along(deck)).toFixed(2)} m back along the way`);
+    expect(pace).toBeLessThan(HERO.runSpeed * 0.7);
+    expect(pace).toBeGreaterThan(1.5);
+    expect(from - along(deck)).toBeGreaterThan(2.5);
     expect(w.health).toBe(COMBAT.hearts * 4);
+    await go(2, (i) => { inp.forward = 0; inp.sprint = false; inp.cart = i === 0; poofs.push(...w.events.slice(0, w.eventCount).map((e) => e.type)); });
+    expect(ses.hauling).toBe(false);
+    expect(poofs).not.toContain('poof');
   } finally { heroPushes.on = false; }
   ses.dispose();
 }, 30000);
