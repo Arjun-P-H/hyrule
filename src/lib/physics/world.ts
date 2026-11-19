@@ -694,6 +694,42 @@ export class PhysicsWorld {
   }
 
   /**
+   * A zipline's trolley on its cable: b slides along a cable from the world point (x1, y1, z1) to (x2, y2, z2) that sags
+   * `sag` m at its middle (a parabola: P(t) = A + (B − A)t − 4·sag·t(1 − t) up), turning with it, from where it is
+   * now. `friction` (N) slows it. angle() is how far along it is (0 at A, 1 at B). Returns its handle.
+   */
+  joinCable(b: number, x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, sag: number, friction = 0): number {
+    const J = this.J, dx = x2 - x1, dy = y2 - y1, dz = z2 - z1, h = Math.hypot(dx, dz), ux = -dz / h, uz = dx / h;
+    // (the nearest t to the point (px, py, pz) from A: from its place along the ground, then Newton on (P − p)·P')
+    const near = (px: number, py: number, pz: number, t = (px * dx + pz * dz) / (h * h)) => {
+      for (let i = 0; i < 4; i++) {
+        t = Math.min(1, Math.max(0, t));
+        const ex = dx * t - px, ey = dy * t - 4 * sag * t * (1 - t) - py, ez = dz * t - pz, sy = dy - 4 * sag * (1 - 2 * t);
+        t -= (ex * dx + ey * sy + ez * dz) / (h * h + sy * sy + ey * 8 * sag);
+      }
+      return Math.min(1, Math.max(0, t));
+    };
+    const path = new J.PathConstraintPathJS(), at = (p: number) => J.wrapPointer(p, J.Vec3);
+    path.GetPathMaxFraction = () => 1;
+    path.GetClosestPoint = (p: number, hint: number) => { const v = at(p); return near(v.GetX(), v.GetY(), v.GetZ(), hint); };
+    path.GetPointOnPath = (t: number, pos: number, tan: number, nrm: number, bin: number) => {
+      // (tangent along it; binormal level across it; normal = binormal × tangent, up-ish)
+      const sy = dy - 4 * sag * (1 - 2 * t), l = Math.hypot(h, sy), tx = dx / l, ty = sy / l, tz = dz / l;
+      at(pos).Set(dx * t, dy * t - 4 * sag * t * (1 - t), dz * t);
+      at(tan).Set(tx, ty, tz);
+      at(nrm).Set(-uz * ty, uz * tx - ux * tz, ux * ty);
+      at(bin).Set(ux, 0, uz);
+    };
+    const st = new J.PathConstraintSettings(), p = this.bodies[b]!.GetCenterOfMassPosition();
+    st.mPath = path;
+    this.v.Set(x1 - this.ox, y1 - this.oy, z1 - this.oz); st.mPathPosition = this.v;
+    st.mPathFraction = near(p.GetX() - this.v.GetX(), p.GetY() - this.v.GetY(), p.GetZ() - this.v.GetZ());
+    st.mRotationConstraintType = J.EPathRotationConstraintType_ConstrainToPath;
+    st.mMaxFrictionForce = friction;
+    return this.constrain(st, -1, b);
+  }
+
+  /**
    * Gears: the body of hinge j2 turns `ratio` times as far as that of hinge j1, the other way (meshed teeth; a
    * negative ratio, the same way: a chain); best a whole number or one over one. Hinges made by joinHingeAt; unjoining
    * either takes the gear. Returns its handle.
@@ -766,23 +802,26 @@ export class PhysicsWorld {
     return this.joints.has(j);
   }
 
-  /** Hinge (or slider) j's motor: b turned on a at `speed` rad/s about the hinge (slid m/s along it), with at most `torque` N·m (N) (0: off, its friction holds it again). Nothing if j is gone or neither. */
+  /** Hinge (or slider, or cable) j's motor: b turned on a at `speed` rad/s about the hinge (slid m/s along it), with at most `torque` N·m (N) (0: off, its friction holds it again). Nothing if j is gone or none of those. */
   motor(j: number, speed: number, torque: number): void {
     const h = this.driven(j, torque);
     if (!h) return;
+    const on = torque > 0 ? this.J.EMotorState_Velocity : this.J.EMotorState_Off;
+    if (h instanceof this.J.PathConstraint) { h.SetTargetVelocity(speed); h.SetPositionMotorState(on); return; }
     if (h instanceof this.J.SliderConstraint) h.SetTargetVelocity(speed); else h.SetTargetAngularVelocity(speed);
-    h.SetMotorState(torque > 0 ? this.J.EMotorState_Velocity : this.J.EMotorState_Off);
+    h.SetMotorState(on);
   }
 
   /** Hinge (or slider) j's motor: b turned on a to `angle` (rad from where it was joined; a slider's m) and held there, with at most `torque` N·m (N). */
   motorTo(j: number, angle: number, torque: number): void {
     const h = this.driven(j, torque);
     if (!h) return;
+    const on = torque > 0 ? this.J.EMotorState_Position : this.J.EMotorState_Off;
+    if (h instanceof this.J.PathConstraint) { h.SetTargetPathFraction(angle); h.SetPositionMotorState(on); return; }
     if (h instanceof this.J.SliderConstraint) h.SetTargetPosition(angle); else h.SetTargetAngle(angle);
-    h.SetMotorState(torque > 0 ? this.J.EMotorState_Position : this.J.EMotorState_Off);
+    h.SetMotorState(on);
   }
 
-  /** Hinge j's angle (rad from where it was joined; a slider's m along it), or NaN if it is gone. */
   /**
    * The force (N) a joint held its bodies together with over the last step: the engine's summed impulse along the
    * joint's held directions, over the step. NaN once it is gone. (Torque a joint takes is not counted.)
@@ -803,18 +842,21 @@ export class PhysicsWorld {
     return l / PHYS.dt;
   }
 
+  /** Hinge j's angle (rad from where it was joined; a slider's m along it; a cable's fraction along it), or NaN if it is gone. */
   angle(j: number): number {
     const o = this.joints.get(j);
     if (!o) return NaN;
-    return o.c.GetSubType() === this.J.EConstraintSubType_Slider ? this.J.castObject(o.c, this.J.SliderConstraint).GetCurrentPosition() : this.J.castObject(o.c, this.J.HingeConstraint).GetCurrentAngle();
+    const t = o.c.GetSubType();
+    if (t === this.J.EConstraintSubType_Path) return this.J.castObject(o.c, this.J.PathConstraint).GetPathFraction();
+    return t === this.J.EConstraintSubType_Slider ? this.J.castObject(o.c, this.J.SliderConstraint).GetCurrentPosition() : this.J.castObject(o.c, this.J.HingeConstraint).GetCurrentAngle();
   }
 
-  private driven(j: number, limit: number): Jolt.HingeConstraint | Jolt.SliderConstraint | null {
-    const o = this.joints.get(j), t = o?.c.GetSubType();
-    if (!o || (t !== this.J.EConstraintSubType_Hinge && t !== this.J.EConstraintSubType_Slider)) return null;
-    const slider = t === this.J.EConstraintSubType_Slider;
-    const h = slider ? this.J.castObject(o.c, this.J.SliderConstraint) : this.J.castObject(o.c, this.J.HingeConstraint), m = h.GetMotorSettings();
-    if (slider) { m.mMaxForceLimit = limit; m.mMinForceLimit = -limit; } else { m.mMaxTorqueLimit = limit; m.mMinTorqueLimit = -limit; }
+  private driven(j: number, limit: number): Jolt.HingeConstraint | Jolt.SliderConstraint | Jolt.PathConstraint | null {
+    const J = this.J, o = this.joints.get(j), t = o?.c.GetSubType();
+    if (!o || (t !== J.EConstraintSubType_Hinge && t !== J.EConstraintSubType_Slider && t !== J.EConstraintSubType_Path)) return null;
+    const h = t === J.EConstraintSubType_Path ? J.castObject(o.c, J.PathConstraint) : t === J.EConstraintSubType_Slider ? J.castObject(o.c, J.SliderConstraint) : J.castObject(o.c, J.HingeConstraint);
+    const m = h instanceof J.PathConstraint ? h.GetPositionMotorSettings() : h.GetMotorSettings();
+    if (t !== J.EConstraintSubType_Hinge) { m.mMaxForceLimit = limit; m.mMinForceLimit = -limit; } else { m.mMaxTorqueLimit = limit; m.mMinTorqueLimit = -limit; }
     // (a motor on wakes what it turns and keeps it awake: asleep at the top of an overshoot, it would stay there; off, it may sleep)
     if (limit > 0) for (const b of [o.a, o.b]) { const body = this.bodies[b]; if (body) this.bi.ActivateBody(body.GetID()); }
     // (set only when it changes: allowing sleep restarts the body's sleep timer)

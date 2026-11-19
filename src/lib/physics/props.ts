@@ -12,7 +12,7 @@ import { hash01 } from '../noise';
 import { addFree, dropRock, freeRocks, looseBody, movedRock, type RockBody } from '../rocks/field';
 import { PROP_TIER } from '../rocks/tiers';
 import { ruinSitesNear, siteInCell, type RuinSite } from '../ruins';
-import { turned, type Pin, type Rope } from './joints';
+import { turned, type Cable, type Pin, type Rope } from './joints';
 import { elevation, lastFlow, lastIce, lastLava, slope, surfaceAt, waterLevel } from '../terrainMath';
 
 export const PROPS = { ring: 8.5, in: 96, out: 128 } as const;
@@ -67,9 +67,20 @@ export const LIFT = { from: WHEEL.to, to: WHEEL.to + 16384, reach: 16, bank: 0.3
  * m) every ~`pitch` m on a line `lift` m over the banks, sagging `sag` of the span at the middle, less where the water
  * is nearer (`clear` m under them at least, `taut` m of sag at least); each tied to the next by two ropes at its
  * edges, `inset` m in from its ends, and the end ones to the banks. Named (from + its cell x, its cell z·64 + plank),
- * up to `to` (the conjured). Size 0.9: too big to break or take.
+ * up to `to` (ZIP's). Size 0.9: too big to break or take.
  */
-export const ROPE = { from: LIFT.to, to: 524288, cell: 256, grid: 8, flow: 0.1, span: [4, 24], bank: 0.3, even: 1, pitch: 0.5, plank: [0.4, 0.06, 1.4], lift: 0.1, sag: 0.03, clear: 0.15, taut: 0.1, inset: 0.1, size: 0.9, strength: 25000 } as const;
+export const ROPE = { from: LIFT.to, to: LIFT.to + 16384, cell: 256, grid: 8, flow: 0.1, span: [4, 24], bank: 0.3, even: 1, pitch: 0.5, plank: [0.4, 0.06, 1.4], lift: 0.1, sag: 0.03, clear: 0.15, taut: 0.1, inset: 0.1, size: 0.9, strength: 25000 } as const;
+/**
+ * A zipline: in a `share` of the `cell`s (m), one at most, from the first high place of a `grid` × `grid` look over it (highest first)
+ * whose land falls away: a cable `span` m long (tried at `lens` m between its posts, in 8 ways) falling `grade` of its
+ * length from a post top to the other, sagging `sag` of it at the middle, `clear` m over the land all along (a hero
+ * hangs `hang` m under it, feet to cable). Each post (`post`: m) stands on dry, gentle land `out` m beyond its cable's end; the trolley
+ * (`trolley`: along × thick × across, m) runs on the engine's path joint along it, starting at its top. Named (from +
+ * its cell x, its cell z·4 + 0 top post, 1 foot post or 2 trolley), up to `to` (the conjured). Size 0.9.
+ * Riding (session.ts): the action key within `reach` m of the trolley (level, then up from the feet) hangs the hero from
+ * it; it runs down braked to `top` m/s, the hero let go at `end` of the way; empty, it winds back up at `back` m/s.
+ */
+export const ZIP = { from: ROPE.to, to: 524288, cell: 256, share: 0.3, grid: 4, lens: [40, 55, 70], span: [30, 80], grade: [0.08, 0.25], sag: 0.01, clear: 2.6, post: [0.3, 3.2, 0.3], out: 0.5, trolley: [0.4, 0.3, 0.3], size: 0.9, hang: 2.1, reach: [1.6, 3.6], top: 10, end: 0.97, back: 3 } as const;
 /** A rope bridge's banks, A (ax, ay, az) and B: where it is tied, on the land; n planks. */
 type Span = { ax: number; ay: number; az: number; bx: number; by: number; bz: number; n: number; sag: number };
 
@@ -83,13 +94,15 @@ export class Props {
   private known = new Map<string, Known | null>();
   private camps: Camp[] = [];
   private spans = new Map<string, Span | null>();
+  private zips = new Map<string, Cable | null>();
 
   /**
    * `pin`: told of each gate leaf, portcullis, plate, deck, lever, wheel, drum and platform made, to join it to the
    * world; `tie`: of each rope of a bridge's planks; `gear`: of each lift's two links, a's hinge to b's (b turning k
-   * times as far, the same way for k < 0), and its drum's to its platform's slider (`rack`: k m for each rad).
+   * times as far, the same way for k < 0), and its drum's to its platform's slider (`rack`: k m for each rad);
+   * `cable`: of each zipline's trolley, to run it along its cable.
    */
-  constructor(private seed: number, private pin?: (b: RockBody, p: Pin) => void, private tie?: (r: Rope) => void, private gear?: (a: RockBody, b: RockBody, k: number, rack: boolean) => void) {}
+  constructor(private seed: number, private pin?: (b: RockBody, p: Pin) => void, private tie?: (r: Rope) => void, private gear?: (a: RockBody, b: RockBody, k: number, rack: boolean) => void, private cable?: (b: RockBody, c: Cable) => void) {}
 
   /** Once a frame, (x, z) the hero: makes the objects of camps coming into range, brings in those within PROPS.in, takes out those lying still beyond PROPS.out. */
   near(x: number, z: number): void {
@@ -116,6 +129,11 @@ export class Props {
     for (let cx = Math.max(0, Math.floor((x - f) / e)); cx <= Math.floor((x + f) / e); cx++) for (let cz = Math.floor((z - f) / e); cz <= Math.floor((z + f) / e); cz++) {
       const s = this.span(cx, cz);
       if (s) for (let k = 0; k < s.n; k++) this.make(ROPE.from + cx, cz * 64 + k, true);
+    }
+    const g = ZIP.cell, h = PROPS.in + ZIP.span[1];
+    // shortcut: as wheels, none west of x = 0
+    for (let cx = Math.max(0, Math.floor((x - h) / g)); cx <= Math.floor((x + h) / g); cx++) for (let cz = Math.floor((z - h) / g); cz <= Math.floor((z + h) / g); cz++) {
+      if (this.zip(cx, cz)) for (let n = 0; n < 3; n++) this.make(ZIP.from + cx, cz * 4 + n, true);
     }
     const inPlay = freeRocks();
     // shortcut: every known object is looked at each frame (four a camp visited), upgrade to a grid if a session ever knows thousands.
@@ -165,7 +183,8 @@ export class Props {
   }
 
   private build(ix: number, iz: number, out: boolean): Known | null {
-    if (ix >= ROPE.to) return null;
+    if (ix >= ZIP.to) return null;
+    if (ix >= ZIP.from) return this.zipPart(ix, iz, out);
     if (ix >= ROPE.from) return this.plank(ix, iz, out);
     if (ix >= LIFT.from) return this.lift(ix, iz, out);
     if (ix >= WHEEL.from) return this.wheel(ix, iz, out);
@@ -377,6 +396,61 @@ export class Props {
       this.tie?.({ a: null, pa: B, b, pb: far, len: arc, strength: R.strength, gaps: [k + 1, s.n] });
     }
     return known;
+  }
+
+  /** The zipline of cell (cx, cz): its cable, or null. */
+  private zip(cx: number, cz: number): Cable | null {
+    const key = cx + ',' + cz, had = this.zips.get(key);
+    if (had !== undefined) return had;
+    if (hash01(cx, cz, this.seed + 23007) >= ZIP.share) { this.zips.set(key, null); return null; }
+    const Z = ZIP, seed = this.seed, E = (x: number, z: number) => elevation(x, z, seed, 0);
+    const dry = (x: number, z: number) => E(x, z) >= waterLevel(x, z, seed) + 0.3 && slope(x, z, seed) < 0.5;
+    const tops: Array<[number, number, number]> = [];
+    for (let i = 0; i < Z.grid * Z.grid; i++) {
+      const x = (cx + ((i % Z.grid) + 0.5) / Z.grid) * Z.cell, z = (cz + (Math.floor(i / Z.grid) + 0.5) / Z.grid) * Z.cell;
+      if (dry(x, z)) tops.push([x, z, E(x, z)]);
+    }
+    tops.sort((a, b) => b[2] - a[2]);
+    const a0 = 2 * Math.PI * hash01(cx, cz, seed + 23006);
+    let found: Cable | null = null;
+    for (const [ax, az] of tops) for (let k = 0; k < 8 && !found; k++) for (const L of Z.lens) {
+      const ux = Math.cos(a0 + k * Math.PI / 4), uz = Math.sin(a0 + k * Math.PI / 4), bx = ax + ux * L, bz = az + uz * L;
+      if (!dry(bx, bz)) continue;
+      const span = L - 2 * Z.out, y1 = E(ax, az) + Z.post[1], y2 = E(bx, bz) + Z.post[1], grade = (y1 - y2) / span;
+      if (grade < Z.grade[0] || grade > Z.grade[1]) continue;
+      const c: Cable = { x1: ax + ux * Z.out, y1, z1: az + uz * Z.out, x2: bx - ux * Z.out, y2, z2: bz - uz * Z.out, sag: Z.sag * span };
+      // shortcut: clear of the land only, not of trees or ruins under it; test those too if a rider is seen going through one
+      let ok = true;
+      for (let j = 1; j < 32 && ok; j++) {
+        const t = j / 32, x = c.x1 + (c.x2 - c.x1) * t, z = c.z1 + (c.z2 - c.z1) * t;
+        ok = c.y1 + (c.y2 - c.y1) * t - 4 * c.sag * t * (1 - t) - E(x, z) >= Z.clear;
+      }
+      if (ok) { found = c; break; }
+    }
+    this.zips.set(key, found);
+    return found;
+  }
+
+  /** Part n of the zipline of cell (ix − ZIP.from, ⌊iz/4⌋): its top post (0), foot post (1), or trolley (2); or null. */
+  private zipPart(ix: number, iz: number, out: boolean): Known | null {
+    const Z = ZIP, cz = Math.floor(iz / 4), n = iz - 4 * cz, c = this.zip(ix - Z.from, cz);
+    if (!c || n > 2) return null;
+    // (the trolley after its posts, as a lift's parts after what they are linked to)
+    if (n === 2) { this.make(ix, 4 * cz, out); this.make(ix, 4 * cz + 1, out); }
+    const L = Math.hypot(c.x2 - c.x1, c.z2 - c.z1), ux = (c.x2 - c.x1) / L, uz = (c.z2 - c.z1) / L, yaw = Math.atan2(-uz, ux);
+    const [w, h, t] = n === 2 ? Z.trolley : Z.post, seed = Math.floor(hash01(ix, iz, this.seed + 23002) * 2 ** 32);
+    const b = looseBody(PROP_TIER, ix, iz, 8, Z.size, seed, w / Z.size, h / Z.size, t / Z.size);
+    b.qy = Math.sin(yaw / 2); b.qw = Math.cos(yaw / 2);
+    if (n === 2) { b.x = c.x1; b.y = c.y1; b.z = c.z1; }
+    else {
+      const [x, z] = n === 0 ? [c.x1 - ux * Z.out, c.z1 - uz * Z.out] : [c.x2 + ux * Z.out, c.z2 + uz * Z.out];
+      b.x = x; b.z = z; b.y = elevation(x, z, this.seed, 0) + h / 2;
+    }
+    movedRock(b);
+    if (n === 2) this.cable?.(b, c);
+    // (a post pinned where it stands, a hinge with no play, as a plate)
+    else this.pin?.(b, { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: -0.001, hi: 0.001, q0: [0, b.qy, 0, b.qw] });
+    return { b, out, at: [(c.x1 + c.x2) / 2, (c.z1 + c.z2) / 2] };
   }
 
   /** A rope from pa of a (null: the world) to pb of b, as long as it is between them now, across gap `gap` of its bridge. */

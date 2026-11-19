@@ -752,6 +752,56 @@ Not built: a plank breaking; a stroke at a bank's rope (only plank-to-plank rope
 spark, sound or frayed end); a rope that snaps while the bridge is out of play (no ropes then); torque breaking a joint;
 carts', lifts' and other props' joints breaking (only the stuck pairs and bridges have a strength).
 
+## Ziplines
+
+The engine's path joint (`PhysicsWorld`):
+
+- `joinCable(b, x1, y1, z1, x2, y2, z2, sag, friction = 0)`: body b slides along a cable in world space from end 1 to
+  end 2, a parabola sagging `sag` m at its middle (P(t) = A + (B − A)t − 4·sag·t(1 − t) up), free to turn. The engine's
+  own `PathConstraintPathJS`, its point and tangent given from that curve; the path is not looped, so the body stops
+  at either end. `friction` is the joint's, in N.
+- `angle(j)` reads a cable joint's fraction along it (0 to 1); `motor(j, speed, force)` drives it along at `speed`
+  m/s with up to `force` N (0: the motor off).
+
+In 30 % of 256 m cells (`ZIP.share`), one at most, `Props` puts a zipline at the first high place of a 4 × 4 look over
+the cell (highest first) whose land falls away: a cable 40, 55 or 70 m between its posts (tried in 8 ways; 30 to 80 m
+along the land), falling 8 to 25 % of its length, sagging 1 % of it, and 2.6 m over the land all along (a hero hangs
+2.1 m under it). Each post (0.3 × 3.2 × 0.3 m) is pinned on dry, gentle land 0.5 m beyond its cable's end; the
+trolley (0.4 × 0.3 × 0.3 m) starts at the top. Named ix = `ZIP.from` (507904) + the cell x, iz = its cell z · 4 + 0 (top
+post), 1 (foot post) or 2 (trolley), up to 524288. Size 0.9: too big to break or take. `Props` tells the session of
+each cable (its 5th callback); `Joints.cable(b, c)` keeps it joined while the trolley is in play, made again with it.
+
+Riding (`PhysicsSession`):
+
+- The action key within 1.6 m of the trolley (level) and up to 3.6 m under it (`pull`) hangs the hero from it: the
+  session places the hero clinging, 2.1 m under the trolley, facing down the cable, with its velocity, each frame.
+- Ridden, the trolley runs free down the cable; past 10 m/s its motor brakes it there (2 g of its mass). At 97 % of
+  the way the hero is let go, flying on (move 'air', the velocity kept).
+- A jump or the action key lets go (`letGo`, called by `CombatWorld` on a clinging hero), the same way. Empty, the
+  trolley winds back up to the top at 3 m/s.
+- `cut(…)`: a stroke within 0.4 m of a cable (16 straight pieces of it) unjoins it (`Joints.uncable`); the trolley
+  falls, and its rider with it. Tried after the rope bridges'.
+
+Measured, the tests (`tests/physicsZip.test.ts`): a box on a 40 m cable falling 10 m and sagging 2 m slid past 0.4 of
+it in 4 s within 0.1 m of the curve, stopped at its end (x under 40.3 m), held where it was by friction, wound back by
+its motor; 500 joins and unjoins leaked under 4 KB. Placed, about a third of cells have a zipline (47 of 144); the
+search is ~4.7 ms a cell, on the main thread, once per cell a session. The first zipline of the seed: the hero hung
+within 0.05 m of 2.1 m under the trolley and went over 3 m along in 1.5 s; rode down no faster than 10.5 m/s and was let
+go within 3 m of the foot, still moving; let go mid-way, the trolley wound back to within 1 m of the top in 20 s; the
+cable cut at 0.6 of the way dropped the trolley over 2 m in 1 s (a stroke 2 m off did nothing). Not run in the real
+game (no bench).
+
+Not built:
+
+- the cable drawn (the posts and trolley are crates);
+- the hero's weight on the trolley (it rides as its own 0.4 m box, braked by its motor);
+- other players told of a ride or a cut;
+- a cut cable seen or heard.
+
+shortcuts in the code: a clinging hero can't be hurt (as on a colossus), so a rider is safe until let go; a cut cable
+is whole again in a new session. A cable is anchored in world space, like the pins: a rebase of the world's origin
+does not move it.
+
 ## Water
 
 Crates and barrels (and so a cart's parts) float; stones still sink and leave play as before. Before each engine step

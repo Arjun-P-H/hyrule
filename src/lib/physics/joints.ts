@@ -27,6 +27,9 @@ export type Pin = { x: number; y: number; z: number; ax: number; ay: number; az:
  */
 export type Rope = { a: RockBody | null; pa: readonly [number, number, number]; b: RockBody; pb: readonly [number, number, number]; len: number; strength?: number; gaps?: readonly [number, number] };
 
+/** A zipline's cable: from (x1, y1, z1) to (x2, y2, z2), sagging `sag` m at its middle under the straight line (a parabola). */
+export type Cable = { x1: number; y1: number; z1: number; x2: number; y2: number; z2: number; sag: number };
+
 /**
  * A link between two pinned objects' joints to the world: b's hinge turning k times as far as a's (the other way; the
  * same way for k < 0: gears), or (`rack`) b's slider sliding k m for each rad a's hinge turns. Joined while `on` (a
@@ -47,6 +50,7 @@ export class Joints {
   private pins: Array<{ b: RockBody; p: Pin; j: number; hb: number; at: number }> = [];
   private ropes: Array<{ r: Rope; j: number; ha: number; hb: number; f: number }> = [];
   private links: Link[] = [];
+  private cables: Array<{ b: RockBody; c: Cable; j: number; hb: number }> = [];
   /** The ropes that snapped in the last sweep (gone for good). */
   readonly snapped: Rope[] = [];
   /** `friction`: a hinge's (N·m). `strength` (N): a stuck pair pulled (or pushed) apart harder tears. */
@@ -69,6 +73,35 @@ export class Joints {
   /** r's two ends are tied from now on (a rope bridge's planks): joined while each end that is an object has a body. */
   rope(r: Rope): void {
     this.ropes.push({ r, j: -1, ha: -1, hb: -1, f: 0 });
+  }
+
+  /** b runs along cable c from now on (a zipline's trolley): joined while it has a body. */
+  cable(b: RockBody, c: Cable): void {
+    this.cables.push({ b, c, j: -1, hb: -1 });
+  }
+
+  /** b's joint on its cable this frame (angle(): how far along it is), or −1. */
+  cabled(b: RockBody): number {
+    const n = this.cables.find((n) => n.b === b);
+    return n && n.j >= 0 && this.world.joined(n.j) ? n.j : -1;
+  }
+
+  /** The trolley whose cable passes within `rad` m of the stroke (x0, y0, z0)–(x1, y1, z1), its cable gone for good; else null. */
+  uncable(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, rad: number): RockBody | null {
+    for (let i = 0; i < this.cables.length; i++) {
+      const n = this.cables[i], c = n.c;
+      // (the sagging cable as 16 straight pieces: ≤ 2 cm off it at its 1 % sag)
+      let hit = false;
+      for (let k = 0; k < 16 && !hit; k++) {
+        const t = k / 16, u = (k + 1) / 16, at = (t: number) => c.y1 + (c.y2 - c.y1) * t - 4 * c.sag * t * (1 - t);
+        hit = segments(x0, y0, z0, x1, y1, z1, c.x1 + (c.x2 - c.x1) * t, at(t), c.z1 + (c.z2 - c.z1) * t, c.x1 + (c.x2 - c.x1) * u, at(u), c.z1 + (c.z2 - c.z1) * u) <= rad;
+      }
+      if (!hit) continue;
+      if (n.j >= 0) this.world.unjoin(n.j);
+      this.cables.splice(i, 1);
+      return n.b;
+    }
+    return null;
   }
 
   /** a's and b's joints to the world linked from now on, joined while it is on (both pinned: see Link). */
@@ -244,6 +277,16 @@ export class Joints {
       const [x1, y1, z1] = r.a ? turned(r.a, r.pa) : r.pa, [x2, y2, z2] = turned(r.b, r.pb);
       n.j = this.world.joinRope(ha, hb, x1, y1, z1, x2, y2, z2, r.len);
       n.ha = ha; n.hb = hb;
+    }
+    for (const n of this.cables) {
+      const hb = this.rocks.handle(n.b) ?? -1;
+      if (n.j >= 0 && this.world.joined(n.j) && hb === n.hb) continue;
+      if (n.j >= 0) this.world.unjoin(n.j);
+      n.j = -1;
+      if (hb < 0) continue;
+      const { c } = n;
+      n.j = this.world.joinCable(hb, c.x1, c.y1, c.z1, c.x2, c.y2, c.z2, c.sag);
+      n.hb = hb;
     }
     for (const l of this.links) {
       const ja = this.pinned(l.a)?.j ?? -1, jb = this.pinned(l.b)?.j ?? -1;
