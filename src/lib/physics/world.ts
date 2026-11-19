@@ -77,7 +77,8 @@ export class PhysicsWorld {
   private spare: number[] = [];
   // (a joint's handle is never given out twice: a body's removal takes its joints, and whoever still holds such a
   // handle must not find a later joint under it)
-  private joints = new Map<number, { c: Jolt.Constraint; a: number; b: number }>();
+  /** `axis`: a hinge's or slider's world axis as joined (a gear's needs it); `on`: the joints a gear works through (it goes with them). */
+  private joints = new Map<number, { c: Jolt.Constraint; a: number; b: number; axis?: [number, number, number]; on?: [number, number] }>();
   private nextJoint = 0;
   private tables = new Map<number, Jolt.GroupFilterTable>();
   private nextTable = 1;
@@ -656,7 +657,7 @@ export class PhysicsWorld {
     st.mNormalAxis1 = this.w; st.mNormalAxis2 = this.w;
     st.mLimitsMin = lo; st.mLimitsMax = hi;
     st.mMaxFrictionTorque = friction;
-    return this.constrain(st, a, b);
+    return this.constrain(st, a, b, [ax, ay, az]);
   }
 
   /**
@@ -677,7 +678,7 @@ export class PhysicsWorld {
     st.mMaxFrictionForce = friction;
     // (its motor's spring 15 Hz, not 2: at 2 a 200 kg portcullis held up sags 0.14 m under its weight; under half the 60 Hz step, stable)
     st.mMotorSettings.mSpringSettings.mFrequency = 15;
-    return this.constrain(st, a, b);
+    return this.constrain(st, a, b, [ax, ay, az]);
   }
 
   /**
@@ -694,8 +695,53 @@ export class PhysicsWorld {
     return this.constrain(st, a, b);
   }
 
+  /**
+   * Gears: the body of hinge j2 turns `ratio` times as far as that of hinge j1, the other way (meshed teeth; a
+   * negative ratio, the same way: a chain); best a whole number or one over one. Hinges made by joinHingeAt; unjoining
+   * either takes the gear. Returns its handle.
+   */
+  joinGear(j1: number, j2: number, ratio: number): number {
+    // (the engine's: gear 1's turn = −mRatio × gear 2's, its error taken mod 2π: so the faster is its gear 1 and mRatio
+    // a whole number, or a hinge passing ±π would jump the other by a part of a turn; measured, at 1/3 it locks up)
+    const fast = Math.abs(ratio) >= 1, [g1, g2] = fast ? [j2, j1] : [j1, j2];
+    const J = this.J, o1 = this.joints.get(g1)!, o2 = this.joints.get(g2)!, st = new J.GearConstraintSettings();
+    st.mSpace = J.EConstraintSpace_WorldSpace;
+    this.v.Set(...o1.axis!); st.mHingeAxis1 = this.v;
+    this.v.Set(...o2.axis!); st.mHingeAxis2 = this.v;
+    st.mRatio = fast ? ratio : 1 / ratio;
+    const j = this.constrain(st, o1.b, o2.b);
+    J.castObject(this.joints.get(j)!.c, J.GearConstraint).SetConstraints(o1.c, o2.c);
+    this.joints.get(j)!.on = [j1, j2];
+    return j;
+  }
+
+  /**
+   * A rack and pinion: the body of slider js slides `pitch` m along its axis for each rad the body of hinge jh turns
+   * (positive with positive). Joints made by joinHingeAt and joinSliderAt; unjoining either takes it. Returns its handle.
+   */
+  joinRack(jh: number, js: number, pitch: number): number {
+    const J = this.J, oh = this.joints.get(jh)!, os = this.joints.get(js)!, st = new J.RackAndPinionConstraintSettings();
+    st.mSpace = J.EConstraintSpace_WorldSpace;
+    this.v.Set(...oh.axis!); st.mHingeAxis = this.v;
+    this.v.Set(...os.axis!); st.mSliderAxis = this.v;
+    // (the engine's: the pinion's turn = mRatio × the rack's slide)
+    st.mRatio = 1 / pitch;
+    const j = this.constrain(st, oh.b, os.b);
+    J.castObject(this.joints.get(j)!.c, J.RackAndPinionConstraint).SetConstraints(oh.c, os.c);
+    this.joints.get(j)!.on = [jh, js];
+    return j;
+  }
+
+  /** Joint j switched off (it holds nothing, a clutch let out) or on again; its bodies woken. Nothing if it is gone. */
+  enable(j: number, on: boolean): void {
+    const o = this.joints.get(j);
+    if (!o || o.c.GetEnabled() === on) return;
+    o.c.SetEnabled(on);
+    for (const h of [o.a, o.b]) { const body = this.bodies[h]; if (body) this.bi.ActivateBody(body.GetID()); }
+  }
+
   /** (a = −1: b is joined to the world itself, a gate on its post) */
-  private constrain(st: Jolt.TwoBodyConstraintSettings, a: number, b: number): number {
+  private constrain(st: Jolt.TwoBodyConstraintSettings, a: number, b: number, axis?: [number, number, number]): number {
     const A = a < 0 ? this.jolt.sGetFixedToWorldBody() :this.bodies[a]!, B = this.bodies[b]!;
     const c = st.Create(A, B);
     this.J.destroy(st);
@@ -703,14 +749,15 @@ export class PhysicsWorld {
     if (a >= 0) this.bi.ActivateBody(A.GetID());
     this.bi.ActivateBody(B.GetID());
     const j = this.nextJoint++;
-    this.joints.set(j, { c, a, b });
+    this.joints.set(j, { c, a, b, axis });
     return j;
   }
 
-  /** Removes a joint (nothing if it is gone already). */
+  /** Removes a joint (nothing if it is gone already), and the gears that work through it. */
   unjoin(j: number): void {
     const o = this.joints.get(j);
     if (!o) return;
+    for (const [k, g] of this.joints) if (g.on?.includes(j)) this.unjoin(k);
     this.sys.RemoveConstraint(o.c);
     for (const h of [o.a, o.b]) { const body = this.bodies[h]; if (body) this.bi.ActivateBody(body.GetID()); }
     this.joints.delete(j);

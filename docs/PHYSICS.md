@@ -650,6 +650,54 @@ Not built: the ropes drawn (the planks are stretched crates, kind 8); other play
 same, and the hero's weight dips only their own); bridges west of x = 0 (as wheels); a plank breaking or a rope
 cut; a crate left on a bridge falls through when the bridge goes out of play (its planks are taken out with it).
 
+## Lifts
+
+The engine's gear and rack and pinion, and a joint switched off and on (`PhysicsWorld`):
+
+- `joinGear(j1, j2, ratio)`: the body of hinge j2 turns `ratio` times as far as that of hinge j1, the other way (a
+  negative ratio, the same way). The engine takes the gear's error mod 2π (gear 1's turn = −mRatio × gear 2's), so
+  the faster hinge is made its gear 1 and mRatio a whole number: the other way round, measured, a ratio of 3 locked
+  up as the slow hinge passed ±π.
+- `joinRack(jh, js, pitch)`: the body of slider js slides `pitch` m for each rad the body of hinge jh turns.
+- `enable(j, on)`: a joint holds nothing while off (a clutch let out), and its bodies are woken either way.
+- Unjoining a hinge or slider takes the gears and racks made through it.
+
+`Joints.link(a, b, k, rack, on)` links two pinned objects' joints to the world, made again with them; `engage(l, on)`
+throws it in or lets it out. Thrown in, the joints to the world of everything it reaches through links are made anew
+first, so each hinge and slider starts at 0 where its object is and the links are made with no error: thrown in again
+after the wheel had turned on its own, the engine's mod-2π gear would otherwise snap the drum up to half a turn,
+through the rack up to ~1 m of platform.
+
+Each water wheel whose axle reaches a bank within 16 m (land 0.3 m over the river, slope under 0.5, on the nearer
+side) has a lift there: a drum (radius 0.3 m, 0.5 m long, its rim 0.25 m over the land) on the wheel's axle line,
+hinged to the world about it, and a platform 1.4 × 0.15 × 1.4 m 0.3 m beyond it, on a slider straight up 3 m. The
+wheel's hinge is geared to the drum's (twice as fast, the same way) through the clutch; the drum's to the platform's
+slider by a rack of 0.3 m a rad (its rope wound on it), always in. The action key beside the drum (1.6 m) or on the
+platform throws the clutch (`PhysicsSession.pull`):
+
+- In: the wheel is the motor's, not the river's (`turnWheels` skips it): turned at the river's speed (as the river
+  turns it), with 1.5 × the torque to wind up the platform and 150 kg; stopped by its motor 0.02 m short of the
+  slider's top, which holds the platform there. Driven onto the slider's limit instead, the geared chain fought it
+  and was thrown through it: measured, the platform went 8.8 m up at 6.8 m/s.
+- Out: the wheel is the river's again; the platform's slider motor lets it down at 0.5 m/s (1.5 × its weight and
+  150 kg), off at the bottom.
+- Made by `Props` (`LIFT`), named ix = `LIFT.from` (475136) + the wheel's cell x, iz = its cell z · 2 + 0 (drum) or 1
+  (platform); the drum made with the wheel, the platform with the drum, and `Props` tells the session of each link.
+  `WHEEL` names now end at 475136 (16384 cells of x, as before only the first 256 m cells east of 0 have wheels).
+  `stoneClass` is 0.
+
+Measured, the tests (`tests/physicsGears.test.ts`): geared 3 to 1 the second hinge turned −3 × the first; 4 to 1 over
+300 steps (each hinge past ±π again and again) the turns summed within 0.05 of −4 to 1; −2 turned it the same way; a rack lifted a
+50 kg box 0.25 m a rad; off it dropped, on it drove again. The lift of wheel cell (5, −13), its drum 2.4 m from the
+wheel: the clutch thrown with the hero on the platform, it rose at 0.33 m/s (0.33 wanted: the river's speed through
+the gear and drum; the drum turned past ±π twice on the way and the rack held) to 3.01 m in 12.2 s, the hero on it;
+held there 60 frames; thrown back, it came down to within 0.05 m of the bottom, the hero with it. The session's frame
+not timed; not run in the real game (no bench).
+
+Not built: the drum, rope and shafts drawn (the drum is a barrel, the platform a crate); other players told (each
+player's own clutch: two would see a lift apart); a link made again while only one of its joints was (an object
+coming back into play) snaps up to half a turn; lifts by wheels west of x = 0 (as wheels).
+
 ## Water
 
 Crates and barrels (and so a cart's parts) float; stones still sink and leave play as before. Before each engine step
@@ -946,7 +994,7 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 ## Checking it
 
 ```
-bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts tests/physicsWater.test.ts tests/physicsImpacts.test.ts tests/physicsGates.test.ts tests/physicsBridges.test.ts tests/physicsWheels.test.ts tests/physicsBlows.test.ts tests/physicsPlates.test.ts tests/physicsPortcullis.test.ts tests/physicsRopes.test.ts
+bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts tests/physicsWater.test.ts tests/physicsImpacts.test.ts tests/physicsGates.test.ts tests/physicsBridges.test.ts tests/physicsWheels.test.ts tests/physicsBlows.test.ts tests/physicsPlates.test.ts tests/physicsPortcullis.test.ts tests/physicsRopes.test.ts tests/physicsGears.test.ts
 bun bench/physics.ts            # headless Chrome: off fetches no engine code, on starts the session
 bun bench/physics.ts --cost     # the frame's CPU time, off / on / on / off
 bun bench/physicsSync.ts        # two players, three throws (needs `node server.mjs` running)

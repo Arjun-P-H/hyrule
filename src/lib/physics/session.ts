@@ -16,8 +16,8 @@ import { elevation, lastFlow, lastLava, slope, surfaceAt, waterLevel } from '../
 import { ROCK_MSG, addFree, dropRock, freeRocks, looseBody, movedRock, rockMeet, rockOfCell, takeRock, type RockBody } from '../rocks/field';
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies } from './rocks';
-import { Joints, type Pin } from './joints';
-import { DRAW, PLATE, PORT, Props, ROPE, WHEEL } from './props';
+import { Joints, type Link, type Pin } from './joints';
+import { DRAW, LIFT, PLATE, PORT, Props, ROPE, WHEEL } from './props';
 import { Rewinds, viewPick } from './rewind';
 import { Forces } from './forces';
 import { portalPass, type PortalPair } from './portalPass';
@@ -180,6 +180,10 @@ export class PhysicsSession {
   private bridges = new Map<string, { parts: Array<{ b: RockBody; p: Pin; j: number; go: boolean }>; down: boolean; at: number; plate?: Plate }>();
   /** The portcullises met, by ruin cell: the portcullis, its plate, whether it is held up, and the joint its motor was last set on. */
   private ports = new Map<string, { b?: RockBody; plate?: Plate; up: boolean; j: number }>();
+  /** The lifts in play, by their wheel's cell: its clutch (the wheel's gear to the drum), whether it is in, the motor's joint. */
+  private lifts = new Map<string, { wheel: RockBody; drum: RockBody; deck?: RockBody; clutch: Link; j: number; low: boolean; top: boolean }>();
+  /** The wheels whose lift's clutch is in: their motors turn them, not the river. */
+  private geared = new Set<RockBody>();
   /** Joints made and broken, for the other players: sent once. */
   private notes: number[][] = [];
   /** What the hero is pushing; what each foe is (by its body, while the game passes it). */
@@ -261,7 +265,12 @@ export class PhysicsSession {
       const key = plate ? b.ix - PLATE.from + DRAW.from + ',' + b.iz : b.ix + ',' + (b.iz >> 1), g = this.bridges.get(key) ?? { parts: [], down: false, at: -Infinity };
       if (plate) g.plate = { b, s: -1, on: -1, felt: false }; else g.parts.push({ b, p, j: -1, go: false });
       this.bridges.set(key, g);
-    }, (r) => this.stuck.rope(r));
+    }, (r) => this.stuck.rope(r), (a, b, k, rack) => {
+      // (the rope wound on the drum always holds; the clutch is out until the action key throws it)
+      const l = this.stuck.link(a, b, k, rack, rack), key = (rack ? a : b).ix - LIFT.from + ',' + ((rack ? a : b).iz >> 1);
+      if (!rack) this.lifts.set(key, { wheel: a, drum: b, clutch: l, j: -1, low: true, top: false });
+      else { const g = this.lifts.get(key); if (g) g.deck = b; }
+    });
     this.stuck = new Joints(this.world, this.rocks, CART.friction);
     this.rewinds = new Rewinds(this.world, this.rocks, (b) => this.stuck.group(b));
     this.forces = new Forces(this.world, this.rocks);
@@ -361,6 +370,7 @@ export class PhysicsSession {
     this.weighPlates();
     this.driveBridges();
     this.liftPorts();
+    this.driveLifts();
     // (playing alone nothing takes them)
     if (this.notes.length > 64) this.notes.splice(0, this.notes.length - 64);
     if (this.armed && !free.includes(this.armed)) this.armed = null;
@@ -698,7 +708,48 @@ export class PhysicsSession {
       for (const k of g.parts) { k.go = true; k.j = -1; }
       return true;
     }
+    // (a lift's clutch: from beside its drum, or on its platform)
+    for (const g of this.lifts.values()) {
+      const { drum: d, deck: p } = g, live = freeRocks();
+      const atDrum = live.includes(d) && Math.hypot(d.x - hero.x, d.z - hero.z) <= 1.6 && Math.abs(d.y - hero.y) <= 1.5;
+      const onDeck = !!p && live.includes(p) && Math.abs(p.x - hero.x) <= LIFT.deck[0] / 2 + 0.3 && Math.abs(p.z - hero.z) <= LIFT.deck[2] / 2 + 0.3 && hero.y > p.y - 0.5 && hero.y < p.y + 2;
+      if (!atDrum && !onDeck) continue;
+      this.stuck.engage(g.clutch, !g.clutch.on);
+      g.j = -1; g.low = false; g.top = false;
+      if (g.clutch.on) this.geared.add(g.wheel); else this.geared.delete(g.wheel);
+      return true;
+    }
     return false;
+  }
+
+  /**
+   * Each frame: a lift's clutch in, its wheel's motor turns it at the river's speed (strong enough to wind up its
+   * platform and LIFT.load kg), and stops it at the top, holding it there; out, the wheel is the river's again and the
+   * platform's slider motor lets it down at LIFT.down m/s, off at the bottom.
+   * shortcut: the others are not told (each player's own clutch); send the throw if two players see a lift apart.
+   */
+  private driveLifts(): void {
+    const w = this.world, g0 = Math.abs(PLAYER.gravity);
+    for (const g of this.lifts.values()) {
+      const wp = this.stuck.pinned(g.wheel), dp = g.deck && this.stuck.pinned(g.deck), dh = g.deck && this.rocks.handle(g.deck);
+      if (!wp || !dp || dh === undefined) { g.j = -1; continue; }
+      const lift = (w.mass(dh) + LIFT.load) * g0;
+      if (g.clutch.on) {
+        // (stopped short of the slider's limit, as a lift's stop does: a geared chain driven onto a hard limit
+        // fights it and is thrown through it, measured 8.8 m up)
+        const top = w.angle(dp.j) + dp.at >= LIFT.rise - 0.02;
+        if (wp.j === g.j && top === g.top) continue;
+        surfaceAt(g.wheel.x, g.wheel.z, this.seed, SURF2);
+        w.motor(wp.j, top ? 0 : lastFlow()[2] / (WHEEL.r - WHEEL.dip / 2), lift * LIFT.r * LIFT.ratio * 1.5);
+        g.top = top;
+        w.motor(dp.j, 0, 0);
+        g.j = wp.j;
+        continue;
+      }
+      if (g.low) continue;
+      if (g.j !== dp.j) { w.motor(wp.j, 0, 0); w.motor(dp.j, -LIFT.down, lift * 1.5); g.j = dp.j; }
+      if (w.angle(dp.j) + dp.at < 0.02) { w.motor(dp.j, 0, 0); g.low = true; }
+    }
   }
 
   /**
@@ -778,7 +829,7 @@ export class PhysicsSession {
   private turnWheels(): void {
     const k = 1 - Math.exp(-WHEEL.ease * PHYS.dt);
     for (const b of this.propsNow) {
-      const h = isWheel(b) ? this.rocks.handle(b) : undefined;
+      const h = isWheel(b) && !this.geared.has(b) ? this.rocks.handle(b) : undefined;
       if (h === undefined) continue;
       surfaceAt(b.x, b.z, this.seed, SURF2);
       const [fx, fz, speed] = lastFlow(), S = this.wheelState;

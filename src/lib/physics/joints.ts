@@ -16,6 +16,13 @@ export type Pin = { x: number; y: number; z: number; ax: number; ay: number; az:
 /** A rope from the point `pa` of a (its own frame; a null: the world, `pa` a world point) to `pb` of b, `len` m long. */
 export type Rope = { a: RockBody | null; pa: readonly [number, number, number]; b: RockBody; pb: readonly [number, number, number]; len: number };
 
+/**
+ * A link between two pinned objects' joints to the world: b's hinge turning k times as far as a's (the other way; the
+ * same way for k < 0: gears), or (`rack`) b's slider sliding k m for each rad a's hinge turns. Joined while `on` (a
+ * clutch let out holds nothing).
+ */
+export type Link = { readonly a: RockBody; readonly b: RockBody; readonly k: number; readonly rack: boolean; on: boolean; j: number; ja: number; jb: number };
+
 /** The world point of the point p of b's own frame, where b lies now. */
 export function turned(b: Pick<RockBody, 'x' | 'y' | 'z' | 'qx' | 'qy' | 'qz' | 'qw'>, p: readonly [number, number, number]): [number, number, number] {
   // (v + 2w(q×v) + 2q×(q×v), q = (qx, qy, qz), w = qw)
@@ -28,6 +35,7 @@ export class Joints {
   private lifted: RockBody[] = [];
   private pins: Array<{ b: RockBody; p: Pin; j: number; hb: number; at: number }> = [];
   private ropes: Array<{ r: Rope; j: number; ha: number; hb: number }> = [];
+  private links: Link[] = [];
   /** `friction`: a hinge's (N·m). */
   constructor(private world: PhysicsWorld, private rocks: RockBodies, private friction = 0) {}
 
@@ -48,6 +56,30 @@ export class Joints {
   /** r's two ends are tied from now on (a rope bridge's planks): joined while each end that is an object has a body. */
   rope(r: Rope): void {
     this.ropes.push({ r, j: -1, ha: -1, hb: -1 });
+  }
+
+  /** a's and b's joints to the world linked from now on, joined while it is on (both pinned: see Link). */
+  link(a: RockBody, b: RockBody, k: number, rack: boolean, on: boolean): Link {
+    const l: Link = { a, b, k, rack, on, j: -1, ja: -1, jb: -1 };
+    this.links.push(l);
+    return l;
+  }
+
+  /**
+   * Link l thrown in (on) or let out. Thrown in, the joints to the world of every object it reaches through links are
+   * made anew, so each starts where its object is and the links are made matching (the engine's gears take their
+   * error mod 2π: a hinge that turned on its own since would be snapped up to half a turn).
+   */
+  engage(l: Link, on: boolean): void {
+    l.on = on;
+    if (!on) { this.world.enable(l.j, false); return; }
+    const reach = [l.a, l.b];
+    for (let i = 0; i < reach.length; i++) for (const m of this.links) {
+      const o = m.a === reach[i] ? m.b : m.b === reach[i] ? m.a : null;
+      if (o && !reach.includes(o)) reach.push(o);
+    }
+    for (const n of this.pins) if (reach.includes(n.b) && n.j >= 0) { this.world.unjoin(n.j); n.j = -1; }
+    this.bind();
   }
 
   /** b's hinge to the world this frame (j) and how far it had turned from its pin's q0 when joined (at, rad; a slider's m), or null. */
@@ -87,7 +119,7 @@ export class Joints {
 
   /**
    * Once a frame, after the engine has stepped: pairs with a carried object are forgotten (the carried objects are
-   * returned, for the message); a pair whose two objects both have engine bodies and no live joint gets its joint.
+   * returned, for the message); then each joint missing is made (bind).
    */
   sweep(): readonly RockBody[] {
     const lifted = this.lifted;
@@ -97,6 +129,12 @@ export class Joints {
       if (p.b.state === 'carried' && !lifted.includes(p.b)) lifted.push(p.b);
     }
     for (const o of lifted) this.forget(o);
+    this.bind();
+    return lifted;
+  }
+
+  /** Each pair, pin, rope and link whose objects have engine bodies and no live joint gets its joint. */
+  private bind(): void {
     for (const p of this.pairs) {
       const ha = this.rocks.handle(p.a) ?? -1, hb = this.rocks.handle(p.b) ?? -1;
       if (p.j >= 0 && this.world.joined(p.j) && ha === p.ha && hb === p.hb) continue;
@@ -140,6 +178,16 @@ export class Joints {
       n.j = this.world.joinRope(ha, hb, x1, y1, z1, x2, y2, z2, r.len);
       n.ha = ha; n.hb = hb;
     }
-    return lifted;
+    for (const l of this.links) {
+      const ja = this.pinned(l.a)?.j ?? -1, jb = this.pinned(l.b)?.j ?? -1;
+      if (l.j >= 0 && this.world.joined(l.j) && ja === l.ja && jb === l.jb) continue;
+      // shortcut: a link made again while only one of its joints was (an object back in play) snaps up to half a turn; rejoin both if it shows
+      if (l.j >= 0) this.world.unjoin(l.j);
+      l.j = -1;
+      if (ja < 0 || jb < 0) continue;
+      l.j = l.rack ? this.world.joinRack(ja, jb, l.k) : this.world.joinGear(ja, jb, l.k);
+      l.ja = ja; l.jb = jb;
+      if (!l.on) this.world.enable(l.j, false);
+    }
   }
 }
