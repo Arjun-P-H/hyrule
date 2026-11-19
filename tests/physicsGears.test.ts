@@ -8,7 +8,7 @@ import { DEFAULT_SEED as SEED, HERO, PLAYER } from '../src/lib/constants';
 import { elevation, lastFlow, surfaceAt } from '../src/lib/terrainMath';
 import { stoneClass } from '../src/lib/combat/stones';
 import { PROP_TIER } from '../src/lib/rocks/tiers';
-import { collideRocks, freeRocks, resetRocks, type RockBody } from '../src/lib/rocks/field';
+import { collideRocks, freeRocks, resetRocks, ropeLines, type RockBody } from '../src/lib/rocks/field';
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
 import { LIFT, Props, WHEEL } from '../src/lib/physics/props';
@@ -163,6 +163,13 @@ describe('a lift beside a water wheel', () => {
     const deck = freeRocks().find((b) => b.tier === PROP_TIER && b.ix === LIFT.from + CELL[0] && b.iz === 2 * CELL[1] + 1)!;
     const wheel = freeRocks().find((b) => b.tier === PROP_TIER && b.ix === WHEEL.from + CELL[0] && b.iz === CELL[1])!;
     expect(deck).toBeDefined();
+    // (its rope drawn: from the drum's rim, on top, down to the platform's near edge)
+    const drum = freeRocks().find((b) => b.tier === PROP_TIER && b.ix === LIFT.from + CELL[0] && b.iz === 2 * CELL[1])!;
+    const rope = Array.from({ length: ropeLines.length / 6 }, (_, i) => ropeLines.slice(i * 6, i * 6 + 6))
+      .find((s) => Math.hypot(s[0] - drum.x, s[1] - drum.y, s[2] - drum.z) < LIFT.r * 1.5);
+    expect(rope).toBeDefined();
+    expect(rope![1]).toBeCloseTo(drum.y + LIFT.r, 3);
+    expect(Math.hypot(rope![3] - deck.x, rope![5] - deck.z)).toBeCloseTo(LIFT.deck[0] / 2, 3);
     const top = () => deck.y + deck.size * deck.ay / 2, low = deck.y, h = { x, y: top(), z, vx: 0, vz: 0, yaw: 0 };
     await run(30, h);
     expect(ses.pull(h)).toBe(true);

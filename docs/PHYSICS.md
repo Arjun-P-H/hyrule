@@ -466,8 +466,8 @@ Round a quarter circle at 2 m/s it turned 79.1°, upright 1.000. Hitched from th
 for 1.5 s: the cart at 8.43 m/s with it, upright 1.000, the pull at most 8492 N. Yanked at 40 m/s: let go, the deck at
 11.95 m/s. In the game (the key, then forward with sprint held for 2 s): the hero at 2.58 m/s, the cart 5.14 m along.
 
-Not built: other players told of the rope (they see the cart move, as they see it pushed); a rope drawn between them;
-the horse's pace slowed by the load.
+Not built: other players told of the rope (they see the cart move, as they see it pushed; nor do they see the rope,
+which is drawn only in the hauler's game: see "Ropes drawn"); the horse's pace slowed by the load.
 
 ## Motors
 
@@ -655,7 +655,8 @@ the bridge it rose back. The session's frame there: 0.92 ms while it settles, 0.
 The bridge first found in that cell's neighbour ran through its water wheel, which knocked a plank 0.23 m aside: now
 skipped. Not run in the real game (no bench).
 
-Not built: the ropes drawn (the planks are stretched crates, kind 8); other players told (each game hangs its own, the
+Not built: the ropes holding the planks' shape drawn (only the ones from plank to plank and to the banks are: see
+"Ropes drawn"; the planks are stretched crates, kind 8); other players told (each game hangs its own, the
 same, and the hero's weight dips only their own); bridges west of x = 0 (as wheels); a plank breaking (its ropes
 snap or are cut instead: see "Snapping and cutting"); a crate left on a bridge falls through when the bridge goes out
 of play (its planks are taken out with it).
@@ -704,7 +705,8 @@ the gear and drum; the drum turned past ±π twice on the way and the rack held)
 held there 60 frames; thrown back, it came down to within 0.05 m of the bottom, the hero with it. The session's frame
 not timed; not run in the real game (no bench).
 
-Not built: the drum, rope and shafts drawn (the drum is a barrel, the platform a crate); other players told (each
+Not built: the drum and shafts drawn as such (the drum is a barrel, the platform a crate; the rope is drawn, straight
+from the drum's top to the platform's near edge, with no sheave over it: see "Ropes drawn"); other players told (each
 player's own clutch: two would see a lift apart); a link made again while only one of its joints was (an object
 coming back into play) snaps up to half a turn; lifts by wheels west of x = 0 (as wheels).
 
@@ -802,7 +804,7 @@ game (no bench).
 
 Not built:
 
-- the cable drawn (the posts and trolley are crates);
+- the posts and trolley drawn as such (they are crates; the cable is drawn: see "Ropes drawn");
 - the hero's weight on the trolley (it rides as its own 0.4 m box, braked by its motor);
 - other players told of a ride or a cut;
 - a cut cable seen or heard.
@@ -859,11 +861,45 @@ came back down to the foot; the rope cut at the top dropped the deck to its foot
 
 Not built:
 
-- the rope and its wheels drawn, or the posts they would hang from (the deck, weight and gangway are crates);
+- the wheels drawn, or the posts they would hang from (the deck, weight and gangway are crates; the rope's three runs
+  are drawn: see "Ropes drawn");
 - other players told of a pull or a cut;
 - the gangway's column checked against trees and ruins (only against the land).
 
 shortcuts in the code: the others are not told; a cut rope is whole again in a new session.
+
+## Ropes drawn
+
+Every rope the physics holds is drawn, each frame, from where the engine has its ends:
+
+- **rope bridges:** each rope from plank to plank and from the end planks to the banks (the ropes that hold the planks'
+  shape, spanning more than one gap, are not drawn);
+- **ziplines:** the cable from post top to post top, sagging its sag at the middle;
+- **counterweight lifts:** the rope's three straight runs, deck to wheel, wheel to wheel, wheel to weight;
+- **gear lifts:** a straight piece from the drum's top to the platform's near edge;
+- **hauling:** the rope from the hauler's middle to the cart's board.
+
+`PhysicsSession.drawRopes` (session.ts) gathers them at the end of `frame()` into `ropeLines` (rocks/field.ts) as
+straight pieces, 6 numbers each; `Joints.strands` gives the joints' own. A rope longer than the distance between its
+ends hangs as a parabola sagging `sqrt(3·d·(len − d)/8)` (at most half its length), in 2 to 12 pieces of about 0.6 m
+(`hang`, joints.ts); a taut one is one piece. `packRocks` puts each piece into the rocks' GPU list after the rocks (so
+rocks are never pushed out of the 512 there), within 160 m of the camera: a barrel stretched to the piece's length,
+turned along it, 3.5 cm thick, marked a rope (`m.w` 2). The rock shader leaves a rope where it is (as a free rock), never
+draws its nearest mesh (whose iron hoops would show), and colours it hemp, with its strands' twist up close. So ropes
+have the rocks' lighting, shadows and smoothing for free.
+
+Measured (tests/physicsRopesDrawn.test.ts): a 2 m rope between ends 1.5 m apart is 4 pieces, its middle 0.53 m down,
+1.89 m along it. Seen in the game (headless Chrome, seed 193, no shader errors): the zipline at (224, 96) and the gear
+lift at (1520, −3188) show their rope. The haul rope and the bridges' ropes are checked by the tests only. Not measured:
+the GPU cost.
+
+Not built:
+
+- other players see none of the ropes of objects in their own game that another player is hauling (each game draws
+  its own hauler's rope only);
+- a rope bending round a wheel or a drum (the runs meet at the wheels' tops, the lift's rope runs straight);
+- a cut rope's two ends left hanging (it is gone once cut);
+- rope pieces casting shadows the same way: a piece 0.7 m and longer is in the shadow-casting set, a shorter one not.
 
 ## Water
 

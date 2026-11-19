@@ -13,10 +13,10 @@
  */
 import { PLAYER } from '../constants';
 import { elevation, lastFlow, lastLava, slope, surfaceAt, waterLevel } from '../terrainMath';
-import { ROCK_MSG, addFree, dropRock, freeRocks, looseBody, movedRock, rockMeet, rockOfCell, takeRock, type RockBody } from '../rocks/field';
+import { ROCK_MSG, addFree, dropRock, freeRocks, looseBody, movedRock, rockMeet, rockOfCell, ropeLines, takeRock, type RockBody } from '../rocks/field';
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies } from './rocks';
-import { Joints, type Cable, type Link, type Pin } from './joints';
+import { Joints, hang, type Cable, type Link, type Pin } from './joints';
 import { DRAW, HOIST, LIFT, PLATE, PORT, Props, ROPE, WHEEL, ZIP } from './props';
 import { Rewinds, viewPick } from './rewind';
 import { Forces } from './forces';
@@ -389,6 +389,26 @@ export class PhysicsSession {
     // (a limp body no longer read is the hero (or a foe) up again, or gone)
     for (const l of this.limps) if (l.body.live && this.clock - l.readAt > 0.1) { l.body.dispose(); l.owner = null; }
     this.obstacles.sweep(dt);
+    this.drawRopes();
+  }
+
+  /**
+   * Each frame, every rope there to be seen into ropeLines (docs/PHYSICS.md, "Ropes drawn"): the joints' (bridges,
+   * ziplines, counterweight lifts), the haul rope (from the hauler's middle, where it is tied, to the board's) and each
+   * gear lift's, from the top of its drum to its platform's near edge.
+   * shortcut: a lift's rope runs straight from the drum to the platform (no sheave over it), add a frame and a sheave if it should read as hoisting.
+   */
+  private drawRopes(): void {
+    ropeLines.length = 0;
+    this.stuck.strands(ropeLines);
+    const r = this.hauled, a = r && this.actors.get(r.a), board = this.myCart[5];
+    if (r && a && board) hang(ropeLines, a.x, a.y, a.z, board.x, board.y, board.z, r.len);
+    for (const g of this.lifts.values()) {
+      const { drum, deck } = g;
+      if (!deck) continue;
+      const dx = deck.x - drum.x, dz = deck.z - drum.z, d = Math.hypot(dx, dz) || 1, e = LIFT.deck[0] / 2;
+      ropeLines.push(drum.x + dx / d * LIFT.r, drum.y + LIFT.r, drum.z + dz / d * LIFT.r, deck.x - dx / d * e, deck.y + LIFT.deck[1] / 2, deck.z - dz / d * e);
+    }
   }
 
   /** b is a rock of this game that has not made an impact lately (and now has). */
@@ -1074,6 +1094,7 @@ export class PhysicsSession {
   dispose(): void {
     this.live = false;
     this.stop();
+    ropeLines.length = 0;
     for (const l of this.limps) l.body.dispose();
     this.world.dispose();
   }

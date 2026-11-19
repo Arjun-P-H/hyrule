@@ -187,18 +187,18 @@ fn rockScatter(@builtin(global_invocation_id) id: vec3u) {
   }
   let yaw = hs2.w * 6.2831853;
   let q = rkQuatMul(q1, vec4f(0.0, sin(0.5 * yaw), 0.0, cos(0.5 * yaw)));
-  rkEmit(xz, land, y0, size, q, asp, kind, lod, slope, hash3(ix, iz, u.seed + 9777), gc);
+  rkEmit(xz, land, y0, size, q, asp, kind, lod, slope, hash3(ix, iz, u.seed + 9777), gc, 0.0);
 }
 
 // A rock into its bucket: what it is made of and sits in (the ground's colours at its place), its kind and level of detail.
-fn rkEmit(xz: vec2f, land: f32, y0: f32, size: f32, q: vec4f, asp: vec3f, kind: u32, lod: u32, slope: f32, rnd: u32, gc: GroundCache) {
+fn rkEmit(xz: vec2f, land: f32, y0: f32, size: f32, q: vec4f, asp: vec3f, kind: u32, lod: u32, slope: f32, rnd: u32, gc: GroundCache, rope: f32) {
   let p3 = vec3f(xz.x, land, xz.y);
   let snow = snowAt(gc, p3, slope);
   let lush = clamp(max(gc.mat.y, 0.0) * 1.2 + 0.22 * gc.bioA.a, 0.0, 1.0);
   var inst: RockInst;
   inst.p = vec4f(xz.x, y0, xz.y, size);
   inst.q = q;
-  inst.s = vec4f(asp, 0.0);
+  inst.s = vec4f(asp, rope);
   inst.c = vec4u(
     pack4x8unorm(vec4f(gc.bioC.rgb, gc.bioC.a)),
     pack4x8unorm(vec4f(gc.bioA.rgb, snow)),
@@ -237,8 +237,10 @@ fn rockList(@builtin(global_invocation_id) id: vec3u) {
     slope = length(gradientAt(xz, max(0.4, 0.4 * size), CAM.z));
   }
   if (!rkInFrustum(vec3f(relXZ.x, y0 + 0.2 * size - u.camPos.y, relXZ.y), size * 1.9)) { return; }
-  let lod = select(select(2u, 1u, px > 18.0), 0u, px > 70.0);
-  rkEmit(xz, land, y0, size, R.q, asp, min(R.m.y, ${ROCK_KINDS.length - 1}u), lod, slope, R.m.z, groundCacheAt(xz));
+  // (a piece of rope, m.w 2, is a stretched barrel: never its nearest mesh, whose iron hoops would show)
+  let rope = R.m.w == 2u;
+  let lod = select(select(select(2u, 1u, px > 18.0), 0u, px > 70.0), max(select(2u, 1u, px > 18.0), 1u), rope);
+  rkEmit(xz, land, y0, size, R.q, asp, min(R.m.y, ${ROCK_KINDS.length - 1}u), lod, slope, R.m.z, groundCacheAt(xz), select(0.0, 1.0, rope));
 }
 
 ${shadows ? `
@@ -282,7 +284,8 @@ fn vsRock(@builtin(instance_index) ii: u32, @location(0) pos: vec3f, @location(1
   o.pos = project(wp);
   o.n = rkRot(R.q, normalize(nrm.xyz / max(R.s.xyz, vec3f(0.2))));
   o.c = R.c;
-  o.attr = vec4f(attr.xy, R.p.w, attr.w);
+  // (a rope's pieces are marked below every prop's material: hemp in the fragment shader)
+  o.attr = vec4f(attr.xy, R.p.w, select(attr.w, -1.0, R.s.w > 0.5));
   // (a window of the texture of its own: each rock's random number moves it over the tile)
   let rh = vec3f(f32(R.c.w & 1023u), f32((R.c.w >> 10u) & 1023u), f32((R.c.w >> 20u) & 1023u)) * (16.0 / 1024.0);
   o.loc = pos * sc + rh;
@@ -350,6 +353,11 @@ fn fsRock(i: RkOut) -> @location(0) vec4f {
     // wood: brown with a grain stretched along the object's own y; iron: near black
     let grain = 1.0 + 0.12 * vnoise((i.loc.x + i.loc.z) * 14.0, i.loc.y, i32(i.c.w & 255u) + 77);
     albedo = select(vec3f(0.07, 0.07, 0.08), vec3f(0.30, 0.19, 0.10) * (0.85 + 0.3 * tv) * grain, i.attr.w < 0.25);
+    if (i.attr.w < -0.5) {
+      // hemp: straw brown, its strands' twist a helix round its own y (gone where it is a thread across the screen)
+      let tw = sin(3.0 * atan2(i.nl.z, i.nl.x + 1e-4) + i.loc.y * 250.0);
+      albedo = vec3f(0.42, 0.34, 0.21) * (1.0 + 0.18 * tw * (1.0 - smoothstep(2.0, 10.0, dist)));
+    }
   }
   // the dirt it sits in, climbing its foot
   let h = i.attr.y;

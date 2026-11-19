@@ -9,7 +9,7 @@ import { createHeroState, heroPushes, placeHero } from '../src/lib/hero/locomoti
 import { createHeroRig, updateHeroRig } from '../src/lib/hero/rig';
 import { spawnCamp } from '../src/lib/combat/foes';
 import { PROP_TIER } from '../src/lib/rocks/tiers';
-import { ROCK_MSG, collideRocks, freeRocks, resetRocks, type RockBody } from '../src/lib/rocks/field';
+import { ROCK_MSG, collideRocks, freeRocks, resetRocks, ropeLines, type RockBody } from '../src/lib/rocks/field';
 import { trunksNear } from '../src/lib/forest/collision';
 import { PHYS, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
@@ -474,4 +474,31 @@ test('in the game the cart key by the board takes it in hand: the hero walks it 
     expect(poofs).not.toContain('poof');
   } finally { heroPushes.on = false; }
   ses.dispose();
+}, 30000);
+
+test('the haul rope is drawn from the hauler to the board while hauling, and not once let go or the session is gone', async () => {
+  const { ses, board } = await carted();
+  const h = walker(0.9);
+  // (the rope's pieces: from the hauler's capsule middle, 0.9 m over its feet, to the board's middle)
+  const rope = () => {
+    const at = ropeLines.findIndex((_, k) => k % 6 === 0 && Math.hypot(ropeLines[k] - h.x, ropeLines[k + 1] - h.y - 0.9, ropeLines[k + 2] - h.z) < 0.05);
+    if (at < 0) return null;
+    let k = at;
+    while (k + 6 < ropeLines.length && Math.hypot(ropeLines[k + 6] - ropeLines[k + 3], ropeLines[k + 7] - ropeLines[k + 4], ropeLines[k + 8] - ropeLines[k + 5]) < 1e-6) k += 6;
+    return [ropeLines[k + 3], ropeLines[k + 4], ropeLines[k + 5]];
+  };
+  walk(ses, h, board, 2);
+  expect(rope()).toBeNull();
+  expect(ses.haul(h)).toBe(true);
+  walk(ses, h, board, 30, -SX * 2, -CZ * 2);
+  const end = rope();
+  expect(end).not.toBeNull();
+  expect(Math.hypot(end![0] - board.x, end![1] - board.y, end![2] - board.z)).toBeLessThan(0.05);
+  expect(ses.haul(h)).toBe(true);
+  walk(ses, h, board, 2);
+  expect(rope()).toBeNull();
+  expect(ses.haul(h)).toBe(true);
+  walk(ses, h, board, 2);
+  ses.dispose();
+  expect(ropeLines.length).toBe(0);
 }, 30000);

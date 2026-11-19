@@ -715,6 +715,15 @@ export function createRockFrame(): RockFrame {
   return { zone: new Int32Array(ROCK_TIERS.length * 4), taken: new Int32Array(ROCK_TAKEN_CAP * 4), nTaken: 0, list: new ArrayBuffer(ROCK_LIST_CAP * 64), nList: 0, nProps: 0 };
 }
 
+/**
+ * The ropes to draw this frame, 6 numbers a straight piece (x1, y1, z1, x2, y2, z2, world m): filled by the physics
+ * session each frame (Joints.strands and its own), drawn by packRocks (docs/PHYSICS.md, "Ropes drawn").
+ */
+export const ropeLines: number[] = [];
+/** A rope drawn: `thick` m across, a barrel `barrel` m round at its unit height (models.ts buildProp), none past `far` m of the camera. */
+const ROPE_DRAWN = { thick: 0.035, barrel: 0.38, far: 160 };
+const ROPE_KIND = ROCK_KINDS.indexOf('barrel');
+
 /** The swell on water (m, s, rad/m): what floats rises and falls on it, a rolling wave across the water. */
 const BOB = { a: 0.04, period: 2.6, k: 0.7 };
 /** The swell's height (m) over the water line at (x, z) at time t (s); `slope`, if given, gets its slope (d/dx, d/dz). */
@@ -753,6 +762,24 @@ export function packRocks(camX: number, camZ: number, out: RockFrame, t = 0): Ro
   };
   for (const b of zone.list) if (!takenKeys.has(b.key)) put(b, true);
   for (const b of free) put(b, false);
+  // the ropes, after the rocks (a full list drops ropes, not rocks): each piece a barrel as long as it, turned along it
+  for (let k = 0; k + 5 < ropeLines.length && m < ROCK_LIST_CAP; k += 6) {
+    const x1 = ropeLines[k], y1 = ropeLines[k + 1], z1 = ropeLines[k + 2];
+    let dx = ropeLines[k + 3] - x1, dy = ropeLines[k + 4] - y1, dz = ropeLines[k + 5] - z1;
+    const L = Math.hypot(dx, dy, dz), mx = x1 + dx / 2, mz = z1 + dz / 2;
+    if (L < 1e-3 || Math.hypot(mx - camX, mz - camZ) > ROPE_DRAWN.far) continue;
+    // (the barrel is the same either way up: turned so its y goes up the piece, never the half turn down)
+    const s = dy < 0 ? -1 / L : 1 / L;
+    dx *= s; dy *= s; dz *= s;
+    // (+y onto (dx, dy, dz): about y × d, by its angle; as a quaternion (y × d, 1 + y·d), normalised)
+    const qn = Math.hypot(dz, dx, 1 + dy), o = m * 16, r = ROPE_DRAWN.thick / (2 * ROPE_DRAWN.barrel * L);
+    f[o] = mx - ox; f[o + 1] = y1 + (ropeLines[k + 4] - y1) / 2; f[o + 2] = mz - oz; f[o + 3] = L;
+    f[o + 4] = dz / qn; f[o + 5] = 0; f[o + 6] = -dx / qn; f[o + 7] = (1 + dy) / qn;
+    f[o + 8] = r; f[o + 9] = 1; f[o + 10] = r; f[o + 11] = 0;
+    u[o + 12] = PROP_TIER; u[o + 13] = ROPE_KIND; u[o + 14] = Math.imul(k + 1, 2654435761) >>> 0; u[o + 15] = 2;
+    props++;
+    m++;
+  }
   out.nList = m;
   out.nProps = props;
   return out;
