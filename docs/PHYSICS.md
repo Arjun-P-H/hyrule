@@ -768,7 +768,7 @@ the cell (highest first) whose land falls away: a cable 40, 55 or 70 m between i
 along the land), falling 8 to 25 % of its length, sagging 1 % of it, and 2.6 m over the land all along (a hero hangs
 2.1 m under it). Each post (0.3 × 3.2 × 0.3 m) is pinned on dry, gentle land 0.5 m beyond its cable's end; the
 trolley (0.4 × 0.3 × 0.3 m) starts at the top. Named ix = `ZIP.from` (507904) + the cell x, iz = its cell z · 4 + 0 (top
-post), 1 (foot post) or 2 (trolley), up to 524288. Size 0.9: too big to break or take. `Props` tells the session of
+post), 1 (foot post) or 2 (trolley), up to 516096. Size 0.9: too big to break or take. `Props` tells the session of
 each cable (its 5th callback); `Joints.cable(b, c)` keeps it joined while the trolley is in play, made again with it.
 
 Riding (`PhysicsSession`):
@@ -801,6 +801,60 @@ Not built:
 shortcuts in the code: a clinging hero can't be hurt (as on a colossus), so a rider is safe until let go; a cut cable
 is whole again in a new session. A cable is anchored in world space, like the pins: a rebase of the world's origin
 does not move it.
+
+## Counterweight lifts
+
+The engine's pulley joint (`PhysicsWorld`):
+
+- `joinPulley(a, b, x1, y1, z1, x2, y2, z2, fx1, fy1, fz1, fx2, fy2, fz2, ratio, min, max)`: a rope from body a's
+  point (x1, y1, z1) up over a fixed wheel at (fx1, fy1, fz1), across to one at (fx2, fy2, fz2) and down to b's point
+  (x2, y2, z2), all in world space when joined. Its length |P1 − F1| + ratio·|P2 − F2| is kept between `min` and
+  `max`: min 0 is a rope (slack when the two are pushed together, never longer). The engine's own
+  `PulleyConstraintSettings`.
+- `ropeLength(j)` reads how much of it is out now.
+
+In 256 m cells east of x = 0 (`HOIST`; about one in five near the origin, 20 of 91), `Props` puts a lift at the first
+foot of a 6 × 6 look over the cell that is dry and flat (a 0.7 m half-square within 0.3 m) with land 3 to 12 m higher,
+4 to 12 m away in one of 8 ways, that the hero can walk on (slope under `HERO.walkSlope`), the land between low
+enough for a level gangway. Its parts, all crates (size 0.9: too big to break or take):
+
+- the deck (1.4 × 0.15 × 1.4 m, ~294 kg at the engine's 1000 kg/m³) on an upright slider from its foot up its rise;
+- the counterweight (0.6 × 1 × 0.6 m, ~360 kg: the deck and a 70 kg hero) 1.6 m to one side of it, on flat dry land,
+  on an upright slider from its rise up there down to its foot;
+- the gangway (1 m wide, 0.15 m thick) from beside the deck at the top of its rise to the high land, pinned level;
+- one rope from the deck's top over a wheel 2.6 m above the high land, across to one over the weight, down to its
+  top: as long as it is when placed.
+
+Named ix = `HOIST.from` (516096) + the cell x, iz = the cell z · 8 + 0 (deck), 1 (weight) or 2 (gangway), up to
+524288. `Props` tells the session of each rope (its 6th callback); `Joints.pulley(p)` keeps it joined while both have
+bodies, made again with them.
+
+Riding (`PhysicsSession`):
+
+- The action key within 1.9 m of the deck's column (`pull`), anywhere from its foot to 2 m over the top of its rise
+  (on it, beside it below, at the gangway's end above), its rope whole, sends it to the other end: its slider's motor
+  runs it at 1.5 m/s, stops it 2 cm short and brakes it there.
+- The hero's weight is on the deck while they stand on it (as on a rope bridge's plank), so the counterweight carries
+  both: the motor's force is only half again the hero's weight (about 2.3 kN).
+- `cut(…)`: a stroke within 0.4 m of the rope (its three straight runs) unjoins it (`Joints.unpulley`); the motor
+  can't hold the deck, which sinks to its foot with whoever is on it, and the weight drops to its own. Tried after
+  the ziplines'.
+
+Measured, the tests (`tests/physicsHoist.test.ts`): a 1000 kg box and a 216 kg one on a pulley moved as far as each
+other (within 0.05 m) with the rope held at its 9.2 m; at ratio 2 the first moved twice as far; joined and unjoined
+again and again it leaked nothing. Placed, 20 of 91 cells near the origin have a lift; the search is ~20.5 ms a cell,
+on the main thread, once per cell a session (four times a zipline's). The first, at cell 0,0: a 3.76 m rise. The hero
+on its deck went up 3.76 m at no more than 1.50 m/s while the weight went down 3.76 m, was held there a second, and
+came back down to the foot; the rope cut at the top dropped the deck to its foot and the weight to its own within
+4 s, and the action key did nothing after (a stroke 3 m off did nothing). Not run in the real game (no bench).
+
+Not built:
+
+- the rope and its wheels drawn, or the posts they would hang from (the deck, weight and gangway are crates);
+- other players told of a pull or a cut;
+- the gangway's column checked against trees and ruins (only against the land).
+
+shortcuts in the code: the others are not told; a cut rope is whole again in a new session.
 
 ## Water
 

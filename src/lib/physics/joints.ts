@@ -27,6 +27,8 @@ export type Pin = { x: number; y: number; z: number; ax: number; ay: number; az:
  */
 export type Rope = { a: RockBody | null; pa: readonly [number, number, number]; b: RockBody; pb: readonly [number, number, number]; len: number; strength?: number; gaps?: readonly [number, number] };
 
+/** A counterweight lift's rope: from pa of a (in a's own frame) up to the wheel at fa, across to the wheel at fb (both fixed in the world) and down to pb of b; `len` m in all (it goes slack, never longer). */
+export type Pulley = { a: RockBody; pa: readonly [number, number, number]; fa: readonly [number, number, number]; b: RockBody; pb: readonly [number, number, number]; fb: readonly [number, number, number]; len: number };
 /** A zipline's cable: from (x1, y1, z1) to (x2, y2, z2), sagging `sag` m at its middle under the straight line (a parabola). */
 export type Cable = { x1: number; y1: number; z1: number; x2: number; y2: number; z2: number; sag: number };
 
@@ -51,6 +53,7 @@ export class Joints {
   private ropes: Array<{ r: Rope; j: number; ha: number; hb: number; f: number }> = [];
   private links: Link[] = [];
   private cables: Array<{ b: RockBody; c: Cable; j: number; hb: number }> = [];
+  private pulleys: Array<{ p: Pulley; j: number; ha: number; hb: number }> = [];
   /** The ropes that snapped in the last sweep (gone for good). */
   readonly snapped: Rope[] = [];
   /** `friction`: a hinge's (N·m). `strength` (N): a stuck pair pulled (or pushed) apart harder tears. */
@@ -100,6 +103,31 @@ export class Joints {
       if (n.j >= 0) this.world.unjoin(n.j);
       this.cables.splice(i, 1);
       return n.b;
+    }
+    return null;
+  }
+
+  /** p's two objects hung on its rope over its two wheels from now on (a counterweight lift): joined while both have bodies. */
+  pulley(p: Pulley): void {
+    this.pulleys.push({ p, j: -1, ha: -1, hb: -1 });
+  }
+
+  /** The joint of the pulley a hangs from this frame (ropeLength(): how much of it is out), or −1. */
+  pulleyed(a: RockBody): number {
+    const n = this.pulleys.find((n) => n.p.a === a || n.p.b === a);
+    return n && n.j >= 0 && this.world.joined(n.j) ? n.j : -1;
+  }
+
+  /** The first object (a lift's deck) of the pulley whose rope passes within `rad` m of the stroke, its rope gone for good; else null. */
+  unpulley(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, rad: number): RockBody | null {
+    for (let i = 0; i < this.pulleys.length; i++) {
+      const n = this.pulleys[i], { a, b, fa, fb } = n.p, pa = turned(a, n.p.pa), pb = turned(b, n.p.pb);
+      // (its three straight runs: up from the deck, across between the wheels, down to the weight)
+      const hit = segments(x0, y0, z0, x1, y1, z1, ...pa, ...fa) <= rad || segments(x0, y0, z0, x1, y1, z1, ...fa, ...fb) <= rad || segments(x0, y0, z0, x1, y1, z1, ...fb, ...pb) <= rad;
+      if (!hit) continue;
+      if (n.j >= 0) this.world.unjoin(n.j);
+      this.pulleys.splice(i, 1);
+      return a;
     }
     return null;
   }
@@ -287,6 +315,16 @@ export class Joints {
       const { c } = n;
       n.j = this.world.joinCable(hb, c.x1, c.y1, c.z1, c.x2, c.y2, c.z2, c.sag);
       n.hb = hb;
+    }
+    for (const n of this.pulleys) {
+      const { p } = n, ha = this.rocks.handle(p.a) ?? -1, hb = this.rocks.handle(p.b) ?? -1;
+      if (n.j >= 0 && this.world.joined(n.j) && ha === n.ha && hb === n.hb) continue;
+      if (n.j >= 0) this.world.unjoin(n.j);
+      n.j = -1;
+      if (ha < 0 || hb < 0) continue;
+      // (min 0: a rope, slack when the two are pushed together, never longer than it is)
+      n.j = this.world.joinPulley(ha, hb, ...turned(p.a, p.pa), ...turned(p.b, p.pb), ...p.fa, ...p.fb, 1, 0, p.len);
+      n.ha = ha; n.hb = hb;
     }
     for (const l of this.links) {
       const ja = this.pinned(l.a)?.j ?? -1, jb = this.pinned(l.b)?.j ?? -1;

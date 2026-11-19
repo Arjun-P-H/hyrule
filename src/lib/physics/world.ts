@@ -730,6 +730,31 @@ export class PhysicsWorld {
   }
 
   /**
+   * A pulley: a rope from the world point (x1, y1, z1) on a up over a wheel at (fx1, fy1, fz1), across to one at
+   * (fx2, fy2, fz2) and down to (x2, y2, z2) on b, the points moving with their bodies; its length
+   * |P1 − F1| + ratio·|P2 − F2| kept between min and max (min = max: taut, one side up as the other goes down; a
+   * ratio of 2, block and tackle: a moves twice as far as b). Returns its handle.
+   */
+  joinPulley(a: number, b: number, x1: number, y1: number, z1: number, x2: number, y2: number, z2: number,
+    fx1: number, fy1: number, fz1: number, fx2: number, fy2: number, fz2: number, ratio: number, min: number, max: number): number {
+    const J = this.J, st = new J.PulleyConstraintSettings(), r = (x: number, y: number, z: number) => this.rv.Set(x - this.ox, y - this.oy, z - this.oz);
+    st.mSpace = J.EConstraintSpace_WorldSpace;
+    // (the settings copy each point as it is set)
+    r(x1, y1, z1); st.mBodyPoint1 = this.rv;
+    r(fx1, fy1, fz1); st.mFixedPoint1 = this.rv;
+    r(x2, y2, z2); st.mBodyPoint2 = this.rv;
+    r(fx2, fy2, fz2); st.mFixedPoint2 = this.rv;
+    st.mRatio = ratio; st.mMinLength = min; st.mMaxLength = max;
+    return this.constrain(st, a, b);
+  }
+
+  /** Pulley j's rope length now (m), or NaN if it is gone. */
+  ropeLength(j: number): number {
+    const o = this.joints.get(j);
+    return o ? this.J.castObject(o.c, this.J.PulleyConstraint).GetCurrentLength() : NaN;
+  }
+
+  /**
    * Gears: the body of hinge j2 turns `ratio` times as far as that of hinge j1, the other way (meshed teeth; a
    * negative ratio, the same way: a chain); best a whole number or one over one. Hinges made by joinHingeAt; unjoining
    * either takes the gear. Returns its handle.

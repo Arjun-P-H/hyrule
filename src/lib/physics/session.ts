@@ -17,7 +17,7 @@ import { ROCK_MSG, addFree, dropRock, freeRocks, looseBody, movedRock, rockMeet,
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies } from './rocks';
 import { Joints, type Cable, type Link, type Pin } from './joints';
-import { DRAW, LIFT, PLATE, PORT, Props, ROPE, WHEEL, ZIP } from './props';
+import { DRAW, HOIST, LIFT, PLATE, PORT, Props, ROPE, WHEEL, ZIP } from './props';
 import { Rewinds, viewPick } from './rewind';
 import { Forces } from './forces';
 import { portalPass, type PortalPair } from './portalPass';
@@ -63,6 +63,7 @@ const BODY = { half: 0.55, r: 0.35, mid: 0.9, min: 2.5, jump: 1 };
 const LIMP_MAX = 4;
 /** surfaceAt()'s out for a cart's wheels. */
 const CART_SURF: [number, number] = [0, 0], SURF2: [number, number] = [0, 0];
+const isHoistDeck = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= HOIST.from && b.ix < HOIST.to && (b.iz & 7) === 0;
 const isWheel = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= WHEEL.from && b.ix < WHEEL.to;
 const isPlank = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= ROPE.from && b.ix < ROPE.to;
 const B = new Float64Array(13), POSE = new Float64Array(13);
@@ -186,6 +187,8 @@ export class PhysicsSession {
   /** The lifts in play, by their wheel's cell: its clutch (the wheel's gear to the drum), whether it is in, the motor's joint. */
   /** Each zipline's trolley: its cable, and the joint (j) its motor was last set on and how (brake, free or back). */
   private zips = new Map<RockBody, { c: Cable; j: number; mode: string }>();
+  /** Each counterweight lift's deck: its rise, the way it was last sent (up), whether it is on its way, the joint its motor was last set on. */
+  private hoists = new Map<RockBody, { rise: number; up: boolean; go: boolean; j: number }>();
   /** The hero hung from a trolley, or null. */
   private ride: { hero: HeroBody; b: RockBody } | null = null;
   private lifts = new Map<string, { wheel: RockBody; drum: RockBody; deck?: RockBody; clutch: Link; j: number; low: boolean; top: boolean }>();
@@ -261,6 +264,7 @@ export class PhysicsSession {
     this.obstacles = new Obstacles(this.world, seed);
     this.props = new Props(seed, (b, p) => {
       this.stuck.pin(b, p);
+      if (isHoistDeck(b)) { this.hoists.set(b, { rise: p.hi, up: false, go: false, j: -1 }); return; }
       if (b.ix >= PORT.from && b.ix < DRAW.from) {
         const key = b.ix - PORT.from + ',' + (b.iz >> 1), g = this.ports.get(key) ?? { up: false, j: -1 };
         if (b.iz & 1) g.plate = { b, s: -1, on: -1, felt: false }; else g.b = b;
@@ -277,7 +281,7 @@ export class PhysicsSession {
       const l = this.stuck.link(a, b, k, rack, rack), key = (rack ? a : b).ix - LIFT.from + ',' + ((rack ? a : b).iz >> 1);
       if (!rack) this.lifts.set(key, { wheel: a, drum: b, clutch: l, j: -1, low: true, top: false });
       else { const g = this.lifts.get(key); if (g) g.deck = b; }
-    }, (b, c) => { this.stuck.cable(b, c); this.zips.set(b, { c, j: -1, mode: '' }); });
+    }, (b, c) => { this.stuck.cable(b, c); this.zips.set(b, { c, j: -1, mode: '' }); }, (r) => this.stuck.pulley(r));
     this.stuck = new Joints(this.world, this.rocks, CART.friction, STICK.strength);
     this.rewinds = new Rewinds(this.world, this.rocks, (b) => this.stuck.group(b));
     this.forces = new Forces(this.world, this.rocks);
@@ -335,7 +339,7 @@ export class PhysicsSession {
     for (const [f, p] of this.foePush) if (p.seen !== this.clock) this.foePush.delete(f);
     for (const [k, a] of this.actors) if (a.seen !== this.clock) { w.remove(a.h); this.actors.delete(k); }
     // (on land a crate stood on stays asleep: only water, or a rope bridge's ropes, give under the hero's weight)
-    this.weighed = floor && (floor.afloat || isPlank(floor)) && !this.puppets.has(floor) && hero!.y - m!.top <= PUSH.onTop ? this.rocks.handle(floor) : undefined;
+    this.weighed = floor && (floor.afloat || isPlank(floor) || isHoistDeck(floor)) && !this.puppets.has(floor) && hero!.y - m!.top <= PUSH.onTop ? this.rocks.handle(floor) : undefined;
     if (this.weighed !== undefined) { floor!.still = 0; this.wx = hero!.x; this.wy = m!.top; this.wz = hero!.z; }
     this.propsNow.length = 0;
     for (const b of freeRocks()) if (b.tier === PROP_TIER) this.propsNow.push(b);
@@ -381,6 +385,7 @@ export class PhysicsSession {
     this.liftPorts();
     this.driveLifts();
     this.driveZips();
+    this.driveHoists();
     // (playing alone nothing takes them)
     if (this.notes.length > 64) this.notes.splice(0, this.notes.length - 64);
     if (this.armed && !free.includes(this.armed)) this.armed = null;
@@ -729,6 +734,15 @@ export class PhysicsSession {
       if (g.clutch.on) this.geared.add(g.wheel); else this.geared.delete(g.wheel);
       return true;
     }
+    // (a counterweight lift: from its deck, beside its foot or at the gangway's end at the top, its rope whole)
+    for (const [d, g] of this.hoists) {
+      const dp = this.stuck.pinned(d);
+      if (!dp || this.stuck.pulleyed(d) < 0 || Math.hypot(d.x - hero.x, d.z - hero.z) > HOIST.deck[0] / 2 + 1.2) continue;
+      const at = this.world.angle(dp.j) + dp.at, foot = d.y - at;
+      if (hero.y < foot - 0.5 || hero.y > foot + g.rise + 2) continue;
+      g.up = at < g.rise / 2; g.go = true; g.j = -1;
+      return true;
+    }
     // (a zipline's trolley overhead: the hero hangs from it)
     for (const b of this.zips.keys()) {
       if (this.ride || this.stuck.cabled(b) < 0 || Math.hypot(b.x - hero.x, b.z - hero.z) > ZIP.reach[0] || b.y < hero.y || b.y - hero.y > ZIP.reach[1]) continue;
@@ -779,6 +793,25 @@ export class PhysicsSession {
         z.mode = mode; z.j = j;
       }
       if (this.ride?.b === b) this.hang();
+    }
+  }
+
+  /**
+   * Each frame: a counterweight lift sent on its way has its deck's motor run it at HOIST.speed to the other end of its
+   * rise, stopped short of it (as a lift's stop is) and braked there. The counterweight carries the deck and the hero:
+   * the motor's force is only half again the hero's weight, so with its rope cut it cannot hold them and the deck sinks.
+   * shortcut: the others are not told (each player's own lift); send the pull if two players see a lift apart.
+   */
+  private driveHoists(): void {
+    const w = this.world, f = HERO_MASS * Math.abs(PLAYER.gravity) * 1.5;
+    for (const [d, g] of this.hoists) {
+      const dp = this.stuck.pinned(d);
+      if (!dp || this.rocks.handle(d) === undefined) { g.j = -1; continue; }
+      const at = w.angle(dp.j) + dp.at;
+      if (g.go && (g.up ? at >= g.rise - 0.02 : at <= 0.02)) { g.go = false; g.j = -1; }
+      if (g.j === dp.j) continue;
+      w.motor(dp.j, g.go ? (g.up ? HOIST.speed : -HOIST.speed) : 0, f);
+      g.j = dp.j;
     }
   }
 
@@ -964,10 +997,13 @@ export class PhysicsSession {
     const r = this.stuck.ropeAt(x0, y0, z0, x1, y1, z1, CUT.rad);
     if (!r?.gaps) {
       // (or a zipline's cable: its trolley falls, the hero hung from it with it)
-      // shortcut: the others are not told, and a cut cable is whole again in a new session (the seed changed, back from the clouds); send it if cuts should be seen
+      // shortcut: the others are not told, and a cut cable (or lift rope) is whole again in a new session (the seed changed, back from the clouds); send it if cuts should be seen
       const b = this.stuck.uncable(x0, y0, z0, x1, y1, z1, CUT.rad);
       if (b && this.ride?.b === b) this.letGo(this.ride.hero);
-      return b !== null;
+      // (or a counterweight lift's rope: its deck sinks to its foot, its weight drops to its own)
+      const d = b ? null : this.stuck.unpulley(x0, y0, z0, x1, y1, z1, CUT.rad), g = d && this.hoists.get(d);
+      if (g) { g.go = false; g.j = -1; }
+      return b !== null || d !== null;
     }
     this.cutAt(r.b, r.gaps[0], true);
     return true;

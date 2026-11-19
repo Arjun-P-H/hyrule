@@ -6,13 +6,13 @@
  * beyond PROPS.out, where they are left. One missing from play that lies under water sank here: near() never brings it
  * back, but a message from its owner (ofCell) does. One another player says sank (sunk) is gone for good.
  */
-import { FOE, RUINS } from '../constants';
+import { FOE, HERO, RUINS } from '../constants';
 import { campInCell, campsNear, spawnCamp, type Camp } from '../combat/foes';
 import { hash01 } from '../noise';
 import { addFree, dropRock, freeRocks, looseBody, movedRock, type RockBody } from '../rocks/field';
 import { PROP_TIER } from '../rocks/tiers';
 import { ruinSitesNear, siteInCell, type RuinSite } from '../ruins';
-import { turned, type Cable, type Pin, type Rope } from './joints';
+import { turned, type Cable, type Pin, type Pulley, type Rope } from './joints';
 import { elevation, lastFlow, lastIce, lastLava, slope, surfaceAt, waterLevel } from '../terrainMath';
 
 export const PROPS = { ring: 8.5, in: 96, out: 128 } as const;
@@ -76,11 +76,24 @@ export const ROPE = { from: LIFT.to, to: LIFT.to + 16384, cell: 256, grid: 8, fl
  * length from a post top to the other, sagging `sag` of it at the middle, `clear` m over the land all along (a hero
  * hangs `hang` m under it, feet to cable). Each post (`post`: m) stands on dry, gentle land `out` m beyond its cable's end; the trolley
  * (`trolley`: along × thick × across, m) runs on the engine's path joint along it, starting at its top. Named (from +
- * its cell x, its cell z·4 + 0 top post, 1 foot post or 2 trolley), up to `to` (the conjured). Size 0.9.
+ * its cell x, its cell z·4 + 0 top post, 1 foot post or 2 trolley), up to `to` (HOIST's). Size 0.9.
  * Riding (session.ts): the action key within `reach` m of the trolley (level, then up from the feet) hangs the hero from
  * it; it runs down braked to `top` m/s, the hero let go at `end` of the way; empty, it winds back up at `back` m/s.
  */
-export const ZIP = { from: ROPE.to, to: 524288, cell: 256, share: 0.3, grid: 4, lens: [40, 55, 70], span: [30, 80], grade: [0.08, 0.25], sag: 0.01, clear: 2.6, post: [0.3, 3.2, 0.3], out: 0.5, trolley: [0.4, 0.3, 0.3], size: 0.9, hang: 2.1, reach: [1.6, 3.6], top: 10, end: 0.97, back: 3 } as const;
+export const ZIP = { from: ROPE.to, to: ROPE.to + 8192, cell: 256, share: 0.3, grid: 4, lens: [40, 55, 70], span: [30, 80], grade: [0.08, 0.25], sag: 0.01, clear: 2.6, post: [0.3, 3.2, 0.3], out: 0.5, trolley: [0.4, 0.3, 0.3], size: 0.9, hang: 2.1, reach: [1.6, 3.6], top: 10, end: 0.97, back: 3 } as const;
+/**
+ * Counterweight lifts: one a `cell` m cell where the land rises `rise` m within `reach` m of dry, flat land (the first
+ * place of its `grid`² look, each of 8 ways from one the seed picks). A deck (`deck`: m) on an upright slider stands at
+ * the foot; a level gangway (`gang`: thick × wide, m) from `near` m out of the deck's middle runs to the land at the
+ * top (walkable there), clear of the land under its first 85 %; the counterweight (`weight`: m, as heavy as the deck and the hero) on
+ * its own slider stands `side` m beside the deck, made at its high. Each hangs from a rope over a wheel `wheel` m above
+ * the gangway: the engine's pulley joint, as long as the rope is, the deck down, the weight up. Footprints are flat to
+ * `flat` m. Named (from + its cell x, its cell z·8 + 0 deck, 1 weight or 2 gangway), up to `to` (the conjured). Size 0.9.
+ * Riding (session.ts): the action key on the deck or by either end sends it to the other at `speed` m/s.
+ */
+export const HOIST = { from: ZIP.to, to: 524288, cell: 256, grid: 6, reach: [4, 12], rise: [3, 12], deck: [1.4, 0.15, 1.4], weight: [0.6, 1, 0.6], side: 1.6, near: 0.75, gang: [0.15, 1], wheel: 2.6, flat: 0.3, size: 0.9, speed: 1.5 } as const;
+/** A counterweight lift's place: its deck's foot (fx, fz) and middle y0 at rest, its rise, the way (ux, uz) and d m to the land at the top, its weight's foot (gx, gz) and middle c0 at its low, its wheels' height w. */
+type Site = { fx: number; fz: number; y0: number; rise: number; ux: number; uz: number; d: number; gx: number; gz: number; c0: number; w: number };
 /** A rope bridge's banks, A (ax, ay, az) and B: where it is tied, on the land; n planks. */
 type Span = { ax: number; ay: number; az: number; bx: number; by: number; bz: number; n: number; sag: number };
 
@@ -95,14 +108,15 @@ export class Props {
   private camps: Camp[] = [];
   private spans = new Map<string, Span | null>();
   private zips = new Map<string, Cable | null>();
+  private hoists = new Map<string, Site | null>();
 
   /**
    * `pin`: told of each gate leaf, portcullis, plate, deck, lever, wheel, drum and platform made, to join it to the
    * world; `tie`: of each rope of a bridge's planks; `gear`: of each lift's two links, a's hinge to b's (b turning k
    * times as far, the same way for k < 0), and its drum's to its platform's slider (`rack`: k m for each rad);
-   * `cable`: of each zipline's trolley, to run it along its cable.
+   * `cable`: of each zipline's trolley, to run it along its cable; `hoist`: of each counterweight lift's rope.
    */
-  constructor(private seed: number, private pin?: (b: RockBody, p: Pin) => void, private tie?: (r: Rope) => void, private gear?: (a: RockBody, b: RockBody, k: number, rack: boolean) => void, private cable?: (b: RockBody, c: Cable) => void) {}
+  constructor(private seed: number, private pin?: (b: RockBody, p: Pin) => void, private tie?: (r: Rope) => void, private gear?: (a: RockBody, b: RockBody, k: number, rack: boolean) => void, private cable?: (b: RockBody, c: Cable) => void, private hoist?: (r: Pulley) => void) {}
 
   /** Once a frame, (x, z) the hero: makes the objects of camps coming into range, brings in those within PROPS.in, takes out those lying still beyond PROPS.out. */
   near(x: number, z: number): void {
@@ -134,6 +148,11 @@ export class Props {
     // shortcut: as wheels, none west of x = 0
     for (let cx = Math.max(0, Math.floor((x - h) / g)); cx <= Math.floor((x + h) / g); cx++) for (let cz = Math.floor((z - h) / g); cz <= Math.floor((z + h) / g); cz++) {
       if (this.zip(cx, cz)) for (let n = 0; n < 3; n++) this.make(ZIP.from + cx, cz * 4 + n, true);
+    }
+    const o = HOIST.cell, q = PROPS.in + HOIST.reach[1];
+    // shortcut: as wheels, none west of x = 0
+    for (let cx = Math.max(0, Math.floor((x - q) / o)); cx <= Math.floor((x + q) / o); cx++) for (let cz = Math.floor((z - q) / o); cz <= Math.floor((z + q) / o); cz++) {
+      if (this.hoistAt(cx, cz)) for (let n = 0; n < 3; n++) this.make(HOIST.from + cx, cz * 8 + n, true);
     }
     const inPlay = freeRocks();
     // shortcut: every known object is looked at each frame (four a camp visited), upgrade to a grid if a session ever knows thousands.
@@ -183,7 +202,8 @@ export class Props {
   }
 
   private build(ix: number, iz: number, out: boolean): Known | null {
-    if (ix >= ZIP.to) return null;
+    if (ix >= HOIST.to) return null;
+    if (ix >= HOIST.from) return this.hoistPart(ix, iz, out);
     if (ix >= ZIP.from) return this.zipPart(ix, iz, out);
     if (ix >= ROPE.from) return this.plank(ix, iz, out);
     if (ix >= LIFT.from) return this.lift(ix, iz, out);
@@ -451,6 +471,73 @@ export class Props {
     // (a post pinned where it stands, a hinge with no play, as a plate)
     else this.pin?.(b, { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: -0.001, hi: 0.001, q0: [0, b.qy, 0, b.qw] });
     return { b, out, at: [(c.x1 + c.x2) / 2, (c.z1 + c.z2) / 2] };
+  }
+
+  /** The counterweight lift of cell (cx, cz): its place, or null. */
+  private hoistAt(cx: number, cz: number): Site | null {
+    const key = cx + ',' + cz, had = this.hoists.get(key);
+    if (had !== undefined) return had;
+    const H = HOIST, seed = this.seed, E = (x: number, z: number) => elevation(x, z, seed, 0);
+    const dry = (x: number, z: number) => E(x, z) >= waterLevel(x, z, seed) + 0.3;
+    // (the highest land under a square of half side h at (x, z), or NaN if it is not flat to H.flat)
+    const flat = (x: number, z: number, h: number) => {
+      let lo = Infinity, hi = -Infinity;
+      for (const [a, c] of [[-1, -1], [-1, 1], [1, -1], [1, 1], [0, 0]]) { const e = E(x + a * h, z + c * h); lo = Math.min(lo, e); hi = Math.max(hi, e); }
+      return hi - lo <= H.flat ? hi : NaN;
+    };
+    const a0 = 2 * Math.PI * hash01(cx, cz, seed + 23008), [, thick] = H.deck;
+    let found: Site | null = null;
+    for (let i = 0; i < H.grid * H.grid && !found; i++) {
+      const fx = (cx + ((i % H.grid) + 0.5) / H.grid) * H.cell, fz = (cz + (Math.floor(i / H.grid) + 0.5) / H.grid) * H.cell;
+      // (the deck's footprint, square however it is turned: its corners within the 1.4 m look's)
+      const fl = dry(fx, fz) ? flat(fx, fz, H.deck[0] / 2) : NaN;
+      if (Number.isNaN(fl)) continue;
+      const y0 = fl + 0.05 + thick / 2, low = y0 + thick / 2;
+      for (let k = 0; k < 8 && !found; k++) for (let d: number = H.reach[0]; d <= H.reach[1] && !found; d++) {
+        const ux = Math.cos(a0 + k * Math.PI / 4), uz = Math.sin(a0 + k * Math.PI / 4), sx = fx + ux * d, sz = fz + uz * d;
+        const top = E(sx, sz) + 0.1, rise = top - low;
+        if (rise < H.rise[0] || rise > H.rise[1] || !dry(sx, sz) || slope(sx, sz, seed) >= HERO.walkSlope) continue;
+        // shortcut: clear of the land only, not of trees or ruins; test those too if a gangway is seen through one
+        let clear = true;
+        for (let t = 0; t < 0.86 && clear; t += 0.05) { const r = H.near + (d - H.near) * t; clear = E(fx + ux * r, fz + uz * r) < top - H.gang[0] - 0.05; }
+        if (!clear) continue;
+        for (const side of [1, -1]) {
+          const gx = fx - uz * side * H.side, gz = fz + ux * side * H.side, gl = dry(gx, gz) ? flat(gx, gz, H.weight[0] / 2) : NaN;
+          if (Number.isNaN(gl)) continue;
+          const c0 = gl + 0.05 + H.weight[1] / 2, w = top + H.wheel;
+          if (c0 + rise + H.weight[1] / 2 > w - 0.3) continue;
+          found = { fx, fz, y0, rise, ux, uz, d, gx, gz, c0, w };
+          break;
+        }
+      }
+    }
+    this.hoists.set(key, found);
+    return found;
+  }
+
+  /** Part n of the counterweight lift of cell (ix − HOIST.from, ⌊iz/8⌋): its deck (0), weight (1) or gangway (2); or null. */
+  private hoistPart(ix: number, iz: number, out: boolean): Known | null {
+    const H = HOIST, cz = Math.floor(iz / 8), n = iz - 8 * cz, s = this.hoistAt(ix - H.from, cz);
+    if (!s || n > 2) return null;
+    // (the weight after the deck: its rope is told of both)
+    const deck = n === 1 ? this.make(ix, 8 * cz, out) : null;
+    const L = s.d - H.near, [w, h, t] = n === 0 ? H.deck : n === 1 ? H.weight : [L, H.gang[0], H.gang[1]];
+    const b = looseBody(PROP_TIER, ix, iz, 8, H.size, Math.floor(hash01(ix, iz, this.seed + 23002) * 2 ** 32), w / H.size, h / H.size, t / H.size);
+    const yaw = Math.atan2(-s.uz, s.ux);
+    b.qy = Math.sin(yaw / 2); b.qw = Math.cos(yaw / 2);
+    if (n === 0) { b.x = s.fx; b.y = s.y0; b.z = s.fz; }
+    else if (n === 1) { b.x = s.gx; b.y = s.c0 + s.rise; b.z = s.gz; }
+    else { const r = H.near + L / 2; b.x = s.fx + s.ux * r; b.y = s.y0 + H.deck[1] / 2 + s.rise - h / 2; b.z = s.fz + s.uz * r; }
+    movedRock(b);
+    const q0 = [0, b.qy, 0, b.qw] as const;
+    if (n === 0) this.pin?.(b, { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: 0, hi: s.rise, q0, slide: true });
+    else if (n === 1) this.pin?.(b, { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: -s.rise, hi: 0, q0, slide: true });
+    else this.pin?.(b, { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: -0.001, hi: 0.001, q0 });
+    if (deck) {
+      const dh = H.deck[1] / 2, wh = h / 2;
+      this.hoist?.({ a: deck.b, pa: [0, dh, 0], fa: [s.fx, s.w, s.fz], b, pb: [0, wh, 0], fb: [s.gx, s.w, s.gz], len: s.w - (deck.b.y + dh) + s.w - (b.y + wh) });
+    }
+    return { b, out, at: [s.fx, s.fz] };
   }
 
   /** A rope from pa of a (null: the world) to pb of b, as long as it is between them now, across gap `gap` of its bridge. */
