@@ -578,16 +578,14 @@ export class PhysicsWorld {
   // ---- joints ----------------------------------------------------------------------------------------------
   /** A fixed joint: bodies a and b keep the pose they have to each other now. Returns its handle. */
   joinFixed(a: number, b: number): number {
-    const J = this.J, A = this.bodies[a]!, B = this.bodies[b]!;
-    const st = new J.FixedConstraintSettings();
-    st.mAutoDetectPoint = true;
-    const c = st.Create(A, B);
-    J.destroy(st);
-    this.sys.AddConstraint(c);
-    this.bi.ActivateBody(A.GetID()); this.bi.ActivateBody(B.GetID());
-    const j = this.nextJoint++;
-    this.joints.set(j, { c, a, b });
-    return j;
+    // (a six-axis joint with every axis fixed: the engine's fixed joint reports no force, this one does)
+    const J = this.J, A = this.bodies[a]!.GetPosition(), B = this.bodies[b]!.GetPosition(), st = new J.SixDOFConstraintSettings();
+    st.mSpace = J.EConstraintSpace_WorldSpace;
+    this.rv.Set((A.GetX() + B.GetX()) / 2, (A.GetY() + B.GetY()) / 2, (A.GetZ() + B.GetZ()) / 2);
+    st.mPosition1 = this.rv; st.mPosition2 = this.rv;
+    for (const ax of [J.SixDOFConstraintSettings_EAxis_TranslationX, J.SixDOFConstraintSettings_EAxis_TranslationY, J.SixDOFConstraintSettings_EAxis_TranslationZ,
+      J.SixDOFConstraintSettings_EAxis_RotationX, J.SixDOFConstraintSettings_EAxis_RotationY, J.SixDOFConstraintSettings_EAxis_RotationZ]) st.MakeFixedAxis(ax);
+    return this.constrain(st, a, b);
   }
 
   /**
@@ -785,6 +783,26 @@ export class PhysicsWorld {
   }
 
   /** Hinge j's angle (rad from where it was joined; a slider's m along it), or NaN if it is gone. */
+  /**
+   * The force (N) a joint held its bodies together with over the last step: the engine's summed impulse along the
+   * joint's held directions, over the step. NaN once it is gone. (Torque a joint takes is not counted.)
+   */
+  force(j: number): number {
+    const o = this.joints.get(j), J = this.J;
+    if (!o) return NaN;
+    const t = o.c.GetSubType(), v3 = (v: { Length(): number }) => v.Length();
+    let l: number;
+    if (t === J.EConstraintSubType_Distance) l = Math.abs(J.castObject(o.c, J.DistanceConstraint).GetTotalLambdaPosition());
+    else if (t === J.EConstraintSubType_Slider) { const v = J.castObject(o.c, J.SliderConstraint).GetTotalLambdaPosition(); l = Math.hypot(v.GetComponent(0), v.GetComponent(1)); }
+    else if (t === J.EConstraintSubType_Hinge) l = v3(J.castObject(o.c, J.HingeConstraint).GetTotalLambdaPosition());
+    else if (t === J.EConstraintSubType_Point) l = v3(J.castObject(o.c, J.PointConstraint).GetTotalLambdaPosition());
+    else if (t === J.EConstraintSubType_Cone) l = v3(J.castObject(o.c, J.ConeConstraint).GetTotalLambdaPosition());
+    else if (t === J.EConstraintSubType_SwingTwist) l = v3(J.castObject(o.c, J.SwingTwistConstraint).GetTotalLambdaPosition());
+    else if (t === J.EConstraintSubType_SixDOF) l = v3(J.castObject(o.c, J.SixDOFConstraint).GetTotalLambdaPosition());
+    else return 0; // shortcut: gears and racks report no force, read their hinges' instead if one must break
+    return l / PHYS.dt;
+  }
+
   angle(j: number): number {
     const o = this.joints.get(j);
     if (!o) return NaN;

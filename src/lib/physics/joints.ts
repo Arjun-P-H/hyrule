@@ -7,14 +7,25 @@ import type { RockBody } from '../rocks/field';
 import type { RockBodies } from './rocks';
 import type { PhysicsWorld } from './world';
 
-type Pair = { a: RockBody; b: RockBody; kind: 'fixed' | 'hinge'; j: number; ha: number; hb: number };
+type Pair = { a: RockBody; b: RockBody; kind: 'fixed' | 'hinge'; j: number; ha: number; hb: number; f: number };
+/**
+ * How far a joint's eased force goes to its force each sweep (a time of ~4 frames): a joint breaks on a load, not on
+ * the one step a stack lands in (a 125 kg crate stopped from 10 m/s in a step is ~75 kN). Measured eased peaks: stuck
+ * stacks 18 kN, a cart's wheels 25 kN, a thrown stuck pair landing 147 kN (docs/PHYSICS.md, "Snapping and cutting").
+ */
+const EASE = 0.25;
 /**
  * A hinge to the world: about the axis (ax, ay, az) through (x, y, z), from `lo` to `hi` rad of the turn `q0` (the
  * object's when pinned). `slide`: a slider instead, along the axis from `lo` to `hi` m of (x, y, z), its middle's then.
  */
 export type Pin = { x: number; y: number; z: number; ax: number; ay: number; az: number; lo: number; hi: number; q0: readonly [number, number, number, number]; slide?: boolean };
-/** A rope from the point `pa` of a (its own frame; a null: the world, `pa` a world point) to `pb` of b, `len` m long. */
-export type Rope = { a: RockBody | null; pa: readonly [number, number, number]; b: RockBody; pb: readonly [number, number, number]; len: number };
+/**
+ * A rope from the point `pa` of a (its own frame; a null: the world, `pa` a world point) to `pb` of b, `len` m long.
+ * `strength` (N): it snaps pulled harder. `gaps`: a rope bridge's, the first and last gap it spans (gap k between
+ * plank k − 1 and plank k; 0 and n at the banks): one that spans one gap is a rope that is there to be seen and cut,
+ * one that spans more holds the planks' shape (docs/PHYSICS.md, "Rope bridges").
+ */
+export type Rope = { a: RockBody | null; pa: readonly [number, number, number]; b: RockBody; pb: readonly [number, number, number]; len: number; strength?: number; gaps?: readonly [number, number] };
 
 /**
  * A link between two pinned objects' joints to the world: b's hinge turning k times as far as a's (the other way; the
@@ -34,17 +45,19 @@ export class Joints {
   private pairs: Pair[] = [];
   private lifted: RockBody[] = [];
   private pins: Array<{ b: RockBody; p: Pin; j: number; hb: number; at: number }> = [];
-  private ropes: Array<{ r: Rope; j: number; ha: number; hb: number }> = [];
+  private ropes: Array<{ r: Rope; j: number; ha: number; hb: number; f: number }> = [];
   private links: Link[] = [];
-  /** `friction`: a hinge's (N·m). */
-  constructor(private world: PhysicsWorld, private rocks: RockBodies, private friction = 0) {}
+  /** The ropes that snapped in the last sweep (gone for good). */
+  readonly snapped: Rope[] = [];
+  /** `friction`: a hinge's (N·m). `strength` (N): a stuck pair pulled (or pushed) apart harder tears. */
+  constructor(private world: PhysicsWorld, private rocks: RockBodies, private friction = 0, private strength = Infinity) {}
 
   get count(): number { return this.pairs.length; }
 
   /** a and b are stuck from now on (nothing if they are the same or already are): `fixed`, or b turning on a about b's own y axis (`hinge`). True if the pair is new. */
   add(a: RockBody, b: RockBody, kind: 'fixed' | 'hinge' = 'fixed'): boolean {
     if (a === b || this.pairs.some((p) => (p.a === a && p.b === b) || (p.a === b && p.b === a))) return false;
-    this.pairs.push({ a, b, kind, j: -1, ha: -1, hb: -1 });
+    this.pairs.push({ a, b, kind, j: -1, ha: -1, hb: -1, f: 0 });
     return true;
   }
 
@@ -55,7 +68,7 @@ export class Joints {
 
   /** r's two ends are tied from now on (a rope bridge's planks): joined while each end that is an object has a body. */
   rope(r: Rope): void {
-    this.ropes.push({ r, j: -1, ha: -1, hb: -1 });
+    this.ropes.push({ r, j: -1, ha: -1, hb: -1, f: 0 });
   }
 
   /** a's and b's joints to the world linked from now on, joined while it is on (both pinned: see Link). */
@@ -117,18 +130,72 @@ export class Joints {
     return was;
   }
 
+  /** The ropes that `cut` says to, gone for good (their joints with them). */
+  cut(cut: (r: Rope) => boolean): Rope[] {
+    const out: Rope[] = [];
+    for (let i = this.ropes.length - 1; i >= 0; i--) {
+      const n = this.ropes[i];
+      if (!cut(n.r)) continue;
+      if (n.j >= 0) this.world.unjoin(n.j);
+      this.ropes.splice(i, 1);
+      out.push(n.r);
+    }
+    return out;
+  }
+
   /**
-   * Once a frame, after the engine has stepped: pairs with a carried object are forgotten (the carried objects are
-   * returned, for the message); then each joint missing is made (bind).
+   * The rope there to be seen (one spanning one gap of its bridge) nearest the stroke (x0, y0, z0)–(x1, y1, z1) as
+   * it lies now, if within `rad` m of it; else null.
    */
-  sweep(): readonly RockBody[] {
+  ropeAt(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, rad: number): Rope | null {
+    let best: Rope | null = null, bd = rad;
+    for (const { r } of this.ropes) {
+      if (!r.gaps || r.gaps[0] !== r.gaps[1]) continue;
+      const p = r.a ? turned(r.a, r.pa) : r.pa, q = turned(r.b, r.pb);
+      const d = segments(x0, y0, z0, x1, y1, z1, p[0], p[1], p[2], q[0], q[1], q[2]);
+      if (d < bd) { bd = d; best = r; }
+    }
+    return best;
+  }
+
+  /**
+   * Once a frame, after the engine has stepped: pairs with a carried object are forgotten, and a pair the engine
+   * held with more than its strength (eased: EASE) tears (the one of it stuck to fewest is freed of everything; the freed objects
+   * are returned, for the message); a rope pulled past its strength snaps (`snapped`); then each joint missing is
+   * made (bind). A pair with a `driven` object (moved by the game, not the engine: its joint's force is whatever
+   * it takes, measured 195 kN eased dragging a partner through a rewind) does not tear, and its force starts afresh.
+   */
+  sweep(driven?: (b: RockBody) => boolean): readonly RockBody[] {
     const lifted = this.lifted;
     lifted.length = 0;
+    this.snapped.length = 0;
     for (const p of this.pairs) {
       if (p.a.state === 'carried' && !lifted.includes(p.a)) lifted.push(p.a);
       if (p.b.state === 'carried' && !lifted.includes(p.b)) lifted.push(p.b);
     }
     for (const o of lifted) this.forget(o);
+    for (let i = this.pairs.length - 1; i >= 0; i--) {
+      const p = this.pairs[i];
+      if (!p || p.j < 0 || !this.world.joined(p.j)) continue;
+      if (driven && (driven(p.a) || driven(p.b))) { p.f = 0; continue; }
+      p.f += (this.world.force(p.j) - p.f) * EASE;
+      if (!(p.f > this.strength)) continue;
+      // shortcut: a torn stack frees a whole object, not the one joint (a pair's tear frees the looser end of everything), upgrade if stacks should split pair by pair
+      const ties = (b: RockBody) => this.pairs.reduce((n, q) => n + (q.a === b || q.b === b ? 1 : 0), 0);
+      const o = ties(p.a) < ties(p.b) ? p.a : p.b;
+      this.forget(o);
+      lifted.push(o);
+      i = Math.min(i, this.pairs.length);
+    }
+    for (let i = this.ropes.length - 1; i >= 0; i--) {
+      const n = this.ropes[i];
+      if (n.j < 0 || !this.world.joined(n.j)) continue;
+      n.f += (this.world.force(n.j) - n.f) * EASE;
+      if (!(n.f > (n.r.strength ?? Infinity))) continue;
+      this.world.unjoin(n.j);
+      this.ropes.splice(i, 1);
+      this.snapped.push(n.r);
+    }
     this.bind();
     return lifted;
   }
@@ -190,4 +257,17 @@ export class Joints {
       if (!l.on) this.world.enable(l.j, false);
     }
   }
+}
+
+/** The least distance between the segments p0–p1 and q0–q1. */
+function segments(px: number, py: number, pz: number, qx: number, qy: number, qz: number, rx: number, ry: number, rz: number, sx: number, sy: number, sz: number): number {
+  const ux = qx - px, uy = qy - py, uz = qz - pz, vx = sx - rx, vy = sy - ry, vz = sz - rz, wx = px - rx, wy = py - ry, wz = pz - rz;
+  const a = ux * ux + uy * uy + uz * uz, b = ux * vx + uy * vy + uz * vz, c = vx * vx + vy * vy + vz * vz;
+  const d = ux * wx + uy * wy + uz * wz, e = vx * wx + vy * wy + vz * wz, den = a * c - b * b;
+  const cl = (t: number) => Math.min(1, Math.max(0, t));
+  // (the nearest points' parameters: s on the first, t on the second, each clamped and the other refit)
+  let s = den > 1e-12 ? cl((b * e - c * d) / den) : 0;
+  let t = c > 1e-12 ? (b * s + e) / c : 0;
+  if (t < 0 || t > 1) { t = cl(t); s = a > 1e-12 ? cl((b * t - d) / a) : 0; }
+  return Math.hypot(wx + s * ux - t * vx, wy + s * uy - t * vy, wz + s * uz - t * vz);
 }

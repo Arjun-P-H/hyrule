@@ -67,7 +67,10 @@ const isWheel = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= WHEEL.
 const isPlank = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= ROPE.from && b.ix < ROPE.to;
 const B = new Float64Array(13), POSE = new Float64Array(13);
 /** An armed object at rest sticks to the crates and barrels whose middles are within `reach` × the mean of the two sizes, at most `most`. */
-const STICK = { reach: 1.25, most: 3 };
+/** strength (N, eased: see Joints): ~2 × the most a stuck pair held across the physics tests (147 kN, a thrown pair landing). */
+const STICK = { reach: 1.25, most: 3, strength: 300000 };
+/** A stroke (a blade's, an arrow's step) cuts a rope bridge's rope `rad` m from it or nearer (one walked along, mid-plank, is ~0.7 m off its ropes). */
+const CUT = { rad: 0.4 };
 const NEAR: RockBody[] = [];
 /**
  * A conjured crate: its names begin at `from` (a camp's ix is in the hundreds), its size, how far before the hero and how
@@ -271,7 +274,7 @@ export class PhysicsSession {
       if (!rack) this.lifts.set(key, { wheel: a, drum: b, clutch: l, j: -1, low: true, top: false });
       else { const g = this.lifts.get(key); if (g) g.deck = b; }
     });
-    this.stuck = new Joints(this.world, this.rocks, CART.friction);
+    this.stuck = new Joints(this.world, this.rocks, CART.friction, STICK.strength);
     this.rewinds = new Rewinds(this.world, this.rocks, (b) => this.stuck.group(b));
     this.forces = new Forces(this.world, this.rocks);
     // (what the hero stands on, another player's object and a limp body pass)
@@ -366,7 +369,9 @@ export class PhysicsSession {
     this.rewinds.sweep(this.isPuppet);
     this.forces.sweep(this.skipForce);
     if (this.forces.now && !free.includes(this.forces.now)) this.forces.drop();
-    for (const b of this.stuck.sweep()) this.notes.push(note(b, 5, null));
+    for (const b of this.stuck.sweep((b) => b === this.rewinds.now || this.isPuppet(b))) this.notes.push(note(b, 5, null));
+    // (a bridge's rope that snapped takes the bridge apart at the gap nearest its plank, as a cut there does)
+    for (const r of this.stuck.snapped) if (r.gaps) this.cutAt(r.b, r.gaps[0] === 0 ? r.gaps[1] : r.gaps[0], true);
     this.weighPlates();
     this.driveBridges();
     this.liftPorts();
@@ -895,12 +900,43 @@ export class PhysicsSession {
     return out;
   }
 
+  /**
+   * A stroke from (x0, y0, z0) to (x1, y1, z1) (a blade's swing, an arrow's step): a rope bridge's rope it meets is
+   * cut, and with it every rope of that bridge across the same gap (each half then hangs from its bank). True if it
+   * cut one; the others are told.
+   */
+  cut(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean {
+    const r = this.stuck.ropeAt(x0, y0, z0, x1, y1, z1, CUT.rad);
+    if (!r?.gaps) return false;
+    this.cutAt(r.b, r.gaps[0], true);
+    return true;
+  }
+
+  /**
+   * Plank b's bridge cut at gap g: every rope of it that spans g goes. `say`: the others are told. The number cut.
+   * shortcut: a cut bridge is whole again once it comes back into play (its ropes are tied as its planks are made), upgrade if cuts should last.
+   */
+  private cutAt(b: RockBody, g: number, say: boolean): number {
+    const cz = Math.floor(b.iz / 64);
+    const n = this.stuck.cut((r) => !!r.gaps && r.b.tier === b.tier && r.b.ix === b.ix && Math.floor(r.b.iz / 64) === cz && r.gaps[0] <= g && g <= r.gaps[1]).length;
+    if (n && say) this.notes.push([ROCK_MSG.state, b.tier, b.ix, b.iz, 7, g, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    return n;
+  }
+
   /** Another player's rock (ROCK_MSG.state): this game's rock of that cell follows it. Anything malformed is dropped. */
   receive(d: readonly number[]): void {
     if (d.length !== 18 || d[0] !== ROCK_MSG.state) return;
     for (let i = 1; i < 18; i++) if (!Number.isFinite(d[i])) return;
     const [, tier, ix, iz, st] = d;
-    if (!Number.isInteger(tier) || !Number.isInteger(ix) || !Number.isInteger(iz) || !Number.isInteger(st) || st < 0 || st > 6) return;
+    if (!Number.isInteger(tier) || !Number.isInteger(ix) || !Number.isInteger(iz) || !Number.isInteger(st) || st < 0 || st > 7) return;
+    if (st === 7) {
+      // a rope bridge cut: (tier, ix, iz) one of its planks, d[5] the gap; the rest is 0
+      for (let i = 6; i < 18; i++) if (d[i] !== 0) return;
+      if (tier !== PROP_TIER || !isPlank({ tier, ix } as RockBody) || !Number.isInteger(d[5]) || d[5] < 0) return;
+      const a = this.named(ix, iz, false);
+      if (a) this.cutAt(a, d[5], false);
+      return;
+    }
     if (st >= 4) {
       // stuck to (4) or hinged to (6): d[5..7] the other object's name; unstuck from everything (5); the rest is 0
       const joins = st !== 5;

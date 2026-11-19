@@ -176,8 +176,8 @@ Since 2026-11-14. Design: `docs/superpowers/specs/2026-11-14-joints-design.md`.
   yet), so it is loose for barrels.
 - **Unsticking.** An object that is carried, sinks, or that another player says sank loses all its pairs. What it was
   stuck to stays where it is.
-- **The joint.** `PhysicsWorld.joinFixed(a, b)` / `unjoin(j)` / `joined(j)`: the engine's fixed constraint between two
-  bodies as they stand. A joint's handle is never given out twice. `remove(h)` takes a body's joints out first (the engine wants that order).
+- **The joint.** `PhysicsWorld.joinFixed(a, b)` / `unjoin(j)` / `joined(j)`: the engine's six-axis joint, all six axes fixed,
+  between two bodies as they stand (its fixed constraint reports no force: see "Snapping and cutting"). A joint's handle is never given out twice. `remove(h)` takes a body's joints out first (the engine wants that order).
 - **The registry.** `physics/joints.ts` (`Joints`) holds pairs of `RockBody`, not engine handles: an object gets a new
   engine body every time it comes back into play (beyond 128 m and back, a puppet at rest), and once a frame any pair
   whose two objects both have bodies and no live joint gets its joint again.
@@ -647,8 +647,9 @@ The bridge first found in that cell's neighbour ran through its water wheel, whi
 skipped. Not run in the real game (no bench).
 
 Not built: the ropes drawn (the planks are stretched crates, kind 8); other players told (each game hangs its own, the
-same, and the hero's weight dips only their own); bridges west of x = 0 (as wheels); a plank breaking or a rope
-cut; a crate left on a bridge falls through when the bridge goes out of play (its planks are taken out with it).
+same, and the hero's weight dips only their own); bridges west of x = 0 (as wheels); a plank breaking (its ropes
+snap or are cut instead: see "Snapping and cutting"); a crate left on a bridge falls through when the bridge goes out
+of play (its planks are taken out with it).
 
 ## Lifts
 
@@ -697,6 +698,59 @@ not timed; not run in the real game (no bench).
 Not built: the drum, rope and shafts drawn (the drum is a barrel, the platform a crate); other players told (each
 player's own clutch: two would see a lift apart); a link made again while only one of its joints was (an object
 coming back into play) snaps up to half a turn; lifts by wheels west of x = 0 (as wheels).
+
+## Snapping and cutting
+
+`PhysicsWorld.force(j)`: the force a joint held over the last step, in N (the engine's position lambda of the step ÷
+`PHYS.dt`, of each kind of constraint: a distance joint's is a number, a slider's two numbers, the rest three); NaN once
+it is gone. Gears and racks read 0. Torque is not counted. Fixed joints (`joinFixed`) are now the engine's six-axis
+joint with all six axes fixed, at the midpoint of the two bodies in world space: its fixed joint reads no lambda.
+
+`Joints` eases each joint's force from frame to frame (a quarter of the way each sweep, ~4 frames: an impact's spike
+is many times the load) and breaks it past a strength:
+
+- A rope (`Rope.strength`, N): unjoined and taken out, put in `snapped`.
+- A stuck pair (`new Joints(…, strength)`, N for every pair): the object with fewer ties (on a tie, `b`) is torn
+  off: forgotten, its joints gone, and returned by `sweep()` with the objects that were carried (the session sends
+  it as such). shortcut in the code: a whole object tears off, not the one pair. A pair with an object the game
+  moves, not the engine (the one rewinding, another player's), never tears: its joint holds whatever it takes
+  (195 kN eased, a partner dragged through a rewind).
+- `cut(pred)` unjoins every rope that `pred` picks; `ropeAt(…segment, rad)` is the nearest rope tied plank to plank
+  (one gap) within `rad` m of a segment.
+
+Strengths, from the eased peaks measured (raw in brackets):
+
+| Joint | Eased peak | Strength |
+| :--- | :--- | :--- |
+| Rope bridge ropes, the hero walking across (10.5 m / 24 m) | 2.5 kN / 7.6 kN (4.9 / 10.7) | `ROPE.strength` 25 kN |
+| Stuck pairs: stacked (`tests/physicsJoints.test.ts`) / a thrown pair landing (`tests/physicsBreak.test.ts`) | 18 kN (49) / 147 kN (158) | `STICK.strength` 300 kN |
+| Fixed pairs of a cart | 14 kN (56) | (carts' own `Joints`: none) |
+| A cart's wheel hinges | 25 kN (99) | (none) |
+
+Each bridge rope knows the gaps it spans (gap k between planks k − 1 and k, 0 and n at the banks): plank to plank
+[k, k]; to bank A [0, k]; to bank B [k + 1, n]. Cut at gap g, every rope of that bridge spanning g goes, so each half
+hangs from its bank (the long-range ropes through g would otherwise hold it up). A rope that snaps cuts the bridge at
+its plank's gap the same way.
+
+- `PhysicsSession.cut(x0, y0, z0, x1, y1, z1)`: a stroke within 0.4 m of a plank-to-plank rope cuts there (one walked
+  along mid-plank is ~0.7 m off its ropes). `CombatWorld` strokes it with a blade's swing in its hit window (knee
+  high, 0.5 m ahead to the move's reach) and each step of a friendly shot (arrows and thrown weapons) through the air.
+- Others are told: `ROCK_MSG.state` with state 7, (tier, ix, iz) a plank of the bridge, d[5] the gap, the rest 0.
+  Checked on receipt (the rest 0, a whole gap ≥ 0, a bridge's name), not echoed; a bridge they do not have in play
+  is left alone.
+- shortcut in the code: a cut bridge is whole again once it comes back into play.
+
+Measured, the tests (`tests/physicsSnap.test.ts`): a rope, a fixed and a hinge joint each read within 5 % of the
+weight they hold; a box's rope over strength snaps, under it holds; a stuck pair weaker than half its box's weight tears
+it off. The bridge at (1552, −3183) cut at plank 10 of 21: the planks either side dropped 2.99 and 3.20 m, the end ones
+0.04 and 0.02 m, with one state 7 note sent (the drop's jerk snapped no other rope). 44 kN (2 t) pushed on its middle
+plank snapped it apart. A swing's stroke lies ahead of the hero, under 0.6 m up; an arrow's strokes follow its flight
+step to step. Not run in the real game (no bench); the hero's kinematic body on a plank may jerk ropes harder than the
+weight the tests put on.
+
+Not built: a plank breaking; a stroke at a bank's rope (only plank-to-plank ropes are found); a cut seen or heard (no
+spark, sound or frayed end); a rope that snaps while the bridge is out of play (no ropes then); torque breaking a joint;
+carts', lifts' and other props' joints breaking (only the stuck pairs and bridges have a strength).
 
 ## Water
 
@@ -977,7 +1031,8 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
   rest is sent before its joint, so the other player joins the two as they lie.
 - Sticking: no wheels, hinges or carts; no prompt or glow for armed or stuck; nothing sticks to rocks, trees, the
   land, foes or the hero; the partner is whatever is near at rest, not chosen; a player who joins later does not learn
-  of joints made before; a joint cannot be broken by force.
+  of joints made before; a stuck object tears off whole past 300 kN (eased), not at the one joint: a thrown pair's
+  landing reads up to 147 kN, so only a crush tears one, not a load piled on.
 - Conjured crate: its name is kept for the browser tab (`sessionStorage`), so a reload conjures the same crate; a
   new tab is a new name, and the old crate stays in the other players' games until 16 newer ones are heard of;
   one a player, one shape; drawn as a camp's crate; no cost, cooldown or limit on where it is left;
@@ -994,7 +1049,7 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 ## Checking it
 
 ```
-bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts tests/physicsWater.test.ts tests/physicsImpacts.test.ts tests/physicsGates.test.ts tests/physicsBridges.test.ts tests/physicsWheels.test.ts tests/physicsBlows.test.ts tests/physicsPlates.test.ts tests/physicsPortcullis.test.ts tests/physicsRopes.test.ts tests/physicsGears.test.ts
+bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts tests/physicsWater.test.ts tests/physicsImpacts.test.ts tests/physicsGates.test.ts tests/physicsBridges.test.ts tests/physicsWheels.test.ts tests/physicsBlows.test.ts tests/physicsPlates.test.ts tests/physicsPortcullis.test.ts tests/physicsRopes.test.ts tests/physicsGears.test.ts tests/physicsSnap.test.ts
 bun bench/physics.ts            # headless Chrome: off fetches no engine code, on starts the session
 bun bench/physics.ts --cost     # the frame's CPU time, off / on / on / off
 bun bench/physicsSync.ts        # two players, three throws (needs `node server.mjs` running)

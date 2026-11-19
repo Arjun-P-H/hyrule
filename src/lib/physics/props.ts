@@ -69,7 +69,7 @@ export const LIFT = { from: WHEEL.to, to: WHEEL.to + 16384, reach: 16, bank: 0.3
  * edges, `inset` m in from its ends, and the end ones to the banks. Named (from + its cell x, its cell z·64 + plank),
  * up to `to` (the conjured). Size 0.9: too big to break or take.
  */
-export const ROPE = { from: LIFT.to, to: 524288, cell: 256, grid: 8, flow: 0.1, span: [4, 24], bank: 0.3, even: 1, pitch: 0.5, plank: [0.4, 0.06, 1.4], lift: 0.1, sag: 0.03, clear: 0.15, taut: 0.1, inset: 0.1, size: 0.9 } as const;
+export const ROPE = { from: LIFT.to, to: 524288, cell: 256, grid: 8, flow: 0.1, span: [4, 24], bank: 0.3, even: 1, pitch: 0.5, plank: [0.4, 0.06, 1.4], lift: 0.1, sag: 0.03, clear: 0.15, taut: 0.1, inset: 0.1, size: 0.9, strength: 25000 } as const;
 /** A rope bridge's banks, A (ax, ay, az) and B: where it is tied, on the land; n planks. */
 type Span = { ax: number; ay: number; az: number; bx: number; by: number; bz: number; n: number; sag: number };
 
@@ -364,25 +364,25 @@ export class Props {
     const prev = k > 0 ? this.make(ix, iz - 1, out) : null;
     for (const w of [across / 2 - R.inset, R.inset - across / 2]) {
       const near = [-along / 2, 0, w] as const, far = [along / 2, 0, w] as const;
-      if (prev) this.tied(prev.b, far, b, near);
+      if (prev) this.tied(prev.b, far, b, near, k);
       // (and a rope from each bank as long as this side's chain from there: never taut while the chain is not stretched, so
       // it swings, sags and dips as a chain does; but it holds what the solver lets a long chain of short ropes stretch,
       // which hung on those alone sags metres. With k = 0 or n − 1 it is that plank's own rope to the bank)
       const A = [s.ax - uz * w, s.ay - thick / 2, s.az + ux * w] as const, B = [s.bx - uz * w, s.by - thick / 2, s.bz + ux * w] as const;
       let arc = dist(A, turned(laid(s, 0), near));
       for (let j = 1; j <= k; j++) arc += along + dist(turned(laid(s, j - 1), far), turned(laid(s, j), near));
-      this.tie?.({ a: null, pa: A, b, pb: near, len: arc });
+      this.tie?.({ a: null, pa: A, b, pb: near, len: arc, strength: R.strength, gaps: [0, k] });
       arc = dist(B, turned(laid(s, s.n - 1), far));
       for (let j = s.n - 2; j >= k; j--) arc += along + dist(turned(laid(s, j + 1), near), turned(laid(s, j), far));
-      this.tie?.({ a: null, pa: B, b, pb: far, len: arc });
+      this.tie?.({ a: null, pa: B, b, pb: far, len: arc, strength: R.strength, gaps: [k + 1, s.n] });
     }
     return known;
   }
 
-  /** A rope from pa of a (null: the world) to pb of b, as long as it is between them now. */
-  private tied(a: RockBody | null, pa: readonly [number, number, number], b: RockBody, pb: readonly [number, number, number]): void {
+  /** A rope from pa of a (null: the world) to pb of b, as long as it is between them now, across gap `gap` of its bridge. */
+  private tied(a: RockBody | null, pa: readonly [number, number, number], b: RockBody, pb: readonly [number, number, number], gap: number): void {
     const [x1, y1, z1] = a ? turned(a, pa) : pa, [x2, y2, z2] = turned(b, pb);
-    this.tie?.({ a, pa, b, pb, len: Math.hypot(x2 - x1, y2 - y1, z2 - z1) });
+    this.tie?.({ a, pa, b, pb, len: Math.hypot(x2 - x1, y2 - y1, z2 - z1), strength: ROPE.strength, gaps: [gap, gap] });
   }
 }
 
