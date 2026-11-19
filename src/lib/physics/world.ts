@@ -680,6 +680,20 @@ export class PhysicsWorld {
     return this.constrain(st, a, b);
   }
 
+  /**
+   * A rope from the world point (x1, y1, z1) on a to (x2, y2, z2) on b, both moving with their bodies: never longer
+   * than `len` m, slack when shorter. Returns its handle.
+   */
+  joinRope(a: number, b: number, x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, len: number): number {
+    const J = this.J, st = new J.DistanceConstraintSettings();
+    st.mSpace = J.EConstraintSpace_WorldSpace;
+    // (the settings copy each point as it is set)
+    this.rv.Set(x1 - this.ox, y1 - this.oy, z1 - this.oz); st.mPoint1 = this.rv;
+    this.rv.Set(x2 - this.ox, y2 - this.oy, z2 - this.oz); st.mPoint2 = this.rv;
+    st.mMinDistance = 0; st.mMaxDistance = len;
+    return this.constrain(st, a, b);
+  }
+
   /** (a = −1: b is joined to the world itself, a gate on its post) */
   private constrain(st: Jolt.TwoBodyConstraintSettings, a: number, b: number): number {
     const A = a < 0 ? this.jolt.sGetFixedToWorldBody() :this.bodies[a]!, B = this.bodies[b]!;

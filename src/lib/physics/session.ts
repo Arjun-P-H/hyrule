@@ -17,7 +17,7 @@ import { ROCK_MSG, addFree, dropRock, freeRocks, looseBody, movedRock, rockMeet,
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies } from './rocks';
 import { Joints, type Pin } from './joints';
-import { DRAW, PLATE, PORT, Props, WHEEL } from './props';
+import { DRAW, PLATE, PORT, Props, ROPE, WHEEL } from './props';
 import { Rewinds, viewPick } from './rewind';
 import { Forces } from './forces';
 import { portalPass, type PortalPair } from './portalPass';
@@ -64,6 +64,7 @@ const LIMP_MAX = 4;
 /** surfaceAt()'s out for a cart's wheels. */
 const CART_SURF: [number, number] = [0, 0], SURF2: [number, number] = [0, 0];
 const isWheel = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= WHEEL.from && b.ix < WHEEL.to;
+const isPlank = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= ROPE.from && b.ix < ROPE.to;
 const B = new Float64Array(13), POSE = new Float64Array(13);
 /** An armed object at rest sticks to the crates and barrels whose middles are within `reach` × the mean of the two sizes, at most `most`. */
 const STICK = { reach: 1.25, most: 3 };
@@ -155,7 +156,9 @@ export class PhysicsSession {
   }
   private skipForce = (b: RockBody): boolean => this.puppets.has(b) || b === this.rewinds.now;
   /** Water holds up another player's crate too (simulated between its messages), not the one being rewound. */
-  private beingRewound = (b: RockBody): boolean => b === this.rewinds.now || isWheel(b);
+  // (nor a rope plank: hung 0.1–0.2 m over a river, within its reach of the water, the current's easing would drag it)
+  // shortcut: a plank never floats, even one fallen in; give it a true submerged test when bridges can break
+  private beingRewound = (b: RockBody): boolean => b === this.rewinds.now || isWheel(b) || isPlank(b);
   /** The crates and barrels in play this frame, for the engine step's callback. */
   private propsNow: RockBody[] = [];
   /** This frame's blows (docs/PHYSICS.md, "Impacts"): a crate, barrel or rock of this game meeting the land, a tree,
@@ -258,7 +261,7 @@ export class PhysicsSession {
       const key = plate ? b.ix - PLATE.from + DRAW.from + ',' + b.iz : b.ix + ',' + (b.iz >> 1), g = this.bridges.get(key) ?? { parts: [], down: false, at: -Infinity };
       if (plate) g.plate = { b, s: -1, on: -1, felt: false }; else g.parts.push({ b, p, j: -1, go: false });
       this.bridges.set(key, g);
-    });
+    }, (r) => this.stuck.rope(r));
     this.stuck = new Joints(this.world, this.rocks, CART.friction);
     this.rewinds = new Rewinds(this.world, this.rocks, (b) => this.stuck.group(b));
     this.forces = new Forces(this.world, this.rocks);
@@ -315,8 +318,8 @@ export class PhysicsSession {
     }
     for (const [f, p] of this.foePush) if (p.seen !== this.clock) this.foePush.delete(f);
     for (const [k, a] of this.actors) if (a.seen !== this.clock) { w.remove(a.h); this.actors.delete(k); }
-    // (on land a crate stood on stays asleep: only water gives under the hero's weight)
-    this.weighed = floor && floor.afloat && !this.puppets.has(floor) && hero!.y - m!.top <= PUSH.onTop ? this.rocks.handle(floor) : undefined;
+    // (on land a crate stood on stays asleep: only water, or a rope bridge's ropes, give under the hero's weight)
+    this.weighed = floor && (floor.afloat || isPlank(floor)) && !this.puppets.has(floor) && hero!.y - m!.top <= PUSH.onTop ? this.rocks.handle(floor) : undefined;
     if (this.weighed !== undefined) { floor!.still = 0; this.wx = hero!.x; this.wy = m!.top; this.wz = hero!.z; }
     this.propsNow.length = 0;
     for (const b of freeRocks()) if (b.tier === PROP_TIER) this.propsNow.push(b);

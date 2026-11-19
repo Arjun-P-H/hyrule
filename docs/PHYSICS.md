@@ -613,6 +613,43 @@ Not built: a mill or posts (the axle is hinged to thin air); the wheel drawn as 
 anything it drives; wheels west of x = 0 (a negative cell's name would fall among DRAW's);
 other players seeing the same turn (each turns its own, so the angle differs between games).
 
+## Rope bridges
+
+The engine's distance joint as a rope: `PhysicsWorld.joinRope(a, b, ax, ay, az, bx, by, bz, len)` ties the world point
+(ax, ay, az) on a (a = −1: the world) to (bx, by, bz) on b, never more than `len` m apart and free when nearer (min 0).
+`Rope` makes `Joints` join one as it does a pin.
+
+A cell of 256 m whose river flows 0.1 m/s or more has a rope bridge across the first point of an 8 × 8 look where the
+banks (land 0.3 m over the water, within 1 m of each other in height) are 4–24 m apart across the flow, and the line
+between them passes the cell's water wheel no nearer than its rim, half a plank and 0.15 m. Planks 0.4 × 0.06 × 1.4 m
+(along × thick × across), one every ~0.5 m, on a parabola 0.1 m over the banks sagging 3 % of the span (less where the
+water is near: 0.15 m under the planks at least, 0.1 m of sag at least, or no bridge), each pitched to the curve's
+slope so its ends lie on it. Each plank is tied to the next by two ropes, 0.1 m in from its edges, as long as the gap
+they were made across.
+
+- A chain of ropes alone stretches under the solver whatever its steps: a bare 10 m chain sat 1.5–1.8 m under where it
+  was made, a 24 m one 6.7–7 m. So each plank is also tied to both banks, at each edge, by a rope as long as the chain's
+  length from that bank to it (long-range attachments, as cloth solvers do): slack while the chain is not stretched, so
+  it swings and gives as before, but it cannot sag past its length. With them the bare chains sat 0.065–0.153 m (10 m)
+  and 0.14–0.285 m (24 m) off where they were made.
+- The hero's weight (70 kg · g at the foot) is put on the plank stood on (`PhysicsSession` `weighed`, as on a floater).
+- Not floated: hung within a plank's reach of the water, `RockBodies.buoy` would ease it toward the current; it skips
+  planks (as it does wheels), so one fallen in sinks.
+- Made by `Props` (`ROPE`), named ix = `ROPE.from` (491520) + the cell x, iz = the cell z · 64 + the plank; each plank
+  made with the one before it. `stoneClass` is 0 (size 0.9: too big to break or take).
+
+Measured, the tests (`tests/physicsRopes.test.ts`, the bridge at (1552, −3183): 21 planks over ~10.5 m): a 125 kg box
+on a 3 m rope hangs at its length (4.75), shoved aside it stays on it (≤ 3.02 m), thrown up it rises past it. At the
+bridge, after 300 frames every plank was 0.048–0.116 m from where it was made, the lowest 0.083 m over the water, and
+the whole bridge asleep; the hero on its middle plank dipped it 0.015 m (0.000 without the weight put on it), and off
+the bridge it rose back. The session's frame there: 0.92 ms while it settles, 0.04 ms once asleep (not split by part).
+The bridge first found in that cell's neighbour ran through its water wheel, which knocked a plank 0.23 m aside: now
+skipped. Not run in the real game (no bench).
+
+Not built: the ropes drawn (the planks are stretched crates, kind 8); other players told (each game hangs its own, the
+same, and the hero's weight dips only their own); bridges west of x = 0 (as wheels); a plank breaking or a rope
+cut; a crate left on a bridge falls through when the bridge goes out of play (its planks are taken out with it).
+
 ## Water
 
 Crates and barrels (and so a cart's parts) float; stones still sink and leave play as before. Before each engine step
@@ -909,7 +946,7 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 ## Checking it
 
 ```
-bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts tests/physicsWater.test.ts tests/physicsImpacts.test.ts tests/physicsGates.test.ts tests/physicsBridges.test.ts tests/physicsWheels.test.ts tests/physicsBlows.test.ts tests/physicsPlates.test.ts tests/physicsPortcullis.test.ts
+bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts tests/physicsWater.test.ts tests/physicsImpacts.test.ts tests/physicsGates.test.ts tests/physicsBridges.test.ts tests/physicsWheels.test.ts tests/physicsBlows.test.ts tests/physicsPlates.test.ts tests/physicsPortcullis.test.ts tests/physicsRopes.test.ts
 bun bench/physics.ts            # headless Chrome: off fetches no engine code, on starts the session
 bun bench/physics.ts --cost     # the frame's CPU time, off / on / on / off
 bun bench/physicsSync.ts        # two players, three throws (needs `node server.mjs` running)

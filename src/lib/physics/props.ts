@@ -12,7 +12,7 @@ import { hash01 } from '../noise';
 import { addFree, dropRock, freeRocks, looseBody, movedRock, type RockBody } from '../rocks/field';
 import { PROP_TIER } from '../rocks/tiers';
 import { ruinSitesNear, siteInCell, type RuinSite } from '../ruins';
-import type { Pin } from './joints';
+import { turned, type Pin, type Rope } from './joints';
 import { elevation, lastFlow, lastIce, lastLava, slope, surfaceAt, waterLevel } from '../terrainMath';
 
 export const PROPS = { ring: 8.5, in: 96, out: 128 } as const;
@@ -42,7 +42,7 @@ export const DRAW = { from: 393216, to: 524288, size: 0.9, deck: [0.2, 3, 2.4], 
  * over the cell; radius `r`, `wide` across, its foot `dip` under the water and `bed` over the bed (and as clear at
  * its rims, up and down the river). Hinged to the world at its axle, across the flow; its turning eased toward the
  * river's at the middle of its foot at `ease` /s. Named (from + its cell x, its
- * cell z), up to `to` (the conjured).
+ * cell z), up to `to` (ROPE's).
  */
 /**
  * A drawbridge's pressure plate: a slab `wide` × `thick` × `wide` m on the land `at` (u past the platform's −u end, v
@@ -50,20 +50,33 @@ export const DRAW = { from: 393216, to: 524288, size: 0.9, deck: [0.2, 3, 2.4], 
  * deck. Only where the land there is dry and gentle. Named (from + the ruin's cell x, its cell z), up to WHEEL.from.
  */
 export const PLATE = { from: DRAW.from + 32768, size: 0.9, wide: 0.9, thick: 0.08, at: [1.5, 2.3], weight: 40 } as const;
-export const WHEEL = { from: 458752, to: 524288, cell: 256, grid: 8, r: 1.2, wide: 0.4, dip: 0.45, bed: 0.15, flow: 0.4, ease: 0.5 } as const;
+export const WHEEL = { from: 458752, to: 458752 + 32768, cell: 256, grid: 8, r: 1.2, wide: 0.4, dip: 0.45, bed: 0.15, flow: 0.4, ease: 0.5 } as const;
+/**
+ * A rope bridge: one to a `cell` (m) at most, across the first place of a `grid` × `grid` look over it where a river
+ * flowing `flow` m/s or more is `span` m from bank to bank (land `bank` m over its water, the two within `even` m of
+ * each other; rivers here are 20 m and more across at the 5th percentile). Planks (`plank`: along × thick × across,
+ * m) every ~`pitch` m on a line `lift` m over the banks, sagging `sag` of the span at the middle, less where the water
+ * is nearer (`clear` m under them at least, `taut` m of sag at least); each tied to the next by two ropes at its
+ * edges, `inset` m in from its ends, and the end ones to the banks. Named (from + its cell x, its cell z·64 + plank),
+ * up to `to` (the conjured). Size 0.9: too big to break or take.
+ */
+export const ROPE = { from: WHEEL.to, to: 524288, cell: 256, grid: 8, flow: 0.1, span: [4, 24], bank: 0.3, even: 1, pitch: 0.5, plank: [0.4, 0.06, 1.4], lift: 0.1, sag: 0.03, clear: 0.15, taut: 0.1, inset: 0.1, size: 0.9 } as const;
+/** A rope bridge's banks, A (ax, ay, az) and B: where it is tied, on the land; n planks. */
+type Span = { ax: number; ay: number; az: number; bx: number; by: number; bz: number; n: number; sag: number };
 
 /** What object n of a camp is: [kind, size] (crate, crate, barrel, big crate). */
 const KIND: ReadonlyArray<readonly [number, number]> = [[8, 0.8], [8, 0.8], [9, 0.9], [8, 1.3]];
 
-type Known = { b: RockBody; out: boolean; gone?: boolean; dropped?: boolean }; // out: taken out by near() (so near() brings it back); gone: sunk, for good; dropped: sank here, only its owner's word brings it back
+type Known = { b: RockBody; out: boolean; gone?: boolean; dropped?: boolean; at?: readonly [number, number] }; // out: taken out by near() (so near() brings it back); gone: sunk, for good; dropped: sank here, only its owner's word brings it back; at: where it is from (a rope bridge's middle, so its planks come and go together)
 const SURF: [number, number] = [0, 0];
 
 export class Props {
   private known = new Map<string, Known | null>();
   private camps: Camp[] = [];
+  private spans = new Map<string, Span | null>();
 
-  /** `pin`: told of each gate leaf, portcullis, plate, deck, lever and wheel made, to join it to the world. */
-  constructor(private seed: number, private pin?: (b: RockBody, p: Pin) => void) {}
+  /** `pin`: told of each gate leaf, portcullis, plate, deck, lever and wheel made, to join it to the world; `tie`: of each rope of a bridge's planks. */
+  constructor(private seed: number, private pin?: (b: RockBody, p: Pin) => void, private tie?: (r: Rope) => void) {}
 
   /** Once a frame, (x, z) the hero: makes the objects of camps coming into range, brings in those within PROPS.in, takes out those lying still beyond PROPS.out. */
   near(x: number, z: number): void {
@@ -83,11 +96,17 @@ export class Props {
     const c = WHEEL.cell, d = PROPS.in + WHEEL.r;
     // shortcut: none west of x = 0 (a negative cell's name would fall among DRAW's), as gates; name them apart if the world goes there
     for (let cx = Math.max(0, Math.floor((x - d) / c)); cx <= Math.floor((x + d) / c); cx++) for (let cz = Math.floor((z - d) / c); cz <= Math.floor((z + d) / c); cz++) this.make(WHEEL.from + cx, cz, true);
+    const e = ROPE.cell, f = PROPS.in + ROPE.span[1];
+    // shortcut: as wheels, none west of x = 0
+    for (let cx = Math.max(0, Math.floor((x - f) / e)); cx <= Math.floor((x + f) / e); cx++) for (let cz = Math.floor((z - f) / e); cz <= Math.floor((z + f) / e); cz++) {
+      const s = this.span(cx, cz);
+      if (s) for (let k = 0; k < s.n; k++) this.make(ROPE.from + cx, cz * 64 + k, true);
+    }
     const inPlay = freeRocks();
     // shortcut: every known object is looked at each frame (four a camp visited), upgrade to a grid if a session ever knows thousands.
     for (const k of this.known.values()) {
       if (!k) continue;
-      const d = Math.hypot(k.b.x - x, k.b.z - z);
+      const d = k.at ? Math.hypot(k.at[0] - x, k.at[1] - z) : Math.hypot(k.b.x - x, k.b.z - z);
       if (k.gone || k.dropped) continue;
       if (k.out) {
         if (d <= PROPS.in) { addFree(k.b, this.seed); k.out = false; }
@@ -131,6 +150,8 @@ export class Props {
   }
 
   private build(ix: number, iz: number, out: boolean): Known | null {
+    if (ix >= ROPE.to) return null;
+    if (ix >= ROPE.from) return this.plank(ix, iz, out);
     if (ix >= WHEEL.from) return this.wheel(ix, iz, out);
     if (ix >= PLATE.from) return this.plate(ix, iz, out);
     if (ix >= DRAW.from) return this.bridge(ix, iz, out);
@@ -243,28 +264,116 @@ export class Props {
 
   /** The water wheel of cell (ix − WHEEL.from, iz): at the first place of its look where a river flows deep enough, or null. */
   private wheel(ix: number, iz: number, out: boolean): Known | null {
-    const W = WHEEL, seed = this.seed, foot = W.dip + W.bed;
-    for (let i = 0; i < W.grid * W.grid; i++) {
-      const x = (ix - W.from + ((i % W.grid) + 0.5) / W.grid) * W.cell, z = (iz + (Math.floor(i / W.grid) + 0.5) / W.grid) * W.cell;
+    const W = WHEEL, seed = this.seed, at = wheelAt(ix - W.from, iz, seed);
+    if (!at) return null;
+    const { x, z, water, fx, fz } = at;
+    // (the cylinder's axis is its own y: turned a quarter about y × axle, where the axle (−fz, 0, fx) is across the flow)
+    const ax = -fz, az = fx, s = Math.SQRT1_2;
+    const b = looseBody(PROP_TIER, ix, iz, 9, 1, Math.floor(hash01(ix, iz, seed + 23002) * 2 ** 32), W.r / 0.4, W.wide, W.r / 0.4);
+    b.qx = s * az; b.qy = 0; b.qz = -s * ax; b.qw = s;
+    b.x = x; b.z = z; b.y = water - W.dip + W.r;
+    movedRock(b);
+    this.pin?.(b, { x, y: b.y, z, ax, ay: 0, az, lo: -Math.PI, hi: Math.PI, q0: [b.qx, b.qy, b.qz, b.qw] });
+    return { b, out };
+  }
+
+  /** The rope bridge of cell (cx, cz): at the first place of its look across a river of the span, or null. */
+  private span(cx: number, cz: number): Span | null {
+    const key = cx + ',' + cz, had = this.spans.get(key);
+    if (had !== undefined) return had;
+    const R = ROPE, seed = this.seed, wheel = wheelAt(cx, cz, seed);
+    let found: Span | null = null;
+    for (let i = 0; i < R.grid * R.grid && !found; i++) {
+      const x = (cx + ((i % R.grid) + 0.5) / R.grid) * R.cell, z = (cz + (Math.floor(i / R.grid) + 0.5) / R.grid) * R.cell;
       const [land, water] = surfaceAt(x, z, seed, SURF);
-      if (water - land < foot || lastIce() || lastLava() > 0) continue;
+      if (water <= land || lastIce() || lastLava() > 0) continue;
       const [fx, fz, speed] = lastFlow();
-      if (speed < W.flow) continue;
-      // (as deep under its rims, up and down the river: no bank in its way)
-      const deep = (k: number) => { const [l, w] = surfaceAt(x + fx * k, z + fz * k, seed, SURF); return w - l >= foot && w > water - 0.1; };
-      if (!deep(W.r) || !deep(-W.r)) continue;
-      // (the cylinder's axis is its own y: turned a quarter about y × axle, where the axle (−fz, 0, fx) is across the flow)
-      const ax = -fz, az = fx, s = Math.SQRT1_2;
-      const b = looseBody(PROP_TIER, ix, iz, 9, 1, Math.floor(hash01(ix, iz, seed + 23002) * 2 ** 32), W.r / 0.4, W.wide, W.r / 0.4);
-      b.qx = s * az; b.qy = 0; b.qz = -s * ax; b.qw = s;
-      b.x = x; b.z = z; b.y = water - W.dip + W.r;
-      movedRock(b);
-      this.pin?.(b, { x, y: b.y, z, ax, ay: 0, az, lo: -Math.PI, hi: Math.PI, q0: [b.qx, b.qy, b.qz, b.qw] });
-      return { b, out };
+      if (speed < R.flow) continue;
+      // (out across the flow each way to the first land `bank` over this water: its distance, or −1)
+      const bank = (dx: number, dz: number) => {
+        for (let d = 0.25; d <= R.span[1]; d += 0.25) if (surfaceAt(x + dx * d, z + dz * d, seed, SURF)[0] >= water + R.bank) return d;
+        return -1;
+      };
+      const da = bank(-fz, fx), db = bank(fz, -fx);
+      if (da < 0 || db < 0 || da + db < R.span[0] || da + db > R.span[1]) continue;
+      const ax = x - fz * da, az = z + fx * da, bx = x + fz * db, bz = z - fx * db;
+      // (not through the cell's water wheel: its rim clear of the planks by `clear`)
+      if (wheel && segDist(wheel.x, wheel.z, ax, az, bx, bz) < WHEEL.r + R.plank[2] / 2 + R.clear) continue;
+      const ay = elevation(ax, az, seed, 0) + R.lift, by = elevation(bx, bz, seed, 0) + R.lift;
+      const sag = Math.min(R.sag * (da + db), Math.min(ay, by) - R.plank[1] - water - R.clear);
+      if (Math.abs(ay - by) > R.even || sag < R.taut) continue;
+      found = { ax, ay, az, bx, by, bz, n: Math.round((da + db) / R.pitch), sag };
     }
-    return null;
+    this.spans.set(key, found);
+    return found;
+  }
+
+  /** Plank iz − 64·cz of the rope bridge of cell (ix − ROPE.from, cz), tied to the one before it (made first) and to both banks. */
+  private plank(ix: number, iz: number, out: boolean): Known | null {
+    const R = ROPE, cz = Math.floor(iz / 64), k = iz - 64 * cz, s = this.span(ix - R.from, cz);
+    if (!s || k >= s.n) return null;
+    const [along, thick, across] = R.plank, L = Math.hypot(s.bx - s.ax, s.bz - s.az), ux = (s.bx - s.ax) / L, uz = (s.bz - s.az) / L;
+    const b = looseBody(PROP_TIER, ix, iz, 8, R.size, Math.floor(hash01(ix, iz, this.seed + 23002) * 2 ** 32), along / R.size, thick / R.size, across / R.size);
+    Object.assign(b, laid(s, k));
+    movedRock(b);
+    const known: Known = { b, out, at: [(s.ax + s.bx) / 2, (s.az + s.bz) / 2] };
+    const prev = k > 0 ? this.make(ix, iz - 1, out) : null;
+    for (const w of [across / 2 - R.inset, R.inset - across / 2]) {
+      const near = [-along / 2, 0, w] as const, far = [along / 2, 0, w] as const;
+      if (prev) this.tied(prev.b, far, b, near);
+      // (and a rope from each bank as long as this side's chain from there: never taut while the chain is not stretched, so
+      // it swings, sags and dips as a chain does; but it holds what the solver lets a long chain of short ropes stretch,
+      // which hung on those alone sags metres. With k = 0 or n − 1 it is that plank's own rope to the bank)
+      const A = [s.ax - uz * w, s.ay - thick / 2, s.az + ux * w] as const, B = [s.bx - uz * w, s.by - thick / 2, s.bz + ux * w] as const;
+      let arc = dist(A, turned(laid(s, 0), near));
+      for (let j = 1; j <= k; j++) arc += along + dist(turned(laid(s, j - 1), far), turned(laid(s, j), near));
+      this.tie?.({ a: null, pa: A, b, pb: near, len: arc });
+      arc = dist(B, turned(laid(s, s.n - 1), far));
+      for (let j = s.n - 2; j >= k; j--) arc += along + dist(turned(laid(s, j + 1), near), turned(laid(s, j), far));
+      this.tie?.({ a: null, pa: B, b, pb: far, len: arc });
+    }
+    return known;
+  }
+
+  /** A rope from pa of a (null: the world) to pb of b, as long as it is between them now. */
+  private tied(a: RockBody | null, pa: readonly [number, number, number], b: RockBody, pb: readonly [number, number, number]): void {
+    const [x1, y1, z1] = a ? turned(a, pa) : pa, [x2, y2, z2] = turned(b, pb);
+    this.tie?.({ a, pa, b, pb, len: Math.hypot(x2 - x1, y2 - y1, z2 - z1) });
   }
 }
+
+/** Where plank k of span s lies: on a sag curve from bank to bank, yawed so its own x runs along the span (its own z,
+ * across, is then (−uz, ux)) and pitched to the curve's slope there, so its ties lie on the curve (flat planks make a stair
+ * whose ropes hold slack that sags far once let go). */
+function laid(s: Span, k: number): { x: number; y: number; z: number; qx: number; qy: number; qz: number; qw: number } {
+  const dx = s.bx - s.ax, dz = s.bz - s.az, L = Math.hypot(dx, dz), t = (k + 0.5) / s.n;
+  const yaw = Math.atan2(-dz / L, dx / L), pitch = Math.atan(((s.by - s.ay) - 4 * s.sag * (1 - 2 * t)) / L);
+  const sy = Math.sin(yaw / 2), cy = Math.cos(yaw / 2), sp = Math.sin(pitch / 2), cp = Math.cos(pitch / 2);
+  return { x: s.ax + t * dx, y: s.ay + t * (s.by - s.ay) - 4 * s.sag * t * (1 - t) - ROPE.plank[1] / 2, z: s.az + t * dz, qx: sy * sp, qy: sy * cp, qz: cy * sp, qw: cy * cp };
+}
+
+/** Where the water wheel of cell (cx, cz) turns: the first place of its look where a river flows deep enough, or null. */
+function wheelAt(cx: number, cz: number, seed: number): { x: number; z: number; water: number; fx: number; fz: number } | null {
+  const W = WHEEL, foot = W.dip + W.bed;
+  for (let i = 0; i < W.grid * W.grid; i++) {
+    const x = (cx + ((i % W.grid) + 0.5) / W.grid) * W.cell, z = (cz + (Math.floor(i / W.grid) + 0.5) / W.grid) * W.cell;
+    const [land, water] = surfaceAt(x, z, seed, SURF);
+    if (water - land < foot || lastIce() || lastLava() > 0) continue;
+    const [fx, fz, speed] = lastFlow();
+    if (speed < W.flow) continue;
+    // (as deep under its rims, up and down the river: no bank in its way)
+    const deep = (k: number) => { const [l, w] = surfaceAt(x + fx * k, z + fz * k, seed, SURF); return w - l >= foot && w > water - 0.1; };
+    if (!deep(W.r) || !deep(-W.r)) continue;
+    return { x, z, water, fx, fz };
+  }
+  return null;
+}
+/** How far (x, z) is from the segment a–b on the ground. */
+function segDist(x: number, z: number, ax: number, az: number, bx: number, bz: number): number {
+  const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
+  return Math.hypot(x - ax - t * dx, z - az - t * dz);
+}
+const dist = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
 /** Ruin s's gate: the standing front pillars side by side nearest its middle, (ua, ub) their u and v their row's, or null. */
 function gateGap(s: RuinSite): { ua: number; ub: number; v: number } | null {

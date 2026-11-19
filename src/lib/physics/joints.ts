@@ -13,11 +13,21 @@ type Pair = { a: RockBody; b: RockBody; kind: 'fixed' | 'hinge'; j: number; ha: 
  * object's when pinned). `slide`: a slider instead, along the axis from `lo` to `hi` m of (x, y, z), its middle's then.
  */
 export type Pin = { x: number; y: number; z: number; ax: number; ay: number; az: number; lo: number; hi: number; q0: readonly [number, number, number, number]; slide?: boolean };
+/** A rope from the point `pa` of a (its own frame; a null: the world, `pa` a world point) to `pb` of b, `len` m long. */
+export type Rope = { a: RockBody | null; pa: readonly [number, number, number]; b: RockBody; pb: readonly [number, number, number]; len: number };
+
+/** The world point of the point p of b's own frame, where b lies now. */
+export function turned(b: Pick<RockBody, 'x' | 'y' | 'z' | 'qx' | 'qy' | 'qz' | 'qw'>, p: readonly [number, number, number]): [number, number, number] {
+  // (v + 2w(q×v) + 2q×(q×v), q = (qx, qy, qz), w = qw)
+  const [x, y, z] = p, tx = 2 * (b.qy * z - b.qz * y), ty = 2 * (b.qz * x - b.qx * z), tz = 2 * (b.qx * y - b.qy * x);
+  return [b.x + x + b.qw * tx + b.qy * tz - b.qz * ty, b.y + y + b.qw * ty + b.qz * tx - b.qx * tz, b.z + z + b.qw * tz + b.qx * ty - b.qy * tx];
+}
 
 export class Joints {
   private pairs: Pair[] = [];
   private lifted: RockBody[] = [];
   private pins: Array<{ b: RockBody; p: Pin; j: number; hb: number; at: number }> = [];
+  private ropes: Array<{ r: Rope; j: number; ha: number; hb: number }> = [];
   /** `friction`: a hinge's (N·m). */
   constructor(private world: PhysicsWorld, private rocks: RockBodies, private friction = 0) {}
 
@@ -33,6 +43,11 @@ export class Joints {
   /** b turns on the world from now on (a gate's leaf on its post): not a pair, so not in `count`, `group` or `forget`. */
   pin(b: RockBody, p: Pin): void {
     this.pins.push({ b, p, j: -1, hb: -1, at: 0 });
+  }
+
+  /** r's two ends are tied from now on (a rope bridge's planks): joined while each end that is an object has a body. */
+  rope(r: Rope): void {
+    this.ropes.push({ r, j: -1, ha: -1, hb: -1 });
   }
 
   /** b's hinge to the world this frame (j) and how far it had turned from its pin's q0 when joined (at, rad; a slider's m), or null. */
@@ -114,6 +129,16 @@ export class Joints {
       const free = p.hi - p.lo >= 2 * Math.PI;
       n.j = this.world.joinHingeAt(-1, hb, p.x, p.y, p.z, p.ax, p.ay, p.az, free ? -Math.PI : p.lo - now, free ? Math.PI : p.hi - now, this.friction);
       n.hb = hb; n.at = now;
+    }
+    for (const n of this.ropes) {
+      const { r } = n, ha = r.a ? this.rocks.handle(r.a) ?? -1 : -1, hb = this.rocks.handle(r.b) ?? -1;
+      if (n.j >= 0 && this.world.joined(n.j) && ha === n.ha && hb === n.hb) continue;
+      if (n.j >= 0) this.world.unjoin(n.j);
+      n.j = -1;
+      if (hb < 0 || (r.a && ha < 0)) continue;
+      const [x1, y1, z1] = r.a ? turned(r.a, r.pa) : r.pa, [x2, y2, z2] = turned(r.b, r.pb);
+      n.j = this.world.joinRope(ha, hb, x1, y1, z1, x2, y2, z2, r.len);
+      n.ha = ha; n.hb = hb;
     }
     return lifted;
   }
