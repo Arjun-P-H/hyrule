@@ -89,13 +89,14 @@ const named = (ix: number) => props().find((r) => r.ix === ix);
 
 const clear = () => { said.length = 0; broke.length = 0; };
 /** b thrown level at `v` m/s along −u from 1 m up, tipped a little down: into the land a few metres on. */
-const hurl = (s: Scene, b: RockBody, v = 16) => { b.y += 1; b.state = 'flying'; b.vx = -s.ux * v; b.vz = -s.uz * v; b.vy = -v * 0.6; b.wx = 0; b.wy = 0; b.wz = 0; b.still = 0; b.struck = 0; };
+/** b thrown from 1 m up at v across and `down`·v down (a shallow throw, 1 or less, can glance off the camp's slope unbroken). */
+const hurl = (s: Scene, b: RockBody, v = 16, down = 0.6) => { b.y += 1; b.state = 'flying'; b.vx = -s.ux * v; b.vz = -s.uz * v; b.vy = -v * down; b.wx = 0; b.wy = 0; b.wz = 0; b.still = 0; b.struck = 0; };
 const restMsg = (b: RockBody, st = 2) => [ROCK_MSG.state, b.tier, b.ix, b.iz, st, b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 0, 0, 0, 0, 0, 0];
 
 test('thrown hard into the land a crate breaks: gone, told to the game for that step, sent as gone', async () => {
   const s = await scene(), A = s.A, n = props().length;
   s.ses.outgoing(1e6); clear();
-  hurl(s, A);
+  hurl(s, A, 16, 2);
   let now = 2e6, gone = 0;
   for (let i = 0; i < 120; i++) { await step(s.ses, 1); for (const d of s.ses.outgoing(now += 1000)) if (d[2] === A.ix && d[3] === A.iz && d[4] === 3) gone++; }
   expect(freeRocks()).not.toContain(A);

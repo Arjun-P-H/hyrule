@@ -408,6 +408,10 @@ Measured, the real game (`bun bench/physicsSync.ts`, two players): `--break`, a 
 both games (5 runs of 5 with the final rule); `--ruin`, thrown at a 7.9 m pillar from 3.5 m it broke, gone from both
 games (4 of 4); `--portal` (3 of 3) and `--prop` (three throws onto the land), the thrown crate did not break.
 
+Thrown at 16 m/s across onto the spawn camp's slope (tests/physicsBreak.test.ts), a crate thrown down at 2 × or
+1.3 × that broke every time; at 1 × or 0.6 × it could glance off on its corner and slide on unbroken (4.5 m/s lost
+where it dug in on another run and lost 13.2), depending on how it had settled.
+
 No blow: a crate whose velocity the game itself rewrote since the last step (turned back off a foe), and one
 stuck to the crate that is rewinding (dragged at the record's speed, stopped at its end).
 
@@ -1098,6 +1102,67 @@ Not built:
 
 shortcuts in the code: the stone's weight; the others are not told; one taken down comes back whole; trees, ruins and
 rings not kept clear.
+
+## Soft balls
+
+**Pressure soft bodies.** `PhysicsWorld.addBall(r, x, y, z, mass, pressure, roll)` is the engine's soft body closed
+round a gas: an icosphere of 42 points and 80 faces on a sphere of radius r, its edges and bends kept by the
+engine's distance constraints, filled at `pressure`. `readBall` gives its points (between steps, as bodies are),
+`ballFaces` its faces, `pushBall` sets every point's velocity (and wakes it), `removeBall` takes it out. Its points
+are kept relative to where it was made, so the origin moving (`rebase`) moves the body, not the points.
+
+Rulings (each with what it costs):
+- skin stretch compliance 0, bend compliance 0.1: with the first bend tried the gas barely changed its shape; with
+  this one it stands 0.571 m tall with its gas and 0.481 m with none. Cost: it squashes 5 % at rest, softer than
+  leather;
+- pressure 60: pressures from 20 to 400 all rested about as round (measured, lowest point 0.02 m each time);
+- damping 1 /s (grass); with 0.3 and 0.1 it rolled 14–17 % further on the flat;
+- rolling resistance `roll` (0.3 for a camp's ball): the engine's soft bodies have none, and on the spawn camp's
+  0.28 slope the ball rolled 2.89 m off its place. Before each step, a ball touching something (a point within its
+  0.02 m radius + 0.01 of its collision plane; the engine's own contact index reads −1 between steps) loses
+  min(speed, roll × g × dt) of its mean velocity. Once touching and that slow for 15 steps it is put to sleep, or it
+  creeps (0.10 m over 2 s, measured, without). Cost: it stops short. Pushed at 4 m/s on the flat it rolls 0.42 m with
+  0.3, against 0.69 m with none: most of the speed goes in the first slide either way;
+- drawn as the banners' cloth (red wool), since a closed skin of faces is what the cloth pass draws.
+
+Measured (tests/physicsBall.test.ts), a 0.3 m ball of 0.45 kg:
+- dropped 0.7 m onto the ground, it rests with its lowest point 0.020 m up (its point radius), 0.571 m tall and
+  0.606 m wide;
+- a 0.4 m box slid into it at 6 m/s knocks it 1.15 m on;
+- on a 0.25 slope over 2 s it moves 0.017 m with 0.3 rolling resistance and 1.54 m with none;
+- the origin moved 64 m under it, it stays where it was (within 0.01 m);
+- 200 made and freed leave the engine's heap as it was (to the byte).
+
+**A camp's ball.** Each camp has a leather ball by its fire (`ballSite`, balls.ts): 2.2 m out, opposite the
+standard's pole (or at a hashed angle where there is no standard), not on wet land. `Balls` puts each in the world
+within 64 m of the hero (looking again each 8 m it moves) and takes it out beyond 96 m. Walked into, the hero's
+capsule knocks it on: it is an ordinary engine body.
+
+Measured (tests/physicsBalls.test.ts), the spawn camp's:
+- it comes to rest 0.046 m from its place, its lowest point 0.019 m over the land, and stays still;
+- the hero walking through it at 4 m/s knocks it 1.36 m on (0.79 m aside);
+- with the hero 1000 m off it is not in the world, and is again when they come back.
+
+On the CPU (throwaway script, one machine, an engine step with balls on a floor against none, two runs): asleep
+1.0–1.2 µs (none: 0.9–1.0); one awake 28.6–32.7 µs at the median, 106–123 µs at the 99th percentile; 8 awake
+213–221 µs. Not measured: the GPU cost.
+
+Adding any body at the spawn camp (the ball, or a plain box there instead) tipped two tests that sat on a margin:
+the break test's shallow throw (see "Breakable crates") and the rewind test's "moves 1 mm in 3 steps" (a slow rock
+at the end of a slide moves 0.4 mm and turns 5e-4 a step, which the record counts as movement). Both now test what
+the rules say.
+
+Not seen in the game: it has been tested and measured, not looked at in headless Chrome.
+
+Not built:
+- the others seeing it: a knocked ball is not sent, so each game's ball lies where its own was knocked;
+- kicking or throwing it: it is only walked into (and hit by what the engine moves);
+- arrows or blades popping it, or the gas leaking;
+- a leather look: it is drawn as the banners' red wool, its gold band at one pole;
+- keeping where it was knocked: one taken out comes back by its fire;
+- a bounce tuned: how high it bounces has not been measured.
+
+shortcuts in the code: drawn as cloth; one taken out comes back by its fire.
 
 ## Water
 

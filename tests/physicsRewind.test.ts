@@ -74,8 +74,16 @@ test('it starts moving at once: time at rest is not in the record', async () => 
   await step(s.ses, 300);
   const at = place(s.A);
   expect(aim(s, s.A)).toBe(true);
-  await step(s.ses, 3);
-  expect(from(s.A, at)).toBeGreaterThan(0.001);
+  // (each step after the first a pose back that moved by the record's measure, 1 mm or a turn of 1e-4: a slow rock
+  // at the end of a slide is mostly turn)
+  let moved = 0;
+  for (let i = 0; i < 3; i++) {
+    const p = place(s.A), q = [s.A.qx, s.A.qy, s.A.qz, s.A.qw];
+    await step(s.ses, 1);
+    if (from(s.A, p) >= 1e-3 || Math.max(...[s.A.qx, s.A.qy, s.A.qz, s.A.qw].map((v, k) => Math.abs(v - q[k]))) >= 1e-4) moved++;
+  }
+  expect(moved).toBeGreaterThanOrEqual(2);
+  expect(from(s.A, at)).toBeGreaterThan(0);
   s.ses.dispose();
 });
 

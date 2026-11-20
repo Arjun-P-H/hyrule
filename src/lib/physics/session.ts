@@ -22,6 +22,7 @@ import { Rewinds, viewPick } from './rewind';
 import { Forces } from './forces';
 import { Banners } from './banners';
 import { Trebuchets } from './trebuchets';
+import { Balls } from './balls';
 import { portalPass, type PortalPair } from './portalPass';
 import { PROP_TIER, ROCK_PROP_KIND } from '../rocks/tiers';
 import { worldOf } from '../world';
@@ -137,6 +138,7 @@ export class PhysicsSession {
   private forces: Forces;
   private banners: Banners;
   private trebs: Trebuchets;
+  private balls: Balls;
   /** The linked portals objects pass through (the game sets it each frame; a pair with no `b` is skipped). */
   portals: readonly PortalPair[] = [];
   /** The rock the last stepRock() put through a portal, or null: its path that frame is no line (the game tests no hit along it). */
@@ -288,6 +290,7 @@ export class PhysicsSession {
     this.forces = new Forces(this.world, this.rocks);
     this.banners = new Banners(this.world, seed);
     this.trebs = new Trebuchets(this.world, seed);
+    this.balls = new Balls(this.world, seed);
     // (what the hero stands on, another player's object and a limp body pass)
     this.world.admit = (o, ah, speed) => {
       const b = this.rocks.rock(o);
@@ -326,6 +329,7 @@ export class PhysicsSession {
     this.props.near(x, z);
     this.banners.near(x, z);
     this.trebs.near(x, z);
+    this.balls.near(x, z);
     // (at rest it has harmed no one yet: rewound, conjured or once another player's, its next knock harms as a camp crate's does)
     for (const b of freeRocks()) if (b.tier === PROP_TIER && b.state === 'loose') { b.struck = 0; this.rocks.ensure(b); }
     this.judge(this.heroPush, hero, wall, m);
@@ -402,6 +406,7 @@ export class PhysicsSession {
     this.obstacles.sweep(dt);
     this.drawRopes();
     this.banners.draw();
+    this.balls.draw();
     this.trebs.draw();
   }
 
@@ -1117,6 +1122,7 @@ export class PhysicsSession {
     for (const l of this.limps) l.body.dispose();
     this.banners.dispose();
     this.trebs.dispose();
+    this.balls.dispose();
     this.world.dispose();
   }
 }

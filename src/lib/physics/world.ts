@@ -88,6 +88,39 @@ type Cloth = {
   tri: Int32Array; live: Uint8Array; faces: number[]; hang: ClothPart | null; loose: ClothPart | null;
   prev: Float64Array; cur: Float64Array;
 };
+/** A soft ball (addBall): its body, its points' base in the engine's heap and how many, where it was made (its body's
+ *  frame), its faces, its points at the last two steps (world m). */
+type Ball = { body: Jolt.Body; base: number; n: number; ax: number; ay: number; az: number; faces: readonly number[]; prev: Float64Array; cur: Float64Array; roll: number; still: number };
+/**
+ * A soft ball's skin: each of its points `radius` m round; its edges `stiff` (compliance, m/N: 0, leather does not
+ * stretch), bending `bend` (floppy, so its gas holds it round); `passes` solver passes; `damping` /s, for the grass's
+ * drag (the engine has no rolling resistance); put to sleep once its rolling resistance has held it still `rest` steps
+ * running (gravity still moves it a little within each step: unslept, it would creep down a slope).
+ */
+const BALL = { radius: 0.02, stiff: 0, bend: 0.1, passes: 5, damping: 1, friction: 0.6, rest: 15 } as const;
+
+/** A sphere of unit radius as an icosahedron split `n` times (n = 1: 42 points, 80 faces), its faces wound outward. */
+function icosphere(n: number): { pts: number[]; faces: number[] } {
+  const t = (1 + Math.sqrt(5)) / 2, pts: number[] = [];
+  const put = (x: number, y: number, z: number) => { const l = Math.hypot(x, y, z); pts.push(x / l, y / l, z / l); return pts.length / 3 - 1; };
+  for (const [x, y, z] of [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]]) put(x, y, z);
+  let faces = [0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8, 3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1];
+  for (let k = 0; k < n; k++) {
+    const mid = new Map<number, number>(), next: number[] = [];
+    const m = (a: number, b: number) => {
+      const key = a < b ? a * 65536 + b : b * 65536 + a;
+      let i = mid.get(key);
+      if (i === undefined) mid.set(key, i = put(pts[3 * a] + pts[3 * b], pts[3 * a + 1] + pts[3 * b + 1], pts[3 * a + 2] + pts[3 * b + 2]));
+      return i;
+    };
+    for (let f = 0; f < faces.length; f += 3) {
+      const a = faces[f], b = faces[f + 1], c = faces[f + 2], ab = m(a, b), bc = m(b, c), ca = m(c, a);
+      next.push(a, ab, ca, b, bc, ab, c, ca, bc, ab, bc, ca);
+    }
+    faces = next;
+  }
+  return { pts, faces };
+}
 
 export class PhysicsWorld {
   private J: JoltModule;
@@ -247,6 +280,7 @@ export class PhysicsWorld {
     const J = this.J;
     for (let h = 0; h < this.bodies.length; h++) if (this.bodies[h]) this.remove(h);
     for (let c = 0; c < this.cloths.length; c++) this.removeCloth(c);
+    for (let b = 0; b < this.balls.length; b++) this.removeBall(b);
     for (const k of [...this.tables.keys()]) this.dropTable(k);
     for (const o of [this.v, this.w, this.rv, this.q, this.g, this.ray, this.raySet, this.rayHit, this.bpMoving, this.olMoving, this.seen, this.anyBody, this.anyShape]) J.destroy(o);
     J.destroy(this.jolt);
@@ -473,6 +507,7 @@ export class PhysicsWorld {
     let steps = 0;
     while (this.acc >= PHYS.dt) {
       if (beforeStep) beforeStep();
+      for (const o of this.balls) if (o && o.roll > 0) this.ballRoll(o);
       this.prev.set(this.cur);
       this.jolt.Step(PHYS.dt, 1);
       for (const h of this.dyn) {
@@ -482,6 +517,7 @@ export class PhysicsWorld {
         this.cur[o + 3] = r.GetX(); this.cur[o + 4] = r.GetY(); this.cur[o + 5] = r.GetZ(); this.cur[o + 6] = r.GetW();
       }
       for (const cl of this.cloths) if (cl) { cl.prev.set(cl.cur); this.clothSync(cl, cl.hang); this.clothSync(cl, cl.loose); }
+      for (const o of this.balls) if (o) { o.prev.set(o.cur); this.ballSync(o); }
       this.acc -= PHYS.dt;
       steps++;
     }
@@ -556,6 +592,12 @@ export class PhysicsWorld {
       this.q.Set(0, 0, 0, 1);
       this.bi.SetPositionAndRotation(part.body.GetID(), this.rv, this.q, J.EActivation_DontActivate);
     }
+    // (and a ball's, in the frame it was made in)
+    for (const o of this.balls) if (o) {
+      this.rv.Set(o.ax - ox, o.ay - oy, o.az - oz);
+      this.q.Set(0, 0, 0, 1);
+      this.bi.SetPositionAndRotation(o.body.GetID(), this.rv, this.q, J.EActivation_DontActivate);
+    }
     if (this.win >= 0 && this.winH) {
       const h = this.winH;
       for (let i = 0; i < h.length; i++) h[i] += dy;
@@ -583,6 +625,7 @@ export class PhysicsWorld {
 
   // ---- hooks for the mechanics to come ----------------------------------------------------------------------
   setGravity(g: number): void {
+    this.gravity = g;
     this.g.Set(0, -g, 0);
     this.sys.SetGravity(this.g);
   }
@@ -1158,6 +1201,126 @@ export class PhysicsWorld {
     this.dropPart(cl.hang); this.dropPart(cl.loose);
     this.cloths[c] = null;
     this.clothSpare.push(c);
+  }
+
+  private balls: (Ball | null)[] = [];
+  private gravity = 0;
+  private ballSpare: number[] = [];
+
+  /**
+   * A soft ball of radius `r` m about (x, y, z): the engine's soft body of 42 points (80 faces) closed round a gas at
+   * `pressure` (the engine's n·R·T, in Pa·m³: the gas pushes each face out by pressure / volume × its area), `mass`
+   * kg in all. It meets the land, ruins, moving bodies and actors, and sleeps once still. `roll`: its rolling
+   * resistance, the share of gravity that slows it while it touches anything (it holds on slopes up to that).
+   * Returns its handle.
+   */
+  addBall(r: number, x: number, y: number, z: number, mass: number, pressure: number, roll = 0): number {
+    const J = this.J, { pts, faces } = icosphere(1), n = pts.length / 3;
+    const ss = new J.SoftBodySharedSettings(), v = new J.SoftBodySharedSettingsVertex();
+    for (let i = 0; i < n; i++) {
+      v.mPosition.x = pts[3 * i] * r; v.mPosition.y = pts[3 * i + 1] * r; v.mPosition.z = pts[3 * i + 2] * r;
+      v.mInvMass = n / mass;
+      ss.mVertices.push_back(v);
+    }
+    J.destroy(v);
+    for (let f = 0; f < faces.length; f += 3) {
+      const face = new J.SoftBodySharedSettingsFace(faces[f], faces[f + 1], faces[f + 2], 0);
+      ss.AddFace(face);
+      J.destroy(face);
+    }
+    const at = new J.SoftBodySharedSettingsVertexAttributes();
+    at.mCompliance = BALL.stiff; at.mShearCompliance = BALL.stiff; at.mBendCompliance = BALL.bend;
+    ss.CreateConstraints(at, 1, J.SoftBodySharedSettings_EBendType_Distance, 0.1);
+    J.destroy(at);
+    ss.Optimize();
+    this.rv.Set(x - this.ox, y - this.oy, z - this.oz);
+    this.q.Set(0, 0, 0, 1);
+    const cs = new J.SoftBodyCreationSettings(ss, this.rv, this.q, LAYER.MOVING);
+    cs.mUpdatePosition = false; cs.mNumIterations = BALL.passes; cs.mAllowSleeping = true; cs.mPressure = pressure;
+    cs.mVertexRadius = BALL.radius; cs.mLinearDamping = BALL.damping; cs.mFriction = BALL.friction; cs.mUserData = 0;
+    const body = this.bi.CreateSoftBody(cs);
+    J.destroy(cs);
+    const mp = J.castObject(body.GetMotionProperties(), J.SoftBodyMotionProperties);
+    const base = J.getPointer(mp.GetVertex(0)) >> 2;
+    this.bi.AddBody(body.GetID(), J.EActivation_Activate);
+    const cur = new Float64Array(3 * n);
+    for (let i = 0; i < n; i++) { cur[3 * i] = x + pts[3 * i] * r; cur[3 * i + 1] = y + pts[3 * i + 1] * r; cur[3 * i + 2] = z + pts[3 * i + 2] * r; }
+    const b = this.ballSpare.pop() ?? this.balls.length;
+    this.balls[b] = { body, base, n, ax: x, ay: y, az: z, faces, prev: cur.slice(), cur, roll, still: 0 };
+    return b;
+  }
+
+  /** How many points ball `b` has (readBall writes 3 numbers each). */
+  ballPoints(b: number): number { return this.balls[b]?.n ?? 0; }
+
+  /** Ball `b`'s faces: three of its points each (readBall's order), wound outward. */
+  ballFaces(b: number): readonly number[] { return this.balls[b]?.faces ?? []; }
+
+  /** Ball `b`'s points (world m), between the last two steps as readInterpolated(). */
+  readBall(b: number, out: Float64Array): Float64Array {
+    const o = this.balls[b];
+    if (!o) return out;
+    const { prev, cur } = o, a = this.alpha;
+    for (let i = 0; i < cur.length; i++) out[i] = prev[i] + (cur[i] - prev[i]) * a;
+    return out;
+  }
+
+  /** Whether ball `b` is awake (moving, or not long still). */
+  ballAwake(b: number): boolean { return !!this.balls[b]?.body.IsActive(); }
+
+  /** Takes ball `b` out of the world; its handle is given out again. */
+  removeBall(b: number): void {
+    const o = this.balls[b];
+    if (!o) return;
+    this.bi.RemoveBody(o.body.GetID());
+    this.bi.DestroyBody(o.body.GetID());
+    this.balls[b] = null;
+    this.ballSpare.push(b);
+  }
+
+  /** Adds (vx, vy, vz) m/s to every point of ball `b` (a kick), waking it. */
+  pushBall(b: number, vx: number, vy: number, vz: number): void {
+    const o = this.balls[b];
+    if (!o) return;
+    this.bi.ActivateBody(o.body.GetID());
+    o.still = 0;
+    const F = this.J.HEAPF32;
+    for (let m = 0; m < o.n; m++) { const q = o.base + VTX * m + VVEL; F[q] += vx; F[q + 1] += vy; F[q + 2] += vz; }
+  }
+
+  /**
+   * Before a step: awake ball `o` touching anything (a point of it within its radius + 1 cm of its collision plane, the
+   * vertex's words 12–15, n·p + d, in its body's frame) has its mean velocity slowed by roll · g · dt, every point alike
+   * (its shape untouched), never past still. (The vertex's colliding shape index reads −1 between steps: not used.)
+   * shortcut: a point that has left all shapes keeps the last plane it had; were a ball to hang just over a ledge's
+   * plane it would still be slowed, track contacts if that shows.
+   */
+  private ballRoll(o: Ball): void {
+    if (!o.body.IsActive()) return;
+    const F = this.J.HEAPF32;
+    let touch = false, vx = 0, vy = 0, vz = 0;
+    for (let m = 0; m < o.n; m++) {
+      const q = o.base + VTX * m, p = q + VPOS;
+      if (F[q + 12] * F[p] + F[q + 13] * F[p + 1] + F[q + 14] * F[p + 2] + F[q + 15] <= BALL.radius + 0.01) touch = true;
+      vx += F[q + VVEL]; vy += F[q + VVEL + 1]; vz += F[q + VVEL + 2];
+    }
+    const sp = Math.hypot(vx, vy, vz) / o.n, stop = o.roll * this.gravity * PHYS.dt;
+    o.still = touch && sp <= stop ? o.still + 1 : 0;
+    if (o.still >= BALL.rest) { o.still = 0; this.bi.DeactivateBody(o.body.GetID()); return; }
+    if (!touch || sp < 1e-6) return;
+    const k = Math.min(sp, stop) / (sp * o.n);
+    vx *= k; vy *= k; vz *= k;
+    for (let m = 0; m < o.n; m++) { const q = o.base + VTX * m + VVEL; F[q] -= vx; F[q + 1] -= vy; F[q + 2] -= vz; }
+  }
+
+  /** Ball `o`'s points as it last stepped (if it did, awake). */
+  private ballSync(o: Ball): void {
+    if (!o.body.IsActive()) return;
+    const F = this.J.HEAPF32, { base, cur } = o;
+    for (let m = 0; m < o.n; m++) {
+      const q = base + VTX * m + VPOS;
+      cur[3 * m] = F[q] + o.ax; cur[3 * m + 1] = F[q + 1] + o.ay; cur[3 * m + 2] = F[q + 2] + o.az;
+    }
   }
 
   /** A soft body of banner `cl`'s faces `ids` (none: null). Its points start where `state` has them (clothSave's), else
