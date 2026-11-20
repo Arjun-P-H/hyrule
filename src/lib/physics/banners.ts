@@ -1,0 +1,155 @@
+/**
+ * Banners (docs/PHYSICS.md, "Banners"): cloth hung at each camp from its standard's bar and at each gated ruin from its
+ * two gate pillars, on the face the wind blows away from; in play within BANNER.in of the hero, out beyond BANNER.out,
+ * the nearest few awake.
+ */
+import { campsNear, type Camp } from '../combat/foes';
+import { ruinSitesNear } from '../ruins';
+import { vnoise } from '../noise';
+import { clothDrawn } from '../rocks/field';
+import { WIND, type Forces } from './forces';
+import { STANDARD, gateGap, standardOf } from './props';
+import type { PhysicsWorld } from './world';
+
+/**
+ * A banner: nx × ny points s m apart; in play within `in` m of the hero (where its top row starts), looked for again
+ * once the hero is `step` m from where it was last looked for (so in play by in − step at the latest), out beyond
+ * `out`; awake the `most` nearest within `awake` m; a ruin's hangs `under` m below its pillar's top, `off` m off its face.
+ */
+export const BANNER = { nx: 5, ny: 9, s: 0.2, in: 96, step: 8, out: 128, awake: 48, most: 4, under: 0.3, off: 0.05 } as const;
+/** Where a banner hangs: its name, where its top row starts (x, y, z, world m) and the way the row runs (ux, uz, a unit vector). */
+export type BannerSite = { key: string; x: number; y: number; z: number; ux: number; uz: number };
+type Hung = { site: BannerSite; c: number; awake: boolean; d: number; drawn: (typeof clothDrawn)[number] };
+
+/**
+ * The wind on a banner: the grass's wind × `speed` (m/s), a light breeze: 1.9 m/s on average, 4.2 m/s one moment in
+ * ten (sampled over 400 places × 60 s).
+ */
+const BLOW = { speed: 14 };
+/** A blade's swing slices `up` m over the level stroke the fight gives (chest high), within `cos` of the way it swings. */
+const BLADE = { up: 0.9, cos: Math.cos(50 * Math.PI / 180) };
+const CAMPS: Camp[] = [];
+/** A ruin's gate pillars stand at most this far (m) from its middle (half its widest diagonal, with room to spare). */
+const RUIN_REACH = 32;
+
+/** The banners whose top row starts within `range` of (x, z), into `out`. */
+export function bannerSites(x: number, z: number, range: number, seed: number, out: BannerSite[]): BannerSite[] {
+  out.length = 0;
+  const half = (BANNER.nx - 1) * BANNER.s / 2;
+  // (mx, y, mz) the middle of its top row
+  const add = (key: string, mx: number, y: number, mz: number, ux: number, uz: number) => {
+    const bx = mx - ux * half, bz = mz - uz * half;
+    if (Math.hypot(bx - x, bz - z) <= range) out.push({ key, x: bx, y, z: bz, ux, uz });
+  };
+  for (const c of campsNear(x, z, range + STANDARD.far + 1, seed, CAMPS)) {
+    const s = standardOf(c, seed);
+    // (from under its bar)
+    if (s) add(`c${Math.round(c.x)},${Math.round(c.z)}`, s.x, s.y - STANDARD.bar[1] / 2, s.z, s.ux, s.uz);
+  }
+  for (const r of ruinSitesNear(x, z, range + RUIN_REACH, seed, 8)) {
+    const g = gateGap(r);
+    if (!g) continue;
+    const yaw = r.boxes[0].yaw, cs = Math.cos(yaw), sn = Math.sin(yaw);
+    // (on the face the wind blows away from: the +v face's way is (sn, cs); a gate pillar is 1.2 m thick)
+    const v = g.v + (sn * WIND.x + cs * WIND.z >= 0 ? 1 : -1) * (0.6 + BANNER.off);
+    add(`r${Math.round(r.x)},${Math.round(r.z)},0`, r.x + cs * g.ua + sn * v, g.ta - BANNER.under, r.z - sn * g.ua + cs * v, cs, -sn);
+    add(`r${Math.round(r.x)},${Math.round(r.z)},1`, r.x + cs * g.ub + sn * v, g.tb - BANNER.under, r.z - sn * g.ub + cs * v, cs, -sn);
+  }
+  return out;
+}
+
+/** The banners in play about the hero, in one physics world. */
+export class Banners {
+  private hung = new Map<string, Hung>();
+  private sites: BannerSite[] = [];
+  private order: Hung[] = [];
+  private t = 0;
+  private gust = [0, 0];
+  private seg = [0, 0, 0, 0, 0, 0];
+  /** Where the hero was when the land was last looked over for banners. */
+  private looked = [NaN, NaN];
+  constructor(private world: PhysicsWorld, private seed: number) {}
+
+  /**
+   * Before each engine step (`dt` s), before the gust's own step: the wind over the land, as the grass sways to it, and
+   * the hero's gust on each banner awake, both taken at the middle of its top row.
+   * shortcut: this clock is the session's own, out of phase with the grass's; share one if a banner and the grass by it sway apart.
+   */
+  blow(dt: number, forces: Forces): void {
+    const t = (this.t += dt), W = WIND, half = (BANNER.nx - 1) * BANNER.s / 2, G = this.gust;
+    for (const h of this.order) {
+      if (!h.awake) continue;
+      const mx = h.site.x + h.site.ux * half, mz = h.site.z + h.site.uz * half;
+      const g = 0.5 + 0.5 * vnoise(mx * W.gust - W.x * t * 0.35, mz * W.gust - W.z * t * 0.35, 991);
+      const flutter = Math.sin((mx * W.x + mz * W.z) * 1.7 - t * 3.1 + mx * 0.3) * 0.12;
+      const v = W.strength * (g * g * 1.4 + flutter) * BLOW.speed;
+      forces.gustAt(mx, mz, G);
+      this.world.clothWind(h.c, W.x * v + G[0], 0, W.z * v + G[1]);
+    }
+  }
+
+  /**
+   * A stroke from (x0, y0, z0) to (x1, y1, z1) through the banners: a level one (a blade's) slices each it sweeps,
+   * BLADE.up over its line; any other (an arrow's step) tears what it crosses. True: one tore.
+   * shortcut: an arrow's step dead level is taken for a blade, rare as each one falls; tell them apart by caller if it shows.
+   */
+  cut(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean {
+    const w = this.world, s = this.seg, len = Math.hypot(x1 - x0, z1 - z0), half = (BANNER.nx - 1) * BANNER.s / 2;
+    s[0] = x0; s[1] = y0; s[2] = z0; s[3] = x1; s[4] = y1; s[5] = z1;
+    let torn = false;
+    for (const h of this.hung.values()) {
+      const mx = h.site.x + h.site.ux * half, mz = h.site.z + h.site.uz * half;
+      // (its points lie within 2 m of there; and off the sampled land what is torn off would fall through it)
+      if (Math.hypot(mx - x0, mz - z0) > len + 2 || !w.windowHolds(mx, mz, 4)) continue;
+      if (y0 === y1 && len > 1e-6) torn = w.sliceCloth(h.c, x0, y0 + BLADE.up, z0, (x1 - x0) / len, (z1 - z0) / len, len, BLADE.cos) || torn;
+      else torn = w.tearCloth(h.c, s) || torn;
+    }
+    return torn;
+  }
+
+  /**
+   * Once a frame, the hero at (x, z): hangs each banner within BANNER.in not yet hung (looking the land over again only
+   * once the hero is BANNER.step from where it last did: a look costs up to ≈190 µs, measured), takes down each beyond
+   * BANNER.out, and keeps the BANNER.most nearest within BANNER.awake awake, the rest asleep.
+   * shortcut: a banner taken down comes back whole (its tears forgotten), keep the torn faces by name if that shows.
+   */
+  near(x: number, z: number): void {
+    const B = BANNER, w = this.world, L = this.looked;
+    if (!(Math.hypot(x - L[0], z - L[1]) < B.step)) {
+      L[0] = x; L[1] = z;
+      for (const s of bannerSites(x, z, B.in, this.seed, this.sites)) {
+        if (this.hung.has(s.key)) continue;
+        const c = w.addCloth(B.nx, B.ny, B.s, s.x, s.y, s.z, s.ux, s.uz);
+        this.hung.set(s.key, { site: s, c, awake: true, d: 0, drawn: { pts: new Float64Array(B.nx * B.ny * 3), faces: w.clothFaces(c), nx: B.nx } });
+      }
+    }
+    const order = this.order;
+    order.length = 0;
+    for (const [key, h] of this.hung) {
+      h.d = Math.hypot(h.site.x - x, h.site.z - z);
+      if (h.d > B.out) { w.removeCloth(h.c); this.hung.delete(key); } else order.push(h);
+    }
+    order.sort((a, b) => a.d - b.d);
+    for (let i = 0; i < order.length; i++) {
+      const h = order[i], on = i < B.most && h.d <= B.awake;
+      if (on !== h.awake) { w.wakeCloth(h.c, on); h.awake = on; }
+    }
+  }
+
+  /** Once a frame, after the engine's steps: fills clothDrawn with each banner's points and faces. */
+  draw(): void {
+    clothDrawn.length = 0;
+    for (const h of this.hung.values()) {
+      this.world.readCloth(h.c, h.drawn.pts);
+      h.drawn.faces = this.world.clothFaces(h.c);
+      clothDrawn.push(h.drawn);
+    }
+  }
+
+  /** Takes every banner out of the world and the drawn list. */
+  dispose(): void {
+    for (const h of this.hung.values()) this.world.removeCloth(h.c);
+    this.hung.clear();
+    clothDrawn.length = 0;
+  }
+}

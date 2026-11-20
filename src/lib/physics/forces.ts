@@ -6,10 +6,19 @@ import type { RockBody } from '../rocks/field';
 import type { RockBodies } from './rocks';
 import type { PhysicsWorld } from './world';
 
-/** The gust: seconds it blows, its reach (m), its cone about the facing (cosine), its pressure on a face (N/m²), seconds between two. */
-const GUST = { seconds: 0.3, reach: 8, cos: 0.8, pressure: 41000, every: 1 };
+/**
+ * The gust: seconds it blows, its reach (m), its cone about the facing (cosine), its pressure on a face (N/m²), seconds
+ * between two, and the wind it makes at the hero (m/s) for cloth, which the wind pushes by its speed, not by a pressure.
+ */
+const GUST = { seconds: 0.3, reach: 8, cos: 0.8, pressure: 41000, every: 1, wind: 10 };
 /** The float: seconds, how far it rises (m), the spring (1/s²) and damping (1/s) that hold it there, its level drag (1/s). */
 const FLOAT = { seconds: 8, rise: 1, spring: 12, damp: 6, drag: 2 };
+/**
+ * The wind over the land: the way it blows (x, z, near enough a unit vector), its strength and its gusts' scale (1/m), as the
+ * grass sways to it.
+ * shortcut: copied from the grass's wind (rasterRenderer.ts, "wind: direction, strength, gust scale"), keep the two alike; share one constant if either changes.
+ */
+export const WIND = { x: 0.87, z: 0.49, strength: 0.32, gust: 0.055 } as const;
 const S = new Float64Array(13);
 
 export class Forces {
@@ -30,6 +39,20 @@ export class Forces {
     this.gx = x; this.gz = z; this.gs = Math.sin(yaw); this.gc = Math.cos(yaw);
     this.gLeft = GUST.seconds; this.since = 0;
     return true;
+  }
+
+  /** Into `out` (x, z): the gust's wind at (x, z) now (m/s), or nothing. */
+  gustAt(x: number, z: number, out: number[]): number[] {
+    const k = this.gLeft > 0 ? this.falloff(x, z) * GUST.wind : 0;
+    out[0] = k * this.gs; out[1] = k * this.gc;
+    return out;
+  }
+
+  /** How strong the gust is at (x, z), wherever it blows: 1 at the hero, down to 0 at its reach and outside its cone. */
+  private falloff(x: number, z: number): number {
+    const rx = x - this.gx, rz = z - this.gz, d = Math.hypot(rx, rz);
+    if (d >= GUST.reach || d < 1e-6 || (rx * this.gs + rz * this.gc) / d < GUST.cos) return 0;
+    return 1 - d / GUST.reach;
   }
 
   /** b (which has an engine body) floats from now. */
@@ -65,11 +88,11 @@ export class Forces {
       for (const b of props) {
         const h = this.rocks.handle(b);
         if (h === undefined || b.state === 'carried' || skip(b)) continue;
-        const rx = b.x - this.gx, rz = b.z - this.gz, d = Math.hypot(rx, rz);
-        if (d >= GUST.reach || d < 1e-6 || (rx * this.gs + rz * this.gc) / d < GUST.cos) continue;
+        const k = this.falloff(b.x, b.z);
+        if (k === 0) continue;
         // (wind presses on a face: a big crate gets more force and still moves less)
         // (its face as it is scaled: a cart's deck and wheels are thin; a whole crate's is size²)
-        const f = GUST.pressure * b.size * b.size * b.ay * Math.min(b.ax, b.az) * (1 - d / GUST.reach);
+        const f = GUST.pressure * b.size * b.size * b.ay * Math.min(b.ax, b.az) * k;
         w.addForce(h, f * this.gs, 0, f * this.gc);
       }
     }

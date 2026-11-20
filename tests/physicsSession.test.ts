@@ -15,6 +15,7 @@ import { ROCK_MSG, addFree, collideRocks, rockMeet, freeRocks, resetRocks, rockB
 import { PHYS, loadJolt, sampleWindow, windowOrigin, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession, startPhysics, type Sampler } from '../src/lib/physics/session';
 import type { WindowReply, WindowRequest } from '../src/lib/physics/windowWorker';
+import { DRAW, STANDARD } from '../src/lib/physics/props';
 
 const DT = PHYS.dt, E = (x: number, z: number) => elevation(x, z, SEED, 0);
 let J: JoltModule;
@@ -256,7 +257,8 @@ async function campSession(frames: number): Promise<{ ses: PhysicsSession; camp:
   }
   return { ses, camp, y };
 }
-const propsNow = () => freeRocks().filter((b) => b.tier === PROP_TIER);
+/** The crates and barrels in play (not a camp standard's pole and bar, which stand pinned: physicsBanners.test.ts has those). */
+const propsNow = () => freeRocks().filter((b) => b.tier === PROP_TIER && (b.ix < STANDARD.from || b.ix >= DRAW.from));
 
 test('a session near a camp has its crates as bodies at rest on the land within 3 s', async () => {
   const { ses } = await campSession(180);

@@ -901,6 +901,91 @@ Not built:
 - a cut rope's two ends left hanging (it is gone once cut);
 - rope pieces casting shadows the same way: a piece 0.7 m and longer is in the shadow-casting set, a shorter one not.
 
+## Banners
+
+Cloth hangs at camps and gated ruins. A camp has a standard 3 m from its fire: a pole 2.65 m tall and a 1 m bar across
+it 2.5 m over the land, square to the wind give or take 30°, the pole 0.11 m upwind of the bar (`standardOf`, props.ts;
+none where the land there is wet or steeper than 0.5, none west of x = 0, as gates). Pole and bar are props (too big to
+break or take), each pinned where it stands by a hinge with no play: moving bodies, so the cloth meets them. A banner
+hangs from under the bar's middle. A gated ruin hangs one from each gate pillar, 0.3 m under its top and 0.05 m off the
+face the wind blows away from (`bannerSites`, banners.ts).
+
+A banner is one of the engine's soft bodies (`PhysicsWorld.addCloth`): 5 × 9 points 0.2 m apart (0.8 by 1.6 m, 64
+faces), its top row held where it was hung, each point 12 g and 3 cm in radius, 3 solver passes. `Banners`
+(banners.ts) hangs each banner whose top row starts within 96 m of the hero and takes it down beyond 128 m. It looks
+the land over again only once the hero is 8 m from where it last looked (a look costs up to 190 µs), so a banner is up
+by 88 m at the latest. The 4 nearest within 48 m are awake; the rest hang still, asleep.
+
+**The wind.** Before each engine step each awake banner takes the grass's wind × 14 at the middle of its top row: 1.9
+m/s on average, 4.2 m/s one moment in ten. `clothWind` pushes each face along its normal, `0.6 · area · (n̂·v) · |v|`,
+a third to each corner. The hero's gust (P) adds its own wind for its 0.3 s: 10 m/s at the hero, down to nothing at
+8 m and outside 37° of the way the hero faces (`Forces.gustAt`).
+
+**What it meets.** The hanging part lies on its own layer, `CLOTH`: actors (the hero, foes, beasts) push it aside and
+moving bodies (crates, the standard's pole and bar) hold it back; the land, trees, ruins and other banners do not, and
+rays and `wakeBox` pass through it (queries use a layer table without the `CLOTH`–`MOVING` pair). A part torn off is a
+moving body: it meets the land and crates and sleeps once still.
+
+**Cutting.** Combat hands each blade stroke and each arrow step to `PhysicsSession.cut`, which hands it on to
+`Banners.cut`. A level stroke is a blade's: `sliceCloth` cuts across each banner it sweeps, 0.9 m over the stroke (the
+fight swings 0.3 m over the feet, so it cuts chest high), within 50° of the way it swings. Any other stroke is an
+arrow's step: `tearCloth` tears the faces it crosses and those within 0.2 m of where it crossed. The torn faces'
+points are given 1 m/s along the stroke, and what no longer hangs from the top row falls as a soft body of its own.
+Only banners whose middle is within the stroke's length + 2 m of its start, where the land's window holds them, are
+tried (off it, a torn part would fall through the land).
+
+**Drawing.** After the engine's steps `Banners.draw` puts each banner's points and faces into `clothDrawn`
+(rocks/field.ts). `packRocks` packs each whole, chunk-local, with a normal at each point (the sum of its faces'), up to
+2048 points and 8192 face corners (42 banners): past that the last are left out whole. `gpu/rocks.ts` draws them with
+one indexed draw after the rocks (`vsCloth`, rocks.wgsl.ts) and into the trees' shadow map (`vsClothShadow`). The
+shader dyes them red wool, with a gold band along the foot and a weave up close. Anything else put into `clothDrawn`
+(a tent, a sail, a cape) is drawn the same way.
+
+Measured (tests/physicsCloth.test.ts, tests/physicsBanners.test.ts, tests/rocksCloth.test.ts), the spawn camp's
+banner: awake, its foot hung 0.30 m downwind on average and swayed over 1.21 m in 4 s. The hero's gust from 3 m
+downwind blew its foot back 0.15–0.40 m and laid it on its pole: its middle stopped 0.029 m short of the pole's face.
+A blade stroke from 1.5 m off cut it across: within 3 s the part below lay on the land, and the top row had not moved.
+An arrow through its middle tore a hole; one 0.6 m past its edge tore nothing. Asleep (the hero 60 m off), no point
+moved in 2 s. Keeping banners in play while walking by the camp: 1.2–1.3 µs a frame.
+
+On the CPU (throwaway scripts, one machine, two runs each), a banner's engine step costs:
+
+- 11.4–11.8 µs in still air, 14.0 µs in a 4 m/s wind;
+- 12.5–12.7 µs and 15.3 µs by its pole and bar;
+- 33 µs while a held 10 m/s gust presses it on the pole.
+
+A whole session frame at the spawn camp, its one banner awake, took 39–52 µs against 12–18 µs with banners left out:
+26–35 µs more. Of that, the wind took 3.6–5.0 µs, `near` 0.2–0.4 µs and `draw` 0.2–0.7 µs; the rest is the engine's
+soft-body step. `packRocks` took 2.2–2.8 µs with the banner and 0.6–1.0 µs without. One look over the land for banners
+took 140–190 µs at the spawn camp. Over 60 places it took 0.5 µs at the median, 85 µs at the 90th percentile and
+183 µs at most. Not measured: the GPU cost.
+
+Seen in the game (headless Chrome, seed 193, no shader errors): a camp's banner hangs from its standard's bar, red with
+its gold hem, leaning and rippling in the wind, and the hero's gust swings it. That was before the cloth met moving
+bodies and before the 8 m look; it has not been run in the game since.
+
+Not built:
+
+- tears kept: a banner taken down (beyond 128 m), or met in a new session, comes back whole;
+- other players told of a tear;
+- the banners' wind on the grass's clock: theirs is the session's own, so a banner and the grass by it sway apart;
+- banners meeting the land, trees, ruins or each other: meeting the land would cost ≈55 µs a banner (measured), and a
+  ruin's banner goes into its pillar under the gust;
+- a sleeping banner meeting moving bodies (inferred from how the engine steps soft bodies, not tested);
+- faces meeting bodies: only the points do, so a face can pass a pole's corner;
+- a torn-off part blown by the wind or pressing a plate; a new part may miss a body in its first step, and one
+  falling as the land's window moves can drop through the land;
+- a blade reaching a ruin's banner that hangs above it, or a camp banner's foot that a strong wind has lifted above it;
+- combat hearing that a cut tore (an arrow flies on, no sound), and telling a dead-level arrow step from a blade;
+- banners moving beyond 48 m or past the 4 nearest; banners fading in and out at 96 and 128 m; more than 42 drawn;
+- a banner hanging from its bar: it hangs from where the bar was put;
+- another dye; tents, sails and capes (cloth held other than by its top row);
+- banners moving in fly mode (no physics runs there).
+
+shortcuts in the code: the others are not told of a tear; a banner taken down comes back whole; the wind's clock; a
+dead-level arrow step is taken for a blade; meeting the land; a torn part is not blown; the rim's points weigh as much
+as the middle's; a new part may miss a body in its first step; no standard west of x = 0.
+
 ## Water
 
 Crates and barrels (and so a cart's parts) float; stones still sink and leave play as before. Before each engine step
@@ -1198,7 +1283,7 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 ## Checking it
 
 ```
-bun test tests/physics.test.ts tests/physicsRocks.test.ts tests/physicsSession.test.ts tests/physicsWater.test.ts tests/physicsImpacts.test.ts tests/physicsGates.test.ts tests/physicsBridges.test.ts tests/physicsWheels.test.ts tests/physicsBlows.test.ts tests/physicsPlates.test.ts tests/physicsPortcullis.test.ts tests/physicsRopes.test.ts tests/physicsGears.test.ts tests/physicsSnap.test.ts
+bun test physics rocksCloth     # every tests/physics*.test.ts, and the cloth's drawing
 bun bench/physics.ts            # headless Chrome: off fetches no engine code, on starts the session
 bun bench/physics.ts --cost     # the frame's CPU time, off / on / on / off
 bun bench/physicsSync.ts        # two players, three throws (needs `node server.mjs` running)

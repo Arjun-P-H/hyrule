@@ -13,6 +13,8 @@
  *   stack of ten boxes fall over.
  * - A fixed 60 Hz step from an accumulator, at most three steps a frame; readInterpolated() blends the last two
  *   steps for drawing.
+ * - Banners (cloth): soft bodies hung by their top row, stirred by the wind, torn by cuts; what is torn off falls as
+ *   a soft body of its own.
  * Everything created with `new` on the Jolt module is destroyed here: the module's heap is a fixed 128 MB.
  */
 import type Jolt from 'jolt-physics/wasm-compat';
@@ -42,8 +44,11 @@ export const PHYS = {
 } as const;
 
 /** Object layers. STATIC: the land, trunks, rocks that never moved. MOVING: dynamic bodies. ACTOR: the kinematic
- *  stand-ins of the hero, foes and beasts, which push MOVING bodies and touch nothing else. */
-export const LAYER = { STATIC: 0, MOVING: 1, ACTOR: 2, SENSOR: 3 } as const;
+ *  stand-ins of the hero, foes and beasts, which push MOVING bodies and banners and touch nothing else. CLOTH:
+ *  hanging banners, which actors and MOVING bodies hold back (a gust lays one against its pole, a crate): the land
+ *  and rays go through them. */
+export const LAYER = { STATIC: 0, MOVING: 1, ACTOR: 2, SENSOR: 3, CLOTH: 4 } as const;
+const LAYERS = Object.keys(LAYER).length;
 
 type BodyKind = 'dynamic' | 'static' | 'actor' | 'sensor';
 
@@ -62,6 +67,24 @@ export function windowOrigin(x: number, z: number, n: number, s: number, snap: n
 }
 
 const POSE = 7; // x, y, z, qx, qy, qz, qw
+
+/** Banners: the cloth's weight (kg/m²), constraint passes a step, its points' radius (m: at 0 they fall through the
+ *  land), velocity damping (1/s), the wind's drag on a face (kg/m³), how near a cut (m) faces tear with it, and how
+ *  fast (m/s) a cut drags the cloth it tears through along its way. */
+const CLOTH = { density: 0.3, passes: 3, radius: 0.03, damping: 0.1, drag: 0.6, tear: 0.2, tug: 1 } as const;
+/** Where a banner vertex's position and velocity are in the engine's heap: 20 floats a vertex, position at 4,
+ *  velocity at 8 (both in the body's frame, which sits at the banner's anchor). */
+const VTX = 20, VPOS = 4, VVEL = 8;
+/** A soft body of a banner: which of the banner's faces it holds, those faces by its own vertices, the banner's point
+ *  at each vertex, and where its vertices start in the engine's heap (in floats). */
+type ClothPart = { body: Jolt.Body; faces: number[]; tri: Int32Array; pts: Int32Array; base: number };
+/** A banner: nx × ny points s apart, its top row from its anchor (ax, ay, az) along (ux, uz); its faces (3 points
+ *  each) and which of them still hold; the part that hangs and the part torn off; its points at the last two steps. */
+type Cloth = {
+  nx: number; ny: number; s: number; ax: number; ay: number; az: number; ux: number; uz: number;
+  tri: Int32Array; live: Uint8Array; faces: number[]; hang: ClothPart | null; loose: ClothPart | null;
+  prev: Float64Array; cur: Float64Array;
+};
 
 export class PhysicsWorld {
   private J: JoltModule;
@@ -98,7 +121,7 @@ export class PhysicsWorld {
   /** The world's gravity, as a vector. */
   private g: Jolt.Vec3;
   private ray: Jolt.RRayCast; private raySet: Jolt.RayCastSettings; private rayHit: Jolt.CastRayClosestHitCollisionCollector;
-  private bpMoving: Jolt.DefaultBroadPhaseLayerFilter; private olMoving: Jolt.DefaultObjectLayerFilter;
+  private bpMoving: Jolt.DefaultBroadPhaseLayerFilter; private olMoving: Jolt.DefaultObjectLayerFilter; private seen: Jolt.ObjectLayerPairFilterTable;
   private anyBody: Jolt.BodyFilter; private anyShape: Jolt.ShapeFilter;
   private listener: Jolt.ContactListenerJS;
   /**
@@ -124,22 +147,31 @@ export class PhysicsWorld {
     this.J = J;
     this.ox = ox; this.oy = oy; this.oz = oz;
     const s = new J.JoltSettings();
-    const pair = new J.ObjectLayerPairFilterTable(4);
-    pair.EnableCollision(LAYER.STATIC, LAYER.MOVING);
-    pair.EnableCollision(LAYER.MOVING, LAYER.MOVING);
-    pair.EnableCollision(LAYER.ACTOR, LAYER.MOVING);
-    pair.EnableCollision(LAYER.SENSOR, LAYER.MOVING);
-    pair.EnableCollision(LAYER.SENSOR, LAYER.ACTOR);
+    const table = () => {
+      const t = new J.ObjectLayerPairFilterTable(LAYERS);
+      t.EnableCollision(LAYER.STATIC, LAYER.MOVING);
+      t.EnableCollision(LAYER.MOVING, LAYER.MOVING);
+      t.EnableCollision(LAYER.ACTOR, LAYER.MOVING);
+      t.EnableCollision(LAYER.SENSOR, LAYER.MOVING);
+      t.EnableCollision(LAYER.SENSOR, LAYER.ACTOR);
+      t.EnableCollision(LAYER.CLOTH, LAYER.ACTOR);
+      return t;
+    };
+    // (the queries' pairs leave banners out: a ray goes through one, and waking a box leaves one asleep)
+    this.seen = table();
+    const pair = table();
+    pair.EnableCollision(LAYER.CLOTH, LAYER.MOVING);
     const bpStill = new J.BroadPhaseLayer(0), bpMove = new J.BroadPhaseLayer(1);
-    const bp = new J.BroadPhaseLayerInterfaceTable(4, 2);
+    const bp = new J.BroadPhaseLayerInterfaceTable(LAYERS, 2);
     bp.MapObjectToBroadPhaseLayer(LAYER.STATIC, bpStill);
     bp.MapObjectToBroadPhaseLayer(LAYER.MOVING, bpMove);
     bp.MapObjectToBroadPhaseLayer(LAYER.ACTOR, bpMove);
     bp.MapObjectToBroadPhaseLayer(LAYER.SENSOR, bpMove);
+    bp.MapObjectToBroadPhaseLayer(LAYER.CLOTH, bpMove);
     J.destroy(bpStill); J.destroy(bpMove);
     s.mObjectLayerPairFilter = pair;
     s.mBroadPhaseLayerInterface = bp;
-    s.mObjectVsBroadPhaseLayerFilter = new J.ObjectVsBroadPhaseLayerFilterTable(s.mBroadPhaseLayerInterface, 2, s.mObjectLayerPairFilter, 4);
+    s.mObjectVsBroadPhaseLayerFilter = new J.ObjectVsBroadPhaseLayerFilterTable(s.mBroadPhaseLayerInterface, 2, s.mObjectLayerPairFilter, LAYERS);
     this.jolt = new J.JoltInterface(s);
     J.destroy(s);
     this.sys = this.jolt.GetPhysicsSystem();
@@ -154,7 +186,7 @@ export class PhysicsWorld {
     this.raySet = new J.RayCastSettings();
     this.rayHit = new J.CastRayClosestHitCollisionCollector();
     this.bpMoving = new J.DefaultBroadPhaseLayerFilter(this.jolt.GetObjectVsBroadPhaseLayerFilter(), LAYER.MOVING);
-    this.olMoving = new J.DefaultObjectLayerFilter(this.jolt.GetObjectLayerPairFilter(), LAYER.MOVING);
+    this.olMoving = new J.DefaultObjectLayerFilter(this.seen, LAYER.MOVING);
     this.anyBody = new J.BodyFilter();
     this.anyShape = new J.ShapeFilter();
     this.setGravity(gravity);
@@ -211,8 +243,9 @@ export class PhysicsWorld {
   dispose(): void {
     const J = this.J;
     for (let h = 0; h < this.bodies.length; h++) if (this.bodies[h]) this.remove(h);
+    for (let c = 0; c < this.cloths.length; c++) this.removeCloth(c);
     for (const k of [...this.tables.keys()]) this.dropTable(k);
-    for (const o of [this.v, this.w, this.rv, this.q, this.g, this.ray, this.raySet, this.rayHit, this.bpMoving, this.olMoving, this.anyBody, this.anyShape]) J.destroy(o);
+    for (const o of [this.v, this.w, this.rv, this.q, this.g, this.ray, this.raySet, this.rayHit, this.bpMoving, this.olMoving, this.seen, this.anyBody, this.anyShape]) J.destroy(o);
     J.destroy(this.jolt);
     J.destroy(this.listener);
   }
@@ -420,6 +453,7 @@ export class PhysicsWorld {
         const r = b.GetRotation();
         this.cur[o + 3] = r.GetX(); this.cur[o + 4] = r.GetY(); this.cur[o + 5] = r.GetZ(); this.cur[o + 6] = r.GetW();
       }
+      for (const cl of this.cloths) if (cl) { cl.prev.set(cl.cur); this.clothSync(cl, cl.hang); this.clothSync(cl, cl.loose); }
       this.acc -= PHYS.dt;
       steps++;
     }
@@ -488,6 +522,12 @@ export class PhysicsWorld {
       this.bi.SetPositionAndRotation(b.GetID(), this.rv, this.q, J.EActivation_DontActivate);
     }
     this.ox = ox; this.oy = oy; this.oz = oz;
+    // (a banner's points are in its bodies' frame: moving the bodies to the anchor moves them all)
+    for (const cl of this.cloths) if (cl) for (const part of [cl.hang, cl.loose]) if (part) {
+      this.rv.Set(cl.ax - ox, cl.ay - oy, cl.az - oz);
+      this.q.Set(0, 0, 0, 1);
+      this.bi.SetPositionAndRotation(part.body.GetID(), this.rv, this.q, J.EActivation_DontActivate);
+    }
     if (this.win >= 0 && this.winH) {
       const h = this.winH;
       for (let i = 0; i < h.length; i++) h[i] += dy;
@@ -890,11 +930,269 @@ export class PhysicsWorld {
     return h;
   }
 
+  // ---- banners (cloth) ----
+  private cloths: (Cloth | null)[] = [];
+  private clothSpare: number[] = [];
+
+  /**
+   * Hangs a banner of nx × ny points s apart (m) by its top row, which runs from (x, y, z) along the unit vector
+   * (ux, 0, uz) and is held there; the rest hangs straight down from it. Returns its handle.
+   * shortcut: a hanging banner goes through the land, a ruin's pillar and other banners (actors and moving bodies hold
+   * it back); meeting the land costs about four times the step (≈55 µs a banner, measured), add a CLOTH–STATIC pair if
+   * banners must drape on it.
+   */
+  addCloth(nx: number, ny: number, s: number, x: number, y: number, z: number, ux: number, uz: number): number {
+    const tri = new Int32Array((nx - 1) * (ny - 1) * 6), cur = new Float64Array(nx * ny * 3);
+    for (let j = 0, t = 0; j + 1 < ny; j++) for (let k = 0; k + 1 < nx; k++, t += 6) {
+      const a = j * nx + k, b = a + 1, c = a + nx, d = c + 1;
+      tri[t] = a; tri[t + 1] = c; tri[t + 2] = b; tri[t + 3] = b; tri[t + 4] = c; tri[t + 5] = d;
+    }
+    for (let j = 0; j < ny; j++) for (let k = 0; k < nx; k++) {
+      const o = 3 * (j * nx + k);
+      cur[o] = x + k * s * ux; cur[o + 1] = y - j * s; cur[o + 2] = z + k * s * uz;
+    }
+    const n = tri.length / 3, cl: Cloth = {
+      nx, ny, s, ax: x, ay: y, az: z, ux, uz, tri, live: new Uint8Array(n).fill(1), faces: Array.from(tri),
+      hang: null, loose: null, prev: cur.slice(), cur,
+    };
+    cl.hang = this.clothPart(cl, Array.from({ length: n }, (_, f) => f), false, null, true);
+    const c = this.clothSpare.pop() ?? this.cloths.length;
+    this.cloths[c] = cl;
+    return c;
+  }
+
+  /** Banner `c`'s points (3 numbers each, row by row from the top), between the last two steps as readInterpolated(). */
+  readCloth(c: number, out: Float64Array): Float64Array {
+    const cl = this.cloths[c];
+    if (!cl) return out;
+    const { prev, cur } = cl, a = this.alpha;
+    for (let i = 0; i < cur.length; i++) out[i] = prev[i] + (cur[i] - prev[i]) * a;
+    return out;
+  }
+
+  /** Banner `c`'s faces that still hold: three of its points each (readCloth's order). A new array after each tear. */
+  clothFaces(c: number): readonly number[] { return this.cloths[c]?.faces ?? []; }
+
+  /**
+   * The wind (m/s) on banner `c` for the next step: call it before each step (advance()'s callback). Each face of the
+   * part that hangs is pushed along its normal by the wind across it, less the face's own speed.
+   * shortcut: the part torn off is not blown, give it the same push if rags must tumble in a gale.
+   */
+  clothWind(c: number, wx: number, wy: number, wz: number): void {
+    const cl = this.cloths[c], part = cl?.hang;
+    if (!cl || !part || !part.body.IsActive()) return;
+    const F = this.J.HEAPF32, { tri, pts, base } = part, top = cl.nx;
+    // a face's drag, drag · area · (n̂·rel) · |rel| along n̂, a third to each of its points, each of weight density · s²
+    // (shortcut: the rim's points weigh as much as the middle's, and are blown a little harder for it)
+    const k = CLOTH.drag * PHYS.dt / (6 * CLOTH.density * cl.s * cl.s);
+    for (let f = 0; f < tri.length; f += 3) {
+      const a = base + VTX * tri[f] + VPOS, b = base + VTX * tri[f + 1] + VPOS, d = base + VTX * tri[f + 2] + VPOS;
+      const ex = F[b] - F[a], ey = F[b + 1] - F[a + 1], ez = F[b + 2] - F[a + 2];
+      const fx = F[d] - F[a], fy = F[d + 1] - F[a + 1], fz = F[d + 2] - F[a + 2];
+      const nx = ey * fz - ez * fy, ny = ez * fx - ex * fz, nz = ex * fy - ey * fx, n = Math.hypot(nx, ny, nz);
+      if (n < 1e-9) continue;
+      const V = VVEL - VPOS;
+      const rx = wx - (F[a + V] + F[b + V] + F[d + V]) / 3, ry = wy - (F[a + V + 1] + F[b + V + 1] + F[d + V + 1]) / 3;
+      const rz = wz - (F[a + V + 2] + F[b + V + 2] + F[d + V + 2]) / 3;
+      const g = k * (nx * rx + ny * ry + nz * rz) * Math.hypot(rx, ry, rz) / n;
+      // (never the top row's: a held point moves by its velocity)
+      if (pts[tri[f]] >= top) { F[a + V] += g * nx; F[a + V + 1] += g * ny; F[a + V + 2] += g * nz; }
+      if (pts[tri[f + 1]] >= top) { F[b + V] += g * nx; F[b + V + 1] += g * ny; F[b + V + 2] += g * nz; }
+      if (pts[tri[f + 2]] >= top) { F[d + V] += g * nx; F[d + V + 1] += g * ny; F[d + V + 2] += g * nz; }
+    }
+  }
+
+  /**
+   * Cuts through banner `c`, six numbers each in `cuts` (from x0, y0, z0 to x1, y1, z1): the faces they cross tear,
+   * and those within CLOTH.tear m of where they crossed; what no longer hangs from the top row falls as a soft body of
+   * its own, which meets the land and crates and sleeps once still. False: none crossed it.
+   */
+  tearCloth(c: number, cuts: readonly number[]): boolean {
+    const cl = this.cloths[c];
+    if (!cl) return false;
+    const { tri, live, cur } = cl, nf = live.length, np = cl.nx * cl.ny, torn = new Uint8Array(np);
+    const tear = (f: number) => { live[f] = 0; torn[tri[3 * f]] = torn[tri[3 * f + 1]] = torn[tri[3 * f + 2]] = 1; };
+    // (each hit: the face crossed and where)
+    const hits: number[] = [];
+    let first = -1;
+    for (let q = 0; q < cuts.length; q += 6) {
+      const x0 = cuts[q], y0 = cuts[q + 1], z0 = cuts[q + 2], x1 = cuts[q + 3], y1 = cuts[q + 4], z1 = cuts[q + 5];
+      for (let f = 0; f < nf; f++) {
+        if (!live[f]) continue;
+        const t = crossing(cur, tri[3 * f], tri[3 * f + 1], tri[3 * f + 2], x0, y0, z0, x1, y1, z1);
+        if (t < 0) continue;
+        if (first < 0) first = q;
+        hits.push(f, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, z0 + (z1 - z0) * t);
+      }
+    }
+    if (!hits.length) return false;
+    for (let h = 0; h < hits.length; h += 4) tear(hits[h]);
+    for (let f = 0; f < nf; f++) {
+      if (!live[f]) continue;
+      let cx = 0, cy = 0, cz = 0;
+      for (let e = 0; e < 3; e++) { const p = 3 * tri[3 * f + e]; cx += cur[p] / 3; cy += cur[p + 1] / 3; cz += cur[p + 2] / 3; }
+      for (let h = 0; h < hits.length; h += 4) {
+        if ((cx - hits[h + 1]) ** 2 + (cy - hits[h + 2]) ** 2 + (cz - hits[h + 3]) ** 2 < CLOTH.tear ** 2) { tear(f); break; }
+      }
+    }
+    // the torn edges are dragged along the first cut that crossed: without it a piece cut off a flat banner in still air
+    // lands standing on its edge, balanced
+    const dx = cuts[first + 3] - cuts[first], dy = cuts[first + 4] - cuts[first + 1], dz = cuts[first + 5] - cuts[first + 2];
+    const l = Math.hypot(dx, dy, dz);
+    this.regroup(cl, torn, CLOTH.tug * dx / l, CLOTH.tug * dy / l, CLOTH.tug * dz / l);
+    return true;
+  }
+
+  /**
+   * A level slice through banner `c` at height `y`, as a blade sweeps out from (x, z) along (fx, fz) (a unit vector):
+   * the faces it passes through within `reach` m and within `cos` of that way tear, and what no longer hangs falls as
+   * with tearCloth. False: it passed through none.
+   */
+  sliceCloth(c: number, x: number, y: number, z: number, fx: number, fz: number, reach: number, cos: number): boolean {
+    const cl = this.cloths[c];
+    if (!cl) return false;
+    const { tri, live, cur } = cl, torn = new Uint8Array(cl.nx * cl.ny);
+    let any = false;
+    for (let f = 0; f < live.length; f++) {
+      if (!live[f]) continue;
+      let up = 0, cx = 0, cz = 0;
+      for (let e = 0; e < 3; e++) { const p = 3 * tri[3 * f + e]; if (cur[p + 1] >= y) up++; cx += cur[p] / 3; cz += cur[p + 2] / 3; }
+      // (only the faces across the plane: those left are wholly above it or below, share no point, so all below comes away)
+      if (up === 0 || up === 3) continue;
+      const rx = cx - x, rz = cz - z, d = Math.hypot(rx, rz);
+      if (d > reach || (d > 1e-6 && (rx * fx + rz * fz) / d < cos)) continue;
+      live[f] = 0; torn[tri[3 * f]] = torn[tri[3 * f + 1]] = torn[tri[3 * f + 2]] = 1; any = true;
+    }
+    if (!any) return false;
+    this.regroup(cl, torn, CLOTH.tug * fx, 0, CLOTH.tug * fz);
+    return true;
+  }
+
+  /** After faces of `cl` tore (`torn`: their points): its parts made anew, the torn points but the top row given (tx, ty, tz) m/s. */
+  private regroup(cl: Cloth, torn: Uint8Array, tx: number, ty: number, tz: number): void {
+    const { tri, live } = cl, nf = live.length, np = cl.nx * cl.ny;
+    // what still hangs: the faces joined (through faces) to the top row
+    const root = Int32Array.from({ length: np }, (_, i) => i);
+    const find = (i: number): number => { while (root[i] !== i) i = root[i] = root[root[i]]; return i; };
+    for (let f = 0; f < nf; f++) if (live[f]) {
+      const a = find(tri[3 * f]);
+      for (let e = 1; e < 3; e++) { const b = find(tri[3 * f + e]); if (b !== a) root[b] = a; }
+    }
+    const held = new Uint8Array(np);
+    for (let k = 0; k < cl.nx; k++) held[find(k)] = 1;
+    const hang: number[] = [], loose: number[] = [];
+    cl.faces = [];
+    for (let f = 0; f < nf; f++) if (live[f]) {
+      (held[find(tri[3 * f])] ? hang : loose).push(f);
+      cl.faces.push(tri[3 * f], tri[3 * f + 1], tri[3 * f + 2]);
+    }
+    const same = (part: ClothPart | null, ids: number[]) => (part ? part.faces : []).join() === ids.join();
+    const oldHang = cl.hang, oldLoose = cl.loose;
+    if (same(oldHang, hang) && same(oldLoose, loose)) return;
+    // the parts are made anew from where their points are and how fast they go
+    // shortcut: a new part's bounds are its points at rest until its first step, so it may miss a body for that step
+    const state = new Float64Array(np * 6);
+    this.clothSave(oldHang, state); this.clothSave(oldLoose, state);
+    for (let p = cl.nx; p < np; p++) if (torn[p]) { state[6 * p + 3] += tx; state[6 * p + 4] += ty; state[6 * p + 5] += tz; }
+    if (!same(oldHang, hang)) { cl.hang = this.clothPart(cl, hang, false, state, oldHang ? oldHang.body.IsActive() : true); this.dropPart(oldHang); }
+    if (!same(oldLoose, loose)) { cl.loose = this.clothPart(cl, loose, true, state, true); this.dropPart(oldLoose); }
+  }
+
+  /** Wakes banner `c` (on) or puts it to sleep: asleep, it is not stepped and the wind does not stir it. Call it on a
+   *  change only. What was torn off it is left alone: it sleeps on its own once still, and wakes when something meets it
+   *  (put to sleep in the air it would hang there; woken off the land, fall through). */
+  wakeCloth(c: number, on: boolean): void {
+    const part = this.cloths[c]?.hang;
+    if (!part) return;
+    if (on) this.bi.ActivateBody(part.body.GetID()); else this.bi.DeactivateBody(part.body.GetID());
+  }
+
+  /** Takes banner `c`, and what was torn off it, out of the world; its handle is given out again. */
+  removeCloth(c: number): void {
+    const cl = this.cloths[c];
+    if (!cl) return;
+    this.dropPart(cl.hang); this.dropPart(cl.loose);
+    this.cloths[c] = null;
+    this.clothSpare.push(c);
+  }
+
+  /** A soft body of banner `cl`'s faces `ids` (none: null). Its points start where `state` has them (clothSave's), else
+   *  hanging at rest; a loose part meets the land and crates and sleeps once still, a hanging one meets actors and
+   *  moving bodies only. */
+  private clothPart(cl: Cloth, ids: number[], loose: boolean, state: Float64Array | null, wake: boolean): ClothPart | null {
+    if (!ids.length) return null;
+    const J = this.J, { nx, s, tri } = cl, vert = new Int32Array(nx * cl.ny).fill(-1), pts: number[] = [];
+    for (const f of ids) for (let e = 0; e < 3; e++) vert[tri[3 * f + e]] = 0;
+    for (let p = 0; p < vert.length; p++) if (vert[p] === 0) { vert[p] = pts.length; pts.push(p); }
+    // (the shared settings are counted references, freed with the body: never destroyed here)
+    const ss = new J.SoftBodySharedSettings(), v = new J.SoftBodySharedSettingsVertex();
+    for (const p of pts) {
+      const k = p % nx, j = (p - k) / nx;
+      v.mPosition.x = k * s * cl.ux; v.mPosition.y = -j * s; v.mPosition.z = k * s * cl.uz;
+      v.mInvMass = j === 0 ? 0 : 1 / (CLOTH.density * s * s);
+      ss.mVertices.push_back(v);
+    }
+    J.destroy(v);
+    const own = new Int32Array(ids.length * 3);
+    ids.forEach((f, i) => {
+      for (let e = 0; e < 3; e++) own[3 * i + e] = vert[tri[3 * f + e]];
+      const face = new J.SoftBodySharedSettingsFace(own[3 * i], own[3 * i + 1], own[3 * i + 2], 0);
+      ss.AddFace(face);
+      J.destroy(face);
+    });
+    const at = new J.SoftBodySharedSettingsVertexAttributes();
+    at.mCompliance = 0; at.mShearCompliance = 0; at.mBendCompliance = 0.002;
+    at.mLRAType = J.SoftBodySharedSettings_ELRAType_GeodesicDistance; at.mLRAMaxDistanceMultiplier = 1;
+    ss.CreateConstraints(at, 1, J.SoftBodySharedSettings_EBendType_Distance, 0.1);
+    J.destroy(at);
+    ss.Optimize();
+    this.rv.Set(cl.ax - this.ox, cl.ay - this.oy, cl.az - this.oz);
+    this.q.Set(0, 0, 0, 1);
+    const cs = new J.SoftBodyCreationSettings(ss, this.rv, this.q, loose ? LAYER.MOVING : LAYER.CLOTH);
+    cs.mUpdatePosition = false; cs.mNumIterations = CLOTH.passes; cs.mAllowSleeping = loose;
+    cs.mVertexRadius = CLOTH.radius; cs.mLinearDamping = CLOTH.damping; cs.mUserData = 0;
+    const body = this.bi.CreateSoftBody(cs);
+    J.destroy(cs);
+    const mp = J.castObject(body.GetMotionProperties(), J.SoftBodyMotionProperties);
+    const base = J.getPointer(mp.GetVertex(0)) >> 2, F = J.HEAPF32;
+    if (state) for (let m = 0; m < pts.length; m++) {
+      const o = base + VTX * m, p = 6 * pts[m];
+      for (let e = 0; e < 3; e++) { F[o + VPOS + e] = state[p + e]; F[o + VVEL + e] = state[p + 3 + e]; }
+    }
+    this.bi.AddBody(body.GetID(), wake ? J.EActivation_Activate : J.EActivation_DontActivate);
+    return { body, faces: ids, tri: own, pts: Int32Array.from(pts), base };
+  }
+
+  /** Part `part`'s points as it last stepped (if it did) into its banner's present. */
+  private clothSync(cl: Cloth, part: ClothPart | null): void {
+    if (!part || !part.body.IsActive()) return;
+    const F = this.J.HEAPF32, { pts, base } = part, cur = cl.cur;
+    for (let m = 0; m < pts.length; m++) {
+      const o = base + VTX * m + VPOS, p = 3 * pts[m];
+      cur[p] = F[o] + cl.ax; cur[p + 1] = F[o + 1] + cl.ay; cur[p + 2] = F[o + 2] + cl.az;
+    }
+  }
+
+  /** Where part `part`'s points are (in its frame) and how fast they go, 6 numbers a banner point, into `out`. */
+  private clothSave(part: ClothPart | null, out: Float64Array): void {
+    if (!part) return;
+    const F = this.J.HEAPF32;
+    for (let m = 0; m < part.pts.length; m++) {
+      const o = part.base + VTX * m, p = 6 * part.pts[m];
+      for (let e = 0; e < 3; e++) { out[p + e] = F[o + VPOS + e]; out[p + 3 + e] = F[o + VVEL + e]; }
+    }
+  }
+
+  private dropPart(part: ClothPart | null): void {
+    if (!part) return;
+    this.bi.RemoveBody(part.body.GetID());
+    this.bi.DestroyBody(part.body.GetID());
+  }
+
   /** Bytes of the engine's heap in use (of a fixed 128 MB): for leak tests. */
   memoryUsed(): number { return this.jolt.sGetTotalMemory() - this.jolt.sGetFreeMemory(); }
 }
 
-/** The land's heights for setWindow(): n × n samples s apart from (x0, z0), less oy, by the world's own function. */
 /** A unit vector square to the unit vector (x, y, z). */
 function across(x: number, y: number, z: number): [number, number, number] {
   // (across it and the world's axis it lies least along)
@@ -904,6 +1202,25 @@ function across(x: number, y: number, z: number): [number, number, number] {
   return [cx / l, cy / l, cz / l];
 }
 
+/** Where the segment (x0, y0, z0)→(x1, y1, z1) crosses the triangle of points a, b, c of `p` (3 numbers each): how far
+ *  along it (0–1), or −1 if it misses. */
+function crossing(p: Float64Array, a: number, b: number, c: number, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number {
+  const ax = p[3 * a], ay = p[3 * a + 1], az = p[3 * a + 2];
+  const ex = p[3 * b] - ax, ey = p[3 * b + 1] - ay, ez = p[3 * b + 2] - az;
+  const fx = p[3 * c] - ax, fy = p[3 * c + 1] - ay, fz = p[3 * c + 2] - az;
+  const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
+  // (Möller–Trumbore)
+  const hx = dy * fz - dz * fy, hy = dz * fx - dx * fz, hz = dx * fy - dy * fx, det = ex * hx + ey * hy + ez * hz;
+  if (Math.abs(det) < 1e-12) return -1;
+  const sx = x0 - ax, sy = y0 - ay, sz = z0 - az, u = (sx * hx + sy * hy + sz * hz) / det;
+  if (u < -1e-6 || u > 1 + 1e-6) return -1;
+  const qx = sy * ez - sz * ey, qy = sz * ex - sx * ez, qz = sx * ey - sy * ex, v = (dx * qx + dy * qy + dz * qz) / det;
+  if (v < -1e-6 || u + v > 1 + 1e-6) return -1;
+  const t = (fx * qx + fy * qy + fz * qz) / det;
+  return t < -1e-6 || t > 1 + 1e-6 ? -1 : Math.min(1, Math.max(0, t));
+}
+
+/** The land's heights for setWindow(): n × n samples s apart from (x0, z0), less oy, by the world's own function. */
 export function sampleWindow(elevation: (x: number, z: number) => number, x0: number, z0: number, n: number, s: number, oy: number): Float32Array {
   const h = new Float32Array(n * n);
   for (let zi = 0; zi < n; zi++) for (let xi = 0; xi < n; xi++) h[zi * n + xi] = elevation(x0 + xi * s, z0 + zi * s) - oy;

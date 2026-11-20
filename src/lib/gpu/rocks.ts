@@ -5,15 +5,15 @@
  * ROCK_CAP instances each), the buckets' indirect draw arguments and the tiers' parameters. Per frame:
  *   setFrame(fp)   the tiers' lattices round the camera (each cell's absolute index, the camera's share of
  *                  one), the draw arguments afresh (no instances), and the CPU's rocks (fp.rocks, rocks/field.ts
- *                  packRocks): the box of cells it owns round the hero, the cells taken, its list
+ *                  packRocks): the box of cells it owns round the hero, the cells taken, its list, the banners' cloth
  *   encode(enc)    the scatter, a thread a cell of every tier, and the CPU's list, a thread a rock
- *   draw(pass)     one indirect draw a bucket, in the main pass
+ *   draw(pass)     one indirect draw a bucket, then the banners in one indexed draw, in the main pass
  */
 
 import { ROCK_KINDS, ROCK_LODS, ROCK_VERTEX_BYTES } from '../rocks/models';
 import type { FrameParams } from './frame';
 import { stamped } from './profile';
-import { ROCK_BUCKETS, ROCK_CAP, ROCK_INSTANCE_BYTES, ROCK_LIST_CAP, ROCK_MESHES, ROCK_N, ROCK_PARAMS_VEC4, ROCK_PROP_KIND, ROCK_TAKEN_CAP, ROCK_TIERS } from '../rocks/tiers';
+import { CLOTH_IDX_CAP, CLOTH_VERT_CAP, ROCK_BUCKETS, ROCK_CAP, ROCK_INSTANCE_BYTES, ROCK_LIST_CAP, ROCK_MESHES, ROCK_N, ROCK_PARAMS_VEC4, ROCK_PROP_KIND, ROCK_TAKEN_CAP, ROCK_TIERS } from '../rocks/tiers';
 import { rockModels } from './rocks.wgsl';
 
 export class Rocks {
@@ -36,6 +36,12 @@ export class Rocks {
   private shadowPipe: GPURenderPipeline | null = null;
   private scatterBind!: GPUBindGroup;
   private drawBind!: GPUBindGroup;
+  /** The banners' points and faces' corners (the frame's cloth, as packRocks left it) and how many corners are drawn. */
+  private clothV: GPUBuffer;
+  private clothI: GPUBuffer;
+  private nClothIdx = 0;
+  private clothPipe!: GPURenderPipeline;
+  private clothShadowPipe: GPURenderPipeline | null = null;
   /** Density multiplier of every tier (1: as the biomes say). */
   density = 1;
 
@@ -45,6 +51,8 @@ export class Rocks {
     const m = rockModels();
     this.vbuf = device.createBuffer({ size: m.vertices.byteLength, usage: B.VERTEX | B.COPY_DST });
     device.queue.writeBuffer(this.vbuf, 0, m.vertices);
+    this.clothV = device.createBuffer({ size: CLOTH_VERT_CAP * ROCK_VERTEX_BYTES, usage: B.VERTEX | B.COPY_DST });
+    this.clothI = device.createBuffer({ size: CLOTH_IDX_CAP * 4, usage: B.INDEX | B.COPY_DST });
     this.inst = device.createBuffer({ size: ROCK_BUCKETS * ROCK_CAP * ROCK_INSTANCE_BYTES, usage: B.STORAGE | B.COPY_SRC });
     this.args = device.createBuffer({ size: ROCK_BUCKETS * 16, usage: B.STORAGE | B.INDIRECT | B.COPY_DST | B.COPY_SRC });
     this.params = device.createBuffer({ size: this.pdata.byteLength, usage: B.STORAGE | B.COPY_DST });
@@ -92,7 +100,14 @@ export class Rocks {
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBiasSlopeScale: 2 },
     }) : Promise.resolve(null);
-    [this.scatterPipe, this.listPipe, this.drawPipe] = await Promise.all([
+    // (the banners: their own points, chunk-local, no instances, so group 0 alone)
+    const clothShadowP = shadowLayout ? d.createRenderPipelineAsync({
+      layout: d.createPipelineLayout({ bindGroupLayouts: [shadowLayout] }),
+      vertex: { module, entryPoint: 'vsClothShadow', buffers: [vertex] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBiasSlopeScale: 2 },
+    }) : Promise.resolve(null);
+    [this.scatterPipe, this.listPipe, this.drawPipe, this.clothPipe] = await Promise.all([
       d.createComputePipelineAsync({
         layout: d.createPipelineLayout({ bindGroupLayouts: [computeLayout, scatterLayout] }),
         compute: { module, entryPoint: 'rockScatter' },
@@ -107,8 +122,14 @@ export class Rocks {
         fragment: { module, entryPoint: 'fsRock', targets: target },
         primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: depth, multisample,
       }),
+      d.createRenderPipelineAsync({
+        layout: d.createPipelineLayout({ bindGroupLayouts: [renderLayout] }),
+        vertex: { module, entryPoint: 'vsCloth', buffers: [vertex] },
+        fragment: { module, entryPoint: 'fsRock', targets: target },
+        primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: depth, multisample,
+      }),
     ]);
-    this.shadowPipe = await shadowP;
+    [this.shadowPipe, this.clothShadowPipe] = await Promise.all([shadowP, clothShadowP]);
     this.scatterBind = d.createBindGroup({
       layout: scatterLayout,
       entries: [
@@ -147,6 +168,11 @@ export class Rocks {
     this.device.queue.writeBuffer(this.params, 0, this.pdata, 0, (z + ROCK_TIERS.length * 4 + nTaken * 4) * 4);
     if (rf && this.nList) this.device.queue.writeBuffer(this.list, 0, rf.list, 0, this.nList * 64);
     this.device.queue.writeBuffer(this.args, 0, this.argsTemplate);
+    this.nClothIdx = rf ? rf.nClothIdx : 0;
+    if (rf && this.nClothIdx) {
+      this.device.queue.writeBuffer(this.clothV, 0, rf.cloth, 0, rf.nCloth * ROCK_VERTEX_BYTES);
+      this.device.queue.writeBuffer(this.clothI, 0, rf.clothIdx, 0, this.nClothIdx);
+    }
   }
 
   encode(enc: GPUCommandEncoder, group0: GPUBindGroup): void {
@@ -175,6 +201,16 @@ export class Rocks {
       pass.setBindGroup(1, this.drawBind, this.offsets, b, 1);
       pass.drawIndirect(this.args, b * 16);
     }
+    this.drawCloth(pass, this.clothShadowPipe);
+  }
+
+  /** The banners with pipeline p (group 0 already set): one indexed draw of the frame's cloth. */
+  private drawCloth(pass: GPURenderPassEncoder, p: GPURenderPipeline | null): void {
+    if (!p || !this.nClothIdx) return;
+    pass.setPipeline(p);
+    pass.setVertexBuffer(0, this.clothV);
+    pass.setIndexBuffer(this.clothI, 'uint32');
+    pass.drawIndexed(this.nClothIdx);
   }
 
   /** Is bucket b a crate's or a barrel's on a frame with none (nothing to draw)? */
@@ -191,6 +227,7 @@ export class Rocks {
       pass.setBindGroup(1, this.drawBind, this.offsets, b, 1);
       pass.drawIndirect(this.args, b * 16);
     }
+    this.drawCloth(pass, this.clothPipe);
   }
 
   /** Instances drawn last frame per kind (debug readback; waits for the GPU). */
@@ -228,6 +265,6 @@ export class Rocks {
   }
 
   destroy(): void {
-    for (const b of [this.vbuf, this.inst, this.args, this.params, this.list]) b.destroy();
+    for (const b of [this.vbuf, this.inst, this.args, this.params, this.list, this.clothV, this.clothI]) b.destroy();
   }
 }

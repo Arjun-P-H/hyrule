@@ -97,11 +97,12 @@ test('a crate floating asleep, shoved, drifts off and comes to rest floating aga
   // (as the game shoves a thing: moving again, at 2 m/s)
   b.state = 'flying'; b.still = 0; b.vx = 2;
   let woke = false;
-  const log = await run(600, () => { woke ||= ses.world.isActive(ses.rocks.handle(b)!); });
+  const log = await run(600, () => { woke ||= ses.world.isActive(ses['rocks'].handle(b)!); });
   expect(log).toEqual([]);
   expect(woke).toBe(true);
   expect(b.x - x0).toBeGreaterThan(0.3);
-  expect(b.state).toBe('loose');
+  // (b.state was set 'flying' above; the engine has moved it on since)
+  expect(b.state as string).toBe('loose');
   expect(Math.abs(b.y - WATER)).toBeLessThan(b.reach);
   ses.dispose();
 }, 30000);
@@ -123,7 +124,7 @@ test('a crate let fall into a river is carried downstream by the current, afloat
   const b = fall(PROP_TIER, ROCK_PROP_KIND, 0.8, RX, RZ);
   let lowest = Infinity, highest = -Infinity;
   const log = await run(300, () => {
-    if (ses.rocks.handle(b) === undefined) return;
+    if (ses['rocks'].handle(b) === undefined) return;
     const w = surfaceAt(b.x, b.z, SEED, out)[1];
     lowest = Math.min(lowest, b.y - w); highest = Math.max(highest, b.y - w);
   });
@@ -159,7 +160,7 @@ test('a crate drifting down a river keeps bobbing on it (the engine\'s buoyancy 
   const b = fall(PROP_TIER, ROCK_PROP_KIND, 0.8, RX, RZ);
   await run(420);
   const out: [number, number] = [0, 0], rel: number[] = [];
-  await run(150, () => { if (ses.rocks.handle(b) !== undefined) rel.push(b.y - surfaceAt(b.x, b.z, SEED, out)[1]); });
+  await run(150, () => { if (ses['rocks'].handle(b) !== undefined) rel.push(b.y - surfaceAt(b.x, b.z, SEED, out)[1]); });
   const range = Math.max(...rel) - Math.min(...rel);
   console.log(`river bob: ${range.toFixed(3)} m up and down over the last 2.5 s`);
   expect(rel.length).toBe(150);
@@ -184,8 +185,8 @@ test('the hero standing on a floating crate presses it lower in the water, and i
   expect(b.state).toBe('loose');
   const y0 = b.y, h: Stander = { x: b.x, y: b.y + b.height, z: b.z, vx: 0, vz: 0, yaw: 0 };
   let woke = false;
-  for (let i = 0; i < 300; i++) { stand(ses, h); woke ||= ses.world.isActive(ses.rocks.handle(b)!); }
-  console.log(`weight: crate ${ses.world.mass(ses.rocks.handle(b)!).toFixed(0)} kg; ${(y0 - WATER).toFixed(2)} m from the water line alone, ${(b.y - WATER).toFixed(2)} m with the hero on it (feet ${(h.y - WATER).toFixed(2)} m)`);
+  for (let i = 0; i < 300; i++) { stand(ses, h); woke ||= ses.world.isActive(ses['rocks'].handle(b)!); }
+  console.log(`weight: crate ${ses.world.mass(ses['rocks'].handle(b)!).toFixed(0)} kg; ${(y0 - WATER).toFixed(2)} m from the water line alone, ${(b.y - WATER).toFixed(2)} m with the hero on it (feet ${(h.y - WATER).toFixed(2)} m)`);
   expect(woke).toBe(true);
   expect(freeRocks()).toContain(b);
   expect(b.y).toBeLessThan(y0 - 0.05);

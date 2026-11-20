@@ -17,9 +17,10 @@ import { ROCK_MSG, addFree, dropRock, freeRocks, looseBody, movedRock, rockMeet,
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies } from './rocks';
 import { Joints, hang, type Cable, type Link, type Pin } from './joints';
-import { DRAW, HOIST, LIFT, PLATE, PORT, Props, ROPE, WHEEL, ZIP } from './props';
+import { DRAW, HOIST, LIFT, PLATE, PORT, Props, ROPE, STANDARD, WHEEL, ZIP } from './props';
 import { Rewinds, viewPick } from './rewind';
 import { Forces } from './forces';
+import { Banners } from './banners';
 import { portalPass, type PortalPair } from './portalPass';
 import { PROP_TIER, ROCK_PROP_KIND } from '../rocks/tiers';
 import { worldOf } from '../world';
@@ -133,6 +134,7 @@ export class PhysicsSession {
   private stuck: Joints;
   private rewinds: Rewinds;
   private forces: Forces;
+  private banners: Banners;
   /** The linked portals objects pass through (the game sets it each frame; a pair with no `b` is skipped). */
   portals: readonly PortalPair[] = [];
   /** The rock the last stepRock() put through a portal, or null: its path that frame is no line (the game tests no hit along it). */
@@ -210,6 +212,8 @@ export class PhysicsSession {
   // (a limited force, not a kinematic hero: the big crate and a stack must not move by walking)
   private push = (): void => {
     this.rewinds.step(this.propsNow, this.isPuppet);
+    // (the banners first: the gust's step counts its time down)
+    this.banners.blow(PHYS.dt, this.forces);
     this.forces.step(PHYS.dt, this.propsNow, this.skipForce);
     this.rocks.buoy(PHYS.dt, this.propsNow, this.beingRewound, this.clock);
     this.turnWheels();
@@ -260,7 +264,7 @@ export class PhysicsSession {
     this.props = new Props(seed, (b, p) => {
       this.stuck.pin(b, p);
       if (isHoistDeck(b)) { this.hoists.set(b, { rise: p.hi, up: false, go: false, j: -1 }); return; }
-      if (b.ix >= PORT.from && b.ix < DRAW.from) {
+      if (b.ix >= PORT.from && b.ix < STANDARD.from) {
         const key = b.ix - PORT.from + ',' + (b.iz >> 1), g = this.ports.get(key) ?? { up: false, j: -1 };
         if (b.iz & 1) g.plate = { b, s: -1, on: -1, felt: false }; else g.b = b;
         this.ports.set(key, g);
@@ -280,6 +284,7 @@ export class PhysicsSession {
     this.stuck = new Joints(this.world, this.rocks, CART.friction, STICK.strength);
     this.rewinds = new Rewinds(this.world, this.rocks, (b) => this.stuck.group(b));
     this.forces = new Forces(this.world, this.rocks);
+    this.banners = new Banners(this.world, seed);
     // (what the hero stands on, another player's object and a limp body pass)
     this.world.admit = (o, ah, speed) => {
       const b = this.rocks.rock(o);
@@ -316,6 +321,7 @@ export class PhysicsSession {
     // (every frame: its body can be a new one)
     for (const b of this.light) { const h = this.rocks.handle(b); if (h !== undefined) w.setGravityFactor(h, 0); }
     this.props.near(x, z);
+    this.banners.near(x, z);
     // (at rest it has harmed no one yet: rewound, conjured or once another player's, its next knock harms as a camp crate's does)
     for (const b of freeRocks()) if (b.tier === PROP_TIER && b.state === 'loose') { b.struck = 0; this.rocks.ensure(b); }
     this.judge(this.heroPush, hero, wall, m);
@@ -390,6 +396,7 @@ export class PhysicsSession {
     for (const l of this.limps) if (l.body.live && this.clock - l.readAt > 0.1) { l.body.dispose(); l.owner = null; }
     this.obstacles.sweep(dt);
     this.drawRopes();
+    this.banners.draw();
   }
 
   /**
@@ -997,11 +1004,14 @@ export class PhysicsSession {
   }
 
   /**
-   * A stroke from (x0, y0, z0) to (x1, y1, z1) (a blade's swing, an arrow's step): a rope bridge's rope it meets is
-   * cut, and with it every rope of that bridge across the same gap (each half then hangs from its bank). True if it
-   * cut one; the others are told.
+   * A stroke from (x0, y0, z0) to (x1, y1, z1) (a blade's swing, an arrow's step): a banner it meets tears (a level
+   * stroke, a blade's, slices it chest high), and a rope bridge's rope it meets is cut, and with it every rope of that
+   * bridge across the same gap (each half then hangs from its bank). True if it cut or tore one; the others are told of
+   * a bridge.
    */
   cut(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean {
+    // shortcut: the others are not told of a tear (their banners hang whole); send the tears if they should be seen
+    const torn = this.banners.cut(x0, y0, z0, x1, y1, z1);
     const r = this.stuck.ropeAt(x0, y0, z0, x1, y1, z1, CUT.rad);
     if (!r?.gaps) {
       // (or a zipline's cable: its trolley falls, the hero hung from it with it)
@@ -1011,7 +1021,7 @@ export class PhysicsSession {
       // (or a counterweight lift's rope: its deck sinks to its foot, its weight drops to its own)
       const d = b ? null : this.stuck.unpulley(x0, y0, z0, x1, y1, z1, CUT.rad), g = d && this.hoists.get(d);
       if (g) { g.go = false; g.j = -1; }
-      return b !== null || d !== null;
+      return torn || b !== null || d !== null;
     }
     this.cutAt(r.b, r.gaps[0], true);
     return true;
@@ -1096,6 +1106,7 @@ export class PhysicsSession {
     this.stop();
     ropeLines.length = 0;
     for (const l of this.limps) l.body.dispose();
+    this.banners.dispose();
     this.world.dispose();
   }
 }

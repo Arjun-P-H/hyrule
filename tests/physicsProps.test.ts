@@ -5,10 +5,11 @@ import { dropRock, freeRocks, resetRocks, type RockBody } from '../src/lib/rocks
 import { PROP_TIER } from '../src/lib/rocks/tiers';
 import { elevation, surfaceAt } from '../src/lib/terrainMath';
 import { worldOf, worldSeed } from '../src/lib/world';
-import { PROPS, Props } from '../src/lib/physics/props';
+import { DRAW, PROPS, Props, STANDARD } from '../src/lib/physics/props';
 
 const camp = spawnCamp(SEED)!;
-const props = () => freeRocks().filter((b) => b.tier === PROP_TIER);
+/** The crates and barrels in play (not a camp standard's pole and bar: physicsBanners.test.ts has those). */
+const props = () => freeRocks().filter((b) => b.tier === PROP_TIER && (b.ix < STANDARD.from || b.ix >= DRAW.from));
 beforeEach(() => resetRocks());
 
 test('the spawn has a camp (the tests below stand on it)', () => { expect(camp).not.toBeNull(); });

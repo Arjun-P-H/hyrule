@@ -24,7 +24,7 @@ import { ruinSiteAt } from '../ruins';
 import { elevation, hash3, hashU, landRegions, surfaceAt, vnoise } from '../terrainMath';
 import { worldOf } from '../world';
 import { ROCK_KINDS, ROCK_LODS, ROCK_VERTEX_BYTES, buildRockModels } from './models';
-import { ROCK_EXTENT, PROP_TIER, ROCK_PROP_KIND, ROCK_LIST_CAP, ROCK_SOLID_FROM, ROCK_TAKEN_CAP, ROCK_TIERS, ROCK_ZONE } from './tiers';
+import { CLOTH_IDX_CAP, CLOTH_VERT_CAP, ROCK_EXTENT, PROP_TIER, ROCK_PROP_KIND, ROCK_LIST_CAP, ROCK_SOLID_FROM, ROCK_TAKEN_CAP, ROCK_TIERS, ROCK_ZONE } from './tiers';
 
 type RockState = 'ground' | 'loose' | 'carried' | 'flying' | 'rolling';
 
@@ -709,10 +709,16 @@ function bounceOff(b: RockBody, x: number, z: number, min: number): void {
  * (rocks.wgsl.ts RockSrc, 16 words each: chunk-local x, y or the lift over the land, z, size; the turn; the axes'
  * scale, 0; tier, kind, random number, 1: on its cell (the GPU sets it on its land) or 0: where it is).
  */
-export type RockFrame = { zone: Int32Array; taken: Int32Array; nTaken: number; list: ArrayBuffer; nList: number; nProps: number };
+export type RockFrame = {
+  zone: Int32Array; taken: Int32Array; nTaken: number; list: ArrayBuffer; nList: number; nProps: number;
+  /** The banners: their points (ROCK_VERTEX_BYTES each, rocks.wgsl.ts vsCloth: chunk-local x, y, z; the normal; where on the cloth, across and down) and their faces' corners. */
+  cloth: ArrayBuffer; nCloth: number; clothIdx: Uint32Array<ArrayBuffer>; nClothIdx: number;
+};
 
 export function createRockFrame(): RockFrame {
-  return { zone: new Int32Array(ROCK_TIERS.length * 4), taken: new Int32Array(ROCK_TAKEN_CAP * 4), nTaken: 0, list: new ArrayBuffer(ROCK_LIST_CAP * 64), nList: 0, nProps: 0 };
+  return { zone: new Int32Array(ROCK_TIERS.length * 4), taken: new Int32Array(ROCK_TAKEN_CAP * 4), nTaken: 0, list: new ArrayBuffer(ROCK_LIST_CAP * 64), nList: 0, nProps: 0,
+    cloth: new ArrayBuffer(CLOTH_VERT_CAP * ROCK_VERTEX_BYTES), nCloth: 0, clothIdx: new Uint32Array(CLOTH_IDX_CAP), nClothIdx: 0,
+  };
 }
 
 /**
@@ -720,6 +726,13 @@ export function createRockFrame(): RockFrame {
  * session each frame (Joints.strands and its own), drawn by packRocks (docs/PHYSICS.md, "Ropes drawn").
  */
 export const ropeLines: number[] = [];
+/**
+ * The banners to draw this frame: each one's points (3 numbers each, world m, row by row from the top, `nx` a row) and
+ * its faces (three points each); filled by the physics session each frame (Banners.draw), drawn by packRocks
+ * (docs/PHYSICS.md, "Banners").
+ */
+export const clothDrawn: Array<{ pts: Float64Array; faces: readonly number[]; nx: number }> = [];
+const clothN = new Float64Array(CLOTH_VERT_CAP * 3);
 /** A rope drawn: `thick` m across, a barrel `barrel` m round at its unit height (models.ts buildProp), none past `far` m of the camera. */
 const ROPE_DRAWN = { thick: 0.035, barrel: 0.38, far: 160 };
 const ROPE_KIND = ROCK_KINDS.indexOf('barrel');
@@ -782,5 +795,34 @@ export function packRocks(camX: number, camZ: number, out: RockFrame, t = 0): Ro
   }
   out.nList = m;
   out.nProps = props;
+  // the banners, whole or not at all: each point chunk-local, its normal the sum of its faces' (each as big as the face)
+  const cf = new Float32Array(out.cloth), cn = new Int8Array(out.cloth), cu = new Uint8Array(out.cloth), N = clothN, I = out.clothIdx;
+  let nv = 0, ni = 0;
+  for (const { pts, faces, nx } of clothDrawn) {
+    const np = pts.length / 3, ny = np / nx, B = 3 * nv;
+    if (nv + np > CLOTH_VERT_CAP || ni + faces.length > CLOTH_IDX_CAP) break;
+    N.fill(0, B, B + 3 * np);
+    for (let t = 0; t + 2 < faces.length; t += 3) {
+      const a = 3 * faces[t], b = 3 * faces[t + 1], c = 3 * faces[t + 2];
+      const ex = pts[b] - pts[a], ey = pts[b + 1] - pts[a + 1], ez = pts[b + 2] - pts[a + 2];
+      const gx = pts[c] - pts[a], gy = pts[c + 1] - pts[a + 1], gz = pts[c + 2] - pts[a + 2];
+      const x = ey * gz - ez * gy, y = ez * gx - ex * gz, z = ex * gy - ey * gx;
+      N[B + a] += x; N[B + a + 1] += y; N[B + a + 2] += z;
+      N[B + b] += x; N[B + b + 1] += y; N[B + b + 2] += z;
+      N[B + c] += x; N[B + c + 1] += y; N[B + c + 2] += z;
+      I[ni++] = nv + faces[t]; I[ni++] = nv + faces[t + 1]; I[ni++] = nv + faces[t + 2];
+    }
+    for (let p = 0; p < np; p++) {
+      const o = (nv + p) * ROCK_VERTEX_BYTES, q = B + 3 * p, l = Math.hypot(N[q], N[q + 1], N[q + 2]);
+      cf[o / 4] = pts[3 * p] - ox; cf[o / 4 + 1] = pts[3 * p + 1]; cf[o / 4 + 2] = pts[3 * p + 2] - oz;
+      // (a point no face holds any more is not drawn: any normal)
+      const k = l > 0 ? 127 / l : 0;
+      cn[o + 12] = Math.round(N[q] * k); cn[o + 13] = Math.round(N[q + 1] * k); cn[o + 14] = Math.round(N[q + 2] * k); cn[o + 15] = 0;
+      cu[o + 16] = Math.round(255 * (p % nx) / (nx - 1)); cu[o + 17] = Math.round(255 * Math.floor(p / nx) / (ny - 1)); cu[o + 18] = 0; cu[o + 19] = 0;
+    }
+    nv += np;
+  }
+  out.nCloth = nv;
+  out.nClothIdx = ni;
   return out;
 }

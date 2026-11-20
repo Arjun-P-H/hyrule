@@ -254,6 +254,14 @@ fn vsRockShadow(@builtin(instance_index) ii: u32, @location(0) pos: vec3f) -> @b
   let Rr = forest.shC.w;
   return vec4f(dot(q, forest.shR.xyz) / Rr, dot(q, forest.shU.xyz) / Rr, 0.5 + 0.5 * dot(q, forest.shF.xyz) / forest.shR.w, 1.0);
 }
+
+// A banner's points into the same map (as vsCloth: chunk-local already, no instance).
+@vertex
+fn vsClothShadow(@location(0) pos: vec3f) -> @builtin(position) vec4f {
+  let q = pos - u.camPos - forest.shN.xyz;
+  let Rr = forest.shC.w;
+  return vec4f(dot(q, forest.shR.xyz) / Rr, dot(q, forest.shU.xyz) / Rr, 0.5 + 0.5 * dot(q, forest.shF.xyz) / forest.shR.w, 1.0);
+}
 ` : ''}
 struct RkOut {
   @builtin(position) pos: vec4f,
@@ -291,6 +299,24 @@ fn vsRock(@builtin(instance_index) ii: u32, @location(0) pos: vec3f, @location(1
   o.loc = pos * sc + rh;
   o.nl = normalize(nrm.xyz / max(R.s.xyz, vec3f(0.2)));
   o.q = R.q;
+  return o;
+}
+
+// A banner's points (rocks.ts drawCloth: rocks/field.ts packRocks, chunk-local x and z), no instance: a prop of
+// fsRock's marked cloth (attr.w -2), lit on whichever face looks at the eye, (u, v) across and down it in loc.
+@vertex
+fn vsCloth(@location(0) pos: vec3f, @location(1) nrm: vec4f, @location(2) uv: vec4f) -> RkOut {
+  var o: RkOut;
+  let wp = pos - u.camPos;
+  o.rel = wp;
+  o.pos = project(wp);
+  // (a point whose faces are all flat has no normal: any)
+  o.n = select(vec3f(0.0, 1.0, 0.0), nrm.xyz, dot(nrm.xyz, nrm.xyz) > 1e-4);
+  o.c = vec4u(0u);
+  o.attr = vec4f(1.0, 1.0, 1.0, -2.0);
+  o.loc = vec3f(uv.xy, 0.0);
+  o.nl = o.n;
+  o.q = vec4f(0.0, 0.0, 0.0, 1.0);
   return o;
 }
 
@@ -353,7 +379,14 @@ fn fsRock(i: RkOut) -> @location(0) vec4f {
     // wood: brown with a grain stretched along the object's own y; iron: near black
     let grain = 1.0 + 0.12 * vnoise((i.loc.x + i.loc.z) * 14.0, i.loc.y, i32(i.c.w & 255u) + 77);
     albedo = select(vec3f(0.07, 0.07, 0.08), vec3f(0.30, 0.19, 0.10) * (0.85 + 0.3 * tv) * grain, i.attr.w < 0.25);
-    if (i.attr.w < -0.5) {
+    if (i.attr.w < -1.5) {
+      // cloth: dyed wool, a gold band along its foot, its weave across (u) and down (v) it (gone with distance)
+      // shortcut: every cloth is the banners' red; carry a dye in the vertex's two free attr bytes when tents or sails need their own
+      let v = i.loc.y;
+      let hem = smoothstep(0.84, 0.86, v) - smoothstep(0.93, 0.95, v);
+      let weave = 1.0 + 0.07 * sin(i.loc.x * 160.0) * sin(v * 300.0) * (1.0 - smoothstep(1.5, 6.0, dist));
+      albedo = mix(vec3f(0.33, 0.035, 0.03), vec3f(0.55, 0.38, 0.09), hem) * weave;
+    } else if (i.attr.w < -0.5) {
       // hemp: straw brown, its strands' twist a helix round its own y (gone where it is a thread across the screen)
       let tw = sin(3.0 * atan2(i.nl.z, i.nl.x + 1e-4) + i.loc.y * 250.0);
       albedo = vec3f(0.42, 0.34, 0.21) * (1.0 + 0.18 * tw * (1.0 - smoothstep(2.0, 10.0, dist)));

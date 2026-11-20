@@ -135,6 +135,9 @@ test('an armed crate sticks to three at most', async () => {
   const p = ahead(h, 6);
   B.x = p[0]; B.z = p[2]; B.y = E(B.x, B.z) + 0.45; still(B);
   beside(s, s.A, B, 0.84); beside(s, barrel, B, -0.9); beside(s, c, B, 0.84, true); beside(s, s.C, B, -1.1, true);
+  // (each crate upright and square to (ux, uz): turned as it lay at the camp, a corner of C's can point at B and hold it out of reach)
+  const t = Math.atan2(s.ux, s.uz) / 2;
+  for (const b of [s.A, c, s.C, B]) { b.qx = 0; b.qy = Math.sin(t); b.qz = 0; b.qw = Math.cos(t); }
   await step(s.ses, 5);
   for (const b of [s.A, barrel, c, s.C, B]) await rested(s, b);
   B.y += 0.1; still(B);

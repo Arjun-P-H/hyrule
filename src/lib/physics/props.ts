@@ -13,6 +13,7 @@ import { addFree, dropRock, freeRocks, looseBody, movedRock, type RockBody } fro
 import { PROP_TIER } from '../rocks/tiers';
 import { ruinSitesNear, siteInCell, type RuinSite } from '../ruins';
 import { turned, type Cable, type Pin, type Pulley, type Rope } from './joints';
+import { WIND } from './forces';
 import { elevation, lastFlow, lastIce, lastLava, slope, surfaceAt, waterLevel } from '../terrainMath';
 
 export const PROPS = { ring: 8.5, in: 96, out: 128 } as const;
@@ -33,9 +34,35 @@ export const GATE = { from: 262144, size: 0.9, tall: 2.8, thick: 0.15, gap: 0.1,
  * A ruin's portcullis, in place of its gate where hash (its cell, salt 23004) < `share`: a slab `tall` × `thick` m
  * filling the gate's pillar gap (`gap` m clear of each), sliding up `lift` m in its groove, held up while its pressure
  * plate (PLATE's slab) `back` m behind it on the platform is weighed. Named (from + the ruin's cell x, its cell z·2 +
- * 0 portcullis or 1 plate), up to DRAW.from. Size 0.9: too big to break or take.
+ * 0 portcullis or 1 plate), up to STANDARD.from. Size 0.9: too big to break or take.
  */
 export const PORT = { from: GATE.from + 65536, size: 0.9, tall: 2.8, thick: 0.15, gap: 0.05, lift: 2.4, back: 1.5, share: 0.5 } as const;
+/**
+ * A camp's standard (docs/PHYSICS.md, "Banners"): a `pole` (wide × tall × wide, m) by the fire and the `bar` (long ×
+ * thick × thick) across it, `far` m from the fire, the bar `high` m over the land at the pole's foot, its banner
+ * hanging from it. The bar lies square to the wind give or take `twist`/2 rad, the pole `off` m upwind of it, both
+ * pinned where they stand. Named (from + the camp's cell x, its cell z·4 + 0 pole or 1 bar; 2 and 3 the spawn camp's),
+ * up to DRAW.from. Size 0.9: too big to break or take.
+ */
+export const STANDARD = { from: PORT.from + 32768, far: 3, high: 2.5, off: 0.11, pole: [0.14, 2.65, 0.14], bar: [1, 0.06, 0.06], twist: Math.PI / 3, size: 0.9 } as const;
+/** A camp's standard: its bar's middle (x, y, z) and way (ux, uz, a unit vector), its pole's middle (px, pz) and the land there. */
+type Standard = { x: number; y: number; z: number; ux: number; uz: number; px: number; pz: number; land: number };
+
+/** Camp c's standard, or null: none where the land by the fire is wet or steep, and none west of x = 0 (as gates). */
+export function standardOf(c: Camp, seed: number): Standard | null {
+  const S = STANDARD, cx = Math.floor(c.x / FOE.campCell), cz = Math.floor(c.z / FOE.campCell);
+  // shortcut: none west of x = 0 or past cell x 32767 (the names would fall among PORT's or DRAW's), name them apart if the world goes there
+  if (cx < 0 || cx >= 32768) return null;
+  const iz = cz * 4 + (c.key < 0 ? 2 : 0), a = 2 * Math.PI * hash01(cx, iz, seed + 23010);
+  const x = c.x + Math.cos(a) * S.far, z = c.z + Math.sin(a) * S.far;
+  // (square to the wind, twisted a little; n its normal, upwind)
+  const wl = Math.hypot(WIND.x, WIND.z), t = (hash01(cx, iz, seed + 23011) - 0.5) * S.twist, cs = Math.cos(t), sn = Math.sin(t);
+  const px0 = -WIND.z / wl, pz0 = WIND.x / wl, ux = cs * px0 - sn * pz0, uz = sn * px0 + cs * pz0;
+  const k = WIND.x * uz - WIND.z * ux > 0 ? -1 : 1, nx = k * uz, nz = -k * ux;
+  const px = x + nx * S.off, pz = z + nz * S.off, land = elevation(px, pz, seed, 0);
+  if (land < waterLevel(px, pz, seed) + 0.3 || slope(px, pz, seed) > 0.5) return null;
+  return { x, y: land + S.high, z, ux, uz, px, pz, land };
+}
 export const DRAW = { from: 393216, to: 524288, size: 0.9, deck: [0.2, 3, 2.4], lever: [0.12, 1, 0.12], at: [0.8, -1.8], out: 2.6, drop: [0.8, 1.9], lean: 0.02, past: 0.3, swing: 0.45, drive: 3 } as const;
 /**
  * A water wheel: one to a `cell` (m) at most, where a river flows `flow` m/s or more, found on a `grid` × `grid` look
@@ -124,6 +151,8 @@ export class Props {
     for (const c of this.camps) {
       const ix = Math.floor(c.x / FOE.campCell), cz = Math.floor(c.z / FOE.campCell), n0 = c.key < 0 ? 4 : 0;
       for (let n = n0; n < n0 + 4; n++) this.make(ix, cz * 8 + n, true);
+      // (its standard: none past where standardOf names one)
+      if (ix >= 0 && ix < 32768) { const m0 = cz * 4 + (c.key < 0 ? 2 : 0); this.make(STANDARD.from + ix, m0, true); this.make(STANDARD.from + ix, m0 + 1, true); }
     }
     for (const r of ruinSitesNear(x, z, PROPS.in + 16, this.seed, 4)) {
       const ix = GATE.from + Math.floor(r.x / RUINS.cell), iz = Math.floor(r.z / RUINS.cell) * 2;
@@ -210,6 +239,7 @@ export class Props {
     if (ix >= WHEEL.from) return this.wheel(ix, iz, out);
     if (ix >= PLATE.from) return this.plate(ix, iz, out);
     if (ix >= DRAW.from) return this.bridge(ix, iz, out);
+    if (ix >= STANDARD.from) return this.standardPart(ix, iz, out);
     if (ix >= PORT.from) return this.port(ix, iz, out);
     if (ix >= GATE.from) return this.leaf(ix, iz, out);
     const cz = Math.floor(iz / 8), n = ((iz % 8) + 8) % 8, m = n & 3, seed = this.seed;
@@ -224,6 +254,23 @@ export class Props {
     b.x = x; b.z = z; b.y = elevation(x, z, seed, 0) + 0.5 * size;
     b.qy = Math.sin(t / 2); b.qw = Math.cos(t / 2);
     movedRock(b);
+    return { b, out };
+  }
+
+  /** Part n of the standard of the camp in cell (ix − STANDARD.from, ⌊iz/4⌋): its pole (0) or bar (1), the spawn camp's (2, 3); or null. */
+  private standardPart(ix: number, iz: number, out: boolean): Known | null {
+    const S = STANDARD, cx = ix - S.from, cz = Math.floor(iz / 4), n = iz - 4 * cz, seed = this.seed;
+    const camp = n < 2 ? campInCell(cx, cz, seed) : spawnCamp(seed);
+    if (!camp || Math.floor(camp.x / FOE.campCell) !== cx || Math.floor(camp.z / FOE.campCell) !== cz) return null;
+    const s = standardOf(camp, seed);
+    if (!s) return null;
+    const bar = (n & 1) === 1, [w, h, t] = bar ? S.bar : S.pole, yaw = Math.atan2(-s.uz, s.ux);
+    const b = looseBody(PROP_TIER, ix, iz, 8, S.size, Math.floor(hash01(ix, iz, seed + 23002) * 2 ** 32), w / S.size, h / S.size, t / S.size);
+    b.qy = Math.sin(yaw / 2); b.qw = Math.cos(yaw / 2);
+    if (bar) { b.x = s.x; b.y = s.y; b.z = s.z; } else { b.x = s.px; b.y = s.land + h / 2; b.z = s.pz; }
+    movedRock(b);
+    // (pinned where it stands, a hinge with no play, as a zipline's post)
+    this.pin?.(b, { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: -0.001, hi: 0.001, q0: [0, b.qy, 0, b.qw] });
     return { b, out };
   }
 
@@ -601,18 +648,18 @@ function segDist(x: number, z: number, ax: number, az: number, bx: number, bz: n
 }
 const dist = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
-/** Ruin s's gate: the standing front pillars side by side nearest its middle, (ua, ub) their u and v their row's, or null. */
-function gateGap(s: RuinSite): { ua: number; ub: number; v: number } | null {
+/** Ruin s's gate: the standing front pillars side by side nearest its middle, (ua, ub) their u, v their row's and (ta, tb) the heights of their tops; or null. */
+export function gateGap(s: RuinSite): { ua: number; ub: number; v: number; ta: number; tb: number } | null {
   const yaw = s.boxes[0].yaw, cs = Math.cos(yaw), sn = Math.sin(yaw);
   // (its pillars are its only 0.6 m-square boxes; the front row is at −v; broken ones are at most 4 m, whole ones 6–9)
-  const row: Array<{ u: number; v: number; up: boolean }> = [];
+  const row: Array<{ u: number; v: number; up: boolean; top: number }> = [];
   for (const p of s.boxes) {
     if (p.hx !== 0.6 || p.hz !== 0.6) continue;
     const dx = p.x - s.x, dz = p.z - s.z, v = sn * dx + cs * dz;
-    if (v < 0) row.push({ u: cs * dx - sn * dz, v, up: p.hy > 2.5 });
+    if (v < 0) row.push({ u: cs * dx - sn * dz, v, up: p.hy > 2.5, top: p.y + p.hy });
   }
   row.sort((a, b) => a.u - b.u);
   let i = -1;
   for (let k = 0; k + 1 < row.length; k++) if (row[k].up && row[k + 1].up && (i < 0 || Math.abs(row[k].u + row[k + 1].u) < Math.abs(row[i].u + row[i + 1].u))) i = k;
-  return i < 0 ? null : { ua: row[i].u, ub: row[i + 1].u, v: row[i].v };
+  return i < 0 ? null : { ua: row[i].u, ub: row[i + 1].u, v: row[i].v, ta: row[i].top, tb: row[i + 1].top };
 }

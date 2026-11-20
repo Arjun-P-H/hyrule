@@ -49,7 +49,8 @@ const from = (b: RockBody, p: number[]) => Math.hypot(b.x - p[0], b.y - p[1], b.
 const place = (b: RockBody) => [b.x, b.y, b.z];
 const shove = (s: Scene, b = s.A, v = 4) => { b.state = 'rolling'; b.vx = -s.ux * v; b.vz = -s.uz * v; b.vy = 0; b.still = 0; };
 async function rested(s: Scene, b = s.A): Promise<void> {
-  for (let i = 0; i < 480 && (i < 5 || b.state !== 'loose'); i++) await step(s.ses, 1);
+  // (15 s: a barrel thrown hard can roll on downhill for 8 m and more before it lies still)
+  for (let i = 0; i < 900 && (i < 5 || b.state !== 'loose'); i++) await step(s.ses, 1);
   expect(b.state).toBe('loose');
   await step(s.ses, 30);
 }

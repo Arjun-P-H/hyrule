@@ -36,6 +36,9 @@ export const ROCK_ZONE: readonly number[] = [0, 12, 5, 2];
 export const ROCK_LIST_CAP = 512;
 /** Cells kept empty after their rock was taken (the oldest gives way). */
 export const ROCK_TAKEN_CAP = 128;
+/** The banners' points and their faces' corners the frame holds (a banner is 45 and 192: 42 whole banners; the next are not drawn). */
+export const CLOTH_VERT_CAP = 2048;
+export const CLOTH_IDX_CAP = 8192;
 /** Cells a side of every tier's lattice. */
 export const ROCK_N = 64;
 /** Instances a bucket holds (a rock beyond it is not drawn). */

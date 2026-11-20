@@ -11,7 +11,7 @@ import { addFree, freeRocks, looseBody, movedRock, resetRocks, type RockBody } f
 import { ruinSiteAt, type RuinSite } from '../src/lib/ruins';
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
-import { DRAW, GATE, PORT } from '../src/lib/physics/props';
+import { GATE, PORT, STANDARD } from '../src/lib/physics/props';
 
 const DT = PHYS.dt, E = (x: number, z: number) => elevation(x, z, SEED, 0), S = new Float64Array(13);
 let J: JoltModule;
@@ -62,7 +62,7 @@ const GATED: [number, number] = [18826.4, 20899.1];
 type Hero = { x: number; y: number; z: number; yaw: number };
 
 describe('a portcullis', () => {
-  const ofGate = () => freeRocks().filter((b) => b.tier === PROP_TIER && b.ix >= GATE.from && b.ix < DRAW.from);
+  const ofGate = () => freeRocks().filter((b) => b.tier === PROP_TIER && b.ix >= GATE.from && b.ix < STANDARD.from);
   const portOf = () => ofGate().find((b) => b.ix >= PORT.from && (b.iz & 1) === 0)!;
   const plateOf = () => ofGate().find((b) => b.ix >= PORT.from && (b.iz & 1) === 1)!;
   const local = (s: RuinSite, x: number, z: number): [number, number] => {
