@@ -986,6 +986,91 @@ shortcuts in the code: the others are not told of a tear; a banner taken down co
 dead-level arrow step is taken for a blade; meeting the land; a torn part is not blown; the rim's points weigh as much
 as the middle's; a new part may miss a body in its first step; no standard west of x = 0.
 
+## Trebuchets
+
+**Compound bodies.** `PhysicsWorld.addCompound(parts, x, y, z, q…, kind)` makes one rigid body out of several
+boxes, balls and drums. Each part has its own place (`at`), turn and density (1000 kg/m³ if left out), so the body's
+mass and centre of mass come from its parts. `read()` gives the body's origin, not its centre. Measured
+(tests/physicsCompound.test.ts):
+
+- an arm of a 3 m oak beam and a 0.5 m stone box weighs 560 kg;
+- hung by its origin, it swings its heavy end down to 1.50 m under the pivot;
+- rays meet each part where it was put and pass between the parts;
+- a dropped sledge rests level on its runners;
+- 500 compounds made and freed leave the engine's heap as it was.
+
+**Where one stands.** A counterweight trebuchet stands near each camp, facing it (`trebuchetOf`, trebuchets.ts).
+It tries 8 directions round the camp (from a hashed start) at 30 m, then 26 m, then 34 m. It takes the first place
+where its whole base is on dry land: none of the 4 points along it steeper than 0.5, and all within 0.4 m of each
+other in height. It is built on the highest of those points, so the base floats up to 0.4 m over the land. All of
+the 100 camps about the spawn have a place (measured). With one distance and a 0.15 slope limit, 86 had one, and
+the spawn camp did not.
+
+**The trebuchet.** The frame is one static compound: a base beam from 3.6 m behind the foot to 1.6 m before it, a
+foot across it, and two posts 0.7 m either side, up to the axle 3 m over the land. The arm is one dynamic compound:
+- a 5.2 m oak beam, 0.24 m thick, 500 kg/m³: 150 kg;
+- a 0.8 m stone box at its short end, 1.2 m from the axle, 4000 kg/m³: 2048 kg.
+
+The long end is 4 m from the axle. The arm is hinged on the frame about the axle with no limits and 400 N·m of
+friction. It comes into play cocked: the long end 150° round from level forward (behind and low, its tip 1.0 m over
+the land), held there by a rope from the top of the base. A stone is drawn in the cup, 0.35 m past the long end.
+`Trebuchets` builds each one within 96 m of the hero (looking again each 8 m it moves) and takes it down beyond 128 m.
+Each camp's place is found once and kept (up to 512 camps), since finding one can look at the land about 500 times.
+
+**Letting it go.** The action key within 3.5 m of its foot unties the hold rope (`PhysicsSession.pull`, after
+bridges, lifts and ziplines). So does a blade stroke or an arrow step within 0.4 m of the rope (`PhysicsSession.cut`,
+after banners). The counterweight drops and the arm swings the long end up and over. Each frame after the engine's
+steps, once the long end has come over to 135° (its tip then moving forward 45° up), the stone leaves the cup at
+the speed the arm gives it there (ω × r). It is a free tier-1 stone named (1 000 000, a count). It harms whoever it
+comes down on (`struck` 0). It has no cell, so it is never sent to the others. The last 6 stay; an older one goes.
+
+**Winding back.** The action key again, once it has thrown, drives the hinge's motor at 0.8 rad/s with up to
+80 kN·m. That is 1.5 × the counterweight's most pull at the game's gravity of 22 m/s² (2048 kg × 22 × 1.2 m ≈
+54 kN·m). The motor always turns the long end up and over, never down through the base. Once the arm is back within
+0.03 rad of cocked, the motor stops, the rope is tied again and a stone is in the cup.
+
+**Drawing.** `Trebuchets.draw` puts each piece into `piecesDrawn` (rocks/field.ts), 11 numbers a piece: its middle,
+its turn, its full size and its kind. That is 4 frame beams, the arm's 2 and the stone in the cup. `packRocks` packs
+them after the ropes: a beam as a crate stretched to its size (wood, so it counts toward the props), a stone as a
+field stone. The hold rope goes into `ropeLines`.
+
+Measured (tests/physicsTrebuchet.test.ts), the spawn camp's trebuchet:
+- cocked, its stone 3.77 m behind the foot and 0.83 m up;
+- the action key let it go 28 frames later at 23.5 m/s, 44° up;
+- the stone came down 26.2 m on, 0.00 m aside, and rolled on to 31.8 m (the camp is 30 m off; the land falls toward it);
+- a knee-high blade stroke through the rope let it go too;
+- winding back took 2.95 s from where the arm had swung to; it held cocked and threw a second stone.
+The throw is short of what 23.5 m/s would carry on Earth: the game's gravity is 22 m/s².
+
+On the CPU (throwaway scripts, one machine, the session frame's median at the spawn camp's trebuchet against the
+same place with it left out, four runs alternating):
+
+- cocked: 6.7–18.6 µs more. The arm sleeps (checked: no body awake over 10 s), so this is the game's side (reading
+  the arm and drawing it each frame); which part costs it is not known;
+- throwing (the second after the key): 25–32 µs more;
+- winding back: 27–30 µs more.
+
+Finding a camp's place the first time took 354–382 µs at the median over 97 camps, 596–609 µs at the 90th
+percentile and 0.9–1.0 ms at most. A look about the hero once the camps near it are known took 6 µs at most. Not
+measured: the GPU cost.
+
+Not seen in the game: it has been tested and measured, not looked at in headless Chrome.
+
+Not built:
+
+- the stone's weight on the arm: the arm swings as if the cup were empty, so it throws a little harder than it would;
+- a sling (real trebuchets throw from one, further);
+- the others seeing it: the shot, the stone and the winding are not sent, so their trebuchet stands cocked;
+- shots kept: one taken down (beyond 128 m), or met in a new session, comes back cocked and loaded;
+- the hero meeting the frame (its capsule does not meet static bodies) or the arm (it passes the hero);
+- keeping trees, ruins and other camps' rings clear of where one stands;
+- foes working it, or aiming it: it throws where it faces, at its camp;
+- a mesh of its own (it is drawn as stretched crates), and a prompt for the action key;
+- a slower stop: with 400 N·m of friction the arm swings on for several seconds after a throw.
+
+shortcuts in the code: the stone's weight; the others are not told; one taken down comes back whole; trees, ruins and
+rings not kept clear.
+
 ## Water
 
 Crates and barrels (and so a cart's parts) float; stones still sink and leave play as before. Before each engine step

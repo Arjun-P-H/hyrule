@@ -51,6 +51,9 @@ export const LAYER = { STATIC: 0, MOVING: 1, ACTOR: 2, SENSOR: 3, CLOTH: 4 } as 
 const LAYERS = Object.keys(LAYER).length;
 
 type BodyKind = 'dynamic' | 'static' | 'actor' | 'sensor';
+type Vec3T = readonly [number, number, number];
+/** A compound's part (addCompound()). */
+type Part = ({ box: Vec3T } | { ball: number } | { drum: readonly [number, number] }) & { at: Vec3T; turn?: readonly [number, number, number, number]; density?: number };
 
 /** Loads the engine (its own chunk: nothing of it is fetched until this is called). */
 export async function loadJolt(): Promise<JoltModule> {
@@ -329,6 +332,31 @@ export class PhysicsWorld {
     if (res.HasError()) { const msg = res.GetError().c_str(); J.destroy(st); throw new Error(`hull: ${msg}`); }
     const h = this.add(res.Get(), x, y, z, qx, qy, qz, qw, kind, turnDamping);
     J.destroy(st); // (it held a reference to the shape it made: the body holds its own now)
+    return h;
+  }
+
+  /**
+   * One rigid body of several parts (a trebuchet's arm, a sledge): each a box (half extents), a ball (radius) or a drum
+   * (a cylinder about its own y: half height, radius), placed at `at` about the body's origin and turned by `turn`, of
+   * `density` kg/m³ (1000 if left out). Its mass and centre of mass are the parts'; read() gives its origin, not the
+   * centre.
+   */
+  addCompound(parts: readonly Part[], x: number, y: number, z: number, qx = 0, qy = 0, qz = 0, qw = 1, kind: BodyKind = 'dynamic', turnDamping = 0.05): number {
+    if (!parts.length) throw new Error('compound: no parts');
+    const J = this.J, st = new J.StaticCompoundShapeSettings();
+    for (const p of parts) {
+      const r = 'box' in p ? Math.min(0.05, 0.2 * Math.min(...p.box)) : 'drum' in p ? Math.min(0.05, 0.5 * p.drum[1], 0.5 * p.drum[0]) : 0;
+      if ('box' in p) this.v.Set(p.box[0], p.box[1], p.box[2]);
+      const s: Jolt.ConvexShapeSettings = 'box' in p ? new J.BoxShapeSettings(this.v, r, undefined) : 'drum' in p ? new J.CylinderShapeSettings(p.drum[0], p.drum[1], r, undefined) : new J.SphereShapeSettings(p.ball, undefined);
+      s.mDensity = p.density ?? 1000;
+      const t = p.turn ?? [0, 0, 0, 1];
+      this.v.Set(p.at[0], p.at[1], p.at[2]); this.q.Set(t[0], t[1], t[2], t[3]);
+      st.AddShape(this.v, this.q, s, 0); // (the compound's settings hold s now, and free it with themselves)
+    }
+    const res = st.Create();
+    if (res.HasError()) { const msg = res.GetError().c_str(); J.destroy(st); throw new Error(`compound: ${msg}`); }
+    const h = this.add(res.Get(), x, y, z, qx, qy, qz, qw, kind, turnDamping);
+    J.destroy(st);
     return h;
   }
 

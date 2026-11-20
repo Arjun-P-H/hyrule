@@ -1,0 +1,258 @@
+/**
+ * Trebuchets (docs/PHYSICS.md, "Trebuchets"): a counterweight trebuchet near each camp, facing it. Its arm is one
+ * compound body (a beam and a counterweight box, each of its own wood or stone) hinged on a static frame and held
+ * cocked by a rope; the action key beside it, or a blade or arrow through the rope, lets it go, and the arm slings a
+ * stone at the camp. The action key again winds it back and loads it.
+ */
+import { FOE } from '../constants';
+import { campsNear, type Camp } from '../combat/foes';
+import { hash01 } from '../noise';
+import { addFree, dropRock, looseBody, movedRock, piecesDrawn, ropeLines, type RockBody } from '../rocks/field';
+import { ROCK_KINDS } from '../rocks/models';
+import { elevation, slope, waterLevel } from '../terrainMath';
+import { segments } from './joints';
+import type { PhysicsWorld } from './world';
+
+const DEG = Math.PI / 180;
+/**
+ * A trebuchet: one of `far` m from its camp, on dry land no steeper than `slope` and within `uneven` m of level at each
+ * of `along` (m before its foot) under its base (`base`: m behind and before its foot); its axle `pivot` m up between two posts `posts` m either side; its arm `long` m from the axle to the long
+ * end (a beam `beam` m thick of oak, `oak` kg/m³) and its counterweight (a stone box `weight` m across, `stone` kg/m³)
+ * `short` m the other way; cocked with its long end `cock` rad below level behind, its stone let go once the long end
+ * has risen back over to `loose` rad (its speed then 45° up), `cup` m past the long end; the hold rope tied to the base
+ * under the long end. `reach` m: the action key from its foot. `wind`: the winding at `windSpeed` rad/s with up to so many N·m
+ * (1.5 × the counterweight's most pull at the game's gravity, 22 m/s²: 2048 kg × 22 × 1.2 m ≈ 54 kN·m).
+ * In play within `in` m of the hero (looked for again each `step` m), out beyond `out`. A slung stone is `size` m,
+ * named (tier 1, `name`, a count); the `kept` last ones stay.
+ */
+export const TREB = {
+  far: [30, 26, 34], slope: 0.5, uneven: 0.4, along: [-3.6, -1.8, 0, 1.6], base: [3.6, 1.6], pivot: 3, posts: 0.7, long: 4, short: 1.2, beam: 0.12, oak: 500, weight: 0.8, stone: 4000,
+  cock: -150 * DEG, loose: 135 * DEG, cup: 0.35, reach: 3.5, wind: 80000, windSpeed: 0.8,
+  in: 96, step: 8, out: 128, size: 0.5, name: 1_000_000, kept: 6,
+} as const;
+/** Where a trebuchet stands: its name, its foot (x, z, world m) and the land it is built on there, the way it faces (fx, fz, a unit vector to its camp). */
+type TrebuchetSite = { key: string; x: number; z: number; land: number; fx: number; fz: number };
+type Built = { site: TrebuchetSite; frame: number; arm: number; hinge: number; rope: number; loaded: boolean; winding: boolean; anchor: [number, number, number]; len: number; yaw: number };
+
+const CAMPS: Camp[] = [];
+const STONE_KIND = ROCK_KINDS.indexOf('stone');
+/** The arm's parts about its axle (local x along the beam to the long end, z across). */
+const ARM = [
+  { box: [(TREB.long + TREB.short) / 2, TREB.beam, TREB.beam] as const, at: [(TREB.long - TREB.short) / 2, 0, 0] as const, density: TREB.oak },
+  { box: [TREB.weight / 2, TREB.weight / 2, TREB.weight / 2] as const, at: [-TREB.short, 0, 0] as const, density: TREB.stone },
+];
+/** The frame's parts about its foot (local x forward, z across): the base beam along, its foot across, the two posts. */
+const FRAME = [
+  { box: [(TREB.base[0] + TREB.base[1]) / 2, 0.15, 0.15] as const, at: [(TREB.base[1] - TREB.base[0]) / 2, 0.15, 0] as const },
+  { box: [0.15, 0.15, TREB.posts + 0.1] as const, at: [0, 0.15, 0] as const },
+  { box: [0.1, TREB.pivot / 2 + 0.1, 0.1] as const, at: [0, TREB.pivot / 2 + 0.1, TREB.posts] as const },
+  { box: [0.1, TREB.pivot / 2 + 0.1, 0.1] as const, at: [0, TREB.pivot / 2 + 0.1, -TREB.posts] as const },
+];
+
+/**
+ * Camp c's trebuchet: on one of 8 ways round it (from a hashed start) at the first of TREB.far, the first place whose
+ * land is dry and near level under its whole base (24 tried: all of 100 camps about the spawn have one, measured);
+ * built on the highest of that land. Null if none is.
+ * shortcut: a tree, a ruin or another camp's ring may stand where it does (the frame goes through them); keep them clear if it shows.
+ */
+export function trebuchetOf(c: Camp, seed: number): TrebuchetSite | null {
+  const T = TREB, cx = Math.floor(c.x / FOE.campCell), cz = Math.floor(c.z / FOE.campCell);
+  const a0 = 2 * Math.PI * hash01(cx, cz * 4 + (c.key < 0 ? 3 : 1), seed + 23040);
+  for (const far of T.far) ways: for (let k = 0; k < 8; k++) {
+    const a = a0 + k * Math.PI / 4, fx = -Math.cos(a), fz = -Math.sin(a), x = c.x - fx * far, z = c.z - fz * far;
+    let land = -Infinity, low = Infinity;
+    for (const u of T.along) {
+      const px = x + fx * u, pz = z + fz * u, e = elevation(px, pz, seed, 0);
+      land = Math.max(land, e); low = Math.min(low, e);
+      if (land - low > T.uneven || e < waterLevel(px, pz, seed) + 0.3) continue ways;
+    }
+    // (the slopes last: each is four more looks at the land)
+    for (const u of T.along) if (slope(x + fx * u, z + fz * u, seed) > T.slope) continue ways;
+    return { key: `t${Math.round(c.x)},${Math.round(c.z)}`, x, z, land, fx, fz };
+  }
+  return null;
+}
+
+/** Each camp's trebuchet as found (by seed and camp), up to SITES_KEPT of them: finding one can look at the land ≈500 times. */
+const SITES = new Map<string, TrebuchetSite | null>();
+const SITES_KEPT = 512;
+
+/** The trebuchets whose foot is within `range` of (x, z), into `out`. */
+export function trebuchetSites(x: number, z: number, range: number, seed: number, out: TrebuchetSite[]): TrebuchetSite[] {
+  out.length = 0;
+  for (const c of campsNear(x, z, range + Math.max(...TREB.far), seed, CAMPS)) {
+    const k = `${seed},${c.x},${c.z},${c.key}`;
+    let s = SITES.get(k);
+    if (s === undefined) {
+      if (SITES.size >= SITES_KEPT) SITES.clear();
+      SITES.set(k, s = trebuchetOf(c, seed));
+    }
+    if (s && Math.hypot(s.x - x, s.z - z) <= range) out.push(s);
+  }
+  return out;
+}
+
+const B = new Float64Array(13);
+const V = [0, 0, 0];
+/** v turned by the quaternion (qx, qy, qz, qw), into V. */
+function turn(qx: number, qy: number, qz: number, qw: number, x: number, y: number, z: number): number[] {
+  const tx = 2 * (qy * z - qz * y), ty = 2 * (qz * x - qx * z), tz = 2 * (qx * y - qy * x);
+  V[0] = x + qw * tx + qy * tz - qz * ty; V[1] = y + qw * ty + qz * tx - qx * tz; V[2] = z + qw * tz + qx * ty - qy * tx;
+  return V;
+}
+
+/** The trebuchets in play about the hero, in one physics world. */
+export class Trebuchets {
+  private built = new Map<string, Built>();
+  private sites: TrebuchetSite[] = [];
+  private looked = [NaN, NaN];
+  private thrown: RockBody[] = [];
+  private count = 0;
+  constructor(private world: PhysicsWorld, private seed: number) {}
+
+  /** Once a frame, the hero at (x, z): builds each trebuchet within TREB.in not yet built (looking again each TREB.step m), takes down each beyond TREB.out. */
+  near(x: number, z: number): void {
+    const T = TREB, L = this.looked;
+    if (!(Math.hypot(x - L[0], z - L[1]) < T.step)) {
+      L[0] = x; L[1] = z;
+      for (const s of trebuchetSites(x, z, T.in, this.seed, this.sites)) if (!this.built.has(s.key)) this.build(s);
+    }
+    for (const [key, t] of this.built) if (Math.hypot(t.site.x - x, t.site.z - z) > T.out) { this.takeDown(t); this.built.delete(key); }
+  }
+
+  /**
+   * The frame, cocked: the arm turned to `yaw` and its long end TREB.cock below level, hinged on the frame about the
+   * axle (positive: the long end rising forward), the hold rope from the base to the long end, a stone in the cup.
+   * shortcut: a trebuchet taken down comes back whole and loaded (its shot forgotten), keep it by name if that shows.
+   */
+  private build(s: TrebuchetSite): void {
+    const T = TREB, w = this.world, yaw = Math.atan2(-s.fz, s.fx), sy = Math.sin(yaw / 2), cy = Math.cos(yaw / 2);
+    const sz = Math.sin(T.cock / 2), cz = Math.cos(T.cock / 2), py = s.land + T.pivot;
+    const frame = w.addCompound(FRAME, s.x, s.land, s.z, 0, sy, 0, cy, 'static');
+    const arm = w.addCompound(ARM, s.x, py, s.z, sy * sz, sy * cz, cy * sz, cy * cz);
+    const hinge = w.joinHingeAt(frame, arm, s.x, py, s.z, -s.fz, 0, s.fx, -Math.PI, Math.PI, 400);
+    const t: Built = { site: s, frame, arm, hinge, rope: -1, loaded: true, winding: false, anchor: [0, 0, 0], len: 0, yaw };
+    const u = T.long * Math.cos(T.cock);
+    t.anchor = [s.x + s.fx * u, s.land + 0.3, s.z + s.fz * u];
+    t.len = py + T.long * Math.sin(T.cock) - t.anchor[1];
+    this.tie(t);
+    this.built.set(s.key, t);
+  }
+
+  /** The hold rope, from the base to the long end where it is now. */
+  private tie(t: Built): void {
+    const w = this.world, [ax, ay, az] = t.anchor;
+    w.read(t.arm, B);
+    const [dx, dy, dz] = turn(B[3], B[4], B[5], B[6], TREB.long, 0, 0);
+    const ex = B[0] + dx, ey = B[1] + dy, ez = B[2] + dz;
+    t.rope = w.joinRope(t.frame, t.arm, ax, ay, az, ex, ey, ez, Math.max(t.len, Math.hypot(ex - ax, ey - ay, ez - az)));
+  }
+
+  private takeDown(t: Built): void {
+    this.world.remove(t.arm);
+    this.world.remove(t.frame);
+  }
+
+  /**
+   * The action key at (hero): within TREB.reach of a trebuchet's foot, a cocked one is let go (its hold rope untied),
+   * one that has thrown is wound back. True if one was.
+   */
+  pull(hero: { x: number; y: number; z: number }): boolean {
+    const w = this.world;
+    for (const t of this.built.values()) {
+      if (Math.hypot(hero.x - t.site.x, hero.z - t.site.z) > TREB.reach || Math.abs(hero.y - t.site.land) > 2.5) continue;
+      if (w.joined(t.rope)) { w.unjoin(t.rope); return true; }
+      if (t.loaded || t.winding) return false;
+      // (always the long end up and over, back the way it came or on round: never down through the base)
+      t.winding = true;
+      w.motor(t.hinge, TREB.windSpeed, TREB.wind);
+      return true;
+    }
+    return false;
+  }
+
+  /** A stroke from (x0, y0, z0) to (x1, y1, z1) through a hold rope (within `rad` m) unties it: the trebuchet goes off. True if one did. */
+  cut(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, rad: number): boolean {
+    const w = this.world;
+    for (const t of this.built.values()) {
+      if (!w.joined(t.rope)) continue;
+      w.read(t.arm, B);
+      const [dx, dy, dz] = turn(B[3], B[4], B[5], B[6], TREB.long, 0, 0), [ax, ay, az] = t.anchor;
+      if (segments(x0, y0, z0, x1, y1, z1, ax, ay, az, B[0] + dx, B[1] + dy, B[2] + dz) > rad) continue;
+      w.unjoin(t.rope);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Once a frame, after the engine's steps: a loaded arm let go slings its stone once its long end has come over to
+   * TREB.loose (from the cup, at the speed the arm gives it there); one winding back is tied again once cocked.
+   * shortcut: the arm swings as if the cup were empty (the stone's 0.2 t is not on it), and the others do not see the shot (the stone is never sent); add both if it shows.
+   */
+  step(): void {
+    const T = TREB, w = this.world;
+    for (const t of this.built.values()) {
+      if (t.winding) {
+        const a = w.angle(t.hinge);
+        if (a > -0.03 && a < 0.5) { w.motor(t.hinge, 0, 0); this.tie(t); t.winding = false; t.loaded = true; }
+        continue;
+      }
+      if (!t.loaded || w.joined(t.rope)) continue;
+      w.read(t.arm, B);
+      const [dx, dy, dz] = turn(B[3], B[4], B[5], B[6], 1, 0, 0);
+      const up = Math.atan2(dy, dx * t.site.fx + dz * t.site.fz);
+      if (up <= 0 || up > T.loose) continue;
+      const r = T.long + T.cup, rx = dx * r, ry = dy * r, rz = dz * r;
+      const b = looseBody(1, T.name, this.count++ % 1_000_000, STONE_KIND, T.size, Math.floor(hash01(this.count, 0, this.seed) * 4294967295));
+      // (no cell: never sent to the others, never given back to one)
+      b.key = NaN;
+      b.x = B[0] + rx; b.y = B[1] + ry; b.z = B[2] + rz;
+      b.vx = B[11] * rz - B[12] * ry; b.vy = B[12] * rx - B[10] * rz; b.vz = B[10] * ry - B[11] * rx;
+      b.wx = 0; b.wy = 0; b.wz = 0;
+      b.state = 'flying'; b.still = 0; b.age = 0;
+      // (it harms whoever it comes down on)
+      b.struck = 0;
+      movedRock(b);
+      addFree(b, this.seed);
+      this.thrown.push(b);
+      // (one in the hero's hands stays)
+      if (this.thrown.length > T.kept) { const old = this.thrown.shift()!; if (old.state !== 'carried') dropRock(old); }
+      t.loaded = false;
+    }
+  }
+
+  /** Once a frame, after the engine's steps and the ropes: each trebuchet's pieces into piecesDrawn, its hold rope into ropeLines. */
+  draw(): void {
+    const w = this.world, P = piecesDrawn;
+    P.length = 0;
+    for (const t of this.built.values()) {
+      const s = t.site, sy = Math.sin(t.yaw / 2), cy = Math.cos(t.yaw / 2);
+      for (const f of FRAME) {
+        const [x, y, z] = turn(0, sy, 0, cy, f.at[0], f.at[1], f.at[2]);
+        P.push(s.x + x, s.land + y, s.z + z, 0, sy, 0, cy, 2 * f.box[0], 2 * f.box[1], 2 * f.box[2], 0);
+      }
+      w.read(t.arm, B);
+      const qx = B[3], qy = B[4], qz = B[5], qw = B[6];
+      for (const p of ARM) {
+        const [x, y, z] = turn(qx, qy, qz, qw, p.at[0], p.at[1], p.at[2]);
+        P.push(B[0] + x, B[1] + y, B[2] + z, qx, qy, qz, qw, 2 * p.box[0], 2 * p.box[1], 2 * p.box[2], 0);
+      }
+      if (t.loaded) {
+        const [x, y, z] = turn(qx, qy, qz, qw, TREB.long + TREB.cup, 0, 0);
+        P.push(B[0] + x, B[1] + y, B[2] + z, 0, 0, 0, 1, TREB.size, TREB.size, TREB.size, 1);
+      }
+      if (w.joined(t.rope)) {
+        const [x, y, z] = turn(qx, qy, qz, qw, TREB.long, 0, 0);
+        ropeLines.push(...t.anchor, B[0] + x, B[1] + y, B[2] + z);
+      }
+    }
+  }
+
+  /** Takes every trebuchet out of the world and the drawn list. */
+  dispose(): void {
+    for (const t of this.built.values()) this.takeDown(t);
+    this.built.clear();
+    piecesDrawn.length = 0;
+  }
+}
