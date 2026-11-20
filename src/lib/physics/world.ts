@@ -762,6 +762,22 @@ export class PhysicsWorld {
   }
 
   /**
+   * A spring from the world point (x1, y1, z1) on a to (x2, y2, z2) on b, both moving with their bodies: `len` m long
+   * at rest, pulling when longer and pushing when shorter with `stiffness` N/m, slowed by `damping` N·s/m (the
+   * engine's soft distance joint). Returns its handle.
+   */
+  joinSpring(a: number, b: number, x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, len: number, stiffness: number, damping: number): number {
+    const J = this.J, st = new J.DistanceConstraintSettings();
+    st.mSpace = J.EConstraintSpace_WorldSpace;
+    this.rv.Set(x1 - this.ox, y1 - this.oy, z1 - this.oz); st.mPoint1 = this.rv;
+    this.rv.Set(x2 - this.ox, y2 - this.oy, z2 - this.oz); st.mPoint2 = this.rv;
+    st.mMinDistance = len; st.mMaxDistance = len;
+    const sp = st.mLimitsSpringSettings;
+    sp.mMode = J.ESpringMode_StiffnessAndDamping; sp.mStiffness = stiffness; sp.mDamping = damping;
+    return this.constrain(st, a, b);
+  }
+
+  /**
    * A zipline's trolley on its cable: b slides along a cable from the world point (x1, y1, z1) to (x2, y2, z2) that sags
    * `sag` m at its middle (a parabola: P(t) = A + (B − A)t − 4·sag·t(1 − t) up), turning with it, from where it is
    * now. `friction` (N) slows it. angle() is how far along it is (0 at A, 1 at B). Returns its handle.

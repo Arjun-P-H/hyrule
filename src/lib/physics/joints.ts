@@ -18,7 +18,9 @@ const EASE = 0.25;
  * A hinge to the world: about the axis (ax, ay, az) through (x, y, z), from `lo` to `hi` rad of the turn `q0` (the
  * object's when pinned). `slide`: a slider instead, along the axis from `lo` to `hi` m of (x, y, z), its middle's then.
  */
-export type Pin = { x: number; y: number; z: number; ax: number; ay: number; az: number; lo: number; hi: number; q0: readonly [number, number, number, number]; slide?: boolean };
+export type Pin = { x: number; y: number; z: number; ax: number; ay: number; az: number; lo: number; hi: number; q0: readonly [number, number, number, number]; slide?: boolean; springs?: readonly PinSpring[] };
+/** A spring from the world point `a` to the point `pb` of a pinned object (its own frame), `len` m at rest, of `stiffness` N/m and `damping` N·s/m (a gate's closer). */
+type PinSpring = { a: readonly [number, number, number]; pb: readonly [number, number, number]; len: number; stiffness: number; damping: number };
 /**
  * A rope from the point `pa` of a (its own frame; a null: the world, `pa` a world point) to `pb` of b, `len` m long.
  * `strength` (N): it snaps pulled harder. `gaps`: a rope bridge's, the first and last gap it spans (gap k between
@@ -49,7 +51,7 @@ export function turned(b: Pick<RockBody, 'x' | 'y' | 'z' | 'qx' | 'qy' | 'qz' | 
 export class Joints {
   private pairs: Pair[] = [];
   private lifted: RockBody[] = [];
-  private pins: Array<{ b: RockBody; p: Pin; j: number; hb: number; at: number }> = [];
+  private pins: Array<{ b: RockBody; p: Pin; j: number; hb: number; at: number; s: number[] }> = [];
   private ropes: Array<{ r: Rope; j: number; ha: number; hb: number; f: number }> = [];
   private links: Link[] = [];
   private cables: Array<{ b: RockBody; c: Cable; j: number; hb: number }> = [];
@@ -70,7 +72,7 @@ export class Joints {
 
   /** b turns on the world from now on (a gate's leaf on its post): not a pair, so not in `count`, `group` or `forget`. */
   pin(b: RockBody, p: Pin): void {
-    this.pins.push({ b, p, j: -1, hb: -1, at: 0 });
+    this.pins.push({ b, p, j: -1, hb: -1, at: 0, s: [] });
   }
 
   /** r's two ends are tied from now on (a rope bridge's planks): joined while each end that is an object has a body. */
@@ -231,6 +233,7 @@ export class Joints {
     }
     for (const { c } of this.cables) sag(out, c.x1, c.y1, c.z1, c.x2, c.y2, c.z2, c.sag, Math.hypot(c.x2 - c.x1, c.y2 - c.y1, c.z2 - c.z1));
     for (const { p } of this.pulleys) out.push(...turned(p.a, p.pa), ...p.fa, ...p.fa, ...p.fb, ...p.fb, ...turned(p.b, p.pb));
+    for (const n of this.pins) if (n.s.length && this.world.joined(n.s[0])) for (const k of n.p.springs!) out.push(...k.a, ...turned(n.b, k.pb));
   }
 
   /**
@@ -309,6 +312,10 @@ export class Joints {
       const free = p.hi - p.lo >= 2 * Math.PI;
       n.j = this.world.joinHingeAt(-1, hb, p.x, p.y, p.z, p.ax, p.ay, p.az, free ? -Math.PI : p.lo - now, free ? Math.PI : p.hi - now, this.friction);
       n.hb = hb; n.at = now;
+      // (its springs with it: at their length when it is where it was pinned, so swung they pull it back)
+      for (const j of n.s) this.world.unjoin(j);
+      n.s.length = 0;
+      for (const k of p.springs ?? []) n.s.push(this.world.joinSpring(-1, hb, ...k.a, ...turned(b, k.pb), k.len, k.stiffness, k.damping));
     }
     for (const n of this.ropes) {
       const { r } = n, ha = r.a ? this.rocks.handle(r.a) ?? -1 : -1, hb = this.rocks.handle(r.b) ?? -1;

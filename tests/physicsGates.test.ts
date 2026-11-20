@@ -7,7 +7,7 @@ import { elevation } from '../src/lib/terrainMath';
 import { DEFAULT_SEED as SEED, PLAYER } from '../src/lib/constants';
 import { stoneClass } from '../src/lib/combat/stones';
 import { PROP_TIER } from '../src/lib/rocks/tiers';
-import { collideRocks, freeRocks, resetRocks, type RockBody } from '../src/lib/rocks/field';
+import { collideRocks, freeRocks, resetRocks, ropeLines, type RockBody } from '../src/lib/rocks/field';
 import { ruinSiteAt, type RuinSite } from '../src/lib/ruins';
 import { PHYS, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
@@ -84,6 +84,50 @@ test('walking into a leaf swings it open about its pillar side: the hinged edge 
   expect(Math.abs(yawOf(b) - t0)).toBeGreaterThan(0.4);
   expect(Math.hypot(hinge1[0] - hinge0[0], hinge1[1] - hinge0[1])).toBeLessThan(0.15);
   expect(b.y).toBeCloseTo(site.top + 0.05 + 1.4, 1);
+  ses.dispose();
+});
+
+/** Walks into the left leaf from 1.2 m off at 4 m/s for 1.5 s, `way` +1 into the ruin (−1 out of it), then walks off; the leaf, its yaw when made and the most it swung. */
+async function swingAndLeave(ses: PhysicsSession, site: RuinSite, way: number) {
+  const yaw = site.boxes[0].yaw, vx = way * Math.sin(yaw), vz = way * Math.cos(yaw);
+  const b = leaves().sort((p, q) => local(site, p.x, p.z)[0] - local(site, q.x, q.z)[0])[0], t0 = yawOf(b);
+  const h: Walker = { x: b.x - vx * 1.2, y: site.top + PLAYER.groundBias, z: b.z - vz * 1.2, vx: 0, vz: 0, yaw };
+  let most = 0;
+  for (let i = 0; i < 90; i++) { walk(ses, h, vx * 4, vz * 4, site.top); most = Math.max(most, Math.abs(yawOf(b) - t0)); }
+  const past = way * (local(site, h.x, h.z)[1] - local(site, b.x, b.z)[1]);
+  // (gone through and on: the hero far from the leaf, the session still about the ruin)
+  for (let i = 0; i < 300; i++) { step(ses, site.x, site.top, site.z); await Promise.resolve(); }
+  return { b, t0, most, past };
+}
+
+test('walked open and left, a leaf swings shut again on its springs', async () => {
+  const { ses, site } = await at(GATED, 120);
+  const { b, t0, most, past } = await swingAndLeave(ses, site, 1);
+  console.log(`swung ${most.toFixed(3)} rad, the hero ${past.toFixed(2)} m past its row; 5 s after, ${Math.abs(yawOf(b) - t0).toFixed(4)} rad open`);
+  expect(most).toBeGreaterThan(0.4);
+  // (the springs do not keep the hero out: walking on, it gets through as it did with no springs (1.84 m, measured))
+  expect(past).toBeGreaterThan(1.2);
+  expect(Math.abs(yawOf(b) - t0)).toBeLessThan(0.05);
+  ses.dispose();
+});
+
+test('pushed open the other way, from inside the ruin, it shuts as well', async () => {
+  const { ses, site } = await at(GATED, 120);
+  const { b, t0, most } = await swingAndLeave(ses, site, -1);
+  console.log(`swung out ${most.toFixed(3)} rad; 5 s after, ${Math.abs(yawOf(b) - t0).toFixed(4)} rad open`);
+  expect(most).toBeGreaterThan(0.4);
+  expect(Math.abs(yawOf(b) - t0)).toBeLessThan(0.05);
+  ses.dispose();
+});
+
+test("each leaf's two springs are drawn, from beside its pillar to the leaf", async () => {
+  const { ses } = await at(GATED, 60);
+  const near = (b: RockBody) => {
+    let n = 0;
+    for (let k = 0; k + 5 < ropeLines.length; k += 6) if (Math.hypot(ropeLines[k + 3] - b.x, ropeLines[k + 5] - b.z) < 0.5 * b.size * b.ax) n++;
+    return n;
+  };
+  for (const b of leaves()) expect(near(b)).toBe(GATE.springs.off.length);
   ses.dispose();
 });
 

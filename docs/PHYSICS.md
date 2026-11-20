@@ -483,6 +483,23 @@ Measured, the tests (`tests/physicsMotors.test.ts`): a wheel on a hinge, 6 rad/s
 after 2; off, 0.000 rad/s 4 s later; half a second at 0.5 N·m against 5 N·m: 0.10 rad/s against 0.98; to 90°: at
 90.0°, 0.000 rad/s.
 
+## Springs
+
+`PhysicsWorld.joinSpring(a, b, p1, p2, len, stiffness, damping)` is the engine's distance joint with soft limits, both
+at `len`, in its stiffness-and-damping mode. It is a spring between a world point on a and one on b (a = −1: the
+world) that pulls when longer than `len` and pushes when shorter, with `stiffness` N/m, slowed by `damping` N·s/m.
+`unjoin` and `joined` work on it as on any joint.
+
+Measured (tests/physicsSpring.test.ts), an 8 kg box hung on 1000 N/m:
+
+- it hung 0.0782 m below the spring's length (mg/k 0.0785);
+- undamped, it bounced with a period of 0.5667 s (2π√(m/k) 0.5620);
+- squeezed 0.3 m short, it was pushed back out at 0.60 m/s after one step;
+- damped critically (2√(km)), it stopped without passing its rest by more than 0.3 mm.
+
+A pin (`Joints.pin`) can carry springs (`Pin.springs`): each is joined again with its pin whenever the object gets a
+new engine body, at its length when the object is where it was pinned, and drawn as a rope (`Joints.strands`).
+
 ## Gates
 
 A ruin whose front row of pillars (its 0.6 m-square boxes at −v in the site's frame) has two standing side by side
@@ -495,6 +512,10 @@ N·m); walking into one swings it open, as the hero pushes a crate (`session.ts`
   props' reach, named ix = `GATE.from` (262144) + the ruin's cell x, iz = its cell z · 2 + the leaf (0 or 1), so
   another player names the same leaf from the seed (`ofCell`). Not liftable (`stoneClass` 0), not breakable (0.9 m, over
   the crate's 0.8).
+- **Closers.** Each leaf has two springs (`GATE.springs`, see "Springs"). Each runs from 0.3 m behind the leaf's post
+  and 0.4 m out from the gate's line, one each side, to 1 m along the leaf at half its height: 20 kN/m and 25 kN·s/m,
+  1.36 m at rest (the leaf shut). Swung either way, one spring stretches and the other squeezes, so the leaf is pushed
+  back shut. Both are drawn as ropes.
 - The hinge is to the world: `joinHingeAt(-1, b, …)` joins b to the engine's fixed body (`PhysicsWorld.constrain`), and
   `Joints.pin(b, p)` keeps it, as it keeps pairs: a leaf that gets a new engine body (back in play) is pinned again, with
   its limits taken from how far it has already swung (its twist about the axis since it was made). Pins are not pairs:
@@ -504,8 +525,15 @@ Measured, the tests (`tests/physicsGates.test.ts`, the ruin 416 m from the spawn
 −3.4, 3.4, 10.1): two leaves 2.68 m wide; after 4 s untouched they rest 0.006 m under where they were made, upright
 (tilt 0.0000); walked into at 4 m/s for 1.5 s, a leaf swung 1.504 rad (to its limit) and its hinged edge moved 0.008
 m. A ruin 3 km off with no two standing front pillars side by side has none. Not run in the real game (no bench).
+That was before the closers: now walked into the same way, a leaf swings 1.15 rad and the hero gets 1.59 m past its
+line (1.84 m with no springs). Left alone, it is back within 0.05 rad of shut after 3.3 s, passes shut by 0.012 rad at
+most, and rests 0.012 rad open (the hinge's friction). Pushed from inside the ruin it shuts the same way. Stiffer
+closers, 60 kN/m, kept the hero out (0.69 m past, stuck pushing); 60 kN/m at 20 kN·s/m swung 0.26 rad past shut. A
+session frame while a leaf swings shut took 87–88 µs at the median, against 47 µs with the same leaf left open and
+still (two runs each, one machine): most of that is the leaf moving at all, not the springs' own share, which was not
+measured apart.
 
-Not built: a lock or a bar; foes and gates untested (foes shove props, so they would likely swing a leaf); the gate drawn as planks
+Not built: a closer's spring drawn as a spring (it is a straight rope, hung in the air beside the pillar); a lock or a bar; foes and gates untested (foes shove props, so they would likely swing a leaf); the gate drawn as planks
 (it is a stretched crate, kind 8); gates on the portal's ring or the sky ruins.
 
 ## Drawbridges

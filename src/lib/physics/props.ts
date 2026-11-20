@@ -20,9 +20,14 @@ export const PROPS = { ring: 8.5, in: 96, out: 128 } as const;
 /**
  * A ruin's gate: two leaves between the standing front pillars side by side nearest its middle, each hinged to the
  * world at its pillar (`gap` m off its face), swinging `swing` rad either way. Named (from + the ruin's cell x, its
- * cell z·2 + 0 or 1). Size 0.9: too big to break, too tall to take, pushed not climbed.
+ * cell z·2 + 0 or 1). Size 0.9: too big to break, too tall to take, pushed not climbed. Shut by `springs`: two each,
+ * from `back` m behind its post and `off` m out either side of the gate's line to `at` m along the leaf, of `stiffness`
+ * N/m and `damping` N·s/m (walked open it swings 1.15 rad and lets the hero by; let go it shuts in 3.3 s, measured).
  */
-export const GATE = { from: 262144, size: 0.9, tall: 2.8, thick: 0.15, gap: 0.1, swing: 1.5 } as const;
+export const GATE = {
+  from: 262144, size: 0.9, tall: 2.8, thick: 0.15, gap: 0.1, swing: 1.5,
+  springs: { stiffness: 20000, damping: 25000, at: 1.0, back: 0.3, off: [0.4, -0.4] },
+} as const;
 /**
  * A ruin's drawbridge: a `deck` (thick × long × wide, m) standing at the platform's −u end, hinged to the world at
  * its outer foot, with a `lever` post `at` (u from the end, v) on the platform; only where the land `out` m off the
@@ -286,7 +291,13 @@ export class Props {
     b.x = s.x + cs * u + sn * v; b.z = s.z - sn * u + cs * v; b.y = s.top + 0.05 + G.tall / 2;
     b.qy = Math.sin(yaw / 2); b.qw = Math.cos(yaw / 2);
     movedRock(b);
-    this.pin?.(b, { x: s.x + cs * post + sn * v, y: b.y, z: s.z - sn * post + cs * v, ax: 0, ay: 1, az: 0, lo: -G.swing, hi: G.swing, q0: [0, b.qy, 0, b.qw] });
+    // (its closer: a spring each side of its pillar, from `back` behind the post to `at` along the leaf, at mid-height)
+    const S = G.springs, side = n === 0 ? 1 : -1, len = Math.hypot(S.at + S.back, S.off[0]);
+    const springs = S.off.map((o) => {
+      const au = post - side * S.back;
+      return { a: [s.x + cs * au + sn * (v + o), b.y, s.z - sn * au + cs * (v + o)] as const, pb: [side * (S.at - w / 2), 0, 0] as const, len, stiffness: S.stiffness, damping: S.damping };
+    });
+    this.pin?.(b, { x: s.x + cs * post + sn * v, y: b.y, z: s.z - sn * post + cs * v, ax: 0, ay: 1, az: 0, lo: -G.swing, hi: G.swing, q0: [0, b.qy, 0, b.qw], springs });
     return { b, out };
   }
 
