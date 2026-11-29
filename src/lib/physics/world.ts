@@ -49,6 +49,12 @@ export const PHYS = {
  *  and rays go through them. */
 export const LAYER = { STATIC: 0, MOVING: 1, ACTOR: 2, SENSOR: 3, CLOTH: 4 } as const;
 const LAYERS = Object.keys(LAYER).length;
+/**
+ * Wheels (addWheels): each sprung down from its place by `low` to `high` m (a spring of `hz` Hz, damped `damp` of
+ * critical), braked by up to `brake` N·m and held by the hand brake by up to `hand` N·m; met by a cylinder cast, its
+ * edges rounded by `round` of its width.
+ */
+const WHEEL = { low: 0.05, high: 0.2, hz: 4, damp: 0.7, brake: 1500, hand: 4000, round: 0.1 };
 
 type BodyKind = 'dynamic' | 'static' | 'actor' | 'sensor';
 type Vec3T = readonly [number, number, number];
@@ -155,6 +161,8 @@ export class PhysicsWorld {
   // scratch (made once)
   /** Each mutable compound's part numbers in the engine's order, and the number its next part gets. */
   private mutable = new Map<number, { ids: number[]; next: number }>();
+  /** Bodies set on wheels (addWheels): the engine's vehicle on each, its step listener, its controller, the last input. */
+  private vehicles = new Map<number, { c: Jolt.VehicleConstraint; l: Jolt.VehicleConstraintStepListener; ctl: Jolt.WheeledVehicleController; last: [number, number, number] }>();
   private v: Jolt.Vec3; private w: Jolt.Vec3; private rv: Jolt.RVec3; private q: Jolt.Quat;
   /** The world's gravity, as a vector. */
   private g: Jolt.Vec3;
@@ -502,8 +510,10 @@ export class PhysicsWorld {
   remove(h: number): void {
     const b = this.bodies[h];
     if (!b) return;
-    // (the engine wants a joint gone before either of its bodies)
+    // (the engine wants a joint gone before either of its bodies, and its wheels)
     for (const [j, o] of this.joints) if (o.a === h || o.b === h) this.unjoin(j);
+    const car = this.vehicles.get(h);
+    if (car) { this.sys.RemoveStepListener(car.l); this.J.destroy(car.l); this.sys.RemoveConstraint(car.c); this.vehicles.delete(h); }
     this.byId.delete(b.GetID().GetIndexAndSequenceNumber());
     this.sensed.delete(h);
     for (const s of this.sensed.values()) s.delete(h);
@@ -728,6 +738,56 @@ export class PhysicsWorld {
     for (const o of [cast, set, hit, only]) J.destroy(o);
     shape.Release();
     return f;
+  }
+
+  /**
+   * Sets body h on wheels: the engine's wheeled vehicle, with no engine (nothing drives it: it rolls when pushed or
+   * pulled). Each wheel `r` m round and `width` m wide, sprung down from `at` (about h's origin, in its frame: y up,
+   * z its front) by WHEEL.low to WHEEL.high m; its tyre grips the ground (it rolls on, it does not slide sideways);
+   * braked by `drive`; turned up to `steer` rad by it. Removed with h.
+   */
+  addWheels(h: number, wheels: readonly { at: readonly [number, number, number]; r: number; width: number; steer?: number }[]): void {
+    const J = this.J, W = WHEEL, st = new J.VehicleConstraintSettings();
+    for (const p of wheels) {
+      // (the settings are counted references: the vehicle's wheels keep theirs once the settings go)
+      const s = new J.WheelSettingsWV();
+      this.v.Set(p.at[0], p.at[1], p.at[2]); s.mPosition = this.v;
+      s.mRadius = p.r; s.mWidth = p.width;
+      s.mSuspensionMinLength = W.low; s.mSuspensionMaxLength = W.high;
+      s.mSuspensionSpring.mFrequency = W.hz; s.mSuspensionSpring.mDamping = W.damp;
+      s.mMaxSteerAngle = p.steer ?? 0; s.mMaxBrakeTorque = W.brake; s.mMaxHandBrakeTorque = W.hand;
+      st.mWheels.push_back(s);
+    }
+    const ctl = new J.WheeledVehicleControllerSettings();
+    ctl.mEngine.mMaxTorque = 0;
+    st.mController = ctl;
+    const c = new J.VehicleConstraint(this.bodies[h]!, st);
+    J.destroy(st);
+    c.SetVehicleCollisionTester(new J.VehicleCollisionTesterCastCylinder(LAYER.MOVING, W.round));
+    // (asleep, its wheels are not cast for the ground: the engine's default casts them every step; drive() and a knock wake it)
+    c.SetNumStepsBetweenCollisionTestInactive(0);
+    this.sys.AddConstraint(c);
+    const l = new J.VehicleConstraintStepListener(c);
+    this.sys.AddStepListener(l);
+    this.vehicles.set(h, { c, l, ctl: J.castObject(c.GetController(), J.WheeledVehicleController), last: [0, 0, 0] });
+  }
+
+  /** Body h's wheels this step: steered (−1 to 1 of each wheel's `steer`; +1 turns its front toward its +x), braked (0 to 1 of WHEEL.brake) and held by the hand brake (0 to 1 of WHEEL.hand). */
+  drive(h: number, steer: number, brake: number, hand: number): void {
+    const o = this.vehicles.get(h)!, L = o.last;
+    // (the engine's right is the vehicle's −x)
+    o.ctl.SetDriverInput(0, -steer, brake, hand);
+    // (an input changed wakes it: asleep, it would not feel a brake let off)
+    if (L[0] !== steer || L[1] !== brake || L[2] !== hand) { this.bi.ActivateBody(this.bodies[h]!.GetID()); L[0] = steer; L[1] = brake; L[2] = hand; }
+  }
+
+  /** Wheel i of body h where it is now, into out: its middle (3, world) and turn (4), which carries a model's y onto its axle and turns with it. */
+  wheel(h: number, i: number, out: Float64Array): Float64Array {
+    this.v.Set(0, 1, 0); this.w.Set(1, 0, 0);
+    const m = this.vehicles.get(h)!.c.GetWheelWorldTransform(i, this.v, this.w), p = m.GetTranslation(), r = m.GetQuaternion();
+    out[0] = p.GetX() + this.ox; out[1] = p.GetY() + this.oy; out[2] = p.GetZ() + this.oz;
+    out[3] = r.GetX(); out[4] = r.GetY(); out[5] = r.GetZ(); out[6] = r.GetW();
+    return out;
   }
 
   // ---- hooks for the mechanics to come ----------------------------------------------------------------------

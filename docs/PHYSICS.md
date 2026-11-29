@@ -498,6 +498,61 @@ for 1.5 s: the cart at 8.43 m/s with it, upright 1.000, the pull at most 8492 N.
 Not built: other players told of the rope (they see the cart move, as they see it pushed; nor do they see the rope,
 which is drawn only in the hauler's game: see "Ropes drawn"); the horse's pace slowed by the load.
 
+## Wagons
+
+A four-wheeled wagon stands by each camp (`physics/wagons.ts`): a bed with sides, end boards and a pole, 207 kg of
+oak, on the engine's wheels. Like the cart, it is drawn by people and beasts only: it has no engine.
+
+**Wheels.** `PhysicsWorld.addWheels(h, wheels)` sets a body on wheels: the engine's wheeled vehicle
+(`VehicleConstraint`, `WheeledVehicleController`) with its engine's torque at 0 and no differential, so nothing drives
+it. Each wheel is sprung down from its place by 0.05–0.2 m (4 Hz, damped 0.7 of critical) and meets the ground by a
+cylinder cast; its tyre grips (it rolls on, it does not slide sideways). `drive(h, steer, brake, hand)` turns the
+wheels that steer (+1 turns the front toward the body's +x), brakes (up to 1500 N·m a wheel) and holds by the hand
+brake (up to 4000 N·m). `wheel(h, i, out)` gives a wheel's middle and turn for drawing. The wheels go with the body.
+Tests: `tests/physicsVehicle.test.ts`.
+
+**Where.** 11 m from the fire (outside the camp's ring of crates), square across the way to it, on land gentler than
+0.35, dry, and 3.2 m clear of trunks, boulders and ruins' stone (8 ways round from a hashed one; none fits, no wagon).
+It is in play while the land's window holds its place, within 40 m of the hero, and appears leaning on the land under
+its wheels; the window leaving it takes it out.
+
+**Hauling.** The cart key within 1.3 m of its pole's end (3 m from the saddle) takes it in hand or hitches it to the
+horse, as "Hauling" does the cart (the cart's board is asked first): the same rope, limits and pace. While hauled its
+brakes are off and its front wheels turn toward the hauler from the front axle, up to 0.6 rad; otherwise its hand
+brake is on. The hero's body shoves it (`admit`), as it does a pot. While it moves, the trunks, boulders and stone
+round it are made bodies (`Obstacles.near`), as round a moving crate.
+
+Rulings:
+- A new wagon, not the hand cart moved onto wheels: the cart's parts are each sent to the other players, lifted, stuck,
+  rewound and floated as one body each, and the engine's wheels are not bodies; moving it means rebuilding each of
+  those, the other players' copies with them. Cost: two carts; the hand cart still rolls off a slope.
+- Its front wheels steer themselves toward whoever hauls it (no one steers a wagon but by its pole). Cost: hauled
+  from behind it goes full lock.
+- The hand brake is on whenever no one hauls it. Cost: walked into, a braked wagon is shoved skidding (the hero's body
+  cannot be stopped), as no real one would be.
+- Asleep, its wheels are not cast for the ground (`SetNumStepsBetweenCollisionTestInactive(0)`; the engine casts them
+  every step): parked, it cost 40 µs a frame more than none before that, about 17 µs after.
+
+Measured, `tests/physicsVehicle.test.ts` (a 480 kg bed on four 0.4 m wheels, gravity 9.81): at rest on its springs,
+its wheels' middles 0.400 m up; pushed at 3 m/s it rolled 5.42 m in 2 s, braked 0.60 m; pushed sideways at 3 m/s it
+stopped in 0.60 m; on a slope of 0.25 rad the hand brake held it to 0.001 m in 2 s, let off it rolled 4.37 m; steered
+full from 3 m/s for 2 s it turned 68.5°, its front axles 34.4° off the bed's, its back ones 0°; a wheel turned 4.48 rad
+for 1.86 m (4.64 rolling true); 200 made and removed left the heap as it was.
+
+Measured, `tests/physicsWagons.test.ts` (the spawn camp's wagon, on land of slope 0.331): it stood 3 s still to
+0.0000 m, leaning with the land (when it appeared level it lurched 0.075 m onto the slope); hauled 3 s at 2 m/s it went
+5.85 m, heading 0.035 rad off, the rope's pull 857 N; round a quarter circle of 4 m it turned 64.3° (the cart 79.1°);
+let go, it moved 0.011 m in 2 s; hitched, the horse easing into a canter of 8 m/s, it went 8.95 m/s with it (it runs
+up on the slack rope and is caught: the pull reads 0 at times, about 2 kN while gathering speed); walked into from
+behind at 1.5 m/s for 2 s it went 2.15 m. A throwaway script, the spawn camp, 4 runs alternating with the wagon left
+out: a session frame took 116–138 µs hauling it at 2 m/s against 49–63, and 68–84 µs with it parked against 51–81.
+
+Not built: other players (each game has its own wagon by each camp; a hauled one is not sent); the hero riding in it;
+a load (crates on its bed are not checked); shafts and a horse between them (the horse draws it by the rope); the
+pole dropping to the ground unhitched; its wheels drawn as wheels (barrels); the horse slowed by it; water (it rolls
+along the bottom); foes pushing it. Not checked: its wheels meeting a hero's body or a sensor (the cast meets what a
+moving body meets).
+
 ## Motors
 
 A hinge can be driven (`PhysicsWorld`): `motor(j, speed, torque)` turns it at `speed` rad/s with at most `torque` N·m,

@@ -29,6 +29,7 @@ import { PROP_TIER, ROCK_PROP_KIND } from '../rocks/tiers';
 import { worldOf } from '../world';
 import { ruinSiteAt, toBoxLocal } from '../ruins';
 import { CART, CART_PARTS, isCartWheel } from './cart';
+import { Wagons } from './wagons';
 import { LimpBody } from './limp';
 import type { Solids } from '../hero/ragdoll';
 import type { WindowReply, WindowRequest } from './windowWorker';
@@ -55,6 +56,8 @@ const PUSH = { force: 9000, speed: 1.6, ease: 0.4, onTop: 0.2 };
  * beyond its length (put somewhere else).
  */
 const HAUL = { reach: 1.3, ride: 3, least: 0.6, most: 6000, hitch: 40000, slip: 1.5, ease: 0.3 };
+/** Where the rope in hand is tied this frame (session.tied). */
+const TIED = [0, 0, 0];
 /** The hero's mass (kg): what they weigh on a crate or barrel afloat. */
 const HERO_MASS = 70;
 /**
@@ -142,6 +145,9 @@ export class PhysicsSession {
   private trebs: Trebuchets;
   private balls: Balls;
   private pots: Pots;
+  private wagons: Wagons;
+  /** The wagons moving this frame (x, z pairs). */
+  private rolling: number[] = [];
   /** The linked portals objects pass through (the game sets it each frame; a pair with no `b` is skipped). */
   portals: readonly PortalPair[] = [];
   /** The rock the last stepRock() put through a portal, or null: its path that frame is no line (the game tests no hit along it). */
@@ -159,7 +165,8 @@ export class PhysicsSession {
   /** The hero on this player's cart's deck last frame. */
   private onDeck = false;
   /** Hauling it: the rope (j) from the hauler's capsule to the board's body (hb), its length, its pull last step (N). */
-  private hauled: { j: number; a: HeroBody; hb: number; len: number; f: number } | null = null;
+  /** The rope in hand: its joint, its hauler, the body it is tied to (the cart's board, or a wagon's bed: `wagon`, else −1), its length and its pull. */
+  private hauled: { j: number; a: HeroBody; hb: number; len: number; f: number; wagon: number } | null = null;
   private theirs = new Map<number, RockBody>();
   /** Other players' crates that hang in the air (floated there): weightless here too, or they would sag between two messages. */
   private light = new Set<RockBody>();
@@ -295,11 +302,12 @@ export class PhysicsSession {
     this.trebs = new Trebuchets(this.world, seed);
     this.balls = new Balls(this.world, seed);
     this.pots = new Pots(this.world, seed);
+    this.wagons = new Wagons(this.world, seed);
     // (what the hero stands on, another player's object and a limp body pass)
     this.world.admit = (o, ah, speed) => {
       const b = this.rocks.rock(o);
-      // (of the bodies that are not rocks only a camp's pot: the trebuchet's arm and a limp body pass)
-      if (!b) return this.pots.knocks(o);
+      // (of the bodies that are not rocks only a camp's pot and a wagon: the trebuchet's arm and a limp body pass)
+      if (!b) return this.pots.knocks(o) || this.wagons.knocks(o);
       if (speed < BODY.min || this.puppets.has(b)) return false;
       for (const a of this.actors.values()) if (a.h === ah) return b !== a.ride;
       return true;
@@ -337,6 +345,8 @@ export class PhysicsSession {
     this.trebs.near(x, z);
     this.balls.near(x, z);
     this.pots.near(x, z);
+    this.wagons.near(x, z);
+    for (let k = 0; k < this.wagons.moving(this.rolling).length; k += 2) this.obstacles.near(this.rolling[k], this.rolling[k + 1]);
     // (at rest it has harmed no one yet: rewound, conjured or once another player's, its next knock harms as a camp crate's does)
     for (const b of freeRocks()) if (b.tier === PROP_TIER && b.state === 'loose') { b.struck = 0; this.rocks.ensure(b); }
     this.judge(this.heroPush, hero, wall, m);
@@ -361,6 +371,8 @@ export class PhysicsSession {
     for (const b of freeRocks()) if (b.tier === PROP_TIER) this.propsNow.push(b);
     if (hero) this.onDeck = floor !== null && floor === this.myCart[0] && hero.y - m!.top <= PUSH.onTop;
     this.keepHaul(dt);
+    const hr = this.hauled, ha = hr && hr.wagon >= 0 ? this.actors.get(hr.a) : undefined;
+    this.wagons.pull(ha ? hr!.wagon : -1, ha?.x ?? 0, ha?.z ?? 0);
     this.rocks.splashes.length = 0;
     w.advance(dt, this.push);
     this.impacts.length = 0;
@@ -416,6 +428,7 @@ export class PhysicsSession {
     this.balls.draw();
     this.trebs.draw();
     this.pots.draw();
+    this.wagons.draw();
   }
 
   /**
@@ -427,8 +440,8 @@ export class PhysicsSession {
   private drawRopes(): void {
     ropeLines.length = 0;
     this.stuck.strands(ropeLines);
-    const r = this.hauled, a = r && this.actors.get(r.a), board = this.myCart[5];
-    if (r && a && board) hang(ropeLines, a.x, a.y, a.z, board.x, board.y, board.z, r.len);
+    const r = this.hauled, a = r && this.actors.get(r.a);
+    if (r && a && this.tied(r, TIED)) hang(ropeLines, a.x, a.y, a.z, TIED[0], TIED[1], TIED[2], r.len);
     for (const g of this.lifts.values()) {
       const { drum, deck } = g;
       if (!deck) continue;
@@ -694,12 +707,19 @@ export class PhysicsSession {
   haul(hero: HeroBody): boolean {
     if (this.hauled) { this.letHaul(); return true; }
     // (the board is the cart's last part, CART_PARTS' iz 6)
-    const a = this.actors.get(hero), board = this.myCart[5];
-    if (!a || !board || this.myCart.some((b) => b.state === 'carried')) return false;
-    const hb = this.rocks.handle(board), d = Math.hypot(a.x - board.x, a.y - board.y, a.z - board.z);
-    if (hb === undefined || d > (hero.riding ? HAUL.ride : HAUL.reach)) return false;
-    const len = Math.max(HAUL.least, d);
-    this.hauled = { j: this.world.joinRope(a.h, hb, a.x, a.y, a.z, board.x, board.y, board.z, len), a: hero, hb, len, f: 0 };
+    const a = this.actors.get(hero), board = this.myCart[5], reach = hero.riding ? HAUL.ride : HAUL.reach;
+    if (!a) return false;
+    const hb = board && !this.myCart.some((b) => b.state === 'carried') ? this.rocks.handle(board) : undefined;
+    if (board && hb !== undefined && Math.hypot(a.x - board.x, a.y - board.y, a.z - board.z) <= reach) {
+      const len = Math.max(HAUL.least, Math.hypot(a.x - board.x, a.y - board.y, a.z - board.z));
+      this.hauled = { j: this.world.joinRope(a.h, hb, a.x, a.y, a.z, board.x, board.y, board.z, len), a: hero, hb, len, f: 0, wagon: -1 };
+      return true;
+    }
+    // (else a camp's wagon by its pole's end)
+    const p = this.wagons.pole(a.x, a.y, a.z, reach);
+    if (!p) return false;
+    const len = Math.max(HAUL.least, Math.hypot(a.x - p.at[0], a.y - p.at[1], a.z - p.at[2]));
+    this.hauled = { j: this.world.joinRope(a.h, p.h, a.x, a.y, a.z, p.at[0], p.at[1], p.at[2], len), a: hero, hb: p.h, len, f: 0, wagon: p.h };
     return true;
   }
   get hauling(): boolean { return this.hauled !== null; }
@@ -713,11 +733,19 @@ export class PhysicsSession {
   private keepHaul(dt: number): void {
     const r = this.hauled;
     if (!r) return;
-    const a = this.actors.get(r.a), board = this.myCart[5];
+    const a = this.actors.get(r.a), T = TIED;
     // (the pull judged over HAUL.ease s: setting off jerks the cart to walking pace in one step, tens of kN for a frame)
     r.f += (this.world.force(r.j) - r.f) * Math.min(1, dt / HAUL.ease);
-    if (!a || !this.world.joined(r.j) || this.rocks.handle(board) !== r.hb || this.myCart.some((b) => b.state === 'carried')
-      || r.f > (r.a.riding ? HAUL.hitch : HAUL.most) || Math.hypot(a.x - board.x, a.y - board.y, a.z - board.z) > r.len + HAUL.slip) this.letHaul();
+    if (!a || !this.world.joined(r.j) || !this.tied(r, T)
+      || r.f > (r.a.riding ? HAUL.hitch : HAUL.most) || Math.hypot(a.x - T[0], a.y - T[1], a.z - T[2]) > r.len + HAUL.slip) this.letHaul();
+  }
+  /** Where the rope in hand is tied now (the cart's board's middle or a wagon's pole's end), into out; false if that is gone (the board's body, or a part in the hands). */
+  private tied(r: NonNullable<PhysicsSession['hauled']>, out: number[]): boolean {
+    if (r.wagon >= 0) return this.wagons.end(r.wagon, out);
+    const board = this.myCart[5];
+    if (!board || this.rocks.handle(board) !== r.hb || this.myCart.some((b) => b.state === 'carried')) return false;
+    out[0] = board.x; out[1] = board.y; out[2] = board.z;
+    return true;
   }
   /** b is a part of this player's cart and the hero stands on its deck (riding it). */
   rides(b: RockBody): boolean { return this.onDeck && this.myCart.includes(b); }
@@ -1139,6 +1167,7 @@ export class PhysicsSession {
     this.trebs.dispose();
     this.balls.dispose();
     this.pots.dispose();
+    this.wagons.dispose();
     this.world.dispose();
   }
 }
