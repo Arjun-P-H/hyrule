@@ -1574,8 +1574,9 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 - Conjured crate: its name is kept for the browser tab (`sessionStorage`), so a reload conjures the same crate; a
   new tab is a new name, and the old crate stays in the other players' games until 16 newer ones are heard of;
   one a player, one shape; drawn as a camp's crate; no cost, cooldown or limit on where it is left;
-  a player who joins later does not learn of it until it next moves; the place is not tested against boulders, trees
-  or foes (the engine pushes it out of the first two); with stacking and sticking it is a stair anywhere.
+  a player who joins later does not learn of it until it next moves; the place is swept for what is there (boulders,
+  trunks, stone, the cart) but not for foes or heroes, onto whom it drops; with stacking and sticking it is a stair
+  anywhere.
 - Gust and float: crates and barrels only (no stones, hero, glider, foes, grass); no standing wind or updraft; one
   floating object; no picture of the wind, no glow, no prompt, no cost; a floating object stuck to others does not
   lift them; it hangs 1 m over where it lay, not over the land beneath it; the hero's weight is not felt, so a
