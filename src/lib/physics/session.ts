@@ -28,7 +28,7 @@ import { portalPass, type PortalPair } from './portalPass';
 import { PROP_TIER, ROCK_PROP_KIND } from '../rocks/tiers';
 import { worldOf } from '../world';
 import { ruinSiteAt, toBoxLocal } from '../ruins';
-import { CART, CART_PARTS, isCartWheel } from './cart';
+import { CART, CART_PARTS, cartWheel, isCartWheel } from './cart';
 import { Wagons } from './wagons';
 import { LimpBody } from './limp';
 import type { Solids } from '../hero/ragdoll';
@@ -55,7 +55,7 @@ const PUSH = { force: 9000, speed: 1.6, ease: 0.4, onTop: 0.2 };
  * walker goes; hitched to a horse, `hitch` N: setting off into a canter pulls 15–16 kN) or `slip` m
  * beyond its length (put somewhere else).
  */
-const HAUL = { reach: 1.3, ride: 3, least: 0.6, most: 6000, hitch: 40000, slip: 1.5, ease: 0.3 };
+const HAUL = { reach: 1.3, ride: 3, least: 0.6, most: 6000, hitch: 40000, slip: 1.5, ease: 0.3, snap: 20 };
 /** Where the rope in hand is tied this frame (session.tied). */
 const TIED = [0, 0, 0];
 /** The hero's mass (kg): what they weigh on a crate or barrel afloat. */
@@ -164,9 +164,8 @@ export class PhysicsSession {
   private cartAt = -Infinity;
   /** The hero on this player's cart's deck last frame. */
   private onDeck = false;
-  /** Hauling it: the rope (j) from the hauler's capsule to the board's body (hb), its length, its pull last step (N). */
-  /** The rope in hand: its joint, its hauler, the body it is tied to (the cart's board, or a wagon's bed: `wagon`, else −1), its length and its pull. */
-  private hauled: { j: number; a: HeroBody; hb: number; len: number; f: number; wagon: number } | null = null;
+  /** The rope in hand: its joint, its hauler, the body it is tied to (the cart's board, or a wagon's bed: `wagon`, else −1), its length, its pull, and how far apart its ends were last frame. */
+  private hauled: { j: number; a: HeroBody; hb: number; len: number; f: number; d: number; wagon: number } | null = null;
   private theirs = new Map<number, RockBody>();
   /** Other players' crates that hang in the air (floated there): weightless here too, or they would sag between two messages. */
   private light = new Set<RockBody>();
@@ -693,9 +692,9 @@ export class PhysicsSession {
     const deck = this.myCart[0];
     for (const b of this.myCart) {
       if (b === deck) continue;
-      const hinge = isCartWheel(b.iz);
-      this.stuck.add(deck, b, hinge ? 'hinge' : 'fixed');
-      this.notes.push(note(b, hinge ? 6 : 4, deck));
+      const wheel = isCartWheel(b.iz);
+      this.stuck.add(deck, b, wheel ? 'wheel' : 'fixed', wheel ? cartWheel(b.iz) : undefined);
+      this.notes.push(note(b, wheel ? 6 : 4, deck));
     }
     this.cartAt = this.clock;
     return true;
@@ -711,15 +710,15 @@ export class PhysicsSession {
     if (!a) return false;
     const hb = board && !this.myCart.some((b) => b.state === 'carried') ? this.rocks.handle(board) : undefined;
     if (board && hb !== undefined && Math.hypot(a.x - board.x, a.y - board.y, a.z - board.z) <= reach) {
-      const len = Math.max(HAUL.least, Math.hypot(a.x - board.x, a.y - board.y, a.z - board.z));
-      this.hauled = { j: this.world.joinRope(a.h, hb, a.x, a.y, a.z, board.x, board.y, board.z, len), a: hero, hb, len, f: 0, wagon: -1 };
+      const d = Math.hypot(a.x - board.x, a.y - board.y, a.z - board.z), len = Math.max(HAUL.least, d);
+      this.hauled = { j: this.world.joinRope(a.h, hb, a.x, a.y, a.z, board.x, board.y, board.z, len), a: hero, hb, len, f: 0, d, wagon: -1 };
       return true;
     }
     // (else a camp's wagon by its pole's end)
     const p = this.wagons.pole(a.x, a.y, a.z, reach);
     if (!p) return false;
-    const len = Math.max(HAUL.least, Math.hypot(a.x - p.at[0], a.y - p.at[1], a.z - p.at[2]));
-    this.hauled = { j: this.world.joinRope(a.h, p.h, a.x, a.y, a.z, p.at[0], p.at[1], p.at[2], len), a: hero, hb: p.h, len, f: 0, wagon: p.h };
+    const d = Math.hypot(a.x - p.at[0], a.y - p.at[1], a.z - p.at[2]), len = Math.max(HAUL.least, d);
+    this.hauled = { j: this.world.joinRope(a.h, p.h, a.x, a.y, a.z, p.at[0], p.at[1], p.at[2], len), a: hero, hb: p.h, len, f: 0, d, wagon: p.h };
     return true;
   }
   get hauling(): boolean { return this.hauled !== null; }
@@ -736,8 +735,11 @@ export class PhysicsSession {
     const a = this.actors.get(r.a), T = TIED;
     // (the pull judged over HAUL.ease s: setting off jerks the cart to walking pace in one step, tens of kN for a frame)
     r.f += (this.world.force(r.j) - r.f) * Math.min(1, dt / HAUL.ease);
-    if (!a || !this.world.joined(r.j) || !this.tied(r, T)
-      || r.f > (r.a.riding ? HAUL.hitch : HAUL.most) || Math.hypot(a.x - T[0], a.y - T[1], a.z - T[2]) > r.len + HAUL.slip) this.letHaul();
+    const gone = !a || !this.world.joined(r.j) || !this.tied(r, T), d = gone ? 0 : Math.hypot(a.x - T[0], a.y - T[1], a.z - T[2]), opens = d - r.d;
+    r.d = d;
+    // (the hand going from the rope's end faster than any horse runs lets go before the engine's step: the rope holds
+    // its length, and would pass the yank on whole)
+    if (gone || r.f > (r.a.riding ? HAUL.hitch : HAUL.most) || d > r.len + HAUL.slip || opens > HAUL.snap * dt) this.letHaul();
   }
   /** Where the rope in hand is tied now (the cart's board's middle or a wagon's pole's end), into out; false if that is gone (the board's body, or a part in the hands). */
   private tied(r: NonNullable<PhysicsSession['hauled']>, out: number[]): boolean {
@@ -1110,19 +1112,19 @@ export class PhysicsSession {
       return;
     }
     if (st >= 4) {
-      // stuck to (4) or hinged to (6): d[5..7] the other object's name; unstuck from everything (5); the rest is 0
+      // stuck to (4) or a wheel on the wheels of (6): d[5..7] the other object's name; unstuck from everything (5); the rest is 0
       const joins = st !== 5;
       for (let i = joins ? 8 : 5; i < 18; i++) if (d[i] !== 0) return;
       if (tier !== PROP_TIER) return;
       if (joins && (d[5] !== PROP_TIER || !Number.isInteger(d[6]) || !Number.isInteger(d[7]))) return;
-      // (a hinge is a cart's wheel on its own deck, nothing else)
+      // (a wheel is a cart's on its own deck, nothing else)
       if (st === 6 && (ix < CONJURE.from || !isCartWheel(iz) || d[6] !== ix || d[7] !== 1)) return;
       const a = this.named(ix, iz, false), o = joins ? this.named(d[6], d[7], false) : null;
       if (!a || (joins && !o)) return;
       // (only objects that lie together here too: a peer cannot weld crates metres apart, nor grow the list without end)
       if (o && Math.hypot(o.x - a.x, o.y - a.y, o.z - a.z) > STICK.reach * 0.5 * (o.size + a.size) + 0.5) return;
       if (!o) this.stuck.forget(a);
-      else if (st === 6) this.stuck.add(o, a, 'hinge');
+      else if (st === 6) this.stuck.add(o, a, 'wheel', cartWheel(iz));
       else this.stuck.add(a, o);
       return;
     }

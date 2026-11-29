@@ -54,7 +54,7 @@ const LAYERS = Object.keys(LAYER).length;
  * critical), braked by up to `brake` N·m and held by the hand brake by up to `hand` N·m; met by a cylinder cast, its
  * edges rounded by `round` of its width.
  */
-const WHEEL = { low: 0.05, high: 0.2, hz: 4, damp: 0.7, brake: 1500, hand: 4000, round: 0.1 };
+export const WHEEL = { low: 0.05, high: 0.2, hz: 4, damp: 0.7, brake: 1500, hand: 4000, round: 0.1 };
 
 type BodyKind = 'dynamic' | 'static' | 'actor' | 'sensor';
 type Vec3T = readonly [number, number, number];
@@ -512,8 +512,7 @@ export class PhysicsWorld {
     if (!b) return;
     // (the engine wants a joint gone before either of its bodies, and its wheels)
     for (const [j, o] of this.joints) if (o.a === h || o.b === h) this.unjoin(j);
-    const car = this.vehicles.get(h);
-    if (car) { this.sys.RemoveStepListener(car.l); this.J.destroy(car.l); this.sys.RemoveConstraint(car.c); this.vehicles.delete(h); }
+    this.unwheel(h);
     this.byId.delete(b.GetID().GetIndexAndSequenceNumber());
     this.sensed.delete(h);
     for (const s of this.sensed.values()) s.delete(h);
@@ -744,9 +743,10 @@ export class PhysicsWorld {
    * Sets body h on wheels: the engine's wheeled vehicle, with no engine (nothing drives it: it rolls when pushed or
    * pulled). Each wheel `r` m round and `width` m wide, sprung down from `at` (about h's origin, in its frame: y up,
    * z its front) by WHEEL.low to WHEEL.high m; its tyre grips the ground (it rolls on, it does not slide sideways);
-   * braked by `drive`; turned up to `steer` rad by it. Removed with h.
+   * braked by `drive`; turned up to `steer` rad by it. In place of any it had; it wakes. Removed with h.
    */
   addWheels(h: number, wheels: readonly { at: readonly [number, number, number]; r: number; width: number; steer?: number }[]): void {
+    this.unwheel(h);
     const J = this.J, W = WHEEL, st = new J.VehicleConstraintSettings();
     for (const p of wheels) {
       // (the settings are counted references: the vehicle's wheels keep theirs once the settings go)
@@ -770,7 +770,20 @@ export class PhysicsWorld {
     const l = new J.VehicleConstraintStepListener(c);
     this.sys.AddStepListener(l);
     this.vehicles.set(h, { c, l, ctl: J.castObject(c.GetController(), J.WheeledVehicleController), last: [0, 0, 0] });
+    this.bi.ActivateBody(this.bodies[h]!.GetID());
   }
+
+  /** Body h off its wheels (nothing if it has none). */
+  unwheel(h: number): void {
+    const car = this.vehicles.get(h);
+    if (car) { this.sys.RemoveStepListener(car.l); this.J.destroy(car.l); this.sys.RemoveConstraint(car.c); this.vehicles.delete(h); }
+  }
+
+  /** Body h is set on wheels. */
+  wheeled(h: number): boolean { return this.vehicles.has(h); }
+
+  /** How fast wheel i of body h turns (rad/s; 0 while its brake locks it). */
+  spin(h: number, i: number): number { return this.vehicles.get(h)!.c.GetWheel(i).GetAngularVelocity(); }
 
   /** Body h's wheels this step: steered (−1 to 1 of each wheel's `steer`; +1 turns its front toward its +x), braked (0 to 1 of WHEEL.brake) and held by the hand brake (0 to 1 of WHEEL.hand). */
   drive(h: number, steer: number, brake: number, hand: number): void {

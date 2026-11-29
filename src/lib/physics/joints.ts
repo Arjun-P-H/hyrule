@@ -3,11 +3,21 @@
  * each pair while both have engine bodies. The pairs are kept by the objects, not by engine handles: an object gets a
  * new engine body every time it comes back into play, and its joint is made again then.
  */
-import type { RockBody } from '../rocks/field';
+import { movedRock, type RockBody } from '../rocks/field';
 import type { RockBodies } from './rocks';
-import type { PhysicsWorld } from './world';
+import { WHEEL, type PhysicsWorld } from './world';
 
-type Pair = { a: RockBody; b: RockBody; kind: 'fixed' | 'hinge'; j: number; ha: number; hb: number; f: number };
+/** A wheel on the engine's wheels of the object it is on (PhysicsWorld.addWheels): where its spring hangs from in that object's frame, its radius and width. */
+type WheelAt = Parameters<PhysicsWorld['addWheels']>[1][number];
+/** A pair stuck together (`fixed`, by the engine's joint j while both have bodies), or b a wheel on a's wheels (`wheel`: no joint; see Joints.ride). */
+type Pair = { a: RockBody; b: RockBody; kind: 'fixed' | 'wheel'; j: number; ha: number; hb: number; f: number };
+const WP = new Float64Array(7);
+/**
+ * How fast (m/s) an object on wheels must go for its wheels' friction to be let off while they are locked. The engine's
+ * brake locks a wheel turning too slowly for it to stop in a step (here under 40 N·m × 0.3 m / (0.9 kg·m² × 60/s) =
+ * 0.22 m/s), and a locked wheel never turns again: let off for the step a push sets them turning, they are a brake after.
+ */
+const ROLLS = 0.3;
 /**
  * How far a joint's eased force goes to its force each sweep (a time of ~4 frames): a joint breaks on a load, not on
  * the one step a stack lands in (a 125 kg crate stopped from 10 m/s in a step is ~75 kN). Measured eased peaks: stuck
@@ -50,6 +60,8 @@ export function turned(b: Pick<RockBody, 'x' | 'y' | 'z' | 'qx' | 'qy' | 'qz' | 
 
 export class Joints {
   private pairs: Pair[] = [];
+  /** Per object with wheels on it: the handle its wheels were set on (−1: none), the wheels in order and where each is, and whether they changed since. */
+  private decks = new Map<RockBody, { h: number; on: RockBody[]; at: WheelAt[]; changed: boolean }>();
   private lifted: RockBody[] = [];
   private pins: Array<{ b: RockBody; p: Pin; j: number; hb: number; at: number; s: number[] }> = [];
   private ropes: Array<{ r: Rope; j: number; ha: number; hb: number; f: number }> = [];
@@ -58,15 +70,23 @@ export class Joints {
   private pulleys: Array<{ p: Pulley; j: number; ha: number; hb: number }> = [];
   /** The ropes that snapped in the last sweep (gone for good). */
   readonly snapped: Rope[] = [];
-  /** `friction`: a hinge's (N·m). `strength` (N): a stuck pair pulled (or pushed) apart harder tears. */
+  /** `friction`: a hinge's and a wheel's (N·m). `strength` (N): a stuck pair pulled (or pushed) apart harder tears. */
   constructor(private world: PhysicsWorld, private rocks: RockBodies, private friction = 0, private strength = Infinity) {}
 
   get count(): number { return this.pairs.length; }
 
-  /** a and b are stuck from now on (nothing if they are the same or already are): `fixed`, or b turning on a about b's own y axis (`hinge`). True if the pair is new. */
-  add(a: RockBody, b: RockBody, kind: 'fixed' | 'hinge' = 'fixed'): boolean {
+  /**
+   * a and b are stuck from now on (nothing if they are the same or already are): `fixed`, or b a wheel at `w` on a's
+   * engine wheels (`wheel`: it has no body while it is, and is put where its wheel is). True if the pair is new.
+   */
+  add(a: RockBody, b: RockBody, kind: 'fixed' | 'wheel' = 'fixed', w?: WheelAt): boolean {
     if (a === b || this.pairs.some((p) => (p.a === a && p.b === b) || (p.a === b && p.b === a))) return false;
     this.pairs.push({ a, b, kind, j: -1, ha: -1, hb: -1, f: 0 });
+    if (kind === 'wheel') {
+      const d = this.decks.get(a) ?? this.decks.set(a, { h: -1, on: [], at: [], changed: true }).get(a)!;
+      d.on.push(b); d.at.push(w!); d.changed = true;
+      this.rocks.mount(b, a);
+    }
     return true;
   }
 
@@ -187,6 +207,7 @@ export class Joints {
       const p = this.pairs[i];
       if (p.a !== b && p.b !== b) continue;
       if (p.j >= 0) this.world.unjoin(p.j);
+      if (p.kind === 'wheel') this.unwheel(p.a, p.b);
       this.pairs.splice(i, 1);
       was = true;
     }
@@ -275,19 +296,53 @@ export class Joints {
       this.snapped.push(n.r);
     }
     this.bind();
+    this.ride();
     return lifted;
+  }
+
+  /**
+   * Each object wheels are on (a cart's deck) set on the engine's wheels (made again when its body or its wheels change,
+   * each braked by `friction` as on an axle), and, while it is awake, each of its wheels put where the engine's is.
+   */
+  private ride(): void {
+    for (const [a, d] of this.decks) {
+      const h = this.rocks.handle(a) ?? -1;
+      // (a body that went took its wheels with it; a new one under the same handle has none)
+      if (d.changed || h !== d.h || (h >= 0 && !this.world.wheeled(h))) {
+        d.h = h; d.changed = false;
+        if (!d.on.length) { if (h >= 0) this.world.unwheel(h); this.decks.delete(a); continue; }
+        if (h >= 0) { this.world.addWheels(h, d.at); this.world.drive(h, 0, this.friction / WHEEL.brake, 0); }
+      }
+      if (h < 0 || !this.world.isActive(h)) continue;
+      let locked = true;
+      for (let i = 0; i < d.on.length && locked; i++) locked = this.world.spin(h, i) === 0;
+      this.world.drive(h, 0, locked && Math.hypot(a.vx, a.vz) > ROLLS ? 0 : this.friction / WHEEL.brake, 0);
+      for (let i = 0; i < d.on.length; i++) {
+        const w = d.on[i], P = this.world.wheel(h, i, WP);
+        w.x = P[0]; w.y = P[1]; w.z = P[2]; w.qx = P[3]; w.qy = P[4]; w.qz = P[5]; w.qw = P[6];
+        w.vx = a.vx; w.vy = a.vy; w.vz = a.vz;
+        movedRock(w);
+      }
+    }
+  }
+
+  /** Wheel b off a's wheels: a barrel of its own again. */
+  private unwheel(a: RockBody, b: RockBody): void {
+    const d = this.decks.get(a)!, i = d.on.indexOf(b);
+    d.on.splice(i, 1); d.at.splice(i, 1); d.changed = true;
+    this.rocks.mount(b, null);
   }
 
   /** Each pair, pin, rope and link whose objects have engine bodies and no live joint gets its joint. */
   private bind(): void {
     for (const p of this.pairs) {
       const ha = this.rocks.handle(p.a) ?? -1, hb = this.rocks.handle(p.b) ?? -1;
-      if (p.j >= 0 && this.world.joined(p.j) && ha === p.ha && hb === p.hb) continue;
+      if (p.kind === 'wheel' || (p.j >= 0 && this.world.joined(p.j) && ha === p.ha && hb === p.hb)) continue;
       // (a body that went took its joint with it; one of the pair alone that is new has a stale one)
       if (p.j >= 0) this.world.unjoin(p.j);
       p.j = -1;
       if (ha < 0 || hb < 0) continue;
-      p.j = p.kind === 'hinge' ? this.world.joinHinge(ha, hb, this.friction) : this.world.joinFixed(ha, hb);
+      p.j = this.world.joinFixed(ha, hb);
       p.ha = ha; p.hb = hb;
     }
     for (const n of this.pins) {

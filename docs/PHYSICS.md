@@ -447,25 +447,47 @@ Not built: splinters as objects, loot, a plank model, breaking by sword, arrow, 
 
 The key `'` makes this player's cart appear 2.4 m before the hero, facing as the hero does (`session.cart`,
 `physics/cart.ts`). It is six loose objects named by the player's conjured name with `iz` 1–6: a deck (1.0 × 0.2 ×
-1.6 m), four wheels (barrels 0.6 m across and 0.15 m wide, true cylinders in the engine) and a board at its back to
-push on. The wheels are hinged to the deck about their axles (`PhysicsWorld.joinHinge`, a friction of 40 N·m each);
-the board is stuck to it as crates are stuck. One cart a player: a second press moves it. Refused where the land is
+1.6 m), four wheels (barrels 0.6 m across and 0.15 m wide) and a board at its back to push on. The deck is set on the
+engine's wheels (as a wagon is, "Wagons": sprung, gripping the ground as tyres do), one where each wheel stands, and
+the four wheel objects have no bodies of their own: each is drawn where its engine wheel is, turning as it rolls
+(`Joints`' pairs of kind `wheel`, `cartWheel` in `physics/cart.ts`, `RockBodies.mount`). Each wheel's friction on its
+axle, 40 N·m, is the engine's brake. The board is stuck to the deck as crates are stuck. One cart a player: a second press moves it. Refused where the land is
 steeper than 0.3, on lava (on water it is made afloat, "Water"), a crate or barrel is within 1.8 m or a ruin's stone is (the cart stands on the
 land, not on a platform), and while a part is in the hero's hands. A session made anew finds its crate and its cart
 still in play and takes them up again.
 
 It is made of ordinary objects, so the rest applies: walked into at the board it is pushed, a gust blows it, a crate
-rides its deck and an armed one sticks to the deck or the board (never to a wheel, which would stop turning). A part
-lifted by the hero comes off its joint. The deck the hero stands on is no blow (`rides`: the rolling-rock strike
+rides its deck and an armed one sticks to the deck or the board (never to a wheel, which has no body). A part lifted
+by the hero comes off: a wheel leaves the deck's wheels (it rides on the other three) and is a barrel of its own again. The deck the hero stands on is no blow (`rides`: the rolling-rock strike
 would hurt its rider over 1.4 m/s). Its parts do not break. Other players are told of the parts as of any conjured
-object, the board's joint as st 4 and each wheel's hinge as st 6 (a wheel to its own deck only); a peer may name 16
+object, the board's joint as st 4 and each wheel on the deck's wheels as st 6 (a wheel to its own deck only; a peer
+sets its copy's deck on wheels too); a peer may name 16
 players' crates and carts at most (112 objects), the ones heard of longest ago making way.
 
-Measured, the tests: shoved at 3 m/s it rolls 3.21 m; walked into for 3 s it goes 4.23 m and 1.19 m more after the
-hero stops; a gust from 2 m behind sends it 16.41 m.
+Rulings (2026-11-30, the cart moved onto the engine's wheels):
+- The four wheel objects stay (named, drawn, sent, lifted) and ride on the deck's engine wheels with no bodies. Cost: a
+  wheel is not solid in the engine (a crate or stone passes through it; the deck and board still meet them, and the
+  hero, whose own collision meets every object, stops against a wheel without pushing the cart by it); a wheel alone
+  cannot be rewound or moved by a force.
+- The brake is let off while the cart goes over 0.3 m/s with its wheels locked. The engine's brake locks a wheel turning
+  too slowly to stop in a step (here under 0.22 m/s), and a locked wheel never turns again: the cart would skid on,
+  braked as before, its wheels drawn still. Cost: under 0.22 m/s its wheels are locked (it holds on a gentle slope).
+- The deck floats as with its wheels' wood: each wheel on its wheels adds its volume to the deck's buoyancy
+  (`RockBodies.buoy`). Without it the deck alone, 512 kg of lift against 462 kg with the hero (the board stands above the water), tipped to 53° on the
+  river and threw them in. Cost: the lift is at the deck's middle, not at its corners as four floating wheels' was.
+- It is lighter, 392 kg (deck 320, board 72) against 562: the engine's wheels have no mass. Cost: a gust sends it less
+  far than before (fewer bodies to blow), and a yank flung it at 23 m/s, hence the 20 m/s rule in "Hauling".
 
-Measured, the real game (`bun bench/physicsSync.ts --cart`, two players, land of slope 0.05 at most, 99 m from the
-camp, one run): 6 parts on both screens, the deck 0.09 m from its place; walked into for 3 s the deck went 4.54 m,
+Measured, the tests: shoved at 3 m/s it rolls 2.49 m, wheel 0 turning 8.07 rad (8.31 for the distance at 0.3 m); walked
+into for 3 s it goes 4.30 m and 0.84 m more after the hero stops; a gust from 2 m behind sends it 6.46 m. (With hinged
+wheels: 3.21 m; 4.23 m and 1.19 m; 16.41 m.)
+
+Measured, the cost (`frame()` and the game's step of its rocks, the median of 300 frames, the 2nd and 3rd of three runs,
+a script against the same tree with `HEAD`'s five physics files, two A/Bs): a cart at rest +11–13 µs a frame (hinged:
++8); hauled at 2.5 m/s +98–103 µs (hinged: +225); 7 engine bodies in all against 11.
+
+Measured, the real game, with the hinged wheels (not run again since; `bun bench/physicsSync.ts --cart`, two players,
+land of slope 0.05 at most, 99 m from the camp, one run): 6 parts on both screens, the deck 0.09 m from its place; walked into for 3 s the deck went 4.54 m,
 its parts 0.000 m against it, the other player's parts 0.000 m from this one's.
 
 Not built: a seat, shafts and a harness (a horse draws it by a rope, "Hauling"), parts to build one's own from. On a
@@ -484,16 +506,18 @@ before. The hauler walks at half the run's pace and does not sprint (`HAUL_PACE`
 few lines, uncommitted with the owner's work).
 
 It lets go by itself when the hauler or the board is gone (the limp body, a remade cart), a part is in the hands, the
-hands are 1.5 m past the rope's length from the board (put elsewhere), or the rope pulls past 6000 N on foot, 40000 N
+hands are 1.5 m past the rope's length from the board (put elsewhere), they go from it faster than 20 m/s (before the
+engine's step: the rope holds its length, and would pass a yank on whole), or the rope pulls past 6000 N on foot, 40000 N
 hitched to a horse, judged over about 0.3 s (`session.haulForce`). The judging is why: setting off jerks the cart to
 walking pace in one step, 35790 N for that step (measured), and the game's horse setting off into a canter pulls 15–16
 kN for a second; past the limit it is wedged, or yanked faster than anyone walks.
 
-Measured, the tests (`tests/physicsCart.test.ts`): hauled 2.5 s at 2.5 m/s, 6.24 m, 2.49 m/s, the hands at most 0.74 m
-from the board, heading 0.001 rad off, upright 1.000, the rope's pull 555 N; let go, it rolls to a stop and stays.
-Round a quarter circle at 2 m/s it turned 79.1°, upright 1.000. Hitched from the saddle, the horse easing into a canter
-for 1.5 s: the cart at 8.43 m/s with it, upright 1.000, the pull at most 8492 N. Yanked at 40 m/s: let go, the deck at
-11.95 m/s. In the game (the key, then forward with sprint held for 2 s): the hero at 2.58 m/s, the cart 5.14 m along.
+Measured, the tests (`tests/physicsCart.test.ts`), on the engine's wheels: hauled 2.5 s at 2.5 m/s, 6.25 m, 2.50 m/s,
+the hands at most 0.71 m from the board, heading 0.003 rad off, upright 0.999, the rope's pull 538 N; let go, it rolls
+to a stop and stays. Round a quarter circle at 2 m/s it turned 79.3°, upright 0.998. Hitched from the saddle, the horse
+easing into a canter for 1.5 s: the cart at 8.43 m/s with it, upright 0.999, the pull at most 6195 N. Yanked at 40 m/s:
+let go before the step, the deck at 0.01 m/s (hinged, let go after it: 11.95 m/s). In the game (the key, then forward
+with sprint held for 2 s): the hero at 2.58 m/s, the cart 5.15 m along.
 
 Not built: other players told of the rope (they see the cart move, as they see it pushed; nor do they see the rope,
 which is drawn only in the hauler's game: see "Ropes drawn"); the horse's pace slowed by the load.
@@ -525,7 +549,8 @@ round it are made bodies (`Obstacles.near`), as round a moving crate.
 Rulings:
 - A new wagon, not the hand cart moved onto wheels: the cart's parts are each sent to the other players, lifted, stuck,
   rewound and floated as one body each, and the engine's wheels are not bodies; moving it means rebuilding each of
-  those, the other players' copies with them. Cost: two carts; the hand cart still rolls off a slope.
+  those, the other players' copies with them. Cost: two carts; the hand cart still rolls off a slope. (The hand cart
+  was moved onto the engine's wheels after all, 2026-11-30: "Carts".)
 - Its front wheels steer themselves toward whoever hauls it (no one steers a wagon but by its pole). Cost: hauled
   from behind it goes full lock.
 - The hand brake is on whenever no one hauls it. Cost: walked into, a braked wagon is shoved skidding (the hero's body
@@ -589,7 +614,7 @@ new engine body, at its length when the object is where it was pinned, and drawn
 A ruin whose front row of pillars (its 0.6 m-square boxes at −v in the site's frame) has two standing side by side
 (over 5 m tall) has a gate between them, the pair nearest its middle: two wooden leaves, each 2.8 m tall, 0.15 m thick
 and half the gap between the pillars' faces less 0.1 m at its post and 0.02 m at the middle, standing 0.05 m over the
-platform. Each hangs on its pillar side and swings ±1.5 rad either way (in or out), with the cart's hinge friction (40
+platform. Each hangs on its pillar side and swings ±1.5 rad either way (in or out), with a cart wheel's friction (40
 N·m); walking into one swings it open, as the hero pushes a crate (`session.ts`'s shove, nothing new).
 
 - Made by `Props` (`physics/props.ts`, `GATE`), as the camps' crates are: loaded with the ruins within 16 m of the
@@ -848,7 +873,6 @@ Strengths, from the eased peaks measured (raw in brackets):
 | Rope bridge ropes, the hero walking across (10.5 m / 24 m) | 2.5 kN / 7.6 kN (4.9 / 10.7) | `ROPE.strength` 25 kN |
 | Stuck pairs: stacked (`tests/physicsJoints.test.ts`) / a thrown pair landing (`tests/physicsBreak.test.ts`) | 18 kN (49) / 147 kN (158) | `STICK.strength` 300 kN |
 | Fixed pairs of a cart | 14 kN (56) | (carts' own `Joints`: none) |
-| A cart's wheel hinges | 25 kN (99) | (none) |
 
 Each bridge rope knows the gaps it spans (gap k between planks k − 1 and k, 0 and n at the banks): plank to plank
 [k, k]; to bank A [0, k]; to bank B [k + 1, n]. Cut at gap g, every rope of that bridge spanning g goes, so each half
@@ -1382,7 +1406,8 @@ arm's reach of a floater whose top rides between 0.2 m under and 1 m over the wa
 it (`climbFloater()` in `hero/locomotion.ts`). From there the ride on a loose object that moves carries them as it
 drifts.
 
-A raft. A cart's parts are crates and barrels, so a cart on the water floats whole, jointed. The hero stands on its
+A raft. A cart's deck and board are crates, and the deck carries its wheels' wood (each wheel riding on it adds its
+volume to the deck's buoyancy), so a cart on the water floats whole. The hero stands on its
 deck and rides it, and a river carries both downstream. The cart can be made on the water too: a swimmer's
 `cart()` puts it in the water before them with its axles at the water line (a wheel over water 0.3 m deep or more
 stands it there, not on the bed; the slope rule is for dry land only), and it floats. Never on lava.
@@ -1396,9 +1421,10 @@ Measured (`tests/physicsWater.test.ts`):
 - A crate of 512 kg rested 0.10 m below the water line alone and 0.17 m below with the hero on it, the hero's feet
   0.29 m over the water.
 - Swimming into a crate for 5 s pushed it 4.13 m. A jump beside one put the hero on its middle, 0.29 m over the water.
-- A cart on the lake: its deck rested 0.04 m below the water line, upright, and 0.06 m below with the hero on it. On
-  the river the hero rode it 5.38 m downstream in 4 s and never touched the water. Made by a swimmer on the lake, it
-  appeared with its deck 0.15 m over the water line and after 10 s rested 0.04 m under it, upright.
+- A cart on the lake: its deck rested at the water line (0.00 m), upright, and 0.02 m below it with the hero on it,
+  their feet 0.17 m over the water. On the river the hero rode it 5.39 m downstream in 4 s, 0.23 m from the deck's
+  middle, and never touched the water. Made by a swimmer on the lake, it appeared with its deck 0.15 m over the water
+  line and after 10 s rested at it (0.00 m), upright.
 
 Not built: a splash when a floater lands; waves that differ from place to place. Without
 the engine (`?physics=off`) crates and barrels still sink. `props.ts` still counts a camp prop missing from play whose

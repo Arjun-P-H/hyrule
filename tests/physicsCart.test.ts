@@ -74,6 +74,12 @@ const up = (b: RockBody) => 1 - 2 * (b.qx * b.qx + b.qz * b.qz);
 const shove = (bs: readonly RockBody[], v: number) => { for (const b of bs) { b.state = 'rolling'; b.vx = SX * v; b.vz = CZ * v; b.vy = 0; b.still = 0; } };
 const pairs = (ses: PhysicsSession) => (ses as unknown as { stuck: { pairs: { a: RockBody; b: RockBody; kind: string }[] } }).stuck.pairs;
 const apart = (a: RockBody, b: RockBody) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+/** b's engine body, if it has one. */
+const body = (ses: PhysicsSession, b: RockBody) => (ses as unknown as { rocks: { handle(b: RockBody): number | undefined } }).rocks.handle(b);
+/** The wheels riding on deck's engine wheels, in their order there. */
+const onWheels = (ses: PhysicsSession, deck: RockBody) => (ses as unknown as { stuck: { decks: Map<RockBody, { on: RockBody[] }> } }).stuck.decks.get(deck)?.on ?? [];
+/** Engine body h is set on wheels. */
+const wheeled = (ses: PhysicsSession, h: number | undefined) => h !== undefined && (ses.world as unknown as { vehicles: Map<number, unknown> }).vehicles.has(h);
 const let_go = (b: RockBody, x: number, y: number, z: number) => { b.x = x; b.y = y; b.z = z; b.vx = 0; b.vy = 0; b.vz = 0; b.wx = 0; b.wy = 0; b.wz = 0; b.state = 'flying'; b.still = 0; };
 
 test('the cart appears before the hero: six objects, upright on its wheels, jointed, and it does not creep', async () => {
@@ -88,7 +94,11 @@ test('the cart appears before the hero: six objects, upright on its wheels, join
   expect(along(board)).toBeLessThan(along(deck) - 0.6);
   expect(board.y).toBeGreaterThan(deck.y + 0.4);
   expect(ses.joints).toBe(5);
-  expect(pairs(ses).filter((p) => p.kind === 'hinge').length).toBe(4);
+  // (its deck on the engine's wheels, its four wheels drawn where those are: no bodies of their own)
+  expect(pairs(ses).filter((p) => p.kind === 'wheel').length).toBe(4);
+  expect(onWheels(ses, deck)).toEqual(wheels);
+  expect(wheeled(ses, body(ses, deck))).toBe(true);
+  for (const w of wheels) expect(body(ses, w)).toBeUndefined();
   const at = parts.map((b) => [b.x, b.y, b.z]);
   await step(ses, 300);
   for (let i = 0; i < 6; i++) expect(Math.hypot(parts[i].x - at[i][0], parts[i].y - at[i][1], parts[i].z - at[i][2])).toBeLessThan(0.05);
@@ -98,10 +108,19 @@ test('the cart appears before the hero: six objects, upright on its wheels, join
 test('shoved, it rolls on well past where a crate stops, and comes to rest as one', async () => {
   const { ses, parts, deck, wheels } = await carted();
   const gaps = wheels.map((w) => apart(w, deck)), from = along(deck);
+  // (wheel 0's turn about its axle: the angle of its model's x in the deck's up–forward plane, summed frame by frame)
+  const spoke = () => {
+    const w = wheels[0], d = deck, mx = [1 - 2 * (w.qy * w.qy + w.qz * w.qz), 2 * (w.qx * w.qy + w.qw * w.qz), 2 * (w.qx * w.qz - w.qw * w.qy)];
+    const u = [2 * (d.qx * d.qy - d.qw * d.qz), 1 - 2 * (d.qx * d.qx + d.qz * d.qz), 2 * (d.qy * d.qz + d.qw * d.qx)], f = [2 * (d.qx * d.qz + d.qw * d.qy), 2 * (d.qy * d.qz - d.qw * d.qx), 1 - 2 * (d.qx * d.qx + d.qy * d.qy)];
+    return Math.atan2(mx[0] * f[0] + mx[1] * f[1] + mx[2] * f[2], mx[0] * u[0] + mx[1] * u[1] + mx[2] * u[2]);
+  };
+  let a = spoke(), turned = 0;
   shove(parts, 3);
-  await step(ses, 5); await rested(ses, parts);
+  for (let i = 0; i < 1200 && (i < 5 || moving(parts)); i++) { await step(ses, 1); const b = spoke(); turned += Math.atan2(Math.sin(b - a), Math.cos(b - a)); a = b; }
+  expect(moving(parts)).toBe(false);
   const went = along(deck) - from;
-  console.log(`the cart shoved at 3 m/s rolled ${went.toFixed(2)} m (a crate slides 0.41 m)`);
+  console.log(`the cart shoved at 3 m/s rolled ${went.toFixed(2)} m (a crate slides 0.41 m); wheel 0 turned ${Math.abs(turned).toFixed(2)} rad (${(went / 0.3).toFixed(2)} for its going)`);
+  expect(Math.abs(Math.abs(turned) - went / 0.3)).toBeLessThan(0.15 * went / 0.3);
   expect(went).toBeGreaterThan(2);
   expect(went).toBeLessThan(12);
   expect(up(deck)).toBeGreaterThan(0.99);
@@ -168,9 +187,18 @@ test('a second press moves all of it and leaves nothing behind; a lifted wheel i
   wheels[0].state = 'carried';
   await step(ses, 2);
   expect(ses.joints).toBe(4);
+  expect(onWheels(ses, parts[0])).toEqual(wheels.slice(1));
   expect(ses.outgoing(2e6).filter((d) => d[4] === 5 && d[3] === wheels[0].iz).length).toBe(1);
   // (and no cart while a part is in the hands)
   expect(ses.cart(hero(0))).toBe(false);
+  // (put down flat 2 m beside the cart, it is a barrel of its own: a body, come to rest on the land)
+  const d = parts[0], x = d.x + CZ * 2, z = d.z - SX * 2;
+  let_go(wheels[0], x, E(x, z) + 1, z);
+  wheels[0].qx = 0; wheels[0].qy = 0; wheels[0].qz = 0; wheels[0].qw = 1;
+  await step(ses, 5);
+  expect(body(ses, wheels[0])).toBeDefined();
+  await rested(ses, [wheels[0]]);
+  expect(wheels[0].y - E(wheels[0].x, wheels[0].z)).toBeLessThan(0.5);
   ses.dispose();
 });
 
@@ -216,6 +244,9 @@ test('it is sent part by part and then its joints; a player who hears that has a
   expect(ses.joints).toBe(5);
   expect(ses.carted.length).toBe(0);
   const theirs = freeRocks().filter((b) => b.tier === PROP_TIER && b.iz >= 1), deck = theirs.find((b) => b.iz === 1)!, wheels = theirs.filter((b) => b.iz >= 2 && b.iz <= 5);
+  // (their deck on the engine's wheels too)
+  expect(onWheels(ses, deck).length).toBe(4);
+  for (const w of wheels) expect(body(ses, w)).toBeUndefined();
   const gaps = wheels.map((w) => apart(w, deck)), from = along(deck);
   shove([deck], 4);
   await step(ses, 5); await rested(ses, theirs);

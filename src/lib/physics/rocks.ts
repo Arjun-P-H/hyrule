@@ -70,6 +70,8 @@ export class RockBodies {
   private wrote = new Float64Array(64 * KEPT);
   /** Crates and barrels the window left while they moved: where each stopped and the velocity it had. */
   private held = new Map<RockBody, number[]>();
+  /** Rocks riding on another's engine wheels (a cart's wheels, put where those are by Joints), each to what it rides on: no bodies of their own. */
+  private mounted = new Map<RockBody, RockBody>();
   constructor(private world: PhysicsWorld, private seed: number) {}
 
   get count(): number { return this.of.size; }
@@ -81,6 +83,12 @@ export class RockBodies {
   private at: (RockBody | undefined)[] = [];
   /** Floaters that fell into water since the last clear: four numbers each (x, the water line, z, downward speed). */
   readonly splashes: number[] = [];
+
+  /** b rides on the wheels of `on` from now on (it lies 'loose', with no body), or (null) no longer (set moving, to get its own). */
+  mount(b: RockBody, on: RockBody | null): void {
+    if (on) { this.release(b); this.mounted.set(b, on); if (b.state !== 'carried') b.state = 'loose'; return; }
+    if (this.mounted.delete(b) && b.state !== 'carried') { b.state = 'flying'; b.still = 0; }
+  }
 
   /** The game itself moves b now: it is not a rock merely woken by a neighbour (so it is sent to the other players). */
   own(b: RockBody): void { this.woken.delete(b); }
@@ -96,6 +104,8 @@ export class RockBodies {
   /** One flying or rolling rock, after world.advance() this frame: stepRock()'s stand-in. */
   step(b: RockBody, dt: number): 'water' | 'ground' | 'rest' | null {
     const w = this.world;
+    // (one riding on wheels goes where they do: a stone that set it moving moved nothing)
+    if (this.mounted.has(b)) { b.state = 'loose'; return 'rest'; }
     if (!w.windowHolds(b.x, b.z)) {
       this.release(b);
       if (b.tier !== PROP_TIER) return stepRock(b, dt, this.seed);
@@ -155,6 +165,9 @@ export class RockBodies {
       if (h === undefined || b.state === 'carried' || skip(b) || !w.isActive(h)) continue;
       w.read(h, S);
       const [land, water] = surfaceAt(S[0], S[2], this.seed, SURF);
+      // (a cart's deck carries its wheels' wood, which has no body: it floats as they all would, at the engine's 1000 kg/m³)
+      let lift = FLOAT.buoyancy;
+      for (const [m, on] of this.mounted) if (on === b) lift += FLOAT.buoyancy * 1000 * Math.PI * (0.4 * m.size * Math.max(m.ax, m.az)) ** 2 * m.size * m.ay / w.mass(h);
       const was = b.afloat;
       b.afloat = false;
       if (water <= land + 0.3 || S[1] - b.reach >= water) continue;
@@ -170,7 +183,7 @@ export class RockBodies {
       // eased toward the water's own motion: still, or the current)
       const k = Math.exp(-FLOAT.damp * dt);
       w.setVelocity(h, cx + (S[7] - cx) * k, S[8] * k, cz + (S[9] - cz) * k, S[10] * k, S[11] * k, S[12] * k);
-      w.buoy(h, S[0], water + swell, S[2], FLOAT.buoyancy, FLOAT.drag, FLOAT.turnDrag, dt, cx, cz, SLOPE[0], SLOPE[1]);
+      w.buoy(h, S[0], water + swell, S[2], lift, FLOAT.drag, FLOAT.turnDrag, dt, cx, cz, SLOPE[0], SLOPE[1]);
       // (and the engine never puts a buoyed body to sleep itself: still for calmFor s, it is put to sleep, and lies 'loose')
       b.still = Math.hypot(S[7], S[8], S[9]) + Math.hypot(S[10], S[11], S[12]) * b.reach < FLOAT.calm ? b.still + dt : 0;
       if (b.still > FLOAT.calmFor) w.sleep(h);
@@ -180,7 +193,7 @@ export class RockBodies {
   /** A body lying still gets its engine body (awake: it settles on the land, then sleeps), if it has none and the window holds it. */
   ensure(b: RockBody): void {
     if (b.state === 'carried' || b.state === 'ground') { this.held.delete(b); return; }
-    if (this.of.has(b) || !this.world.windowHolds(b.x, b.z)) return;
+    if (this.of.has(b) || this.mounted.has(b) || !this.world.windowHolds(b.x, b.z)) return;
     const k = this.held.get(b);
     this.held.delete(b);
     // (only where it stopped: one the game or another player has put elsewhere since is a crate lying still)
