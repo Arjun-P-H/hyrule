@@ -694,6 +694,42 @@ export class PhysicsWorld {
     return this.rayHit.HadHit() ? this.rayHit.mHit.mFraction : 1;
   }
 
+  /**
+   * How far the convex hull `points` (about its origin), at (x, y, z) turned by (qx, qy, qz, qw), goes along (dx, dy, dz)
+   * before it meets a solid: the share of the way, 1 if it meets none, 0 if it starts in one. Sensors, actors (the
+   * heroes' bodies), banners and body `skip` are not met.
+   */
+  castHull(points: Float32Array, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number, dx: number, dy: number, dz: number, skip = -1): number {
+    const J = this.J, st = new J.ConvexHullShapeSettings();
+    for (let i = 0; i < points.length; i += 3) { this.v.Set(points[i], points[i + 1], points[i + 2]); st.mPoints.push_back(this.v); }
+    const res = st.Create();
+    if (res.HasError()) { const msg = res.GetError().c_str(); J.destroy(st); throw new Error(`hull: ${msg}`); }
+    const shape = res.Get();
+    shape.AddRef();
+    J.destroy(st);
+    // (the cast starts from the hull's centre of mass, not its origin: the origin moved by the turned offset to it)
+    const c = shape.GetCenterOfMass(), cx = c.GetX(), cy = c.GetY(), cz = c.GetZ();
+    const tx = 2 * (qy * cz - qz * cy), ty = 2 * (qz * cx - qx * cz), tz = 2 * (qx * cy - qy * cx);
+    this.q.Set(qx, qy, qz, qw);
+    this.rv.Set(x - this.ox + cx + qw * tx + qy * tz - qz * ty, y - this.oy + cy + qw * ty + qz * tx - qx * tz, z - this.oz + cz + qw * tz + qx * ty - qy * tx);
+    this.v.Set(1, 1, 1); this.w.Set(dx, dy, dz);
+    const cast = new J.RShapeCast(shape, this.v, J.RMat44.prototype.sRotationTranslation(this.q, this.rv), this.w);
+    const set = new J.ShapeCastSettings(), hit = new J.CastShapeClosestHitCollisionCollector(), only = new J.BodyFilterJS();
+    // (a start inside a solid is met whichever way its nearest way out lies: the engine's default leaves it unmet when that is across the sweep, as in a trunk)
+    set.mBackFaceModeConvex = J.EBackFaceMode_CollideWithBackFaces;
+    only.ShouldCollide = () => true;
+    only.ShouldCollideLocked = (p: number) => {
+      const h = J.wrapPointer(p, J.Body).GetUserData() - 1;
+      return (skip < 0 || h !== skip) && this.kinds[h] !== 'sensor' && this.kinds[h] !== 'actor';
+    };
+    this.rv.Set(0, 0, 0);
+    this.sys.GetNarrowPhaseQuery().CastShape(cast, set, this.rv, hit, this.bpMoving, this.olMoving, only, this.anyShape);
+    const f = hit.HadHit() ? hit.mHit.mFraction : 1;
+    for (const o of [cast, set, hit, only]) J.destroy(o);
+    shape.Release();
+    return f;
+  }
+
   // ---- hooks for the mechanics to come ----------------------------------------------------------------------
   setGravity(g: number): void {
     this.gravity = g;

@@ -284,9 +284,12 @@ Since 2026-11-15. Design: `docs/superpowers/specs/2026-11-15-conjure-design.md`.
   is outside the camps': `ix` = 524288 + a random whole number under 524288, `iz` = 0. The name is picked once a
   page, not once a session: a session made anew (the seed changed, back from the clouds) conjures the same crate.
   On the land only: in the clouds the key does nothing and other players' conjured crates are not made.
-- **The press** puts it 1.6 m along the hero's facing, 0.7 m over the land, turned as the hero faces, as a `flying`
-  rock of this game's own. Refused where the land is under 0.3 m over the water or steeper than 0.5, where a crate
-  or barrel's middle is within 0.9 m, or while it is in the hero's hands.
+- **The press** puts it 1.6 m along the hero's facing, turned as the hero faces, its lowest point 0.3 m over the
+  first thing under it (on open level land its middle is 0.7 m over the land), as a `flying` rock of this game's own.
+  Its place is swept down with the engine's shape cast (below) from 2 m over the land (its bottom) to just under it,
+  so it appears over a boulder, the cart or a stone, not inside one. Refused where the land is under 0.3 m over the
+  water or steeper than 0.5, where a crate or barrel's middle is within 0.9 m of where it would sit on the land, where
+  its place starts in something (a trunk, a boulder taller than 2 m, stone), or while it is in the hero's hands.
 - **Moving it** (a later press): where it lay, its engine body is let go (`RockBodies.release`, which wakes what
   rested on it), its joints are forgotten ("unstuck" goes to the other players), a rewind or float of it ends and
   its record is thrown away. Its new record begins once it has come to rest (appearing is not movement).
@@ -300,16 +303,38 @@ Measured, a throwaway script (boxes, flat ground): a crate appearing 0.6 m insid
 0.05 m/s but shoves it 0.29 m (hence the 0.9 m rule); the bottom of a sleeping stack removed with nothing woken
 leaves the top in the air, and with the box about it woken the top falls.
 
-Measured, `tests/physicsConjure.test.ts`: conjured into a boulder of reach 1.11 m near the spawn camp, its top speed
-was 2.19 m/s and it lay at rest 1.47 m from the boulder's middle after 0.6 s.
+**Shape casts.** `PhysicsWorld.castHull(points, x, y, z, q, dx, dy, dz, skip)`: the engine's `CastShape`, a convex
+hull swept along a way, nearest hit kept; it gives the share of the way gone before the hull meets a solid, 1 if it
+meets none, 0 if it starts in one. It meets what a moving body meets (static and moving bodies, the land), not
+sensors, the heroes' bodies, banners or body `skip` (the conjure skips the crate's own body where it lay, which goes).
+Tests: `tests/physicsCast.test.ts`.
 
-Measured, the real game (`bun bench/physicsSync.ts --conjure`, spawn camp, two players, 3 runs, the same each run):
+Rulings:
+- A start inside a solid is met whichever way its nearest way out lies (`CollideWithBackFaces`). The engine's
+  default leaves it unmet when that way is across the sweep: swept down a trunk from inside it, it went 0.91 of the
+  way, to the land. Cost: a sweep starting against something and leaving it (upward off the land) gives 0.
+- The sweep begins 2 m over the land: a boulder taller than that refuses the press rather than taking the crate on
+  top. Cost: no crate on a tall boulder; a stone shelf under 2 m takes it on top.
+- The 0.9 m rule is kept as the design has it, measured from where it would sit on the land, so a crate is still
+  refused onto a crate though the sweep would stack it cleanly. Cost: no stacking by conjuring.
+- The 0.3 m drop is under its lowest point, not the middle of its bottom: on a slope of 0.225 it appeared 0.82 m
+  over the land (0.7 before) and settled 0.31–0.32 m off; four tests' bound of 0.3 m (three conjure tests, one in
+  `tests/physicsEdges.test.ts`) is now 0.4 m, as the first conjure test's.
+
+Measured, `tests/physicsConjure.test.ts`: conjured over a boulder 0.87 m tall (96 m from the spawn camp) it appeared
+1.54 m over the land and came to rest on it 0.01 m (level) from where it was conjured, its middle 1.21 m over the
+land. At a boulder 3.78 m tall and at a trunk 11.8 m tall it was refused. (Before the sweep, conjured into a boulder
+of reach 1.11 m it was shoved out at 2.19 m/s and lay 1.47 m from its middle.) A throwaway script: a crate's
+`castHull` 2.1 m down to the land by the camp took 18 µs median, 29 µs p95; a whole press 153 µs median, 472 µs p95
+(200 presses round the camp, the test suite running alongside).
+
+Measured, the real game, before the sweep (not run again since) (`bun bench/physicsSync.ts --conjure`, spawn camp, two players, 3 runs, the same each run):
 the crate came to rest 0.17 m from the place, on both players' screens (0.000 m apart), one more object for each;
 conjured again 6 m on, it lay 0.25 m from the new place, still one more object for each, and nothing lay within
 6.15 m of the old place; E lifted it.
 
-Not checked: the refusal on water (there is none within 300 m of the spawn camp), a tree's trunk, a foe in the
-place, a stack falling or a stuck crate left behind in the real game (the tests cover both), the look and sound.
+Not checked: the refusal on water (there is none within 300 m of the spawn camp), a foe or another hero in the
+place (heroes' bodies are not met by the sweep: it drops onto them), the camp ball under it, a stack falling or a stuck crate left behind in the real game (the tests cover both), the look and sound.
 
 ## Objects through portals
 

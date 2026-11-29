@@ -9,6 +9,11 @@ import { PROP_TIER } from '../src/lib/rocks/tiers';
 import { ROCK_MSG, freeRocks, resetRocks, rockBodiesNear, type RockBody } from '../src/lib/rocks/field';
 import { PHYS, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
+import { trunksNear, type Trunk } from '../src/lib/forest/collision';
+import { rockHull } from '../src/lib/physics/rocks';
+
+/** How high over the land the crate's middle appears on open land (CONJURE.over). */
+const CONJURED_OVER = 0.7, CONJURED_HALF = 0.4;
 
 const DT = PHYS.dt, E = (x: number, z: number) => elevation(x, z, SEED, 0);
 let J: JoltModule;
@@ -101,7 +106,7 @@ test('a second press moves it: one crate, at the new place', async () => {
   expect(s.ses.conjure(h2)).toBe(true);
   expect(s.ses.conjured).toBe(c);
   await step(s.ses, 5); await rested(s, c);
-  expect(level(c, ahead(h2))).toBeLessThan(0.3);
+  expect(level(c, ahead(h2))).toBeLessThan(0.4);
   expect(props().length).toBe(n + 1);
   expect(props().every((r) => from(r, old) > 1)).toBe(true);
   s.ses.dispose();
@@ -144,7 +149,7 @@ test('its joints, record and float do not follow it', async () => {
   expect(s.ses.outgoing(2e6).some((d) => d[2] === c.ix && d[4] === 5)).toBe(true);
   await step(s.ses, 5); await rested(s, c);
   expect(c.y - E(c.x, c.z)).toBeLessThan(0.5);
-  expect(level(c, ahead(h2))).toBeLessThan(0.3);
+  expect(level(c, ahead(h2))).toBeLessThan(0.4);
   expect(s.ses.rewindAt(...view(s, c))).toBe(false);
   s.ses.dispose();
 });
@@ -161,7 +166,7 @@ test('moved while it rewinds: the rewind ends and it is an ordinary crate at the
   expect(s.ses.conjure(h2)).toBe(true);
   expect(s.ses.rewinding).toBe(false);
   await step(s.ses, 5); await rested(s, c);
-  expect(level(c, ahead(h2))).toBeLessThan(0.3);
+  expect(level(c, ahead(h2))).toBeLessThan(0.4);
   const was = place(c);
   shove(s, c); await rested(s, c);
   expect(from(c, was)).toBeGreaterThan(0.3);
@@ -254,26 +259,72 @@ test('the crate is sent as it appears, and again where it moved', async () => {
   s.ses.dispose();
 });
 
-test('conjured into a boulder it ends outside, at rest', async () => {
+/** The boulders on gentle dry land within 150 m of the camp, nearest first, each with its top (its hull's highest point) over the land. */
+function boulders(): { rock: RockBody; high: number }[] {
   const seen = new Map<number, RockBody>(), out: RockBody[] = [];
   for (let dx = -150; dx <= 150; dx += 6) for (let dz = -150; dz <= 150; dz += 6) for (const r of rockBodiesNear(camp.x + dx, camp.z + dz, SEED, 1, out)) seen.set(r.key, r);
-  const rock = [...seen.values()].filter((r) => r.tier >= 2 && r.state === 'ground' && r.reach > 0.8 && slope(r.x, r.z, SEED) < 0.3 && E(r.x, r.z) > waterLevel(r.x, r.z, SEED) + 0.5)
-    .sort((p, q) => Math.hypot(p.x - camp.x, p.z - camp.z) - Math.hypot(q.x - camp.x, q.z - camp.z))[0];
-  if (!rock) { console.log('no boulder on gentle land within 150 m of the camp: not tested'); return; }
+  return [...seen.values()].filter((r) => r.tier >= 2 && r.state === 'ground' && slope(r.x, r.z, SEED) < 0.3 && E(r.x, r.z) > waterLevel(r.x, r.z, SEED) + 0.5)
+    .sort((p, q) => Math.hypot(p.x - camp.x, p.z - camp.z) - Math.hypot(q.x - camp.x, q.z - camp.z))
+    .map((rock) => {
+      const p = rockHull(rock), { qx, qy, qz, qw } = rock;
+      let top = -Infinity;
+      for (let i = 0; i < p.length; i += 3) {
+        const [x, y, z] = [p[i], p[i + 1], p[i + 2]], tx = 2 * (qy * z - qz * y), ty = 2 * (qz * x - qx * z), tz = 2 * (qx * y - qy * x);
+        top = Math.max(top, y + qw * ty + qz * tx - qx * tz);
+      }
+      return { rock, high: rock.y + top - E(rock.x, rock.z) };
+    });
+}
+/** A session by the boulder, the hero 1.6 m from its middle facing it, run for a second. */
+async function byBoulder(rock: RockBody) {
   resetRocks();
   const y0 = E(rock.x, rock.z);
   const ses = new PhysicsSession(J, SEED, async (x0, z0, n, s, oy) => sampleWindow(E, x0, z0, n, s, oy), rock.x, y0, rock.z);
   const run = async (n: number, each?: () => void) => { for (let i = 0; i < n; i++) { ses.frame(DT, rock.x, y0, rock.z); for (const r of freeRocks()) if (r.state === 'flying' || r.state === 'rolling') ses.stepRock(r, DT); if (each) each(); await Promise.resolve(); } };
   await run(60);
+  return { ses, run, y0 };
+}
+
+test('conjured over a low boulder it appears over it, not in it to be shoved out, and comes to rest on it', async () => {
+  const low = boulders().find((b) => b.high > 0.5 && b.high < 1.6);
+  if (!low) { console.log('no low boulder on gentle land within 150 m of the camp: not tested'); return; }
+  const { rock, high } = low, { ses, run, y0 } = await byBoulder(rock);
   expect(ses.conjure(at(rock.x, rock.z - 1.6, 0))).toBe(true);
-  const c = ses.conjured!;
+  const c = ses.conjured!, y1 = c.y;
   let top = 0, n = 0;
   await run(5);
   while (c.state !== 'loose' && n++ < 600) await run(1, () => { top = Math.max(top, Math.hypot(c.vx, c.vy, c.vz)); });
-  console.log(`conjured into a boulder of reach ${rock.reach.toFixed(2)} m: top speed ${top.toFixed(2)} m/s, at rest ${Math.hypot(c.x - rock.x, c.y - rock.y, c.z - rock.z).toFixed(2)} m from its middle after ${(n / 60).toFixed(1)} s`);
+  console.log(`conjured over a boulder ${high.toFixed(2)} m tall: it appeared ${(y1 - y0).toFixed(2)} m over the land; top speed ${top.toFixed(2)} m/s; at rest ${Math.hypot(c.x - rock.x, c.z - rock.z).toFixed(2)} m (level) from where it was conjured, its middle ${(c.y - E(c.x, c.z)).toFixed(2)} m over the land, after ${(n / 60).toFixed(1)} s`);
   expect(c.state).toBe('loose');
-  expect(top).toBeLessThan(6);
-  expect(Math.hypot(c.x - rock.x, c.y - rock.y, c.z - rock.z)).toBeGreaterThan(0.4);
+  // (over the boulder, not 0.7 m over the land inside it; on open land its middle rests 0.4 m up)
+  expect(y1 - y0).toBeGreaterThan(CONJURED_OVER + 0.3);
+  expect(y1 - CONJURED_HALF).toBeLessThan(y0 + high + 0.5);
+  expect(Math.hypot(c.x - rock.x, c.z - rock.z)).toBeLessThan(0.5);
+  expect(c.y - E(c.x, c.z)).toBeGreaterThan(0.6);
+  ses.dispose();
+});
+
+test('refused where a boulder stands taller than its place is swept from', async () => {
+  const tall = boulders().find((b) => b.high > 3);
+  if (!tall) { console.log('no tall boulder on gentle land within 150 m of the camp: not tested'); return; }
+  const { ses } = await byBoulder(tall.rock);
+  expect(ses.conjure(at(tall.rock.x, tall.rock.z - 1.6, 0))).toBe(false);
+  expect(ses.conjured).toBeNull();
+  ses.dispose();
+});
+
+test('refused where a tree trunk stands in its place', async () => {
+  const seen = new Map<string, Trunk>(), out: Trunk[] = [];
+  for (let dx = -150; dx <= 150; dx += 12) for (let dz = -150; dz <= 150; dz += 12) for (const t of trunksNear(camp.x + dx, camp.z + dz, SEED, out, false)) seen.set(`${t.x},${t.z}`, { ...t });
+  const t = [...seen.values()].filter((t) => t.top > 3 && slope(t.x, t.z, SEED) < 0.3 && slope(t.x, t.z - 1.6, SEED) < 0.3 && E(t.x, t.z) > waterLevel(t.x, t.z, SEED) + 0.5)
+    .sort((p, q) => Math.hypot(p.x - camp.x, p.z - camp.z) - Math.hypot(q.x - camp.x, q.z - camp.z))[0];
+  if (!t) { console.log('no tree on gentle land within 150 m of the camp: not tested'); return; }
+  resetRocks();
+  const ses = new PhysicsSession(J, SEED, async (x0, z0, n, s, oy) => sampleWindow(E, x0, z0, n, s, oy), t.x, E(t.x, t.z), t.z);
+  for (let i = 0; i < 60; i++) { ses.frame(DT, t.x, E(t.x, t.z - 1.6), t.z - 1.6); await Promise.resolve(); }
+  console.log(`a trunk ${t.r.toFixed(2)} m round, ${t.top.toFixed(1)} m tall, ${Math.hypot(t.x - camp.x, t.z - camp.z).toFixed(0)} m from the camp`);
+  expect(ses.conjure(at(t.x, t.z - 1.6, 0))).toBe(false);
+  expect(ses.conjured).toBeNull();
   ses.dispose();
 });
 

@@ -15,7 +15,7 @@ import { PLAYER } from '../constants';
 import { elevation, lastFlow, lastLava, slope, surfaceAt, waterLevel } from '../terrainMath';
 import { ROCK_MSG, addFree, dropRock, freeRocks, looseBody, movedRock, rockMeet, rockOfCell, ropeLines, takeRock, type RockBody } from '../rocks/field';
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
-import { Obstacles, RockBodies } from './rocks';
+import { Obstacles, RockBodies, rockHull } from './rocks';
 import { Joints, hang, type Cable, type Link, type Pin } from './joints';
 import { DRAW, HOIST, LIFT, PLATE, PORT, Props, ROPE, STANDARD, WHEEL, ZIP } from './props';
 import { Rewinds, viewPick } from './rewind';
@@ -81,9 +81,10 @@ const CUT = { rad: 0.4 };
 const NEAR: RockBody[] = [];
 /**
  * A conjured crate: its names begin at `from` (a camp's ix is in the hundreds), its size, how far before the hero and how
- * high over the land it appears, how near another object's middle it may not appear, how many other players' are known.
+ * high over what is there it appears, how near another object's middle it may not appear, how many other players' are
+ * known, how high over the land (its bottom) its place is swept down from.
  */
-const CONJURE = { from: 524288, size: 0.8, ahead: 1.6, over: 0.7, clear: 0.9, most: 16 };
+const CONJURE = { from: 524288, size: 0.8, ahead: 1.6, over: 0.7, clear: 0.9, most: 16, reach: 2 };
 /**
  * A crate (not the big one, not a barrel) breaks when it loses speed at a stroke: more than `wall` m/s of its level
  * speed while it loses under `fall` m/s of its fall (thrown into something upright, not landing), or more than `blow`
@@ -598,10 +599,16 @@ export class PhysicsSession {
     if (this.mine?.state === 'carried' || land < waterLevel(x, z, this.seed) + 0.3 || (land === soil && slope(x, z, this.seed) > 0.5)) return false;
     const b = this.mine ?? conjuredBody(conjuredName());
     for (const o of freeRocks()) if (o !== b && o.tier === PROP_TIER && Math.hypot(o.x - x, o.y - (land + 0.4), o.z - z) < CONJURE.clear) return false;
+    // (its place swept down from `reach` m over the land to just under it: it appears over what is there, a boulder or the
+    // cart, and not where it starts in something, a trunk or stone; where it was is no obstacle, it goes)
+    this.obstacles.near(x, z);
+    const qy = Math.sin(hero.yaw / 2), qw = Math.cos(hero.yaw / 2), half = CONJURE.size / 2, top = land + CONJURE.reach + half, way = CONJURE.reach + 0.1;
+    const f = this.world.castHull(rockHull(b), x, top, z, 0, qy, 0, qw, 0, -way, 0, (this.mine && this.rocks.handle(this.mine)) ?? -1);
+    if (f === 0) return false;
     this.mine = b;
     this.uproot(b);
-    b.x = x; b.y = land + CONJURE.over; b.z = z;
-    b.qx = 0; b.qy = Math.sin(hero.yaw / 2); b.qz = 0; b.qw = Math.cos(hero.yaw / 2);
+    b.x = x; b.y = (f < 1 ? top - f * way : land + half) + CONJURE.over - half; b.z = z;
+    b.qx = 0; b.qy = qy; b.qz = 0; b.qw = qw;
     b.vx = 0; b.vy = 0; b.vz = 0; b.wx = 0; b.wy = 0; b.wz = 0;
     b.state = 'flying'; b.still = 0; b.age = 0;
     // (it appears; it is not thrown: it harms no one as it drops)
