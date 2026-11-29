@@ -80,6 +80,20 @@ test('walked into, the hero knocks it on the way they walk', async () => {
   ses.dispose();
 });
 
+test('put in play only over land the engine holds: from 45 m off it is not dropped through the land, and lies on it when the hero comes near', async () => {
+  const { ses, run } = await at(site.x + 45, site.z);
+  await run(180);
+  const far = drawnBall();
+  console.log(`the hero 45 m off: ${far ? `a ball ${(far.low - E(far.x, far.z)).toFixed(2)} m over the land` : 'no ball'}`);
+  if (far) expect(far.low - E(far.x, far.z)).toBeGreaterThan(-0.1);
+  await run(120, site.x + 4, site.z);
+  const near = drawnBall()!;
+  expect(near).not.toBeNull();
+  console.log(`the hero 4 m off: its lowest point ${(near.low - E(near.x, near.z)).toFixed(2)} m over the land, ${Math.hypot(near.x - site.x, near.z - site.z).toFixed(2)} m from its place`);
+  expect(Math.abs(near.low - E(near.x, near.z))).toBeLessThan(0.1);
+  ses.dispose();
+});
+
 test('once the hero is far off it leaves the world and is no longer drawn', async () => {
   const fx = camp.x + 1000;
   const { ses, run } = await at(fx, camp.z);

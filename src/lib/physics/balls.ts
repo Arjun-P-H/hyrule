@@ -1,6 +1,7 @@
 /**
  * The camps' balls (docs/PHYSICS.md, "Soft balls"): a leather ball by each camp's fire, opposite its standard, the
- * engine's soft body round a gas (PhysicsWorld.addBall); in play within CAMP_BALL.in of the hero, out beyond CAMP_BALL.out.
+ * engine's soft body round a gas (PhysicsWorld.addBall); in play within CAMP_BALL.in of the hero where the land's window
+ * holds its place, taken out when the window leaves it.
  */
 import { FOE } from '../constants';
 import { campsNear, type Camp } from '../combat/foes';
@@ -13,9 +14,10 @@ import type { PhysicsWorld } from './world';
 /**
  * A camp's ball: `far` m from its fire (on the far side from its standard's pole, or a hashed way if it has none),
  * `r` m round, `mass` kg, its gas at `pressure` (Pa·m³: it rests 0.57 m tall of 0.6, 0.48 with none, measured). In play
- * within `in` m of the hero (looked for again each `step` m), out beyond `out`.
+ * within `in` m of the hero (looked for again each `step` m) where the land's window holds its place (beyond it there is
+ * no land in the engine: it would fall for ever), out when the window leaves it.
  */
-export const CAMP_BALL = { far: 2.2, r: 0.3, mass: 0.45, pressure: 60, roll: 0.3, in: 64, step: 8, out: 96 } as const;
+export const CAMP_BALL = { far: 2.2, r: 0.3, mass: 0.45, pressure: 60, roll: 0.3, in: 64, step: 8 } as const;
 type BallSite = { key: string; x: number; z: number };
 type Out = { site: BallSite; b: number; drawn: (typeof clothDrawn)[number] };
 const CAMPS: Camp[] = [];
@@ -32,28 +34,30 @@ export function ballSite(c: Camp, seed: number): BallSite | null {
 /** The camps' balls in play about the hero, in one physics world. */
 export class Balls {
   private out = new Map<string, Out>();
+  private sites: BallSite[] = [];
   private looked = [NaN, NaN];
   constructor(private world: PhysicsWorld, private seed: number) {}
 
   /**
-   * Once a frame, the hero at (x, z): puts out each ball within CAMP_BALL.in not yet out (just over the land at its
-   * place), takes in each beyond CAMP_BALL.out.
+   * Once a frame, the hero at (x, z): puts out each ball within CAMP_BALL.in not yet out whose place the land's window
+   * holds (just over the land there), takes in each the window left.
    * shortcut: a ball taken in comes back by its fire, wherever it was knocked; keep where it lay by name if that shows.
    */
   near(x: number, z: number): void {
     const B = CAMP_BALL, w = this.world, L = this.looked;
     if (!(Math.hypot(x - L[0], z - L[1]) < B.step)) {
       L[0] = x; L[1] = z;
-      for (const c of campsNear(x, z, B.in + B.far, this.seed, CAMPS)) {
-        const s = ballSite(c, this.seed);
-        if (!s || this.out.has(s.key) || Math.hypot(s.x - x, s.z - z) > B.in) continue;
-        const b = w.addBall(B.r, s.x, elevation(s.x, s.z, this.seed, 0) + B.r + 0.05, s.z, B.mass, B.pressure, B.roll);
-        this.out.set(s.key, { site: s, b, drawn: { pts: new Float64Array(w.ballPoints(b) * 3), faces: w.ballFaces(b), nx: w.ballPoints(b) } });
-      }
+      this.sites.length = 0;
+      for (const c of campsNear(x, z, B.in + B.far, this.seed, CAMPS)) { const s = ballSite(c, this.seed); if (s) this.sites.push(s); }
     }
     for (const [key, o] of this.out) {
       w.readBall(o.b, o.drawn.pts);
-      if (Math.hypot(o.drawn.pts[0] - x, o.drawn.pts[2] - z) > B.out) { w.removeBall(o.b); this.out.delete(key); }
+      if (!w.windowHolds(o.drawn.pts[0], o.drawn.pts[2])) { w.removeBall(o.b); this.out.delete(key); }
+    }
+    for (const s of this.sites) {
+      if (this.out.has(s.key) || Math.hypot(s.x - x, s.z - z) > B.in || !w.windowHolds(s.x, s.z)) continue;
+      const b = w.addBall(B.r, s.x, elevation(s.x, s.z, this.seed, 0) + B.r + 0.05, s.z, B.mass, B.pressure, B.roll);
+      this.out.set(s.key, { site: s, b, drawn: { pts: new Float64Array(w.ballPoints(b) * 3), faces: w.ballFaces(b), nx: w.ballPoints(b) } });
     }
   }
 

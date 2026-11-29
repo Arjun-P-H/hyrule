@@ -1251,8 +1251,14 @@ Measured (tests/physicsBall.test.ts), a 0.3 m ball of 0.45 kg:
 
 **A camp's ball.** Each camp has a leather ball by its fire (`ballSite`, balls.ts): 2.2 m out, opposite the
 standard's pole (or at a hashed angle where there is no standard), not on wet land. `Balls` puts each in the world
-within 64 m of the hero (looking again each 8 m it moves) and takes it out beyond 96 m. Walked into, the hero's
-capsule knocks it on: it is an ordinary engine body.
+within 64 m of the hero (looking again each 8 m it moves) where the land's window holds its place, and takes it out
+when the window leaves it. Walked into, the hero's capsule knocks it on: it is an ordinary engine body.
+
+Fixed 2026-11-30: it was put in the world 64 m out but the window holds about 31 m round the hero, so from farther it
+fell through where the engine had no land (31.27 m under it after 3 s, the hero 45 m off) and never came back, still
+counted in play. Now from 45 m there is none, and the hero come 4 m off finds it 0.02 m over the land, 0.05 m from its
+place. The camp pots' walk tests now take more than bun's 5 s on a loaded machine (5.74 s seen in a full run, the ball
+and the wagon both in play by the fire): they are given 30 s.
 
 Measured (tests/physicsBalls.test.ts), the spawn camp's:
 - it comes to rest 0.046 m from its place, its lowest point 0.019 m over the land, and stays still;

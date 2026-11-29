@@ -101,7 +101,7 @@ test('brushed in passing, it swings on its chain, no further than its cone, and 
   expect(most).toBeLessThan(CAMP_POT.cone + 5 * Math.PI / 180);
   expect(rest).toBeGreaterThanOrEqual(0);
   expect(hooked).toBe(true);
-});
+}, 30000);
 
 test('walked straight through, it is shoved past its cone (the hero cannot be stopped), still hooked, and hangs plumb again soon after', async () => {
   const { most, rest, hooked } = await walk(0.1);
@@ -109,7 +109,7 @@ test('walked straight through, it is shoved past its cone (the hero cannot be st
   expect(hooked).toBe(true);
   expect(rest).toBeGreaterThanOrEqual(0);
   expect(rest * DT).toBeLessThan(5);
-});
+}, 30000);
 
 test('a blade through its chain drops the pot into the fire; a stroke beside it does nothing', async () => {
   const { ses, run } = await at(camp.x + 3, camp.z);
