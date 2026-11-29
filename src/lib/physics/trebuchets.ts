@@ -17,31 +17,35 @@ const DEG = Math.PI / 180;
 /**
  * A trebuchet: one of `far` m from its camp, on dry land no steeper than `slope` and within `uneven` m of level at each
  * of `along` (m before its foot) under its base (`base`: m behind and before its foot); its axle `pivot` m up between two posts `posts` m either side; its arm `long` m from the axle to the long
- * end (a beam `beam` m thick of oak, `oak` kg/m³) and its counterweight (a stone box `weight` m across, `stone` kg/m³)
- * `short` m the other way; cocked with its long end `cock` rad below level behind, its stone let go once the long end
- * has risen back over to `loose` rad (its speed then 45° up), `cup` m past the long end; the hold rope tied to the base
+ * end (a beam `beam` m thick of oak, `oak` kg/m³) and its counterweight (a stone box of `stone` kg/m³, `weight` m along
+ * the arm, through its swing and across: 8.4 t, 50 × its stone; no wider, or it meets the posts) `short` m the other way; cocked with its long end `cock` rad below level behind, its stone let go once the long end
+ * has risen back over to `loose` rad (its speed then 45° up), `cup` m past the long end, a ball of `shot` kg/m³ (granite:
+ * 170 kg, the slung stone's own body 165 kg) that is part of the arm while it lies there; the hold rope tied to the base
  * under the long end. `reach` m: the action key from its foot. `wind`: the winding at `windSpeed` rad/s with up to so many N·m
- * (1.5 × the counterweight's most pull at the game's gravity, 22 m/s²: 2048 kg × 22 × 1.2 m ≈ 54 kN·m).
+ * (1.5 × the counterweight's most pull at the game's gravity, 22 m/s²: 8448 kg × 22 × 1 m ≈ 186 kN·m).
  * In play within `in` m of the hero (looked for again each `step` m), out beyond `out`. A slung stone is `size` m,
  * named (tier 1, `name`, a count); the `kept` last ones stay.
  */
 export const TREB = {
-  far: [30, 26, 34], slope: 0.5, uneven: 0.4, along: [-3.6, -1.8, 0, 1.6], base: [3.6, 1.6], pivot: 3, posts: 0.7, long: 4, short: 1.2, beam: 0.12, oak: 500, weight: 0.8, stone: 4000,
-  cock: -150 * DEG, loose: 135 * DEG, cup: 0.35, reach: 3.5, wind: 80000, windSpeed: 0.8,
+  far: [30, 26, 34], slope: 0.5, uneven: 0.4, along: [-3.6, -1.8, 0, 1.6], base: [3.6, 1.6], pivot: 3, posts: 0.7, long: 4, short: 1, beam: 0.12, oak: 500, weight: [1.2, 1.6, 1.1], stone: 4000, shot: 2600,
+  cock: -150 * DEG, loose: 135 * DEG, cup: 0.35, reach: 3.5, wind: 279000, windSpeed: 0.8,
   in: 96, step: 8, out: 128, size: 0.5, name: 1_000_000, kept: 6,
 } as const;
 /** Where a trebuchet stands: its name, its foot (x, z, world m) and the land it is built on there, the way it faces (fx, fz, a unit vector to its camp). */
 type TrebuchetSite = { key: string; x: number; z: number; land: number; fx: number; fz: number };
-type Built = { site: TrebuchetSite; frame: number; arm: number; hinge: number; rope: number; loaded: boolean; winding: boolean; anchor: [number, number, number]; len: number; yaw: number };
+/** One built: its frame and arm bodies, the axle's hinge and the hold rope (joint handles), the stone in the cup (its part of the arm, −1 when thrown), winding back, where the rope is tied and its length, the way it faces. */
+type Built = { site: TrebuchetSite; frame: number; arm: number; hinge: number; rope: number; stone: number; winding: boolean; anchor: [number, number, number]; len: number; yaw: number };
 
 const CAMPS: Camp[] = [];
 const STONE_KIND = ROCK_KINDS.indexOf('stone');
 /** The arm's parts about its axle (local x along the beam to the long end, z across). */
 const ARM = [
   { box: [(TREB.long + TREB.short) / 2, TREB.beam, TREB.beam] as const, at: [(TREB.long - TREB.short) / 2, 0, 0] as const, density: TREB.oak },
-  { box: [TREB.weight / 2, TREB.weight / 2, TREB.weight / 2] as const, at: [-TREB.short, 0, 0] as const, density: TREB.stone },
+  { box: [TREB.weight[0] / 2, TREB.weight[1] / 2, TREB.weight[2] / 2] as const, at: [-TREB.short, 0, 0] as const, density: TREB.stone },
 ];
 /** The frame's parts about its foot (local x forward, z across): the base beam along, its foot across, the two posts. */
+/** The stone in the cup, a part of the arm while it lies there. */
+const SHOT = { ball: TREB.size / 2, at: [TREB.long + TREB.cup, 0, 0] as const, density: TREB.shot };
 const FRAME = [
   { box: [(TREB.base[0] + TREB.base[1]) / 2, 0.15, 0.15] as const, at: [(TREB.base[1] - TREB.base[0]) / 2, 0.15, 0] as const },
   { box: [0.15, 0.15, TREB.posts + 0.1] as const, at: [0, 0.15, 0] as const },
@@ -129,14 +133,38 @@ export class Trebuchets {
     const T = TREB, w = this.world, yaw = Math.atan2(-s.fz, s.fx), sy = Math.sin(yaw / 2), cy = Math.cos(yaw / 2);
     const sz = Math.sin(T.cock / 2), cz = Math.cos(T.cock / 2), py = s.land + T.pivot;
     const frame = w.addCompound(FRAME, s.x, s.land, s.z, 0, sy, 0, cy, 'static');
-    const arm = w.addCompound(ARM, s.x, py, s.z, sy * sz, sy * cz, cy * sz, cy * cz);
-    const hinge = w.joinHingeAt(frame, arm, s.x, py, s.z, -s.fz, 0, s.fx, -Math.PI, Math.PI, 400);
-    const t: Built = { site: s, frame, arm, hinge, rope: -1, loaded: true, winding: false, anchor: [0, 0, 0], len: 0, yaw };
+    const arm = w.addMutable([...ARM, SHOT], s.x, py, s.z, sy * sz, sy * cz, cy * sz, cy * cz);
+    const t: Built = { site: s, frame, arm, hinge: -1, rope: -1, stone: ARM.length, winding: false, anchor: [0, 0, 0], len: 0, yaw };
+    this.hinge(t);
     const u = T.long * Math.cos(T.cock);
     t.anchor = [s.x + s.fx * u, s.land + 0.3, s.z + s.fz * u];
     t.len = py + T.long * Math.sin(T.cock) - t.anchor[1];
     this.tie(t);
     this.built.set(s.key, t);
+  }
+
+  /** The axle's hinge, the arm on its frame, from where the arm is now (no limits, 400 N·m of friction). */
+  private hinge(t: Built): void {
+    const s = t.site;
+    t.hinge = this.world.joinHingeAt(t.frame, t.arm, s.x, s.land + TREB.pivot, s.z, -s.fz, 0, s.fx, -Math.PI, Math.PI, 400);
+  }
+
+  /**
+   * The arm's stone put in the cup (`on`) or taken out: the engine's joints hold to the arm's centre of mass, which
+   * moves with it, so the hinge is made again about the axle, where the arm is now.
+   */
+  private load(t: Built, on: boolean): void {
+    const w = this.world;
+    w.unjoin(t.hinge);
+    if (on) t.stone = w.addPart(t.arm, SHOT);
+    else { w.dropPart(t.arm, t.stone); t.stone = -1; }
+    this.hinge(t);
+  }
+
+  /** The long end's angle over level forward (rad: positive rising toward the camp, the arm's rotation in B). */
+  private pitch(t: Built): number {
+    const [dx, dy, dz] = turn(B[3], B[4], B[5], B[6], 1, 0, 0);
+    return Math.atan2(dy, dx * t.site.fx + dz * t.site.fz);
   }
 
   /** The hold rope, from the base to the long end where it is now. */
@@ -162,7 +190,7 @@ export class Trebuchets {
     for (const t of this.built.values()) {
       if (Math.hypot(hero.x - t.site.x, hero.z - t.site.z) > TREB.reach || Math.abs(hero.y - t.site.land) > 2.5) continue;
       if (w.joined(t.rope)) { w.unjoin(t.rope); return true; }
-      if (t.loaded || t.winding) return false;
+      if (t.stone >= 0 || t.winding) return false;
       // (always the long end up and over, back the way it came or on round: never down through the base)
       t.winding = true;
       w.motor(t.hinge, TREB.windSpeed, TREB.wind);
@@ -188,20 +216,21 @@ export class Trebuchets {
   /**
    * Once a frame, after the engine's steps: a loaded arm let go slings its stone once its long end has come over to
    * TREB.loose (from the cup, at the speed the arm gives it there); one winding back is tied again once cocked.
-   * shortcut: the arm swings as if the cup were empty (the stone's 0.2 t is not on it), and the others do not see the shot (the stone is never sent); add both if it shows.
+   * shortcut: the others do not see the shot (the stone is never sent); send it if it shows.
    */
   step(): void {
     const T = TREB, w = this.world;
     for (const t of this.built.values()) {
       if (t.winding) {
-        const a = w.angle(t.hinge);
-        if (a > -0.03 && a < 0.5) { w.motor(t.hinge, 0, 0); this.tie(t); t.winding = false; t.loaded = true; }
+        // (how far round past cocked, the way it winds)
+        w.read(t.arm, B);
+        const a = ((this.pitch(t) - T.cock) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
+        if (a > -0.03 && a < 0.5) { w.motor(t.hinge, 0, 0); this.load(t, true); this.tie(t); t.winding = false; }
         continue;
       }
-      if (!t.loaded || w.joined(t.rope)) continue;
+      if (t.stone < 0 || w.joined(t.rope)) continue;
       w.read(t.arm, B);
-      const [dx, dy, dz] = turn(B[3], B[4], B[5], B[6], 1, 0, 0);
-      const up = Math.atan2(dy, dx * t.site.fx + dz * t.site.fz);
+      const up = this.pitch(t), [dx, dy, dz] = turn(B[3], B[4], B[5], B[6], 1, 0, 0);
       if (up <= 0 || up > T.loose) continue;
       const r = T.long + T.cup, rx = dx * r, ry = dy * r, rz = dz * r;
       const b = looseBody(1, T.name, this.count++ % 1_000_000, STONE_KIND, T.size, Math.floor(hash01(this.count, 0, this.seed) * 4294967295));
@@ -218,7 +247,8 @@ export class Trebuchets {
       this.thrown.push(b);
       // (one in the hero's hands stays)
       if (this.thrown.length > T.kept) { const old = this.thrown.shift()!; if (old.state !== 'carried') dropRock(old); }
-      t.loaded = false;
+      // (out of the cup: the arm goes on without its weight)
+      this.load(t, false);
     }
   }
 
@@ -238,7 +268,7 @@ export class Trebuchets {
         const [x, y, z] = turn(qx, qy, qz, qw, p.at[0], p.at[1], p.at[2]);
         P.push(B[0] + x, B[1] + y, B[2] + z, qx, qy, qz, qw, 2 * p.box[0], 2 * p.box[1], 2 * p.box[2], 0);
       }
-      if (t.loaded) {
+      if (t.stone >= 0) {
         const [x, y, z] = turn(qx, qy, qz, qw, TREB.long + TREB.cup, 0, 0);
         P.push(B[0] + x, B[1] + y, B[2] + z, 0, 0, 0, 1, TREB.size, TREB.size, TREB.size, 1);
       }

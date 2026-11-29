@@ -153,6 +153,8 @@ export class PhysicsWorld {
   private winX = 0; private winZ = 0; private winN = 0; private winS = 0;
   private winH: Float32Array | null = null;
   // scratch (made once)
+  /** Each mutable compound's part numbers in the engine's order, and the number its next part gets. */
+  private mutable = new Map<number, { ids: number[]; next: number }>();
   private v: Jolt.Vec3; private w: Jolt.Vec3; private rv: Jolt.RVec3; private q: Jolt.Quat;
   /** The world's gravity, as a vector. */
   private g: Jolt.Vec3;
@@ -378,12 +380,80 @@ export class PhysicsWorld {
   addCompound(parts: readonly Part[], x: number, y: number, z: number, qx = 0, qy = 0, qz = 0, qw = 1, kind: BodyKind = 'dynamic', turnDamping = 0.05): number {
     if (!parts.length) throw new Error('compound: no parts');
     const J = this.J, st = new J.StaticCompoundShapeSettings();
+    return this.addParts(st, parts, x, y, z, qx, qy, qz, qw, kind, turnDamping);
+  }
+
+  /**
+   * A compound (as addCompound) whose parts can be put on (addPart) and taken off (dropPart) while it is in play.
+   * Its parts are numbered 0, 1, … in the order given; one put on later gets the next number.
+   */
+  addMutable(parts: readonly Part[], x: number, y: number, z: number, qx = 0, qy = 0, qz = 0, qw = 1, kind: BodyKind = 'dynamic', turnDamping = 0.05): number {
+    if (!parts.length) throw new Error('compound: no parts');
+    const h = this.addParts(new this.J.MutableCompoundShapeSettings(), parts, x, y, z, qx, qy, qz, qw, kind, turnDamping);
+    this.mutable.set(h, { ids: parts.map((_, i) => i), next: parts.length });
+    return h;
+  }
+
+  /** The numbers of the parts mutable compound h holds, in the engine's order. */
+  partsOf(h: number): number[] { return [...this.mutable.get(h)!.ids]; }
+
+  /** Puts part p on mutable compound h (`at` in its body's frame, as addMutable's): its mass and centre of mass follow, the body stays where it is. Not while a joint holds it. Returns the part's number. */
+  addPart(h: number, p: Part): number {
+    this.unheld(h);
+    const J = this.J, m = this.mutable.get(h)!, sh = J.castObject(this.bodies[h]!.GetShape(), J.MutableCompoundShape);
+    const c = sh.GetCenterOfMass(), cx = c.GetX(), cy = c.GetY(), cz = c.GetZ();
+    const st = this.partSettings(p), res = st.Create();
+    if (res.HasError()) { const msg = res.GetError().c_str(); J.destroy(st); throw new Error(`part: ${msg}`); }
+    const t = p.turn ?? [0, 0, 0, 1];
+    this.v.Set(p.at[0], p.at[1], p.at[2]); this.q.Set(t[0], t[1], t[2], t[3]);
+    sh.AddShape(this.v, this.q, res.Get(), 0);
+    J.destroy(st);
+    this.reshaped(h, sh, cx, cy, cz);
+    m.ids.push(m.next);
+    return m.next++;
+  }
+
+  /** Takes part `id` off mutable compound h: its mass and centre of mass follow, the body and its other parts stay where they are. Not its last part, nor while a joint holds it. */
+  dropPart(h: number, id: number): void {
+    const J = this.J, m = this.mutable.get(h)!, i = m.ids.indexOf(id);
+    if (i < 0) throw new Error(`no part ${id}`);
+    if (m.ids.length === 1) throw new Error('a compound keeps one part at least');
+    this.unheld(h);
+    const sh = J.castObject(this.bodies[h]!.GetShape(), J.MutableCompoundShape);
+    const c = sh.GetCenterOfMass(), cx = c.GetX(), cy = c.GetY(), cz = c.GetZ();
+    sh.RemoveShape(i);
+    m.ids.splice(i, 1);
+    this.reshaped(h, sh, cx, cy, cz);
+  }
+
+  /**
+   * The engine's joints hold to a body's centre of mass, and this build of it cannot tell a joint that the centre has
+   * moved: so a body changes its parts only while no joint holds it (unjoin, change it, join again).
+   */
+  private unheld(h: number): void {
+    for (const o of this.joints.values()) if (o.a === h || o.b === h) throw new Error('a body held by a joint keeps its parts: unjoin it first');
+  }
+
+  /** After a mutable compound's parts changed: its centre of mass found again, and the engine told (keeping the body where it was, its mass and turning weight anew). */
+  private reshaped(h: number, sh: Jolt.MutableCompoundShape, cx: number, cy: number, cz: number): void {
+    sh.AdjustCenterOfMass();
+    this.v.Set(cx, cy, cz);
+    this.bi.NotifyShapeChanged(this.bodies[h]!.GetID(), this.v, true, this.kinds[h] === 'dynamic' ? this.J.EActivation_Activate : this.J.EActivation_DontActivate);
+  }
+
+  /** The engine's settings for a compound's part (a box with rounded edges, a drum, a ball), at its density. */
+  private partSettings(p: Part): Jolt.ConvexShapeSettings {
+    const J = this.J, r = 'box' in p ? Math.min(0.05, 0.2 * Math.min(...p.box)) : 'drum' in p ? Math.min(0.05, 0.5 * p.drum[1], 0.5 * p.drum[0]) : 0;
+    if ('box' in p) this.v.Set(p.box[0], p.box[1], p.box[2]);
+    const s: Jolt.ConvexShapeSettings = 'box' in p ? new J.BoxShapeSettings(this.v, r, undefined) : 'drum' in p ? new J.CylinderShapeSettings(p.drum[0], p.drum[1], r, undefined) : new J.SphereShapeSettings(p.ball, undefined);
+    s.mDensity = p.density ?? 1000;
+    return s;
+  }
+
+  private addParts(st: Jolt.CompoundShapeSettings, parts: readonly Part[], x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number, kind: BodyKind, turnDamping: number): number {
+    const J = this.J;
     for (const p of parts) {
-      const r = 'box' in p ? Math.min(0.05, 0.2 * Math.min(...p.box)) : 'drum' in p ? Math.min(0.05, 0.5 * p.drum[1], 0.5 * p.drum[0]) : 0;
-      if ('box' in p) this.v.Set(p.box[0], p.box[1], p.box[2]);
-      const s: Jolt.ConvexShapeSettings = 'box' in p ? new J.BoxShapeSettings(this.v, r, undefined) : 'drum' in p ? new J.CylinderShapeSettings(p.drum[0], p.drum[1], r, undefined) : new J.SphereShapeSettings(p.ball, undefined);
-      s.mDensity = p.density ?? 1000;
-      const t = p.turn ?? [0, 0, 0, 1];
+      const s = this.partSettings(p), t = p.turn ?? [0, 0, 0, 1];
       this.v.Set(p.at[0], p.at[1], p.at[2]); this.q.Set(t[0], t[1], t[2], t[3]);
       st.AddShape(this.v, this.q, s, 0); // (the compound's settings hold s now, and free it with themselves)
     }
@@ -440,6 +510,7 @@ export class PhysicsWorld {
     this.bi.RemoveBody(b.GetID());
     this.bi.DestroyBody(b.GetID());
     this.bodies[h] = null;
+    this.mutable.delete(h);
     if (this.kinds[h] === 'dynamic') this.dyn.splice(this.dyn.indexOf(h), 1);
     if (h === this.win) { this.win = -1; this.winH = null; }
     this.spare.push(h);
@@ -1181,8 +1252,8 @@ export class PhysicsWorld {
     const state = new Float64Array(np * 6);
     this.clothSave(oldHang, state); this.clothSave(oldLoose, state);
     for (let p = cl.nx; p < np; p++) if (torn[p]) { state[6 * p + 3] += tx; state[6 * p + 4] += ty; state[6 * p + 5] += tz; }
-    if (!same(oldHang, hang)) { cl.hang = this.clothPart(cl, hang, false, state, oldHang ? oldHang.body.IsActive() : true); this.dropPart(oldHang); }
-    if (!same(oldLoose, loose)) { cl.loose = this.clothPart(cl, loose, true, state, true); this.dropPart(oldLoose); }
+    if (!same(oldHang, hang)) { cl.hang = this.clothPart(cl, hang, false, state, oldHang ? oldHang.body.IsActive() : true); this.dropClothPart(oldHang); }
+    if (!same(oldLoose, loose)) { cl.loose = this.clothPart(cl, loose, true, state, true); this.dropClothPart(oldLoose); }
   }
 
   /** Wakes banner `c` (on) or puts it to sleep: asleep, it is not stepped and the wind does not stir it. Call it on a
@@ -1198,7 +1269,7 @@ export class PhysicsWorld {
   removeCloth(c: number): void {
     const cl = this.cloths[c];
     if (!cl) return;
-    this.dropPart(cl.hang); this.dropPart(cl.loose);
+    this.dropClothPart(cl.hang); this.dropClothPart(cl.loose);
     this.cloths[c] = null;
     this.clothSpare.push(c);
   }
@@ -1390,7 +1461,7 @@ export class PhysicsWorld {
     }
   }
 
-  private dropPart(part: ClothPart | null): void {
+  private dropClothPart(part: ClothPart | null): void {
     if (!part) return;
     this.bi.RemoveBody(part.body.GetID());
     this.bi.DestroyBody(part.body.GetID());

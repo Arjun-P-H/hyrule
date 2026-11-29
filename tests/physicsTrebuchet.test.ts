@@ -98,6 +98,35 @@ describe('a trebuchet in play', () => {
     ses.dispose();
   });
 
+  /** The trebuchet's arm in the engine: its handle and its mass now. */
+  const armOf = (ses: PhysicsSession) => {
+    const t = [...(ses as unknown as { trebs: { built: Map<string, { arm: number }> } }).trebs.built.values()][0];
+    return { h: t.arm, kg: ses.world.mass(t.arm) };
+  };
+  const STONE_KG = TREB.shot * 4 / 3 * Math.PI * (TREB.size / 2) ** 3;
+
+  test("its stone is part of its arm: the arm weighs it while loaded, and that much less once it is slung; loaded again, it weighs it again", async () => {
+    const { ses, run, h } = await at();
+    const loaded = armOf(ses).kg;
+    ses.pull(h);
+    await run(120, () => slung().length > 0);
+    const empty = armOf(ses).kg;
+    const stone = (ses as unknown as { rocks: { handle(b: RockBody): number | undefined } }).rocks.handle(slung()[0]);
+    console.log(`arm ${loaded.toFixed(1)} kg loaded, ${empty.toFixed(1)} kg once it threw; the slung stone's own body ${stone === undefined ? '(none yet)' : ses.world.mass(stone).toFixed(1) + ' kg'}`);
+    expect(loaded - empty).toBeCloseTo(STONE_KG, 0);
+    ses.pull(h);
+    await run(600, () => cupStone() !== null);
+    expect(armOf(ses).kg).toBeCloseTo(loaded, 0);
+    ses.dispose();
+  });
+
+  test('the stone in its cup is solid: a ray from above meets its top', async () => {
+    const { ses } = await at();
+    const s = cupStone()!;
+    expect(ses.world.rayDown(s[0], s[1] + 3, s[2], 3)).toBeCloseTo(s[1] + TREB.size / 2, 2);
+    ses.dispose();
+  });
+
   test('the action key from too far does nothing', async () => {
     const { ses, h } = await at();
     expect(ses.pull({ ...h, x: site.x + site.fz * 8, z: site.z - site.fx * 8 })).toBe(false);
