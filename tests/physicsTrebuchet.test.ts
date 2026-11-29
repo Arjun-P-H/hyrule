@@ -92,8 +92,10 @@ describe('a trebuchet in play', () => {
     expect(back).toBeLessThan(-3);
     expect(s![1] - site.land).toBeLessThan(1.5);
     expect(slung().length).toBe(0);
-    // (the frame's four beams, the arm's two, the stone)
-    expect(piecesDrawn.length).toBe(11 * 7);
+    // (the frame's four beams, the arm's two, the stone: those within 6 m of its foot, the camp's pot being drawn too)
+    let near = 0;
+    for (let k = 0; k + 10 < piecesDrawn.length; k += 11) if (Math.hypot(piecesDrawn[k] - site.x, piecesDrawn[k + 2] - site.z) < 6) near++;
+    expect(near).toBe(7);
     expect(ropeLines.length).toBeGreaterThanOrEqual(6);
     ses.dispose();
   });

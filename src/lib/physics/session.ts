@@ -23,6 +23,7 @@ import { Forces } from './forces';
 import { Banners } from './banners';
 import { Trebuchets } from './trebuchets';
 import { Balls } from './balls';
+import { Pots } from './pots';
 import { portalPass, type PortalPair } from './portalPass';
 import { PROP_TIER, ROCK_PROP_KIND } from '../rocks/tiers';
 import { worldOf } from '../world';
@@ -139,6 +140,7 @@ export class PhysicsSession {
   private banners: Banners;
   private trebs: Trebuchets;
   private balls: Balls;
+  private pots: Pots;
   /** The linked portals objects pass through (the game sets it each frame; a pair with no `b` is skipped). */
   portals: readonly PortalPair[] = [];
   /** The rock the last stepRock() put through a portal, or null: its path that frame is no line (the game tests no hit along it). */
@@ -291,10 +293,13 @@ export class PhysicsSession {
     this.banners = new Banners(this.world, seed);
     this.trebs = new Trebuchets(this.world, seed);
     this.balls = new Balls(this.world, seed);
+    this.pots = new Pots(this.world, seed);
     // (what the hero stands on, another player's object and a limp body pass)
     this.world.admit = (o, ah, speed) => {
       const b = this.rocks.rock(o);
-      if (speed < BODY.min || !b || this.puppets.has(b)) return false;
+      // (of the bodies that are not rocks only a camp's pot: the trebuchet's arm and a limp body pass)
+      if (!b) return this.pots.knocks(o);
+      if (speed < BODY.min || this.puppets.has(b)) return false;
       for (const a of this.actors.values()) if (a.h === ah) return b !== a.ride;
       return true;
     };
@@ -330,6 +335,7 @@ export class PhysicsSession {
     this.banners.near(x, z);
     this.trebs.near(x, z);
     this.balls.near(x, z);
+    this.pots.near(x, z);
     // (at rest it has harmed no one yet: rewound, conjured or once another player's, its next knock harms as a camp crate's does)
     for (const b of freeRocks()) if (b.tier === PROP_TIER && b.state === 'loose') { b.struck = 0; this.rocks.ensure(b); }
     this.judge(this.heroPush, hero, wall, m);
@@ -408,6 +414,7 @@ export class PhysicsSession {
     this.banners.draw();
     this.balls.draw();
     this.trebs.draw();
+    this.pots.draw();
   }
 
   /**
@@ -1025,7 +1032,8 @@ export class PhysicsSession {
   cut(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean {
     // shortcut: the others are not told of a tear (their banners hang whole); send the tears if they should be seen
     // (both looked at: a stroke can tear a banner and loose a trebuchet)
-    const fired = this.trebs.cut(x0, y0, z0, x1, y1, z1, CUT.rad), torn = this.banners.cut(x0, y0, z0, x1, y1, z1) || fired;
+    const fired = this.trebs.cut(x0, y0, z0, x1, y1, z1, CUT.rad), dropped = this.pots.cut(x0, y0, z0, x1, y1, z1, CUT.rad);
+    const torn = this.banners.cut(x0, y0, z0, x1, y1, z1) || fired || dropped;
     const r = this.stuck.ropeAt(x0, y0, z0, x1, y1, z1, CUT.rad);
     if (!r?.gaps) {
       // (or a zipline's cable: its trolley falls, the hero hung from it with it)
@@ -1123,6 +1131,7 @@ export class PhysicsSession {
     this.banners.dispose();
     this.trebs.dispose();
     this.balls.dispose();
+    this.pots.dispose();
     this.world.dispose();
   }
 }

@@ -712,6 +712,13 @@ export class PhysicsWorld {
     return 1 / this.bodies[h]!.GetMotionProperties().GetInverseMass();
   }
 
+  /** How fast (1/s) body h's speed and its turning die away by themselves (as made: 0.05 and its turn damping). */
+  setDamping(h: number, linear: number, angular: number): void {
+    const m = this.bodies[h]!.GetMotionProperties();
+    m.SetLinearDamping(linear);
+    m.SetAngularDamping(angular);
+  }
+
   /** A force (N) on a body for the next step: the wind. Call it every step it blows. */
   addForce(h: number, fx: number, fy: number, fz: number): void {
     this.v.Set(fx, fy, fz);
@@ -872,6 +879,30 @@ export class PhysicsWorld {
     this.rv.Set(x1 - this.ox, y1 - this.oy, z1 - this.oz); st.mPoint1 = this.rv;
     this.rv.Set(x2 - this.ox, y2 - this.oy, z2 - this.oz); st.mPoint2 = this.rv;
     st.mMinDistance = 0; st.mMaxDistance = len;
+    return this.constrain(st, a, b);
+  }
+
+  /**
+   * A ball and socket: the world point (x, y, z), as it is now on a and on b, held together, b free to turn every way
+   * about it (the engine's point joint). Returns its handle.
+   */
+  joinPoint(a: number, b: number, x: number, y: number, z: number): number {
+    const J = this.J, st = new J.PointConstraintSettings();
+    st.mSpace = J.EConstraintSpace_WorldSpace;
+    this.rv.Set(x - this.ox, y - this.oy, z - this.oz); st.mPoint1 = this.rv; st.mPoint2 = this.rv;
+    return this.constrain(st, a, b);
+  }
+
+  /**
+   * A ball and socket in a cone: as joinPoint, but b's axis (the world direction (ax, ay, az) as it is now in b) kept
+   * within `half` rad of that direction in a; b twists freely about it (the engine's cone joint). Returns its handle.
+   */
+  joinCone(a: number, b: number, x: number, y: number, z: number, ax: number, ay: number, az: number, half: number): number {
+    const J = this.J, st = new J.ConeConstraintSettings(), n = Math.hypot(ax, ay, az);
+    st.mSpace = J.EConstraintSpace_WorldSpace;
+    this.rv.Set(x - this.ox, y - this.oy, z - this.oz); st.mPoint1 = this.rv; st.mPoint2 = this.rv;
+    this.v.Set(ax / n, ay / n, az / n); st.mTwistAxis1 = this.v; st.mTwistAxis2 = this.v;
+    st.mHalfConeAngle = half;
     return this.constrain(st, a, b);
   }
 

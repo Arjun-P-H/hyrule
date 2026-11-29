@@ -1200,6 +1200,71 @@ Not built:
 
 shortcuts in the code: drawn as cloth; one taken out comes back by its fire.
 
+## Camp pots
+
+**Point and cone joints.** `PhysicsWorld.joinPoint(a, b, x, y, z)` is the engine's point joint: the world point, as
+it is now on a and on b, held together, b free to turn every way about it. `joinCone(a, b, x, y, z, ax, ay, az,
+half)` is its cone joint: the same, but b's axis (the world direction (ax, ay, az) as it is now in b) is kept within
+`half` rad of that direction in a, and b twists freely about it. `force`, `unjoin` and `joined` work on both as on any
+joint. `setDamping(h, linear, angular)` sets how fast (1/s) a body's speed and turning die away by themselves.
+Measured (tests/physicsPointCone.test.ts):
+
+- a small ball hung 1 m under a point joint swings at 2.0083 s (2π√(L/g) 2.0071);
+- hung still, the joint's force is the body's weight (35.32 N of 35.32 N);
+- a hung rod knocked at 8 rad/s about its top swings up to 117.7° on a point joint, and to 34.8° on a cone joint of
+  30°: the engine meets the limit once the rod is past it (8 rad/s is 7.6° a step), stops it there and eases it back
+  within 1° of the cone in 7 steps. Ruling: left as the engine does it; 5, 10 and 20 position steps on the joint took
+  the most to 34.5°, 33.8° and 33.0°, no better worth having;
+- spun at 3 rad/s about its own axis on a cone joint, it still turns at 3.000 rad/s after 1 s;
+- unjoined, it falls; the origin moved 64 m under it (hung from a static body), it hangs where it did;
+- a hung ball let go 0.3 rad off plumb swings 0.0382 rad in its 8th second slowed by 1/s, 0.291 rad as made.
+
+**The pot.** An iron pot hangs over each camp's fire (`potOf`, pots.ts) from a tripod of three poles: their top 1.6 m
+over the fire, their feet 1.1 m out on the land a third of a turn apart (from a hashed start), one static compound.
+From a hook 0.3 m under the top hangs a 0.3 m chain (iron, 2.1 kg) on a cone joint of 20° about plumb at the top: the
+poles lean out 34.5°, so the chain swings clear of them. Under its end, on a point joint, a pot 0.44 m across and
+0.3 m tall, 12 kg, hangs by a 0.1 m bail, its bottom 0.6 m over the fire. `Pots` hangs each one within 64 m of the
+hero (looking again each 8 m it moves) and takes it down beyond 96 m.
+
+Rulings (each with what it costs):
+- the hero's body knocks the pot: `PhysicsWorld.admit` turned down every body that is not a rock, so the session lets
+  a pot through (`Pots.knocks`) at any speed. The chain, the tripod, the trebuchet's arm and a limp body still pass
+  the hero. Cost: the pot is the only such body; the next one needs its own word in `admit`;
+- chain and pot slowed at 1.5/s (speed) and 2/s (turning), as the hook's rub would: as made (0.05/s) a pot set
+  swinging still swung 5–10° after 15 s, and never slept. Cost: a pot cut down falls a little slower (unmeasurable
+  over 0.6 m);
+- the cone at 20°, under the poles' 34.5° lean, with the hook 0.3 m under the top: nearer the top the chain would
+  meet the poles where they come together;
+- drawn as built pieces: the poles as stretched crates, the pot as a barrel stretched to its size (piece kind 2), the
+  chain as a rope (`ropeLines`).
+
+Measured (tests/physicsPots.test.ts), the spawn camp's:
+- it hangs 0.000 m off the fire, its bottom 0.60 m over it, the chain 0.00° off plumb, and still;
+- brushed in passing (the hero's body 0.12 m into it at 2 m/s), the chain swings 16.2° and it hangs plumb again 3.07 s
+  after the hero has gone by;
+- walked straight through, it is shoved 87.3° off plumb: the hero's body is kinematic, so nothing stops it, and the pot
+  can get only about 0.45 m out of its way (the chain's 20° and the bail) where the hero's body needs 0.47 m (worked
+  out from their sizes, not measured). It stays hooked and hangs plumb again 4.30 s after;
+- a blade stroke through the chain unhooks it (`PhysicsSession.cut`, after the trebuchets): it falls into the fire and
+  lies 0.20 m from its middle; a stroke 0.5 m beside the chain does nothing;
+- with the hero 1000 m off it is not in the world (the engine's body count as with none), and is hung again when they
+  come back.
+
+On the CPU (throwaway script, one machine, an engine step at the spawn camp against none, three runs): hanging still
+it sleeps, 1.3–1.8 µs a step (none: 0.9–1.0); swinging, 18.3–25.5 µs; drawing it 1.0–2.0 µs a frame. Not measured:
+the GPU cost.
+
+Not seen in the game: it has been tested and measured, not looked at in headless Chrome.
+
+Not built:
+- the hero meeting the tripod (its body does not meet static bodies), or being stopped by the pot;
+- the others seeing it: a swing or a cut is not sent;
+- keeping a cut: one taken down comes back hung;
+- the fire doing anything to it, or anything in the pot (stew, a cooking sound), or foes tending it;
+- an iron look: the chain is drawn as hemp rope, the pot as a barrel.
+
+shortcuts in the code: one taken down comes back hung; the others are not told.
+
 ## Water
 
 Crates and barrels (and so a cart's parts) float; stones still sink and leave play as before. Before each engine step

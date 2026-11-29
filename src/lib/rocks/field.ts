@@ -735,12 +735,14 @@ export const clothDrawn: Array<{ pts: Float64Array; faces: readonly number[]; nx
 /**
  * The pieces of built things to draw this frame (a trebuchet's frame and arm), 11 numbers a piece: its middle (x, y, z,
  * world m), its turn (qx, qy, qz, qw), its full size along its own axes (sx, sy, sz, m) and its kind (0 a wooden beam,
- * drawn as a stretched crate; 1 a stone, sx across); filled by the physics session each frame, drawn by packRocks after
- * the ropes (docs/PHYSICS.md, "Trebuchets").
+ * drawn as a stretched crate; 1 a stone, sx across; 2 a pot, drawn as a barrel stretched to sx across and sy tall);
+ * filled by the physics session each frame, drawn by packRocks after the ropes (docs/PHYSICS.md, "Trebuchets").
  */
 export const piecesDrawn: number[] = [];
 /** A stone piece's mesh: a field stone, of the tier the hero lifts. */
 const PIECE_STONE = { tier: 1, kind: ROCK_KINDS.indexOf('stone') };
+/** A pot piece's mesh: the barrel, 1 m tall and 0.8 m across at size 1. */
+const PIECE_POT = { kind: ROCK_KINDS.indexOf('barrel'), across: 0.8 };
 const clothN = new Float64Array(CLOTH_VERT_CAP * 3);
 /** A rope drawn: `thick` m across, a barrel `barrel` m round at its unit height (models.ts buildProp), none past `far` m of the camera. */
 const ROPE_DRAWN = { thick: 0.035, barrel: 0.38, far: 160 };
@@ -804,11 +806,11 @@ export function packRocks(camX: number, camZ: number, out: RockFrame, t = 0): Ro
   }
   // the built pieces, after the ropes
   for (let k = 0; k + 10 < piecesDrawn.length && m < ROCK_LIST_CAP; k += 11) {
-    const P = piecesDrawn, o = m * 16, stone = P[k + 10] === 1;
+    const P = piecesDrawn, o = m * 16, stone = P[k + 10] === 1, w = P[k + 10] === 2 ? PIECE_POT.across : 1;
     f[o] = P[k] - ox; f[o + 1] = P[k + 1]; f[o + 2] = P[k + 2] - oz; f[o + 3] = stone ? P[k + 7] : 1;
     f[o + 4] = P[k + 3]; f[o + 5] = P[k + 4]; f[o + 6] = P[k + 5]; f[o + 7] = P[k + 6];
-    f[o + 8] = stone ? 1 : P[k + 7]; f[o + 9] = stone ? 1 : P[k + 8]; f[o + 10] = stone ? 1 : P[k + 9]; f[o + 11] = 0;
-    u[o + 12] = stone ? PIECE_STONE.tier : PROP_TIER; u[o + 13] = stone ? PIECE_STONE.kind : ROCK_PROP_KIND;
+    f[o + 8] = stone ? 1 : P[k + 7] / w; f[o + 9] = stone ? 1 : P[k + 8]; f[o + 10] = stone ? 1 : P[k + 9] / w; f[o + 11] = 0;
+    u[o + 12] = stone ? PIECE_STONE.tier : PROP_TIER; u[o + 13] = stone ? PIECE_STONE.kind : w === 1 ? ROCK_PROP_KIND : PIECE_POT.kind;
     u[o + 14] = Math.imul(k + 7, 2246822519) >>> 0; u[o + 15] = 0;
     if (!stone) props++;
     m++;
