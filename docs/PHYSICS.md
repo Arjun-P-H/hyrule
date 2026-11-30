@@ -1,16 +1,18 @@
 # Physics
 
-A rigid-body engine for the loose things of the world. It is on by default since 2026-11-14; `?physics=off` in the URL
-(`/game?physics=off`) turns it off. With it on, rocks that are thrown, pushed or rolling are bodies of [Jolt](https://github.com/jrouwe/JoltPhysics.js)
-(`jolt-physics` 1.1.1, MIT: [`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md)). With `?physics=off` the game is
-what it was, and none of the engine is downloaded.
+A rigid-body engine for the loose things of the world. It is always on: since 2026-11-30 nothing turns it off (from
+2026-11-14 to then, `?physics=off` in the URL did). Rocks that are thrown, pushed or rolling are bodies of [Jolt](https://github.com/jrouwe/JoltPhysics.js)
+(`jolt-physics` 1.1.1, MIT: [`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md)). Its code is fetched once the
+hero's world runs; an engine that fails to start is asked for again 10 s later. A failed download of its code is not
+fetched again: the bundler (Turbopack) keeps a failed chunk as failed, so it comes with the next page load. Until the
+engine is there, and past its window round the hero, the rocks are the game's own (`rocks/field.ts stepRock`).
 
 The hero, the foes, the horses, the colossi and the arrows are not in the engine: they move by their own exact
 code, as before. Why Jolt, why only loose bodies, and every number below: [`physics-evaluation.md`](physics-evaluation.md).
 
 ## What changes for rocks
 
-| | With `?physics=off` (`rocks/field.ts stepRock`) | With the engine (the default) |
+| | Without the engine (`rocks/field.ts stepRock`: until it has loaded) | With the engine (always, once loaded) |
 | :--- | :--- | :--- |
 | Shape | a sphere of its rolling radius | the convex hull of its coarsest mesh, scaled as drawn: it tumbles and lies as a solid |
 | Other rocks | pushed apart as circles | rest on and against each other |
@@ -23,7 +25,7 @@ Splashes, thuds and what a rock does to a foe are combat's, unchanged: it reads 
 ## How it is built
 
 ```
-engineCore.ts  ──(unless ?physics=off, once the hero's world runs)──►  import('@/lib/physics/session') ──► startPhysics()
+engineCore.ts  ──(once the hero's world runs; again 10 s after a failed start)──►  import('@/lib/physics/session') ──► startPhysics()
 combat/world.ts stepStones(dt):  rockPhysics.frame(dt, hero)  once, then  rockPhysics.stepRock(b, dt)  per moving rock
 ```
 
@@ -46,8 +48,8 @@ The engine does not compute the same thing on two machines, so each moving rock 
 set it moving. The owner sends its place, turn and speed ten times a second on the combat channel (`ROCK_MSG.state`,
 18 numbers, the rock named by its cell), and once more when it stops or sinks. The others move their rock of that
 cell to it; between messages it is simulated like any rock. A rock not heard of for a second is the local game's
-again. A rock another player owns harms no foe here. A player with `?physics=off` ignores the messages: both players
-need the engine on to see the same rocks. `bench/physicsSync.ts` throws three stones with two clients and compares
+again. A rock another player owns harms no foe here. A player whose engine has not loaded yet ignores the messages
+(both need it to see the same rocks). `bench/physicsSync.ts` throws three stones with two clients and compares
 where they lie.
 
 ## Crates and barrels
@@ -57,7 +59,7 @@ pushed, struck by foes and sent to other players by the rock code as it stands. 
 8.5 m out in a row: crate (0.8 m), crate (0.8 m), barrel (0.72 m wide, 0.9 m tall), big crate (1.3 m). The small
 crates are lifted in both hands, the big one is pushed. `physics/props.ts` (`Props`, `PROPS`) makes them from the seed
 alone, so two games make the same ones. They come into play within 96 m of the hero and go out beyond 128 m, where
-they are left as they lie. One that sinks here stays out until its owner's message names it; one another player says sank is gone for good. With the switch off none exist.
+they are left as they lie. One that sinks here stays out until its owner's message names it; one another player says sank is gone for good. Until the engine has loaded none exist.
 
 Three rules of bodies at rest (rocks have a body only while moving; these keep theirs lying still, so they stack and
 a stone or a shove wakes them):
@@ -76,7 +78,7 @@ Measured with this task (headless Chrome, development server; `bun bench/physics
 camp's liftable objects): the other player's object lay 0.001, 0.000 and 0.000 m from the thrower's (limit 0.5 m);
 without `--prop`, three stones 0.000 m each. Frame CPU time, `bun bench/physics.ts --cost` in a production build
 (hero 40-75 m from the spawn camp, so its four objects are bodies), p50 off / on / on / off: 1.200 / 1.200 / 1.300 /
-1.200 ms, on minus off +0.050 ms (the bench's own limit is 0.3 ms). The GPU was 87-97 % busy from something else
+1.200 ms, on minus off +0.050 ms (the bench's own limit is 0.3 ms; the switch and `--cost` were taken out on 2026-11-30). The GPU was 87-97 % busy from something else
 during that run, and the bench's numbers are coarse. The GPU cost of the shader's extra value for stones was not
 measured (the cost bench measures CPU time only); the prop buckets are not drawn on frames without props.
 
@@ -110,8 +112,8 @@ since 2026-11-18 it has a body in the engine that stops what is thrown at it. De
   rolling stone and a crate backed into are not. While `session.pushing` is true `combat/world.ts` walks the hero (`HERO.walkSpeed`, 1.6 m/s), so it stays
   behind the crate instead of sliding off its face.
 - **Climb or push.** `grabWall` in `hero/locomotion.ts` no longer grabs a crate or barrel under 1 m from the ground;
-  walking into one pushes it (only while a physics session is attached: `heroPushes.on`, set by `combat/world.ts`; with
-  `?physics=off` it is climbed as before). A jump at it still grabs, and the 1.3 m crate is climbed as before.
+  walking into one pushes it (only while a physics session is attached: `heroPushes.on`, set by `combat/world.ts`; until
+  the engine has loaded it is climbed as before). A jump at it still grabs, and the 1.3 m crate is climbed as before.
 - **Ride.** After the engine has stepped, a hero whose feet are within 0.2 m of the top of a moving rock is moved by
   `(v + ω × r) · dt` (level part).
 - **Foes push too** (since 2026-11-18). `frame(…, hero, foes)` takes the bodies of the foes on their feet
@@ -1606,7 +1608,7 @@ Measured (`tests/physicsWater.test.ts`):
   line and after 10 s rested at it (0.00 m), upright.
 
 Not built: a splash when a floater lands; waves that differ from place to place. Without
-the engine (`?physics=off`) crates and barrels still sink. `props.ts` still counts a camp prop missing from play whose
+the engine (until it has loaded) crates and barrels still sink. `props.ts` still counts a camp prop missing from play whose
 place is under water as sunk. Not checked: a cart walked or gusted in from a real bank, or made half on a bank and half on the water.
 
 ## Ice
@@ -1642,7 +1644,7 @@ session says what each sample is (`PhysicsWorld.groundOf`), asked once per sampl
   `elevation` against `groundAt`). A falling watchtower's step measured no difference with the friction hook on or off
   (on: 191, 170, 128, 130, 130 µs; off: 159, 173, 226, 128, 153, 139 µs).
 - Limits:
-  - Without the engine (`?physics=off`, and stones beyond the window), things still sink on ice.
+  - Without the engine (until it has loaded, and stones beyond the window), things still sink on ice.
   - Soft bodies (the camp ball, ropes, banners) do not slip.
   - A conjured crate is still refused on ice (`conjure` reads `elevation`).
   - `props.ts` still counts a camp prop missing over frozen water as sunk.
@@ -1726,7 +1728,7 @@ heights, and keeps the answer until the window moves (`PhysicsWorld.ground`). Th
   - Stones (lumpy hulls) barely roll on any ground (under 2 m from 5 m/s on earth), so mud's drag hardly shows on them.
     Wheels and barrels show it.
   - The hero's and the foes' feet are walked by the game, not the engine: they keep their grip and pace on every kind.
-  - Without the engine (`?physics=off`, and stones beyond the window), the ground is all one.
+  - Without the engine (until it has loaded, and stones beyond the window), the ground is all one.
   - Roads and bare patches drawn on the land are earth.
 
 ## The hero's weight
@@ -2062,8 +2064,7 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 
 ```
 bun test physics rocksCloth     # every tests/physics*.test.ts, and the cloth's drawing
-bun bench/physics.ts            # headless Chrome: off fetches no engine code, on starts the session
-bun bench/physics.ts --cost     # the frame's CPU time, off / on / on / off
+bun bench/physics.ts            # headless Chrome, a production build: the session starts, with ?physics=off and after a failed start
 bun bench/physicsSync.ts        # two players, three throws (needs `node server.mjs` running)
 bun bench/physicsSync.ts --prop # the same with the spawn camp's crates and barrel; saves bench/out/props.png
 bun bench/physicsSync.ts --knock  # a camp barrel hurled at the hero 3 m off at 9 m/s throws it limp (2 quarters)
