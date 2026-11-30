@@ -340,8 +340,8 @@ export class PhysicsSession {
       else { const g = this.lifts.get(key); if (g) g.deck = b; }
     }, (b, c) => { this.stuck.cable(b, c); this.zips.set(b, { c, j: -1, mode: '' }); }, (r) => this.stuck.pulley(r), (a, b, s, at) => this.stuck.add(a, b, 'fixed', undefined, s, at), (b, r, t) => this.traps.set(b, { r, t, s: -1, on: -1, sprung: false }));
     this.stuck = new Joints(this.world, this.rocks, CART.friction, STICK.strength);
-    // (a watchtower's parts that still stand together have bodies together)
-    this.rocks.anchor = (b) => { const a = this.props.standsAt(b); return a && this.stuck.tied(b) ? a : null; };
+    // (a watchtower's parts that still stand together have bodies together, as a wall's blocks that lie where they were laid)
+    this.rocks.anchor = (b) => { const a = this.props.standsAt(b); return a && (this.props.isLaid(b) || this.stuck.tied(b)) ? a : null; };
     this.rewinds = new Rewinds(this.world, this.rocks, (b) => this.stuck.group(b));
     this.forces = new Forces(this.world, this.rocks);
     this.banners = new Banners(this.world, seed);

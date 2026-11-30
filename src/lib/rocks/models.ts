@@ -14,9 +14,10 @@
  *   block    cut square                      shard   a tapering spike
  *   stone    a smooth river stone            cluster a handful of pebbles in one mesh
  *   crate    a framed wooden cube            barrel  a hooped wooden drum (made by hand, not from the icosphere)
+ *   ashlar   a dressed stone block, its edges chamfered (made by hand: a wall's stone, docs/PHYSICS.md "Walls")
  */
 
-export const ROCK_KINDS = ['boulder', 'crag', 'slab', 'tall', 'block', 'shard', 'stone', 'cluster', 'crate', 'barrel'] as const;
+export const ROCK_KINDS = ['boulder', 'crag', 'slab', 'tall', 'block', 'shard', 'stone', 'cluster', 'crate', 'barrel', 'ashlar'] as const;
 export type RockKind = (typeof ROCK_KINDS)[number];
 export const ROCK_LODS = 3;
 /** Bytes a vertex takes: position (3 × f32), normal (4 × snorm8), attributes (4 × unorm8: occlusion, height, hollow, material: 255 stone, 0 wood, 128 iron). */
@@ -102,7 +103,7 @@ type Shape = {
   side: number;
 };
 
-type StoneKind = Exclude<RockKind, 'cluster' | 'crate' | 'barrel'>;
+type StoneKind = Exclude<RockKind, 'cluster' | 'crate' | 'barrel' | 'ashlar'>;
 
 const SHAPES: Record<StoneKind, Shape> = {
   boulder: { r: [1.0, 0.84, 0.95], cuts: 4, lo: 0.62, hi: 0.8, soft: 0.2, noise: [[0.9, 0.15], [2.3, 0.07]], base: 0.55, taper: 0, side: 0.2 },
@@ -245,8 +246,8 @@ function buildCluster(sub: number, seed: number): Mesh {
   return { pos, nrm, attr, count };
 }
 
-/** A crate or a barrel, made by hand: every face three vertices of its own with the face's normal, no noise. */
-function buildProp(kind: 'crate' | 'barrel', lod: number): Mesh {
+/** A crate, a barrel or a dressed stone, made by hand: every face three vertices of its own with the face's normal, no noise. */
+function buildProp(kind: 'crate' | 'barrel' | 'ashlar', lod: number): Mesh {
   const pos: number[] = [], nrm: number[] = [], attr: number[] = [];
   /** A triangle, wound to face `hint`, shaded by its own plane. */
   const tri = (a: V3, b: V3, c: V3, hint: V3, ao: number, mat: number) => {
@@ -263,7 +264,21 @@ function buildProp(kind: 'crate' | 'barrel', lod: number): Mesh {
     }
   };
   const quad = (a: V3, b: V3, c: V3, d: V3, hint: V3, ao: number, mat: number) => { tri(a, b, c, hint, ao, mat); tri(a, c, d, hint, ao, mat); };
-  if (kind === 'crate') {
+  if (kind === 'ashlar') {
+    // a unit cube (the coarser levels, and so the body's hull, exactly that), its edges chamfered `c` at the finest
+    const h = 0.5, i = lod === 0 ? h - 0.03 : h, S = [-1, 1];
+    /** Corner (sx, sy, sz)'s point on the face across axis a. */
+    const P = (sg: V3, a: number): V3 => [0, 1, 2].map((k) => sg[k] * (k === a ? h : i)) as V3;
+    /** The signs with ±1 on axes b and c (in that order) and s on axis a. */
+    const sg = (a: number, s: number, b: number, sb: number, c: number, sc: number): V3 => { const o: V3 = [0, 0, 0]; o[a] = s; o[b] = sb; o[c] = sc; return o; };
+    for (let a = 0; a < 3; a++) {
+      const b = (a + 1) % 3, c = (a + 2) % 3;
+      for (const s of S) quad(P(sg(a, s, b, -1, c, -1), a), P(sg(a, s, b, 1, c, -1), a), P(sg(a, s, b, 1, c, 1), a), P(sg(a, s, b, -1, c, 1), a), sg(a, s, b, 0, c, 0), 255, 255);
+      // (the chamfer along axis a between the faces across b and c)
+      if (lod === 0) for (const sb of S) for (const sc of S) quad(P(sg(a, -1, b, sb, c, sc), b), P(sg(a, 1, b, sb, c, sc), b), P(sg(a, 1, b, sb, c, sc), c), P(sg(a, -1, b, sb, c, sc), c), sg(a, 0, b, sb, c, sc), 210, 255);
+    }
+    if (lod === 0) for (const x of S) for (const y of S) for (const z of S) tri(P([x, y, z], 0), P([x, y, z], 1), P([x, y, z], 2), [x, y, z], 190, 255);
+  } else if (kind === 'crate') {
     // each of the six faces on its own axes: n the outward normal, u and v across it
     const axes: Array<[V3, V3, V3]> = [[[1, 0, 0], [0, 1, 0], [0, 0, 1]], [[-1, 0, 0], [0, 1, 0], [0, 0, 1]], [[0, 1, 0], [1, 0, 0], [0, 0, 1]],
       [[0, -1, 0], [1, 0, 0], [0, 0, 1]], [[0, 0, 1], [1, 0, 0], [0, 1, 0]], [[0, 0, -1], [1, 0, 0], [0, 1, 0]]];
@@ -331,7 +346,7 @@ export function buildRockModels(): RockModels {
   const extent: RockModels['extent'] = [];
   ROCK_KINDS.forEach((kind, ki) => {
     SUBS.forEach((sub, lod) => {
-      meshes.push(kind === 'crate' || kind === 'barrel' ? buildProp(kind, lod) : kind === 'cluster' ? buildCluster(sub + (lod === 2 ? 0 : 1), ki + 1) : buildMesh(kind, sub, ki + 1));
+      meshes.push(kind === 'crate' || kind === 'barrel' || kind === 'ashlar' ? buildProp(kind, lod) : kind === 'cluster' ? buildCluster(sub + (lod === 2 ? 0 : 1), ki + 1) : buildMesh(kind, sub, ki + 1));
       if (lod === 0) {
         const m = meshes[meshes.length - 1];
         let rxz = 0, ry = 0, top = -Infinity, bottom = Infinity;

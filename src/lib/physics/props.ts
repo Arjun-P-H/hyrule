@@ -6,11 +6,12 @@
  * beyond PROPS.out, where they are left. One missing from play that lies under water sank here: near() never brings it
  * back, but a message from its owner (ofCell) does. One another player says sank (sunk) is gone for good.
  */
-import { FOE, HERO, RUINS } from '../constants';
+import { FOE, HERO, PLAYER, RUINS } from '../constants';
 import { campInCell, campsNear, spawnCamp, type Camp } from '../combat/foes';
 import { hash01 } from '../noise';
 import { addFree, dropRock, freeRocks, laidRocksNear, looseBody, movedRock, type RockBody, type RockCircle } from '../rocks/field';
 import { PROP_TIER } from '../rocks/tiers';
+import { ROCK_KINDS } from '../rocks/models';
 import { ruinSitesNear, siteInCell, type RuinSite } from '../ruins';
 import { turned, type Cable, type Pin, type Pulley, type Rope } from './joints';
 import { WIND } from './forces';
@@ -19,6 +20,7 @@ import { trunksNear, type Trunk } from '../forest/collision';
 import { ruinSiteAt, toBoxLocal } from '../ruins';
 import { trebuchetOf } from './trebuchets';
 import { wagonOf } from './wagons';
+import { PHYS } from './world';
 
 export const PROPS = { ring: 8.5, in: 96, out: 128 } as const;
 /**
@@ -172,8 +174,14 @@ export type TowerSite = { x: number; z: number; yaw: number; posts: Array<[numbe
 const LASHINGS = [[0, 4], [1, 4], [2, 4], [3, 4], ...[0, 1, 2, 3].flatMap((k) => [[k, 5 + k], [(k + 1) % 4, 5 + k], [k, 9 + k], [(k + 1) % 4, 9 + k]])];
 const TRUNKS: Trunk[] = [], LAID: RockCircle[] = [];
 
-/** Camp c's watchtower, or null. */
+/** Camp c's watchtower, or null (none where its wall stands: wallOf). */
 export function towerOf(c: Camp, seed: number): TowerSite | null {
+  const s = towerSite(c, seed);
+  return s && !(wallFirst(c) && wallSite(c, seed)) ? s : null;
+}
+
+/** Where camp c's watchtower would stand, or null. */
+function towerSite(c: Camp, seed: number): TowerSite | null {
   const T = TOWER, t = trebuchetOf(c, seed);
   if (!t) return null;
   const x = t.x + t.fx * T.hit, z = t.z + t.fz * T.hit;
@@ -273,6 +281,112 @@ export function trapOf(s: RuinSite): TrapSite | null {
   return null;
 }
 
+/**
+ * A camp's wall (docs/PHYSICS.md, "Walls"): dry stone across its trebuchet's line where the stone comes down, its near
+ * face where the stone, coming down, is `strike` m over the land (`shot`: the stone as every trebuchet lets it go,
+ * measured from the engine: how far along the line from the foot, how high over the land there, its speed along and
+ * up; stepped as the engine steps it, at the game's gravity and the engine's damping `damp`). In place of the tower
+ * at every other camp where both could stand, and wherever a tower cannot. In `courses` courses of blocks `block` m (along the wall, up, through it),
+ * `gap` m apart: `long` blocks in the bottom course and every other one, and between them `long` − 1 and a half block
+ * at each end (a running bond: no joint over a joint). The bottom course stands on the land, each of its blocks on the
+ * highest land under it and as tall as brings its top to the bed's (`block[1]` over the highest land under the wall);
+ * each course lies on the one under it, held by nothing but its weight (dry stone). Named (from + CELL0 + the camp's cell x, its
+ * cell z · 128, + 64 for the spawn camp's, + its block: course by course from the bottom, along the wall), up to `to`.
+ * None where a block's footprint is wet or within `fire` m of the fire, its bed is over `uneven` m above its lowest
+ * land, or the wall comes within `clear` m of a trunk, a boulder or a ruin's stone, `crate` m of a ring object or
+ * `wagon` m of the wagon's middle. Its blocks are dressed stone ('ashlar'), size 0.9: too big to break or take. A block
+ * stands with the rest while it lies within `laid` m of where it was laid: in the window together (`reach` m along the
+ * wall and `block[2]` / 2 through it of its middle), and a wall to whoever walks into it.
+ */
+export const WALL = {
+  from: TRAP.to, to: TRAP.to + 2 * CELL0, shot: [-2.915, 6.226, 16.289, 14.721], damp: 0.05, strike: 1.0, block: [0.6, 0.3, 0.4], long: 8, courses: 5, blocks: 42, gap: 0.005,
+  uneven: 0.3, fire: 2.5, clear: 1, crate: 1.5, wagon: 3, size: 0.9, laid: 0.1, reach: 2.6,
+} as const;
+/** A wall's place: its middle (x, z), the way it runs (ux, uz: square across its trebuchet's line), the land under each bottom block (its highest) and the bed's height. */
+export type WallSite = { x: number; z: number; ux: number; uz: number; feet: number[]; bed: number };
+const ASHLAR = ROCK_KINDS.indexOf('ashlar');
+/** A footprint's middle and corners, in half-lengths along and through. */
+const FOOT = [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]] as const;
+/** Each block of a wall, by its number: its course, where its middle is along the wall, its length. */
+const LAYOUT: Array<[number, number, number]> = [];
+/** Course c's blocks: where each one's middle is along the wall, and its length. */
+function courseOf(c: number): Array<[number, number]> {
+  const W = WALL, L = W.block[0], step = L + W.gap, out: Array<[number, number]> = [];
+  if (c % 2 === 0) { for (let j = 0; j < W.long; j++) out.push([(j - (W.long - 1) / 2) * step, L]); return out; }
+  const half = (W.long * L + (W.long - 1) * W.gap) / 2, hl = (L - W.gap) / 2;
+  out.push([-(half - hl / 2), hl]);
+  for (let j = 1; j < W.long; j++) out.push([(j - W.long / 2) * step, L]);
+  out.push([half - hl / 2, hl]);
+  return out;
+}
+
+/**
+ * Whether camp c's trebuchet's mark is its wall, where its tower could stand too: every other camp cell (a hash of the
+ * cell picked 8 of 50, following the trebuchet's own).
+ */
+const wallFirst = (c: Camp): boolean => ((Math.floor(c.x / FOE.campCell) + Math.floor(c.z / FOE.campCell)) & 1) === 1;
+
+/** Camp c's wall, or null (none where its tower stands: towerOf). */
+export function wallOf(c: Camp, seed: number): WallSite | null {
+  const s = wallSite(c, seed);
+  return s && (wallFirst(c) || !towerSite(c, seed)) ? s : null;
+}
+
+/** How far along trebuchet t's line (m from its foot) its stone, coming down, is WALL.strike m over the land; null if never. */
+function strikeAt(t: { x: number; z: number; land: number; fx: number; fz: number }, seed: number): number | null {
+  const W = WALL, dt = PHYS.dt, k = 1 - W.damp * dt;
+  let [s, y, vs, vy] = W.shot;
+  for (let i = 0; i < 300; i++) {
+    vy -= PLAYER.gravity * dt; vs *= k; vy *= k; s += vs * dt; y += vy * dt;
+    if (vy < 0 && y - (elevation(t.x + t.fx * s, t.z + t.fz * s, seed, 0) - t.land) < W.strike) return s;
+  }
+  return null;
+}
+
+/** Where camp c's wall would stand, or null. */
+function wallSite(c: Camp, seed: number): WallSite | null {
+  const W = WALL, t = trebuchetOf(c, seed), at = t && strikeAt(t, seed);
+  if (!t || at === null) return null;
+  const d = at + W.block[2] / 2, x = t.x + t.fx * d, z = t.z + t.fz * d, ux = -t.fz, uz = t.fx, D = W.block[2];
+  const half = (W.long * W.block[0] + (W.long - 1) * W.gap) / 2;
+  /** How far (x', z') is from the wall's footprint. */
+  const off = (px: number, pz: number) => Math.hypot(Math.max(0, Math.abs((px - x) * ux + (pz - z) * uz) - half), Math.max(0, Math.abs((px - x) * t.fx + (pz - z) * t.fz) - D / 2));
+  const feet: number[] = [];
+  for (let k = 0; k < W.courses; k++) for (const [u, l] of courseOf(k)) {
+    let high = -Infinity;
+    for (const [a, b] of FOOT) {
+      const px = x + ux * (u + a * l / 2) + t.fx * b * D / 2, pz = z + uz * (u + a * l / 2) + t.fz * b * D / 2, land = elevation(px, pz, seed, 0);
+      if (land < waterLevel(px, pz, seed) + 0.3 || Math.hypot(px - c.x, pz - c.z) < W.fire) return null;
+      high = Math.max(high, land);
+    }
+    if (k === 0) feet.push(high);
+  }
+  const top = Math.max(...feet);
+  if (top - Math.min(...feet) > W.uneven) return null;
+  for (let m = 0; m < 4; m++) { const [rx, rz] = ringAt(c, m, seed); if (off(rx, rz) < W.crate) return null; }
+  const w = wagonOf(c, seed);
+  if (w && off(w.x, w.z) < W.wagon) return null;
+  // (the seed's boulders as laid, as a tower's)
+  const blocks = (r: { x: number; z: number; r: number }) => off(r.x, r.z) < r.r + W.clear;
+  if (trunksNear(x, z, seed, TRUNKS, false).some(blocks) || laidRocksNear(x, z, seed, LAID).some(blocks)) return null;
+  const boxes = ruinSiteAt(x, z, seed)?.boxes ?? [];
+  for (let u = -half; u <= half; u += D) {
+    const px = x + ux * u, pz = z + uz * u;
+    if (boxes.some((r) => { const [bu, bv] = toBoxLocal(r, px, pz); return Math.abs(bu) < r.hx + W.clear + D / 2 && Math.abs(bv) < r.hz + W.clear + D / 2; })) return null;
+  }
+  return { x, z, ux, uz, feet, bed: top + W.block[1] };
+}
+
+for (let c = 0; c < WALL.courses; c++) for (const [u, l] of courseOf(c)) LAYOUT.push([c, u, l]);
+
+/** Block k of wall s: its size (m, its own x along the wall, y, z), middle and turn; null past the last. */
+function wallPart(s: WallSite, k: number): { w: number; h: number; t: number; x: number; y: number; z: number; q: [number, number, number, number] } | null {
+  const W = WALL, H = W.block[1];
+  if (k >= LAYOUT.length) return null;
+  const [c, u, l] = LAYOUT[k], foot = c === 0 ? s.feet[k] + W.gap : s.bed + W.gap + (c - 1) * (H + W.gap), top = c === 0 ? s.bed : foot + H, yaw = Math.atan2(-s.uz, s.ux);
+  return { w: l, h: top - foot, t: W.block[2], x: s.x + s.ux * u, y: (foot + top) / 2, z: s.z + s.uz * u, q: [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)] };
+}
+
 type Known = { b: RockBody; out: boolean; gone?: boolean; dropped?: boolean; at?: readonly [number, number] }; // out: taken out by near() (so near() brings it back); gone: sunk, for good; dropped: sank here, only its owner's word brings it back; at: where it is from (a rope bridge's middle, so its planks come and go together)
 const SURF: [number, number] = [0, 0];
 
@@ -283,8 +397,11 @@ export class Props {
   private zips = new Map<string, Cable | null>();
   private hoists = new Map<string, Site | null>();
   private towers = new Map<string, TowerSite | null>();
-  /** Each watchtower part made: its tower's middle and reach (RockBodies.anchor's). */
-  private stands = new Map<RockBody, readonly [number, number, number]>();
+  private walls = new Map<string, WallSite | null>();
+  /** Each watchtower part and wall block made: its tower's or wall's middle and reach (RockBodies.anchor's: across x, and across z if not the same). */
+  private stands = new Map<RockBody, readonly number[]>();
+  /** Each wall block made: where it was laid. */
+  private laid = new Map<RockBody, readonly [number, number, number]>();
 
   /**
    * `pin`: told of each gate leaf, portcullis, plate, deck, lever, wheel, drum and platform made, to join it to the
@@ -296,8 +413,14 @@ export class Props {
    */
   constructor(private seed: number, private pin?: (b: RockBody, p: Pin) => void, private tie?: (r: Rope) => void, private gear?: (a: RockBody, b: RockBody, k: number, rack: boolean) => void, private cable?: (b: RockBody, c: Cable) => void, private hoist?: (r: Pulley) => void, private stick?: (a: RockBody, b: RockBody, strength: number, at: readonly [number, number, number]) => void, private trap?: (b: RockBody, r: Rope, t: TrapSite) => void) {}
 
-  /** Where watchtower part b's tower stands, and its reach (RockBodies.anchor's); null if b is none. */
-  standsAt(b: RockBody): readonly [number, number, number] | null { return this.stands.get(b) ?? null; }
+  /** Where watchtower part b's tower stands, or wall block b's wall while b lies where it was laid, and its reach (RockBodies.anchor's); null if none. */
+  standsAt(b: RockBody): readonly number[] | null {
+    const l = this.laid.get(b);
+    if (l && Math.hypot(b.x - l[0], b.y - l[1], b.z - l[2]) > WALL.laid) return null;
+    return this.stands.get(b) ?? null;
+  }
+  /** Whether b is a wall's block (it stands while it lies where it was laid, held by nothing). */
+  isLaid(b: RockBody): boolean { return this.laid.has(b); }
 
   /** Once a frame, (x, z) the hero: makes the objects of camps coming into range, brings in those within PROPS.in, takes out those lying still beyond PROPS.out. */
   near(x: number, z: number): void {
@@ -309,6 +432,7 @@ export class Props {
       if (ix >= -CELL0 && ix < CELL0) { const m0 = cz * 4 + (c.key === -1 ? 2 : 0); this.make(cellName(STANDARD, ix), m0, true); this.make(cellName(STANDARD, ix), m0 + 1, true); }
       // (its watchtower: the spawn camp's key is −1, a camp's west of x = 0 is below 0 too)
       if (ix >= -32768 && ix < 32768 && this.towerAt(ix, cz, c.key === -1)) for (let k = 0; k < 13; k++) this.make(TOWER.from + 32768 + ix, cz * 32 + (c.key === -1 ? 16 : 0) + k, true);
+      if (ix >= -CELL0 && ix < CELL0 && this.wallAt(ix, cz, c.key === -1)) for (let k = 0; k < WALL.blocks; k++) this.make(cellName(WALL, ix), cz * 128 + (c.key === -1 ? 64 : 0) + k, true);
     }
     for (const r of ruinSitesNear(x, z, PROPS.in + 16, this.seed, 4)) {
       const ix = cellName(GATE, Math.floor(r.x / RUINS.cell)), iz = Math.floor(r.z / RUINS.cell) * 2;
@@ -389,6 +513,7 @@ export class Props {
     if (ix >= HOIST.to) return null;
     if (ix < TOWER.to) return ix >= TOWER.from ? this.towerPiece(ix, iz, out) : null;
     if (ix < TRAP.to) return this.trapLog(ix, iz, out);
+    if (ix < WALL.to) return this.wallBlock(ix, iz, out);
     if (ix >= HOIST.from) return this.hoistPart(ix, iz, out);
     if (ix >= ZIP.from) return this.zipPart(ix, iz, out);
     if (ix >= ROPE.from) return this.plank(ix, iz, out);
@@ -759,6 +884,31 @@ export class Props {
       this.towers.set(key, s);
     }
     return s;
+  }
+
+  private wallAt(cx: number, cz: number, spawn: boolean): WallSite | null {
+    const key = `${cx},${cz},${spawn}`;
+    let s = this.walls.get(key);
+    if (s === undefined) {
+      const c = spawn ? spawnCamp(this.seed) : campInCell(cx, cz, this.seed);
+      s = c && Math.floor(c.x / FOE.campCell) === cx && Math.floor(c.z / FOE.campCell) === cz ? wallOf(c, this.seed) : null;
+      this.walls.set(key, s);
+    }
+    return s;
+  }
+
+  /** Block k of the wall named (ix, iz) (see WALL), or null. */
+  private wallBlock(ix: number, iz: number, out: boolean): Known | null {
+    const W = WALL, cz = Math.floor(iz / 128), r = iz - 128 * cz, s = this.wallAt(cellOf(W, ix), cz, r >= 64), p = s && wallPart(s, r & 63);
+    if (!s || !p) return null;
+    const b = looseBody(PROP_TIER, ix, iz, ASHLAR, W.size, Math.floor(hash01(ix, iz, this.seed + 23002) * 2 ** 32), p.w / W.size, p.h / W.size, p.t / W.size);
+    b.x = p.x; b.y = p.y; b.z = p.z; [b.qx, b.qy, b.qz, b.qw] = p.q;
+    movedRock(b);
+    // (the window holds it with the rest: its reach along the wall and through it, on the world's axes)
+    const t = W.block[2] / 2;
+    this.stands.set(b, [s.x, s.z, Math.abs(s.ux) * W.reach + Math.abs(s.uz) * t, Math.abs(s.uz) * W.reach + Math.abs(s.ux) * t]);
+    this.laid.set(b, [p.x, p.y, p.z]);
+    return { b, out, at: [s.x, s.z] };
   }
 
   /** Part k of the watchtower named (ix, iz) (see TOWER), or null; its lashings to the parts before it told of. */

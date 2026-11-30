@@ -72,4 +72,5 @@ export const ROCK_EXTENT: ReadonlyArray<{ rxz: number; top: number; bottom: numb
   { rxz: 0.746, top: 0.385, bottom: -0.125 },
   { rxz: 0.707, top: 0.5, bottom: -0.5 },
   { rxz: 0.4, top: 0.5, bottom: -0.5 },
+  { rxz: 0.686, top: 0.5, bottom: -0.5 },
 ];

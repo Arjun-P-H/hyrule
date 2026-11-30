@@ -706,11 +706,11 @@ export class PhysicsWorld {
     this.grounds.fill(-1);
   }
 
-  /** Whether the window holds (x, z) at least `edge` m in from its rim. */
-  windowHolds(x: number, z: number, edge: number = PHYS.edge): boolean {
+  /** Whether the window holds (x, z) at least `edge` m in from its rim (`edgeZ` across z, if not the same). */
+  windowHolds(x: number, z: number, edge: number = PHYS.edge, edgeZ: number = edge): boolean {
     if (this.win < 0) return false;
     const span = (this.winN - 1) * this.winS;
-    return x >= this.winX + edge && x <= this.winX + span - edge && z >= this.winZ + edge && z <= this.winZ + span - edge;
+    return x >= this.winX + edge && x <= this.winX + span - edge && z >= this.winZ + edgeZ && z <= this.winZ + span - edgeZ;
   }
 
   /** Whether the window should be re-centred on (x, z): there is none, or (x, z) is PHYS.recenter from its middle. */

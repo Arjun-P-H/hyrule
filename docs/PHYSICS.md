@@ -1355,13 +1355,15 @@ rings not kept clear.
 
 - Where: a camp whose trebuchet's stone comes down on gentle, dry land clear of the fire, its crates and wagon, trunks,
   ruins and the seed's boulders gets a lashed timber tower (`towerOf`, `TOWER`). Its middle is 23 m along the
-  trebuchet's line, and a corner faces the trebuchet. 74 of the 100 camps about the spawn have one.
+  trebuchet's line, and a corner faces the trebuchet. 55 of the 100 camps about the spawn have one (74 before walls:
+  a camp in every other camp cell where a wall fits has the wall instead, "Walls").
 - What: 13 of the game's own objects (four posts, a floor 3.4 m up, four rails, four braces). They are held by 20
   lashings, each a ball joint (the engine's point joint) where two timbers meet, giving alone past 15 kN. It stands by
   its braces, as a real one does; knock out a post and it folds. Its parts are in play together while it stands
   (`RockBodies.anchor`).
 - Measured: standing 5 s, its parts move under 1 mm. The spawn trebuchet's stone brings it down (all 13 parts move over
-  1 m, the floor falls 4.0 m). A 512 kg crate at 12 m/s knocks 4 lashings loose. A lashing that gives is sent to the
+  1 m, the floor falls 4.0 m). At other camps the stone mostly glances off the near post and the tower stands (0 to 1
+  of 13 parts moved at four camps): the shot is the same everywhere and comes down about 52° steep. A 512 kg crate at 12 m/s knocks 4 lashings loose. A lashing that gives is sent to the
   other players (state 8).
 - Rulings:
   - Ruling: lashings are ball joints, not fixed ones. Fixed joints made it one rigid body: struck, only the floor fell.
@@ -1381,6 +1383,46 @@ rings not kept clear.
 - Cost: +14 µs a frame standing, +83 µs while it falls (spawn trebuchet, warm medians of 3 runs; 62 vs 48 and 160 vs 77).
 - Limits: a horse's capsule pushes without limit, so a horse walked into a post at 1.5 m/s knocks 5 to 7 lashings
   loose. Camps' banners still stop at cell x 0 (their names' range).
+
+## Walls
+
+- Where: a camp whose trebuchet's stone comes down on dry land, level enough to lay stone on, clear of the fire, its
+  crates and wagon, trunks, ruins and the seed's boulders, gets a dry-stone wall across the line (`wallOf`, `WALL`). It
+  stands where the stone, coming down, is 1 m over the land: the shot is the same at every camp (`WALL.shot`, the
+  stone's release as measured, stepped as the engine does to within 1 cm), so the stone strikes its face. In every other
+  camp cell it takes the place of the tower where both fit, and it stands wherever a tower can't. 26 of the 100 camps
+  about the spawn have one, none with a tower.
+- What: 42 dressed stone blocks (`ashlar`, a new rock kind: a chamfered cube, scaled to 0.6 × 0.3 × 0.4 m) in 5 courses,
+  8 long, laid in running bond (every other course starts and ends with a half block). The bottom course sits on the
+  land at each block's foot, the rest level over it. Nothing holds them but their weight and friction. A block's name is
+  (`PROP_TIER`, `cellName(WALL, cell x)`, cell z × 128 + 64 at the spawn camp + its number). While its blocks lie where
+  they were laid (within 0.1 m), they are in play together and are a wall to the hero and foes, as a standing tower is.
+  A block in deep water sinks (stone): it doesn't float as crates do.
+- Measured: standing 5 s, its blocks move at most 5 mm. Walked into, it stops the walker and no block moves. The first shot
+  knocks 2 to 3 blocks over 0.5 m, the second (wound back, let go again) 9 to 10 of 42: a breach (the three walled camps
+  nearest the spawn). A 512 kg crate at 12 m/s knocks 17 blocks over 0.2 m. In the game (the walled camp nearest the
+  spawn), all 42 in play, 3 blocks out after the first shot and 9 after the second, the breach seen, no page errors.
+- Rulings:
+  - Ruling: walls take every other camp cell's towers (by its cell x + z), not a hash: a hash gave 8 walls in 50, as it
+    went with the trebuchet's own. Cost: towers 74 to 55 of 100 camps; most towers stood the stone anyway.
+  - Ruling: dry stone, not mortar (fixed joints between blocks). Mortar weak enough for the stone to crack (5 kN) broke
+    while the wall settled; strong enough to settle (15 kN and up), the stone never cracked it. Cost if wrong: a wall
+    comes apart more freely than a mortared one would.
+  - Ruling: the wall is placed from the measured shot, not at a set distance as the tower is: there the stone came
+    down short of its face, or glanced off the tower's post when the wall stood behind one. Cost if wrong: if the trebuchet changes, `WALL.shot` must be measured again
+    (tests/physicsWalls.test.ts fails: the stone no longer strikes it).
+  - Ruling: blocks at the engine's 1000 kg/m³ (72 kg each), not stone's 2500, so that two shots breach it. Cost:
+    blocks are lighter than real stone when pushed or thrown.
+  - Ruling: no more than 0.3 m between the highest and lowest block feet. Cost: the spawn camp has no wall (1.44 m
+    there), and about 30 % of camps fail on it.
+  - Ruling: the land window must hold a wall's length along it but only its thickness across (`windowHolds`' edge
+    on each axis, `RockBodies.anchor`'s reach on each): with one reach both ways, a wall wasn't in play from the
+    trebuchet's foot. Cost: none measured.
+- Cost: +36 µs a frame standing, +106 µs after the stone comes down (the walled camp nearest the spawn, the hero by its
+  trebuchet, the same session with and without the wall, warm medians of 6 runs each, both orders; 71 vs 35 and 168 vs
+  62).
+- Limits: a third shot adds little: the stone passes through the breach. A wall is not rebuilt, and a block knocked out
+  is a loose stone like any other.
 
 ## Log traps
 
@@ -2000,7 +2042,7 @@ Design of the solids: `docs/superpowers/specs/2026-11-15-ragdoll-solids-design.m
 ## Names
 
 What the game and the other players share of an object is its name (tier, ix, iz). A feature built one to a cell (a
-ruin's gate, portcullis, drawbridge and plate, a camp's standard, a water wheel, lift, rope bridge, zipline or hoist in
+ruin's gate, portcullis, drawbridge and plate, a camp's standard or wall, a water wheel, lift, rope bridge, zipline or hoist in
 its 256 m cell) takes ix = its range's start + `CELL0` + the cell's x (`cellName`, props.ts; `CELL0` = 4096), so a cell
 west of x = 0 is named inside its range as one east of it is. Until 2026-11-30 it was the range's start + the cell's x:
 a cell west of 0 fell into the range before it, and none of these were put there. Watchtowers and log traps had their

@@ -43,7 +43,7 @@ export function rockHull(b: RockBody): Float32Array {
 }
 
 const S = new Float64Array(13), SURF: [number, number] = [0, 0], SLOPE: [number, number] = [0, 0];
-const BARREL = ROCK_KINDS.indexOf('barrel');
+const BARREL = ROCK_KINDS.indexOf('barrel'), ASHLAR = ROCK_KINDS.indexOf('ashlar');
 /** What is remembered of each rock's body: the place and velocity last written to the rock, its age at its last thud. */
 const KEPT = 7;
 
@@ -73,16 +73,17 @@ export class RockBodies {
   /** Rocks riding on another's engine wheels (a cart's wheels, put where those are by Joints), each to what it rides on: no bodies of their own. */
   private mounted = new Map<RockBody, RockBody>();
   /**
-   * Where an object that is one of a group (a watchtower's part while it stands) is in the window from: (x, z), and how
-   * far the group reaches from there (m); null, its own place. So a group's parts have bodies all together or none.
+   * Where an object that is one of a group (a watchtower's part while it stands, a wall's block) is in the window from:
+   * (x, z), and how far the group reaches from there (m: across x, and across z if not the same); null, its own place.
+   * So a group's parts have bodies all together or none.
    */
-  anchor: ((b: RockBody) => readonly [number, number, number] | null) | null = null;
+  anchor: ((b: RockBody) => readonly number[] | null) | null = null;
   constructor(private world: PhysicsWorld, private seed: number) {}
 
   /** Whether the window holds b (or its group: anchor). */
   private holds(b: RockBody): boolean {
     const a = this.anchor?.(b);
-    return a ? this.world.windowHolds(a[0], a[1], PHYS.edge + a[2]) : this.world.windowHolds(b.x, b.z);
+    return a ? this.world.windowHolds(a[0], a[1], PHYS.edge + a[2], PHYS.edge + (a[3] ?? a[2])) : this.world.windowHolds(b.x, b.z);
   }
 
   get count(): number { return this.of.size; }
@@ -143,8 +144,8 @@ export class RockBodies {
     movedRock(b);
     // (frozen water is land: what lies on the ice is on the land)
     const [land, water] = groundSurface(b.x, b.z, this.seed, SURF);
-    // (a crate or barrel floats: buoy() holds it up)
-    if (b.tier !== PROP_TIER && b.y - b.roll < water && water > land + 0.3) { this.release(b); return 'water'; }
+    // (a crate or barrel floats: buoy() holds it up; stone, a wall's block, sinks)
+    if ((b.tier !== PROP_TIER || b.kind === ASHLAR) && b.y - b.roll < water && water > land + 0.3) { this.release(b); return 'water'; }
     // (pressed under the land by a pile, measured at 2 in 1,000: back on top of it)
     if (b.y + b.reach < land - 0.5) {
       b.y = land + b.roll; b.vx = 0; b.vy = 0; b.vz = 0;
@@ -174,7 +175,7 @@ export class RockBodies {
     for (const b of props) {
       const h = this.of.get(b);
       // (not one asleep: the engine wakes what it buoys, and one floating still would never sleep)
-      if (h === undefined || b.state === 'carried' || skip(b) || !w.isActive(h)) continue;
+      if (h === undefined || b.kind === ASHLAR || b.state === 'carried' || skip(b) || !w.isActive(h)) continue;
       w.read(h, S);
       const [land, water] = groundSurface(S[0], S[2], this.seed, SURF);
       // (a cart's deck carries its wheels' wood, which has no body: it floats as they all would, at the engine's 1000 kg/m³)
