@@ -10,7 +10,7 @@ import { freeRocks, resetRocks, ropeLines, type RockBody } from '../src/lib/rock
 import { PROP_TIER } from '../src/lib/rocks/tiers';
 import { sampleWindow } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
-import { Props, ZIP } from '../src/lib/physics/props';
+import { Props, ZIP, cellName } from '../src/lib/physics/props';
 import type { Cable, Pin } from '../src/lib/physics/joints';
 
 const DT = PHYS.dt, G = PLAYER.gravity;
@@ -80,7 +80,7 @@ function firstZip(): { trolley: RockBody; c: Cable; posts: Array<{ b: RockBody; 
   const pins: Array<{ b: RockBody; p: Pin }> = [], cables: Array<{ b: RockBody; c: Cable }> = [];
   const props = new Props(SEED, (b, p) => pins.push({ b, p }), undefined, undefined, (b, c) => cables.push({ b, c }));
   for (let r = 0; r < 24; r++) for (let cx = 0; cx <= r; cx++) for (const cz of [r - cx, -(r - cx)]) {
-    const trolley = props.ofCell(ZIP.from + cx, cz * 4 + 2);
+    const trolley = props.ofCell(cellName(ZIP, cx), cz * 4 + 2);
     if (!trolley) continue;
     const c = cables.find((k) => k.b === trolley)!.c;
     return { trolley, c, posts: pins.filter((k) => k.b.ix === trolley.ix && k.b.iz !== trolley.iz), cx, cz };

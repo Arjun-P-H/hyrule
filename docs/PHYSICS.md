@@ -765,7 +765,7 @@ the hinge's 40 N·m friction holds it back), its axle moved 0.012 m, never sent 
 in 0.8 ms (once, when first met). Not run in the real game (no bench).
 
 Not built: a mill or posts (the axle is hinged to thin air); the wheel drawn as a wheel (a flat barrel, kind 9);
-anything it drives; wheels west of x = 0 (a negative cell's name would fall among DRAW's);
+anything it drives;
 other players seeing the same turn (each turns its own, so the angle differs between games).
 
 ## Rope bridges
@@ -803,7 +803,7 @@ skipped. Not run in the real game (no bench).
 
 Not built: the ropes holding the planks' shape drawn (only the ones from plank to plank and to the banks are: see
 "Ropes drawn"; the planks are stretched crates, kind 8); other players told (each game hangs its own, the
-same, and the hero's weight dips only their own); bridges west of x = 0 (as wheels); a plank breaking (its ropes
+same, and the hero's weight dips only their own); a plank breaking (its ropes
 snap or are cut instead: see "Snapping and cutting"); a crate left on a bridge falls through when the bridge goes out
 of play (its planks are taken out with it).
 
@@ -854,7 +854,7 @@ not timed; not run in the real game (no bench).
 Not built: the drum and shafts drawn as such (the drum is a barrel, the platform a crate; the rope is drawn, straight
 from the drum's top to the platform's near edge, with no sheave over it: see "Ropes drawn"); other players told (each
 player's own clutch: two would see a lift apart); a link made again while only one of its joints was (an object
-coming back into play) snaps up to half a turn; lifts by wheels west of x = 0 (as wheels).
+coming back into play) snaps up to half a turn.
 
 ## Snapping and cutting
 
@@ -969,7 +969,7 @@ The engine's pulley joint (`PhysicsWorld`):
   `PulleyConstraintSettings`.
 - `ropeLength(j)` reads how much of it is out now.
 
-In 256 m cells east of x = 0 (`HOIST`; about one in five near the origin, 20 of 91), `Props` puts a lift at the first
+In 256 m cells (`HOIST`; about one in five near the origin, 20 of 91), `Props` puts a lift at the first
 foot of a 6 × 6 look over the cell that is dry and flat (a 0.7 m half-square within 0.3 m) with land 3 to 12 m higher,
 4 to 12 m away in one of 8 ways, that the hero can walk on (slope under `HERO.walkSlope`), the land between low
 enough for a level gangway. Its parts, all crates (size 0.9: too big to break or take):
@@ -1149,7 +1149,7 @@ the M1, the median of 900 steps.
 
 Cloth hangs at camps and gated ruins. A camp has a standard 3 m from its fire: a pole 2.65 m tall and a 1 m bar across
 it 2.5 m over the land, square to the wind give or take 30°, the pole 0.11 m upwind of the bar (`standardOf`, props.ts;
-none where the land there is wet or steeper than 0.5, none west of x = 0, as gates). Pole and bar are props (too big to
+none where the land there is wet or steeper than 0.5). Pole and bar are props (too big to
 break or take), each pinned where it stands by a hinge with no play: moving bodies, so the cloth meets them. A banner
 hangs from under the bar's middle. A gated ruin hangs one from each gate pillar, 0.3 m under its top and 0.05 m off the
 face the wind blows away from (`bannerSites`, banners.ts).
@@ -1228,7 +1228,7 @@ Not built:
 
 shortcuts in the code: the others are not told of a tear; a banner taken down comes back whole; the wind's clock; a
 dead-level arrow step is taken for a blade; meeting the land; a torn part is not blown; the rim's points weigh as much
-as the middle's; a new part may miss a body in its first step; no standard west of x = 0.
+as the middle's; a new part may miss a body in its first step.
 
 ## Trebuchets
 
@@ -1996,6 +1996,29 @@ alone. Foes are each player's own, so the others do not see them limp.
 
 Not built: limp horses (a 44-bone skinned quadruped; it would need its own body of parts and joints).
 Design of the solids: `docs/superpowers/specs/2026-11-15-ragdoll-solids-design.md`.
+
+## Names
+
+What the game and the other players share of an object is its name (tier, ix, iz). A feature built one to a cell (a
+ruin's gate, portcullis, drawbridge and plate, a camp's standard, a water wheel, lift, rope bridge, zipline or hoist in
+its 256 m cell) takes ix = its range's start + `CELL0` + the cell's x (`cellName`, props.ts; `CELL0` = 4096), so a cell
+west of x = 0 is named inside its range as one east of it is. Until 2026-11-30 it was the range's start + the cell's x:
+a cell west of 0 fell into the range before it, and none of these were put there. Watchtowers and log traps had their
+own bias already, and a camp's crates go by the camp's own cell x: those stood west of 0 before.
+
+Ruling: one bias for every range, not one each, so the offsets between ranges the code leans on (a gate's portcullis is
+its name − `GATE.from` + `PORT.from`, a plate names its drawbridge the same way) hold as they were — cost: every such
+name moved by 4096, so a game on this build and one on an older build name them apart (players run the same build);
+past ±4096 cells (±917 km for camps, ±1049 km for 256 m cells, ±4194 km for ruins) none of these stand.
+
+Measured: `tests/physicsWest.test.ts`, about the spawn camp mirrored across x = 0: a water wheel at (−20304, 19504), a
+lift (−20300, 19502), a rope bridge (−20280, 19573), a zipline (−19616, 22240), a hoist (−20715, 19563), a gate
+(−19855, 22875), a portcullis (−22006, 22216), a drawbridge (−22003, 22222), a plate (−22002, 22225) and a camp
+standard (−19582, 21875), each named in its own range, standing in its own cell and brought into play by the hero
+coming near (before the change the test failed: west parts were read back as far as x = 33 480 163 m). In the game
+(dev server, headless Chrome, solo): by the west wheel, the wheel and 2 lift parts in play and the wheel turned 0.90
+rad in 2 s; by the west gate its 2 leaves; by the west camp its standard's pole and bar; no page errors. Frame cost
+not measured (a name is one add more than before).
 
 ## Hooks for what comes next
 

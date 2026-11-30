@@ -11,7 +11,7 @@ import { collideRocks, freeRocks, resetRocks, type RockBody } from '../src/lib/r
 import { ruinSiteAt, type RuinSite } from '../src/lib/ruins';
 import { PHYS, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
-import { DRAW, PLATE, Props } from '../src/lib/physics/props';
+import { DRAW, PLATE, Props, cellName } from '../src/lib/physics/props';
 
 const DT = PHYS.dt, E = (x: number, z: number) => elevation(x, z, SEED, 0);
 let J: JoltModule;
@@ -109,7 +109,7 @@ test('the action key away from any lever pulls nothing, and a ruin with its end 
 });
 
 test('two games make the same deck and lever from the seed (ofCell, as another player names one)', () => {
-  const ix = DRAW.from + Math.floor(BRIDGED[0] / 1024), iz = Math.floor(BRIDGED[1] / 1024) * 2;
+  const ix = cellName(DRAW, Math.floor(BRIDGED[0] / 1024)), iz = Math.floor(BRIDGED[1] / 1024) * 2;
   for (const n of [0, 1]) {
     resetRocks();
     const a = new Props(SEED).ofCell(ix, iz + n)!;

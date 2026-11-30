@@ -9,7 +9,7 @@ import { PhysicsSession } from '../src/lib/physics/session';
 import { PROP_TIER } from '../src/lib/rocks/tiers';
 import { elevation, waterLevel } from '../src/lib/terrainMath';
 import { collideRocks, freeRocks, resetRocks, ropeLines, type RockBody } from '../src/lib/rocks/field';
-import { HOIST, Props, ZIP } from '../src/lib/physics/props';
+import { HOIST, Props, ZIP, cellName } from '../src/lib/physics/props';
 import { turned, type Pin, type Pulley } from '../src/lib/physics/joints';
 
 const DT = PHYS.dt, G = PLAYER.gravity;
@@ -84,8 +84,8 @@ describe('counterweight lifts in the land', () => {
     resetRocks();
     const pins = new Map<RockBody, Pin>(), ropes: Pulley[] = [];
     const p = new Props(SEED, (b, q) => pins.set(b, q), undefined, undefined, undefined, (r) => ropes.push(r));
-    const deck = p.ofCell(HOIST.from + cx, cz * 8), weight = p.ofCell(HOIST.from + cx, cz * 8 + 1), gang = p.ofCell(HOIST.from + cx, cz * 8 + 2);
-    return { deck, weight, gang, pins, ropes, none: p.ofCell(HOIST.from + cx, cz * 8 + 3) };
+    const deck = p.ofCell(cellName(HOIST, cx), cz * 8), weight = p.ofCell(cellName(HOIST, cx), cz * 8 + 1), gang = p.ofCell(cellName(HOIST, cx), cz * 8 + 2);
+    return { deck, weight, gang, pins, ropes, none: p.ofCell(cellName(HOIST, cx), cz * 8 + 3) };
   };
   /** The first cell with a lift (rings out from cell (0, 0); none west of x = 0). */
   const CELL = ((): [number, number] => {
@@ -175,7 +175,7 @@ describe('counterweight lifts in the land', () => {
       }
     };
     await run(60);
-    const live = (n: number) => freeRocks().find((b) => b.tier === PROP_TIER && b.ix === HOIST.from + CELL[0] && b.iz === CELL[1] * 8 + n)!;
+    const live = (n: number) => freeRocks().find((b) => b.tier === PROP_TIER && b.ix === cellName(HOIST, CELL[0]) && b.iz === CELL[1] * 8 + n)!;
     const deck = live(0), weight = live(1);
     expect(deck).toBeDefined();
     expect(weight).toBeDefined();

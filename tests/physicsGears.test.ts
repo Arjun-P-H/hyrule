@@ -11,7 +11,7 @@ import { PROP_TIER } from '../src/lib/rocks/tiers';
 import { collideRocks, freeRocks, resetRocks, ropeLines, type RockBody } from '../src/lib/rocks/field';
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
-import { LIFT, Props, WHEEL } from '../src/lib/physics/props';
+import { LIFT, Props, WHEEL, cellName } from '../src/lib/physics/props';
 
 const DT = PHYS.dt;
 let J: JoltModule;
@@ -114,14 +114,14 @@ describe('a lift beside a water wheel', () => {
     for (let r = 0; r <= 24; r++) for (let i = 0; i <= r; i++) for (let k = -r; k <= r; k++) {
       if (Math.max(i, Math.abs(k)) !== r) continue;
       resetRocks();
-      if (new Props(SEED).ofCell(LIFT.from + i, 2 * k + 1)) return [i, k];
+      if (new Props(SEED).ofCell(cellName(LIFT, i), 2 * k + 1)) return [i, k];
     }
     throw new Error('no lift within 24 cells');
   })();
   const parts = () => {
     resetRocks();
-    const p = new Props(SEED), deck = p.ofCell(LIFT.from + CELL[0], 2 * CELL[1] + 1)!;
-    return { wheel: p.ofCell(WHEEL.from + CELL[0], CELL[1])!, drum: p.ofCell(LIFT.from + CELL[0], 2 * CELL[1])!, deck };
+    const p = new Props(SEED), deck = p.ofCell(cellName(LIFT, CELL[0]), 2 * CELL[1] + 1)!;
+    return { wheel: p.ofCell(cellName(WHEEL, CELL[0]), CELL[1])!, drum: p.ofCell(cellName(LIFT, CELL[0]), 2 * CELL[1])!, deck };
   };
   /** A body's own y axis in the world (a barrel's axle). */
   const axle = (b: RockBody): [number, number, number] => {
@@ -160,11 +160,11 @@ describe('a lift beside a water wheel', () => {
       }
     };
     await run(60);
-    const deck = freeRocks().find((b) => b.tier === PROP_TIER && b.ix === LIFT.from + CELL[0] && b.iz === 2 * CELL[1] + 1)!;
-    const wheel = freeRocks().find((b) => b.tier === PROP_TIER && b.ix === WHEEL.from + CELL[0] && b.iz === CELL[1])!;
+    const deck = freeRocks().find((b) => b.tier === PROP_TIER && b.ix === cellName(LIFT, CELL[0]) && b.iz === 2 * CELL[1] + 1)!;
+    const wheel = freeRocks().find((b) => b.tier === PROP_TIER && b.ix === cellName(WHEEL, CELL[0]) && b.iz === CELL[1])!;
     expect(deck).toBeDefined();
     // (its rope drawn: from the drum's rim, on top, down to the platform's near edge)
-    const drum = freeRocks().find((b) => b.tier === PROP_TIER && b.ix === LIFT.from + CELL[0] && b.iz === 2 * CELL[1])!;
+    const drum = freeRocks().find((b) => b.tier === PROP_TIER && b.ix === cellName(LIFT, CELL[0]) && b.iz === 2 * CELL[1])!;
     const rope = Array.from({ length: ropeLines.length / 6 }, (_, i) => ropeLines.slice(i * 6, i * 6 + 6))
       .find((s) => Math.hypot(s[0] - drum.x, s[1] - drum.y, s[2] - drum.z) < LIFT.r * 1.5);
     expect(rope).toBeDefined();

@@ -13,7 +13,7 @@ import { clothDrawn, resetRocks, rockBodiesNear } from '../src/lib/rocks/field';
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
 import { WIND } from '../src/lib/physics/forces';
-import { STANDARD, gateGap, standardOf } from '../src/lib/physics/props';
+import { STANDARD, gateGap, standardOf, cellName } from '../src/lib/physics/props';
 import { BANNER, Banners, bannerSites, type BannerSite } from '../src/lib/physics/banners';
 
 const DT = PHYS.dt, G = PLAYER.gravity, E = (x: number, z: number) => elevation(x, z, SEED, 0);
@@ -64,7 +64,7 @@ describe('a camp standard', () => {
     resetRocks();
     const ses = new PhysicsSession(J, SEED, async (x0, z0, n, sp, oy) => sampleWindow(E, x0, z0, n, sp, oy), camp.x, CY, camp.z);
     for (let i = 0; i < 120; i++) { ses.frame(DT, camp.x, CY, camp.z); await Promise.resolve(); }
-    const ix = STANDARD.from + Math.floor(camp.x / FOE.campCell);
+    const ix = cellName(STANDARD, Math.floor(camp.x / FOE.campCell));
     const parts = rockBodiesNear(s.x, s.z, SEED, 3, []).filter((b) => b.tier === PROP_TIER && b.ix === ix);
     expect(parts.length).toBe(2);
     const pole = parts.find((b) => Math.hypot(b.x - s.px, b.z - s.pz) < 0.01), bar = parts.find((b) => Math.hypot(b.x - s.x, b.y - s.y, b.z - s.z) < 0.01);

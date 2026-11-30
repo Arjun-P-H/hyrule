@@ -11,7 +11,7 @@ import { PROP_TIER } from '../src/lib/rocks/tiers';
 import { freeRocks, resetRocks, type RockBody } from '../src/lib/rocks/field';
 import { PHYS, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
-import { Props, WHEEL } from '../src/lib/physics/props';
+import { Props, WHEEL, cellName } from '../src/lib/physics/props';
 
 const DT = PHYS.dt, E = (x: number, z: number) => elevation(x, z, SEED, 0);
 let J: JoltModule;
@@ -24,7 +24,7 @@ const CELL = ((): [number, number] => {
   for (let r = 0; r <= 24; r++) for (let i = -r; i <= r; i++) for (let k = -r; k <= r; k++) {
     if (Math.max(Math.abs(i), Math.abs(k)) !== r) continue;
     resetRocks();
-    if (new Props(SEED).ofCell(WHEEL.from + c0 + i, r0 + k)) return [WHEEL.from + c0 + i, r0 + k];
+    if (new Props(SEED).ofCell(cellName(WHEEL, c0 + i), r0 + k)) return [cellName(WHEEL, c0 + i), r0 + k];
   }
   throw new Error('no wheel within 24 cells of the camp');
 })();
@@ -114,7 +114,7 @@ test('two games make the same wheel from the seed; a cell with no river has none
   // (the camp's own cell: the camp stands on dry land)
   resetRocks();
   const c = new Props(SEED);
-  const t0 = performance.now(), none = c.ofCell(WHEEL.from + Math.floor(camp.x / WHEEL.cell), Math.floor(camp.z / WHEEL.cell));
+  const t0 = performance.now(), none = c.ofCell(cellName(WHEEL, Math.floor(camp.x / WHEEL.cell)), Math.floor(camp.z / WHEEL.cell));
   console.log(`a cell looked over in ${(performance.now() - t0).toFixed(2)} ms`);
-  if (CELL[0] !== WHEEL.from + Math.floor(camp.x / WHEEL.cell) || CELL[1] !== Math.floor(camp.z / WHEEL.cell)) expect(none).toBeNull();
+  if (CELL[0] !== cellName(WHEEL, Math.floor(camp.x / WHEEL.cell)) || CELL[1] !== Math.floor(camp.z / WHEEL.cell)) expect(none).toBeNull();
 });

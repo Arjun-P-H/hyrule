@@ -11,7 +11,7 @@ import { collideRocks, freeRocks, resetRocks, ropeLines, type RockBody } from '.
 import { ruinSiteAt, type RuinSite } from '../src/lib/ruins';
 import { PHYS, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
-import { GATE, PORT, Props } from '../src/lib/physics/props';
+import { GATE, PORT, Props, cellName } from '../src/lib/physics/props';
 
 const DT = PHYS.dt, E = (x: number, z: number) => elevation(x, z, SEED, 0);
 let J: JoltModule;
@@ -139,7 +139,7 @@ test('a ruin with no two standing front pillars side by side has no gate', async
 
 test('two games make the same leaves from the seed (ofCell, as another player names one)', () => {
   resetRocks();
-  const ix = GATE.from + Math.floor(GATED[0] / 1024), iz = Math.floor(GATED[1] / 1024) * 2;
+  const ix = cellName(GATE, Math.floor(GATED[0] / 1024)), iz = Math.floor(GATED[1] / 1024) * 2;
   const a = new Props(SEED).ofCell(ix, iz)!;
   expect(a).not.toBeNull();
   const pose = [a.x, a.y, a.z, a.qy, a.qw, a.ax, a.ay, a.az];

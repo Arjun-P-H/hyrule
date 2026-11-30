@@ -28,6 +28,16 @@ export const PROPS = { ring: 8.5, in: 96, out: 128 } as const;
  * from `back` m behind its post and `off` m out either side of the gate's line to `at` m along the leaf, of `stiffness`
  * N/m and `damping` N·s/m (walked open it swings 1.15 rad and lets the hero by; let go it shuts in 3.3 s, measured).
  */
+/**
+ * A cell's name in a range of names (a gate's, a wheel's…): the range's start + CELL0 + the cell's x, so cells west of
+ * x = 0 are named inside their range as those east of it are, and one cell's names in two ranges are as far apart as
+ * the ranges' starts. Every such range holds 2 × CELL0 cells or more. ("Named (from + its cell x…)" below is this
+ * name: CELL0 is added.)
+ */
+// shortcut: cells past ±CELL0 (±917 km for camps, ±1049 km for 256 m cells) have none of these, widen CELL0 with the ranges if the world goes there
+export const CELL0 = 4096;
+export const cellName = (r: { readonly from: number }, cx: number): number => r.from + CELL0 + cx;
+const cellOf = (r: { readonly from: number }, ix: number): number => ix - r.from - CELL0;
 export const GATE = {
   from: 262144, size: 0.9, tall: 2.8, thick: 0.15, gap: 0.1, swing: 1.5,
   springs: { stiffness: 20000, damping: 25000, at: 1.0, back: 0.3, off: [0.4, -0.4] },
@@ -57,11 +67,10 @@ export const STANDARD = { from: PORT.from + 32768, far: 3, high: 2.5, off: 0.11,
 /** A camp's standard: its bar's middle (x, y, z) and way (ux, uz, a unit vector), its pole's middle (px, pz) and the land there. */
 type Standard = { x: number; y: number; z: number; ux: number; uz: number; px: number; pz: number; land: number };
 
-/** Camp c's standard, or null: none where the land by the fire is wet or steep, and none west of x = 0 (as gates). */
+/** Camp c's standard, or null: none where the land by the fire is wet or steep (nor past ±CELL0 cells). */
 export function standardOf(c: Camp, seed: number): Standard | null {
   const S = STANDARD, cx = Math.floor(c.x / FOE.campCell), cz = Math.floor(c.z / FOE.campCell);
-  // shortcut: none west of x = 0 or past cell x 32767 (the names would fall among PORT's or DRAW's), name them apart if the world goes there
-  if (cx < 0 || cx >= 32768) return null;
+  if (cx < -CELL0 || cx >= CELL0) return null;
   const iz = cz * 4 + (c.key === -1 ? 2 : 0), a = 2 * Math.PI * hash01(cx, iz, seed + 23010);
   const x = c.x + Math.cos(a) * S.far, z = c.z + Math.sin(a) * S.far;
   // (square to the wind, twisted a little; n its normal, upwind)
@@ -297,12 +306,12 @@ export class Props {
       const ix = Math.floor(c.x / FOE.campCell), cz = Math.floor(c.z / FOE.campCell), n0 = c.key === -1 ? 4 : 0;
       for (let n = n0; n < n0 + 4; n++) this.make(ix, cz * 8 + n, true);
       // (its standard: none past where standardOf names one)
-      if (ix >= 0 && ix < 32768) { const m0 = cz * 4 + (c.key === -1 ? 2 : 0); this.make(STANDARD.from + ix, m0, true); this.make(STANDARD.from + ix, m0 + 1, true); }
+      if (ix >= -CELL0 && ix < CELL0) { const m0 = cz * 4 + (c.key === -1 ? 2 : 0); this.make(cellName(STANDARD, ix), m0, true); this.make(cellName(STANDARD, ix), m0 + 1, true); }
       // (its watchtower: the spawn camp's key is −1, a camp's west of x = 0 is below 0 too)
       if (ix >= -32768 && ix < 32768 && this.towerAt(ix, cz, c.key === -1)) for (let k = 0; k < 13; k++) this.make(TOWER.from + 32768 + ix, cz * 32 + (c.key === -1 ? 16 : 0) + k, true);
     }
     for (const r of ruinSitesNear(x, z, PROPS.in + 16, this.seed, 4)) {
-      const ix = GATE.from + Math.floor(r.x / RUINS.cell), iz = Math.floor(r.z / RUINS.cell) * 2;
+      const ix = cellName(GATE, Math.floor(r.x / RUINS.cell)), iz = Math.floor(r.z / RUINS.cell) * 2;
       this.make(ix, iz, true); this.make(ix, iz + 1, true);
       this.make(ix - GATE.from + PORT.from, iz, true); this.make(ix - GATE.from + PORT.from, iz + 1, true);
       const dx = ix - GATE.from + DRAW.from;
@@ -313,25 +322,21 @@ export class Props {
       if (tx >= -32768 && tx < 32768) this.make(TRAP.from + 32768 + tx, iz / 2, true);
     }
     const c = WHEEL.cell, d = PROPS.in + WHEEL.r;
-    // shortcut: none west of x = 0 (a negative cell's name would fall among DRAW's), as gates; name them apart if the world goes there
-    for (let cx = Math.max(0, Math.floor((x - d) / c)); cx <= Math.floor((x + d) / c); cx++) for (let cz = Math.floor((z - d) / c); cz <= Math.floor((z + d) / c); cz++) {
-      this.make(WHEEL.from + cx, cz, true); this.make(LIFT.from + cx, 2 * cz, true); this.make(LIFT.from + cx, 2 * cz + 1, true);
+    for (let cx = Math.max(-CELL0, Math.floor((x - d) / c)); cx <= Math.min(CELL0 - 1, Math.floor((x + d) / c)); cx++) for (let cz = Math.floor((z - d) / c); cz <= Math.floor((z + d) / c); cz++) {
+      this.make(cellName(WHEEL, cx), cz, true); this.make(cellName(LIFT, cx), 2 * cz, true); this.make(cellName(LIFT, cx), 2 * cz + 1, true);
     }
     const e = ROPE.cell, f = PROPS.in + ROPE.span[1];
-    // shortcut: as wheels, none west of x = 0
-    for (let cx = Math.max(0, Math.floor((x - f) / e)); cx <= Math.floor((x + f) / e); cx++) for (let cz = Math.floor((z - f) / e); cz <= Math.floor((z + f) / e); cz++) {
+    for (let cx = Math.max(-CELL0, Math.floor((x - f) / e)); cx <= Math.min(CELL0 - 1, Math.floor((x + f) / e)); cx++) for (let cz = Math.floor((z - f) / e); cz <= Math.floor((z + f) / e); cz++) {
       const s = this.span(cx, cz);
-      if (s) for (let k = 0; k < s.n; k++) this.make(ROPE.from + cx, cz * 64 + k, true);
+      if (s) for (let k = 0; k < s.n; k++) this.make(cellName(ROPE, cx), cz * 64 + k, true);
     }
     const g = ZIP.cell, h = PROPS.in + ZIP.span[1];
-    // shortcut: as wheels, none west of x = 0
-    for (let cx = Math.max(0, Math.floor((x - h) / g)); cx <= Math.floor((x + h) / g); cx++) for (let cz = Math.floor((z - h) / g); cz <= Math.floor((z + h) / g); cz++) {
-      if (this.zip(cx, cz)) for (let n = 0; n < 3; n++) this.make(ZIP.from + cx, cz * 4 + n, true);
+    for (let cx = Math.max(-CELL0, Math.floor((x - h) / g)); cx <= Math.min(CELL0 - 1, Math.floor((x + h) / g)); cx++) for (let cz = Math.floor((z - h) / g); cz <= Math.floor((z + h) / g); cz++) {
+      if (this.zip(cx, cz)) for (let n = 0; n < 3; n++) this.make(cellName(ZIP, cx), cz * 4 + n, true);
     }
     const o = HOIST.cell, q = PROPS.in + HOIST.reach[1];
-    // shortcut: as wheels, none west of x = 0
-    for (let cx = Math.max(0, Math.floor((x - q) / o)); cx <= Math.floor((x + q) / o); cx++) for (let cz = Math.floor((z - q) / o); cz <= Math.floor((z + q) / o); cz++) {
-      if (this.hoistAt(cx, cz)) for (let n = 0; n < 3; n++) this.make(HOIST.from + cx, cz * 8 + n, true);
+    for (let cx = Math.max(-CELL0, Math.floor((x - q) / o)); cx <= Math.min(CELL0 - 1, Math.floor((x + q) / o)); cx++) for (let cz = Math.floor((z - q) / o); cz <= Math.floor((z + q) / o); cz++) {
+      if (this.hoistAt(cx, cz)) for (let n = 0; n < 3; n++) this.make(cellName(HOIST, cx), cz * 8 + n, true);
     }
     const inPlay = freeRocks();
     // shortcut: every known object is looked at each frame (four a camp visited), upgrade to a grid if a session ever knows thousands.
@@ -410,7 +415,7 @@ export class Props {
 
   /** Part n of the standard of the camp in cell (ix − STANDARD.from, ⌊iz/4⌋): its pole (0) or bar (1), the spawn camp's (2, 3); or null. */
   private standardPart(ix: number, iz: number, out: boolean): Known | null {
-    const S = STANDARD, cx = ix - S.from, cz = Math.floor(iz / 4), n = iz - 4 * cz, seed = this.seed;
+    const S = STANDARD, cx = cellOf(S, ix), cz = Math.floor(iz / 4), n = iz - 4 * cz, seed = this.seed;
     const camp = n < 2 ? campInCell(cx, cz, seed) : spawnCamp(seed);
     if (!camp || Math.floor(camp.x / FOE.campCell) !== cx || Math.floor(camp.z / FOE.campCell) !== cz) return null;
     const s = standardOf(camp, seed);
@@ -427,7 +432,7 @@ export class Props {
 
   /** Leaf n (0: at the left pillar, 1: the right) of the gate of the ruin in cell (ix − GATE.from, ⌊iz/2⌋), or null (none, or a portcullis there). */
   private leaf(ix: number, iz: number, out: boolean): Known | null {
-    const cx = ix - GATE.from, cz = Math.floor(iz / 2), n = iz - 2 * cz, s = siteInCell(cx, cz, this.seed);
+    const cx = cellOf(GATE, ix), cz = Math.floor(iz / 2), n = iz - 2 * cz, s = siteInCell(cx, cz, this.seed);
     const g = s && !this.ported(cx, cz) ? gateGap(s) : null;
     if (!s || !g) return null;
     const yaw = s.boxes[0].yaw, cs = Math.cos(yaw), sn = Math.sin(yaw), { ua, ub, v } = g, G = GATE;
@@ -454,7 +459,7 @@ export class Props {
 
   /** The portcullis (n 0) or its plate (n 1) of the ruin in cell (ix − PORT.from, ⌊iz/2⌋), or null. */
   private port(ix: number, iz: number, out: boolean): Known | null {
-    const cx = ix - PORT.from, cz = Math.floor(iz / 2), n = iz - 2 * cz, s = siteInCell(cx, cz, this.seed);
+    const cx = cellOf(PORT, ix), cz = Math.floor(iz / 2), n = iz - 2 * cz, s = siteInCell(cx, cz, this.seed);
     const g = s && this.ported(cx, cz) ? gateGap(s) : null;
     if (!s || !g) return null;
     const yaw = s.boxes[0].yaw, cs = Math.cos(yaw), sn = Math.sin(yaw), u = (g.ua + g.ub) / 2, P = PORT, L = PLATE;
@@ -473,7 +478,7 @@ export class Props {
 
   /** The deck (n 0) or lever (n 1) of the drawbridge of the ruin in cell (ix − DRAW.from, ⌊iz/2⌋), or null. */
   private bridge(ix: number, iz: number, out: boolean): Known | null {
-    const cz = Math.floor(iz / 2), n = iz - 2 * cz, s = siteInCell(ix - DRAW.from, cz, this.seed), D = DRAW;
+    const cz = Math.floor(iz / 2), n = iz - 2 * cz, s = siteInCell(cellOf(DRAW, ix), cz, this.seed), D = DRAW;
     const g = s ? this.landing(s) : null;
     if (!s || g === null) return null;
     const yaw = s.boxes[0].yaw, cs = Math.cos(yaw), sn = Math.sin(yaw), hx = s.boxes[0].hx, y0 = s.top + 0.05;
@@ -504,7 +509,7 @@ export class Props {
 
   /** The pressure plate of the drawbridge of the ruin in cell (ix − PLATE.from, iz), or null. */
   private plate(ix: number, iz: number, out: boolean): Known | null {
-    const s = siteInCell(ix - PLATE.from, iz, this.seed), P = PLATE, seed = this.seed;
+    const s = siteInCell(cellOf(PLATE, ix), iz, this.seed), P = PLATE, seed = this.seed;
     if (!s || this.landing(s) === null) return null;
     const yaw = s.boxes[0].yaw, cs = Math.cos(yaw), sn = Math.sin(yaw), u = -s.boxes[0].hx - P.at[0], v = P.at[1];
     const x = s.x + cs * u + sn * v, z = s.z - sn * u + cs * v;
@@ -523,7 +528,7 @@ export class Props {
 
   /** The water wheel of cell (ix − WHEEL.from, iz): at the first place of its look where a river flows deep enough, or null. */
   private wheel(ix: number, iz: number, out: boolean): Known | null {
-    const W = WHEEL, seed = this.seed, at = wheelAt(ix - W.from, iz, seed);
+    const W = WHEEL, seed = this.seed, at = wheelAt(cellOf(W, ix), iz, seed);
     if (!at) return null;
     const { x, z, water, fx, fz } = at;
     // (the cylinder's axis is its own y: turned a quarter about y × axle, where the axle (−fz, 0, fx) is across the flow)
@@ -538,10 +543,10 @@ export class Props {
 
   /** The drum (n 0) or platform (n 1) of the lift of the wheel of cell (ix − LIFT.from, ⌊iz/2⌋), made after what it is linked to; or null. */
   private lift(ix: number, iz: number, out: boolean): Known | null {
-    const L = LIFT, cx = ix - L.from, cz = Math.floor(iz / 2), n = iz - 2 * cz, at = wheelAt(cx, cz, this.seed);
+    const L = LIFT, cx = cellOf(L, ix), cz = Math.floor(iz / 2), n = iz - 2 * cz, at = wheelAt(cx, cz, this.seed);
     const site = at && liftAt(at, this.seed);
     if (!at || !site) return null;
-    const prev = n === 0 ? this.make(WHEEL.from + cx, cz, out) : this.make(ix, 2 * cz, out);
+    const prev = n === 0 ? this.make(cellName(WHEEL, cx), cz, out) : this.make(ix, 2 * cz, out);
     if (!prev) return null;
     const ax = -at.fz, az = at.fx, seed = Math.floor(hash01(ix, iz, this.seed + 23002) * 2 ** 32), [along, thick, across] = L.deck;
     let b: RockBody;
@@ -597,7 +602,7 @@ export class Props {
 
   /** Plank iz − 64·cz of the rope bridge of cell (ix − ROPE.from, cz), tied to the one before it (made first) and to both banks. */
   private plank(ix: number, iz: number, out: boolean): Known | null {
-    const R = ROPE, cz = Math.floor(iz / 64), k = iz - 64 * cz, s = this.span(ix - R.from, cz);
+    const R = ROPE, cz = Math.floor(iz / 64), k = iz - 64 * cz, s = this.span(cellOf(R, ix), cz);
     if (!s || k >= s.n) return null;
     const [along, thick, across] = R.plank, L = Math.hypot(s.bx - s.ax, s.bz - s.az), ux = (s.bx - s.ax) / L, uz = (s.bz - s.az) / L;
     const b = looseBody(PROP_TIER, ix, iz, 8, R.size, Math.floor(hash01(ix, iz, this.seed + 23002) * 2 ** 32), along / R.size, thick / R.size, across / R.size);
@@ -657,7 +662,7 @@ export class Props {
 
   /** Part n of the zipline of cell (ix − ZIP.from, ⌊iz/4⌋): its top post (0), foot post (1), or trolley (2); or null. */
   private zipPart(ix: number, iz: number, out: boolean): Known | null {
-    const Z = ZIP, cz = Math.floor(iz / 4), n = iz - 4 * cz, c = this.zip(ix - Z.from, cz);
+    const Z = ZIP, cz = Math.floor(iz / 4), n = iz - 4 * cz, c = this.zip(cellOf(Z, ix), cz);
     if (!c || n > 2) return null;
     // (the trolley after its posts, as a lift's parts after what they are linked to)
     if (n === 2) { this.make(ix, 4 * cz, out); this.make(ix, 4 * cz + 1, out); }
@@ -721,7 +726,7 @@ export class Props {
 
   /** Part n of the counterweight lift of cell (ix − HOIST.from, ⌊iz/8⌋): its deck (0), weight (1) or gangway (2); or null. */
   private hoistPart(ix: number, iz: number, out: boolean): Known | null {
-    const H = HOIST, cz = Math.floor(iz / 8), n = iz - 8 * cz, s = this.hoistAt(ix - H.from, cz);
+    const H = HOIST, cz = Math.floor(iz / 8), n = iz - 8 * cz, s = this.hoistAt(cellOf(H, ix), cz);
     if (!s || n > 2) return null;
     // (the weight after the deck: its rope is told of both)
     const deck = n === 1 ? this.make(ix, 8 * cz, out) : null;
