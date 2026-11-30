@@ -19,6 +19,7 @@
  */
 import type Jolt from 'jolt-physics/wasm-compat';
 import { lastIce, surfaceAt } from '../terrainMath';
+import { EARTH, GROUND } from './ground';
 
 export type JoltModule = typeof Jolt;
 
@@ -167,9 +168,11 @@ export class PhysicsWorld {
   private win = -1;
   private winX = 0; private winZ = 0; private winN = 0; private winS = 0;
   private winH: Float32Array | null = null;
-  /** Whether the land at (x, z) is ice (the session's; null: never), and its answer for each of the window's samples (−1: not asked yet). */
-  iceAt: ((x: number, z: number) => boolean) | null = null;
-  private iced = new Int8Array(0);
+  /** The kind of ground at (x, z), where the window's land has slope `slope`, an index into GROUND (the session's; null: all earth), and its answer for each of the window's samples (−1: not asked yet). */
+  groundOf: ((x: number, z: number, slope: number) => number) | null = null;
+  private grounds = new Int8Array(0);
+  /** The dynamic bodies that touched sand or mud in the last step, and its rolling resistance: noted in the engine's step (slip), put in before the next (drag). */
+  private dragged = new Map<number, number>();
   // scratch (made once)
   /** Each mutable compound's part numbers in the engine's order, and the number its next part gets. */
   private mutable = new Map<number, { ids: number[]; next: number }>();
@@ -293,17 +296,51 @@ export class PhysicsWorld {
     this.sys.SetContactListener(L);
   }
 
-  /** A contact (in the engine's step) with the land at a sample of the window that is ice slips: its friction ICE.friction. */
+  /**
+   * A contact (in the engine's step) with the land grips as the ground there does: its friction the ground's (ice
+   * slips, snow nearly so); on sand or mud the other body's rolling is slowed before the next step (drag).
+   */
   private slip(p1: number, p2: number, pm: number, ps: number): void {
-    if (!this.iceAt || this.win < 0) return;
-    const J = this.J, win = this.win + 1;
-    if (J.wrapPointer(p1, J.Body).GetUserData() !== win && J.wrapPointer(p2, J.Body).GetUserData() !== win) return;
-    const p = J.wrapPointer(pm, J.ContactManifold).GetWorldSpaceContactPointOn1(0), n = this.winN, s = this.winS;
-    const i = Math.round((p.GetX() + this.ox - this.winX) / s), k = Math.round((p.GetZ() + this.oz - this.winZ) / s);
-    if (i < 0 || k < 0 || i >= n || k >= n) return;
-    let ice = this.iced[k * n + i];
-    if (ice < 0) ice = this.iced[k * n + i] = this.iceAt(this.winX + i * s, this.winZ + k * s) ? 1 : 0;
-    if (ice) J.wrapPointer(ps, J.ContactSettings).mCombinedFriction = ICE.friction;
+    if (!this.groundOf || this.win < 0) return;
+    const J = this.J, win = this.win + 1, u1 = J.wrapPointer(p1, J.Body).GetUserData(), u2 = J.wrapPointer(p2, J.Body).GetUserData();
+    if (u1 !== win && u2 !== win) return;
+    const p = J.wrapPointer(pm, J.ContactManifold).GetWorldSpaceContactPointOn1(0), g = GROUND[this.ground(p.GetX() + this.ox, p.GetZ() + this.oz)];
+    if (g.friction !== GROUND[EARTH].friction) J.wrapPointer(ps, J.ContactSettings).mCombinedFriction = g.friction;
+    const h = (u1 === win ? u2 : u1) - 1;
+    if (g.roll > 0 && this.kinds[h] === 'dynamic') this.dragged.set(h, g.roll);
+  }
+
+  /** The kind of ground at (x, z), an index into GROUND: the window's nearest sample's (asked of groundOf once a window); earth outside the window or with no groundOf. */
+  ground(x: number, z: number): number {
+    if (!this.groundOf || this.win < 0) return EARTH;
+    const n = this.winN, s = this.winS, i = Math.round((x - this.winX) / s), k = Math.round((z - this.winZ) / s);
+    if (i < 0 || k < 0 || i >= n || k >= n) return EARTH;
+    let g = this.grounds[k * n + i];
+    if (g >= 0) return g;
+    // (the slope from the window's own heights about the sample: what bodies meet, and four elevations fewer)
+    const h = this.winH!, i0 = Math.max(i - 1, 0), i1 = Math.min(i + 1, n - 1), k0 = Math.max(k - 1, 0), k1 = Math.min(k + 1, n - 1);
+    const slope = Math.hypot((h[k * n + i1] - h[k * n + i0]) / ((i1 - i0) * s), (h[k1 * n + i] - h[k0 * n + i]) / ((k1 - k0) * s));
+    return this.grounds[k * n + i] = this.groundOf(this.winX + i * s, this.winZ + k * s, slope);
+  }
+
+  /**
+   * Each body that touched sand or mud in the last step rolls slower: its rolling (its turning about the level axis
+   * across the way it goes) loses what rolling resistance takes, enough to slow its rim by the ground's `roll` × g a
+   * second when it rolls true (the engine has no rolling friction). A wheel still topples and a top still spins; one
+   * barely moving stops rolling.
+   */
+  private drag(): void {
+    const g = -this.g.GetY();
+    for (const [h, c] of this.dragged) {
+      const b = this.bodies[h];
+      if (!b || !b.IsActive()) continue;
+      const v = b.GetLinearVelocity(), vx = v.GetX(), vz = v.GetZ(), s = Math.hypot(vx, vz);
+      if (s < 1e-3) continue;
+      const w = b.GetAngularVelocity(), k = Math.min(1, c * g * PHYS.dt / s) * (w.GetX() * vz - w.GetZ() * vx) / (s * s);
+      this.v.Set(w.GetX() - k * vz, w.GetY(), w.GetZ() + k * vx);
+      this.bi.SetAngularVelocity(b.GetID(), this.v);
+    }
+    this.dragged.clear();
   }
 
   /** b's velocity at the engine-space point (x, y, z), v + ω × r, in pv. */
@@ -618,6 +655,7 @@ export class PhysicsWorld {
     while (this.acc >= PHYS.dt) {
       if (beforeStep) beforeStep();
       for (const o of this.balls) if (o && o.roll > 0) this.ballRoll(o);
+      if (this.dragged.size) this.drag();
       this.prev.set(this.cur);
       this.jolt.Step(PHYS.dt, 1);
       for (const h of this.dyn) {
@@ -664,8 +702,8 @@ export class PhysicsWorld {
     J.destroy(st);
     this.winX = x0; this.winZ = z0; this.winN = n; this.winS = s;
     this.winH = heights;
-    if (this.iced.length !== n * n) this.iced = new Int8Array(n * n);
-    this.iced.fill(-1);
+    if (this.grounds.length !== n * n) this.grounds = new Int8Array(n * n);
+    this.grounds.fill(-1);
   }
 
   /** Whether the window holds (x, z) at least `edge` m in from its rim. */
@@ -1798,8 +1836,6 @@ function crossing(p: Float64Array, a: number, b: number, c: number, x0: number, 
   return t < -1e-6 || t > 1 + 1e-6 ? -1 : Math.min(1, Math.max(0, t));
 }
 
-/** Ice: a contact with the land where the water is frozen slips, its friction `friction` (the engine's contact settings). */
-export const ICE = { friction: 0.05 } as const;
 
 /** surfaceAt() for the engine, into `out`: frozen water is land, its top the ice (so nothing floats or sinks there). */
 export function groundSurface(x: number, z: number, seed: number, out: [number, number]): [number, number] {
@@ -1807,9 +1843,9 @@ export function groundSurface(x: number, z: number, seed: number, out: [number, 
   if (out[1] > out[0] && lastIce()) out[0] = out[1];
   return out;
 }
-const GROUND: [number, number] = [0, 0];
+const GROUND_OUT: [number, number] = [0, 0];
 /** The engine's ground at (x, z): the land, or the ice over frozen water. */
-export function groundAt(x: number, z: number, seed: number): number { return groundSurface(x, z, seed, GROUND)[0]; }
+export function groundAt(x: number, z: number, seed: number): number { return groundSurface(x, z, seed, GROUND_OUT)[0]; }
 
 /** The land's heights for setWindow(): n × n samples s apart from (x0, z0), less oy, by the world's own function. */
 export function sampleWindow(elevation: (x: number, z: number) => number, x0: number, z0: number, n: number, s: number, oy: number): Float32Array {

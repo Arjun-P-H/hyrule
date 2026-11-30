@@ -1,6 +1,6 @@
 /**
  * Ice (docs/PHYSICS.md, "Ice"): frozen water is land to the engine, its top the ice. What lands there lies on it (it
- * neither floats nor sinks) and slides on it: each contact with the land on ice slips (ICE.friction, the engine's
+ * neither floats nor sinks) and slides on it: each contact with the land on ice slips (GROUND[ICE].friction, the engine's
  * contact settings).
  */
 import { beforeAll, expect, test } from 'bun:test';
@@ -11,7 +11,8 @@ import { trunksNear } from '../src/lib/forest/collision';
 import { PROP_TIER, ROCK_PROP_KIND } from '../src/lib/rocks/tiers';
 import { ROCK_KINDS } from '../src/lib/rocks/models';
 import { addFree, dropRock, freeRocks, looseBody, resetRocks, type RockBody } from '../src/lib/rocks/field';
-import { ICE, PHYS, groundAt, groundSurface, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
+import { PHYS, groundAt, groundSurface, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
+import { GROUND, ICE } from '../src/lib/physics/ground';
 import { PhysicsSession } from '../src/lib/physics/session';
 
 const DT = PHYS.dt, G = (x: number, z: number) => groundAt(x, z, SEED);
@@ -112,7 +113,7 @@ test('a crate thrown along the ice slides more than four times as far as on the 
     expect(b.state).toBe('loose');
     ses.dispose();
   }
-  console.log(`thrown at 5 m/s: it slid ${slid[0].toFixed(2)} m on the ice (friction ${ICE.friction}), ${slid[1].toFixed(2)} m on the land`);
+  console.log(`thrown at 5 m/s: it slid ${slid[0].toFixed(2)} m on the ice (friction ${GROUND[ICE].friction}), ${slid[1].toFixed(2)} m on the land`);
   expect(slid[1]).toBeLessThan(3);
   expect(slid[0]).toBeGreaterThan(4 * slid[1]);
 }, 60000);

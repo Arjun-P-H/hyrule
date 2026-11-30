@@ -6,6 +6,7 @@
 import { movedRock, type RockBody } from '../rocks/field';
 import type { RockBodies } from './rocks';
 import { WHEEL, type PhysicsWorld } from './world';
+import { GROUND } from './ground';
 
 /** A wheel on the engine's wheels of the object it is on (PhysicsWorld.addWheels): where its spring hangs from in that object's frame, its radius and width. */
 type WheelAt = Parameters<PhysicsWorld['addWheels']>[1][number];
@@ -352,6 +353,11 @@ export class Joints {
     return lifted;
   }
 
+  /** The brake (0–1 of WHEEL.brake) of the wheels under deck a: their friction on their axles, more on sand and mud (the ground under the deck). */
+  private axle(a: RockBody): number {
+    return this.friction * GROUND[this.world.ground(a.x, a.z)].axle / WHEEL.brake;
+  }
+
   /**
    * Each object wheels are on (a cart's deck) set on the engine's wheels (made again when its body or its wheels change,
    * each braked by `friction` as on an axle), and, while it is awake, each of its wheels put where the engine's is.
@@ -363,7 +369,7 @@ export class Joints {
       if (d.changed || h !== d.h || (h >= 0 && !this.world.wheeled(h))) {
         d.h = h; d.changed = false;
         if (!d.on.length) { if (h >= 0) this.world.unwheel(h); this.decks.delete(a); continue; }
-        if (h >= 0) { this.world.addWheels(h, d.at); this.world.drive(h, 0, this.friction / WHEEL.brake, 0); }
+        if (h >= 0) { this.world.addWheels(h, d.at); this.world.drive(h, 0, this.axle(a), 0); }
       }
       // (no body, beyond play: another player's word moves the deck alone, and its wheels go with it as they last lay on it)
       // shortcut: they do not turn as it goes, upgrade if a cart rolling beyond play is ever seen close enough to tell
@@ -381,7 +387,7 @@ export class Joints {
       if (!this.world.isActive(h)) continue;
       let locked = true;
       for (let i = 0; i < d.on.length && locked; i++) locked = this.world.spin(h, i) === 0;
-      this.world.drive(h, 0, locked && Math.hypot(a.vx, a.vz) > ROLLS ? 0 : this.friction / WHEEL.brake, 0);
+      this.world.drive(h, 0, locked && Math.hypot(a.vx, a.vz) > ROLLS ? 0 : this.axle(a), 0);
       for (let i = 0; i < d.on.length; i++) {
         const w = d.on[i], P = this.world.wheel(h, i, WP);
         w.x = P[0]; w.y = P[1]; w.z = P[2]; w.qx = P[3]; w.qy = P[4]; w.qz = P[5]; w.qw = P[6];

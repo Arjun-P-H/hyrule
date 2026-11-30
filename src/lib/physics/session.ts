@@ -12,7 +12,7 @@
  * set it moving), who sends its state ten times a second (outgoing); the others' is a puppet corrected by it (receive).
  */
 import { PLAYER } from '../constants';
-import { elevation, lastFlow, lastIce, lastLava, slope, surfaceAt, waterLevel } from '../terrainMath';
+import { elevation, lastFlow, lastLava, slope, surfaceAt, waterLevel } from '../terrainMath';
 import { ROCK_MSG, addFree, dropRock, freeRocks, looseBody, movedRock, rockMeet, rockOfCell, ropeLines, takeRock, type RockBody } from '../rocks/field';
 import { PHYS, PhysicsWorld, groundSurface, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies, rockHull } from './rocks';
@@ -30,6 +30,7 @@ import { PROP_TIER, ROCK_PROP_KIND } from '../rocks/tiers';
 import { worldOf } from '../world';
 import { ruinSiteAt, toBoxLocal } from '../ruins';
 import { CART, CART_PARTS, cartWheel, isCartWheel } from './cart';
+import { groundKind } from './ground';
 import { Wagons } from './wagons';
 import { LimpBody } from './limp';
 import type { Solids } from '../hero/ragdoll';
@@ -314,9 +315,8 @@ export class PhysicsSession {
   /** `stop`: called on dispose (the sampler's worker goes with the session). */
   constructor(J: JoltModule, readonly seed: number, private sample: Sampler, x: number, y: number, z: number, private stop: () => void = () => {}) {
     this.world = new PhysicsWorld(J, PLAYER.gravity, near64(x), Math.round(y), near64(z));
-    // (what lies on frozen water slips on it: docs/PHYSICS.md, "Ice")
-    const ice: [number, number] = [0, 0];
-    this.world.iceAt = (x, z) => { surfaceAt(x, z, seed, ice); return ice[1] > ice[0] && lastIce(); };
+    // (what touches the land grips and drags as the ground there does: docs/PHYSICS.md, "The ground")
+    this.world.groundOf = (x, z, sl) => groundKind(x, z, seed, sl);
     this.rocks = new RockBodies(this.world, seed);
     this.obstacles = new Obstacles(this.world, seed);
     this.props = new Props(seed, (b, p) => {

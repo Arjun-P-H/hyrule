@@ -1619,8 +1619,8 @@ the same way, so nothing floats or sinks on ice: it lies on it.
 
 Each contact with the land on ice slips. `PhysicsWorld.slip` is called from the contact listener's `OnContactAdded`
 and `OnContactPersisted`. When the window sample nearest the contact point is ice, it sets the contact's
-`mCombinedFriction` to `ICE.friction` (0.05). The session says which samples are ice (`PhysicsWorld.iceAt`), asked
-once per sample per window and the answer kept.
+`mCombinedFriction` to ice's friction (0.05, `GROUND` in ground.ts). Ice is one kind of ground ("The ground"): the
+session says what each sample is (`PhysicsWorld.groundOf`), asked once per sample per window and the answer kept.
 
 - Where: frozen water is 352 of the 3218 wet points (0.3 m deep or more) on a 250 m grid 40 km square about the spawn
   camp (seed 193), about 11 %. The nearest is 6 to 9 km from the spawn camp for seeds 193, 7 and 4242.
@@ -1647,6 +1647,87 @@ once per sample per window and the answer kept.
   - A conjured crate is still refused on ice (`conjure` reads `elevation`).
   - `props.ts` still counts a camp prop missing over frozen water as sunk.
   - Nothing breaks the ice.
+
+## The ground
+
+What the land is made of where a body touches it changes how it grips and drags. The kinds follow the land as it is
+drawn, by the terrain shader's own rules (`groundKind`, ground.ts): snow where the shader lays it over half the ground
+(over the snow line, broken into drifts, none on cliffs); ice on frozen water ("Ice"); elsewhere the regions' bare
+ground: sand where the regions that build dunes hold sway (the desert), mud where the ground is drawn wet (`LOOK.wet`
+0.75 or more: the wetland), and earth the rest, rock on the steep and the beds of lakes and rivers included.
+
+| Kind | Friction | Rolling resistance | A cart's axles | Where |
+| :--- | :--- | :--- | :--- | :--- |
+| earth | 0.5 | the engine's alone | × 1 | the rest |
+| mud | 0.5 | 0.3 × g | × 4 | the wetland |
+| sand | 0.6 | 0.2 × g | × 3 | the desert |
+| snow | 0.2 | the engine's alone | × 1 | over the snow line |
+| ice | 0.05 | the engine's alone | × 1 | frozen water |
+
+The session gives the world its hook (`PhysicsWorld.groundOf`: `groundKind` with the seed). The world asks it once per
+window sample (0.5 m apart), the first time that sample is needed, with the land's slope there from the window's own
+heights, and keeps the answer until the window moves (`PhysicsWorld.ground`). Three things read it:
+
+- Grip: `PhysicsWorld.slip`, from the contact listener (`OnContactAdded`, `OnContactPersisted`), sets each contact with
+  the land to its kind's friction (`mCombinedFriction`). This is the engine's own way: its materials only label
+  triangles, and friction per material goes through the listener (its FrictionPerTriangleTest).
+- Drag: the engine has no rolling resistance. A loose object that touched mud or sand in a step has its rolling slowed
+  before the next (`PhysicsWorld.drag`): enough to slow its rim by the kind's `roll` × g a second. Only the part of its
+  spin that rolls it along the way it moves is slowed, so it still topples and turns as before.
+- A cart's wheels: `Joints.ride` brakes them with their friction on their axles (`CART.friction`, 40) times the kind's
+  `axle`, read under the deck's middle.
+
+- Measured (`tests/physicsGround.test.ts`, seed 193; the tests' level fields lie 400 m (earth), 540 m (mud), 6.7 km
+  (snow) and 18.6 km (sand) from the spawn camp):
+  - The kinds where they are drawn: a frozen lake is ice, the gentle dry land at its edge snow (water freezes 80 m over
+    the snow line), the desert sand, a wetland mud, level ground by the spawn camp earth.
+  - Thrown at 5 m/s, a crate slid 2.93 m on snow and 1.10 m on earth.
+  - Rolled at 5 m/s, a cart's wheel (a barrel 0.6 m across and 0.15 m wide, on its rim) went 5.85 m on mud, 6.97 m on
+    sand and 29.97 m on earth, and lay at rest after.
+  - Shoved at 3 m/s, a cart rolled 0.95 m on sand and 2.63 m on earth.
+  - Ice is unchanged: a crate thrown at 5 m/s slides 9.85 m on it and 1.09 m on land (`tests/physicsIce.test.ts`).
+- Measured, the real game (seed 193, solo, headless Chrome, the dev server, at the tests' mud and earth): the page's
+  ground was mud and earth there. A cart made at each and walked into for 1.5 s went 1.40 m on mud and 1.65 m on earth
+  while pushed, then rolled on 0.23 m on mud and 0.67 m on earth after the hero let go. No page errors. The wetland is
+  drawn under tall grass, so on screen its mud is a meadow.
+- Rulings:
+  - Ruling: the kinds come from the terrain shader's rules (the snow line and its drifts, rock on the steep, the
+    regions' looks), asked of a window sample when it is first needed, not set as the engine's height field material
+    indices. Those are set as the window is built, so every sample would be classified (about 10 µs each), where only
+    the samples touched are now. Cost if wrong: the engine's own casts (a ray, a cart's wheels) do not see the kind and
+    must ask `ground()`.
+  - Ruling: rock on the steep is earth (the pitch had bare wet rock slippery). The shader lays rock only on slopes past
+    about 0.72, where a crate slides off under any friction below 0.72 anyway. Cost if wrong: a rock face grips as
+    earth.
+  - Ruling: mud grips as earth (0.5) and drags by rolling resistance and on axles; sand grips a little more (0.6) and
+    drags less; snow is 0.2 (wood on snow); ice 0.05. Cost if wrong: things slide or roll farther or less far than they
+    would.
+  - Ruling: rolling resistance takes a constant `roll` × g a second off the rim's speed, not a share of the spin (the
+    engine's angular damping). Damping left a wheel creeping at 0.06 m/s on mud after 20 s, never at rest. Cost if
+    wrong: a big wheel and a small one slow alike in mud, where a big one should roll on farther.
+  - Ruling: the slope the snow and rock rules need comes from the window's heights (0.5 m apart), not `slope()`
+    (`elevation` 0.25 m about the point, 39 µs a call: 18.5–19.4 µs a frame of lookups in the cost run below). Cost:
+    where the slope changes within 0.5 m, a sample at a drift's steep edge may be snow where the shader draws none, or
+    the other way round.
+  - Ruling: the shore's thin sand (the shader's one 0.5 m texel by the camera) and the darker banks are earth. Cost: a
+    beach does not drag a cart.
+- Cost: a sample's first lookup takes about 10 µs (`surfaceAt` 10.8 µs; 48–59 µs with `slope()`). With a crate and a
+  wheel thrown every second for 600 frames, the lookups took 3.9–4.2 µs a frame on earth (241 lookups) and 1.0–1.1 µs
+  on mud, and the drag 1.3–2.1 µs a frame on mud. The frame's median did not move beyond the noise against a hook that
+  answers one kind at once (earth 233 and 232 µs against 233 and 199 µs; mud 161, 156 and 163 µs against 160, 157 and
+  156 µs).
+- Limits:
+  - Soft bodies (the camp ball, ropes, banners) take no kind: they grip as earth everywhere (the ball keeps its own
+    rolling resistance).
+  - A cart's tires grip as on earth on every kind, ice and snow included: the engine's vehicle casts its wheels against
+    the land and combines its own friction (`GetCombinedFriction`, not used), not through the contact listener. On ice
+    a cart does not skid.
+  - A cart's axles brake by the kind under the deck's middle, not each wheel's.
+  - Stones (lumpy hulls) barely roll on any ground (under 2 m from 5 m/s on earth), so mud's drag hardly shows on them.
+    Wheels and barrels show it.
+  - The hero's and the foes' feet are walked by the game, not the engine: they keep their grip and pace on every kind.
+  - Without the engine (`?physics=off`, and stones beyond the window), the ground is all one.
+  - Roads and bare patches drawn on the land are earth.
 
 ## The hero's weight
 
