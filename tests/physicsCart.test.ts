@@ -435,6 +435,48 @@ test('hauled round a bend the cart turns after the walker', async () => {
   ses.dispose();
 }, 30000);
 
+test('the rope in hand is drawn from the hands to the board as a rope that hangs: slack, and the walker stepping across it and standing, it swings on', async () => {
+  const { ses, board } = await carted();
+  const h = walker(0.9);
+  walk(ses, h, board, 10);
+  expect(ses.haul(h)).toBe(true);
+  // (0.5 m toward the board at 2 m/s, slow enough to pass by the cart and not shove it: the rope falls slack; a second
+  // to settle; then 0.4 m across the way in 0.2 s, and stood)
+  walk(ses, h, board, 15, SX * 2, CZ * 2);
+  walk(ses, h, board, 60);
+  walk(ses, h, board, 12, CZ * 2, -SX * 2);
+  const a = (ses as unknown as { actors: Map<object, { x: number; y: number; z: number }> }).actors.get(h)!;
+  /** The rope drawn from the hands: its points, piece to piece from the one that starts at the hands. */
+  const rope = () => {
+    const L = ropeLines, pts: number[] = [];
+    let k = 0;
+    while (k < L.length && Math.hypot(L[k] - a.x, L[k + 1] - a.y, L[k + 2] - a.z) > 1e-6) k += 6;
+    expect(k).toBeLessThan(L.length);
+    pts.push(L[k], L[k + 1], L[k + 2]);
+    for (; k < L.length && Math.hypot(L[k] - pts[pts.length - 3], L[k + 1] - pts[pts.length - 2], L[k + 2] - pts[pts.length - 1]) < 1e-6; k += 6) pts.push(L[k + 3], L[k + 4], L[k + 5]);
+    return pts;
+  };
+  // (how far across the way the rope's middle is, while the walker stands)
+  let lo = Infinity, hi = -Infinity, p = rope();
+  for (let i = 0; i < 30; i++) {
+    walk(ses, h, board, 1);
+    p = rope();
+    const m = 3 * Math.floor(p.length / 6), across = p[m] * CZ - p[m + 2] * SX;
+    lo = Math.min(lo, across); hi = Math.max(hi, across);
+  }
+  const n = p.length;
+  console.log(`the rope in hand, slack, the walker stepped 0.4 m across it and stood: ${n / 3 - 1} pieces, its middle swung ${(hi - lo).toFixed(3)} m across in the 1/2 s after`);
+  // (the board is where it was drawn to within what it settled since)
+  expect(Math.hypot(p[n - 3] - board.x, p[n - 2] - board.y, p[n - 1] - board.z)).toBeLessThan(0.005);
+  expect(hi - lo).toBeGreaterThan(0.02);
+  // (let go, the engine's rope goes with it)
+  const held = ses as unknown as { heldRope: number; world: { ropePoints(r: number): number } }, r = held.heldRope;
+  expect(held.world.ropePoints(r)).toBe(n / 3);
+  expect(ses.haul(h)).toBe(true);
+  expect(held.world.ropePoints(r)).toBe(0);
+  ses.dispose();
+}, 30000);
+
 test('too far from the board, or with no cart, the press takes nothing; riding, a horse\'s length off is near enough', async () => {
   const { ses, board } = await carted();
   const far = walker(-1);

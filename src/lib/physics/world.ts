@@ -47,7 +47,7 @@ export const PHYS = {
  *  stand-ins of the hero, foes and beasts, which push MOVING bodies and banners and touch nothing else. CLOTH:
  *  hanging banners, which actors and MOVING bodies hold back (a gust lays one against its pole, a crate): the land
  *  and rays go through them. */
-export const LAYER = { STATIC: 0, MOVING: 1, ACTOR: 2, SENSOR: 3, CLOTH: 4 } as const;
+export const LAYER = { STATIC: 0, MOVING: 1, ACTOR: 2, SENSOR: 3, CLOTH: 4, ROPE: 5 } as const;
 const LAYERS = Object.keys(LAYER).length;
 /**
  * Wheels (addWheels): each sprung down from its place by `low` to `high` m (a spring of `hz` Hz, damped `damp` of
@@ -104,6 +104,14 @@ type Ball = { body: Jolt.Body; base: number; n: number; ax: number; ay: number; 
  * running (gravity still moves it a little within each step: unslept, it would creep down a slope).
  */
 const BALL = { radius: 0.02, stiff: 0, bend: 0.1, passes: 5, damping: 1, friction: 0.6, rest: 15 } as const;
+/** A rope (addRope): its body, its points' base in the engine's heap and how many, where it was made (its body's
+ *  frame), where its ends are held, its points at the last two steps (world m). */
+type Strand = { body: Jolt.Body; base: number; n: number; ax: number; ay: number; az: number; ends: Float64Array; prev: Float64Array; cur: Float64Array };
+/**
+ * A rope: each point `radius` m round, `kg` a metre (hemp, 3 cm thick); `passes` solver passes, so its pieces hardly
+ * stretch; `damping` /s, so a swing dies in a few seconds. It meets the land and ruins only.
+ */
+const ROPE = { radius: 0.02, kg: 0.6, passes: 10, damping: 2, friction: 0.8 } as const;
 
 /** A sphere of unit radius as an icosahedron split `n` times (n = 1: 42 points, 80 faces), its faces wound outward. */
 function icosphere(n: number): { pts: number[]; faces: number[] } {
@@ -207,6 +215,8 @@ export class PhysicsWorld {
     this.seen = table();
     const pair = table();
     pair.EnableCollision(LAYER.CLOTH, LAYER.MOVING);
+    // (and ropes: they lie on the land and ruins, and push nothing)
+    pair.EnableCollision(LAYER.ROPE, LAYER.STATIC);
     const bpStill = new J.BroadPhaseLayer(0), bpMove = new J.BroadPhaseLayer(1);
     const bp = new J.BroadPhaseLayerInterfaceTable(LAYERS, 2);
     bp.MapObjectToBroadPhaseLayer(LAYER.STATIC, bpStill);
@@ -214,6 +224,7 @@ export class PhysicsWorld {
     bp.MapObjectToBroadPhaseLayer(LAYER.ACTOR, bpMove);
     bp.MapObjectToBroadPhaseLayer(LAYER.SENSOR, bpMove);
     bp.MapObjectToBroadPhaseLayer(LAYER.CLOTH, bpMove);
+    bp.MapObjectToBroadPhaseLayer(LAYER.ROPE, bpMove);
     J.destroy(bpStill); J.destroy(bpMove);
     s.mObjectLayerPairFilter = pair;
     s.mBroadPhaseLayerInterface = bp;
@@ -291,6 +302,7 @@ export class PhysicsWorld {
     for (let h = 0; h < this.bodies.length; h++) if (this.bodies[h]) this.remove(h);
     for (let c = 0; c < this.cloths.length; c++) this.removeCloth(c);
     for (let b = 0; b < this.balls.length; b++) this.removeBall(b);
+    for (let r = 0; r < this.strands.length; r++) this.removeRope(r);
     for (const k of [...this.tables.keys()]) this.dropTable(k);
     for (const o of [this.v, this.w, this.rv, this.q, this.g, this.ray, this.raySet, this.rayHit, this.bpMoving, this.olMoving, this.seen, this.anyBody, this.anyShape]) J.destroy(o);
     J.destroy(this.jolt);
@@ -598,6 +610,7 @@ export class PhysicsWorld {
       }
       for (const cl of this.cloths) if (cl) { cl.prev.set(cl.cur); this.clothSync(cl, cl.hang); this.clothSync(cl, cl.loose); }
       for (const o of this.balls) if (o) { o.prev.set(o.cur); this.ballSync(o); }
+      for (const o of this.strands) if (o) { o.prev.set(o.cur); this.ropeSync(o); }
       this.acc -= PHYS.dt;
       steps++;
     }
@@ -672,8 +685,8 @@ export class PhysicsWorld {
       this.q.Set(0, 0, 0, 1);
       this.bi.SetPositionAndRotation(part.body.GetID(), this.rv, this.q, J.EActivation_DontActivate);
     }
-    // (and a ball's, in the frame it was made in)
-    for (const o of this.balls) if (o) {
+    // (and a ball's and a rope's, in the frame it was made in)
+    for (const o of [...this.balls, ...this.strands]) if (o) {
       this.rv.Set(o.ax - ox, o.ay - oy, o.az - oz);
       this.q.Set(0, 0, 0, 1);
       this.bi.SetPositionAndRotation(o.body.GetID(), this.rv, this.q, J.EActivation_DontActivate);
@@ -1526,6 +1539,101 @@ export class PhysicsWorld {
 
   /** Ball `o`'s points as it last stepped (if it did, awake). */
   private ballSync(o: Ball): void {
+    if (!o.body.IsActive()) return;
+    const F = this.J.HEAPF32, { base, cur } = o;
+    for (let m = 0; m < o.n; m++) {
+      const q = base + VTX * m + VPOS;
+      cur[3 * m] = F[q] + o.ax; cur[3 * m + 1] = F[q + 1] + o.ay; cur[3 * m + 2] = F[q + 2] + o.az;
+    }
+  }
+
+  private strands: (Strand | null)[] = [];
+  private strandSpare: number[] = [];
+
+  /**
+   * A rope `len` m long from (x1, y1, z1) to (x2, y2, z2): the engine's soft body of n + 1 points, n pieces of len / n
+   * that do not stretch, laid hanging (the curve joints.hang draws). Its two ends stay where they are held (holdRope);
+   * the rest hangs, swings and lies on the land and ruins, and sleeps once still. Returns its handle.
+   */
+  addRope(len: number, n: number, x1: number, y1: number, z1: number, x2: number, y2: number, z2: number): number {
+    const J = this.J, ss = new J.SoftBodySharedSettings(), v = new J.SoftBodySharedSettingsVertex();
+    const d = Math.hypot(x2 - x1, y2 - y1, z2 - z1), s = len > d ? Math.min(len / 2, Math.sqrt(3 * d * (len - d) / 8)) : 0;
+    const cur = new Float64Array(3 * (n + 1));
+    for (let i = 0; i <= n; i++) {
+      const t = i / n, x = (x2 - x1) * t, y = (y2 - y1) * t - 4 * s * t * (1 - t), z = (z2 - z1) * t;
+      cur[3 * i] = x1 + x; cur[3 * i + 1] = y1 + y; cur[3 * i + 2] = z1 + z;
+      v.mPosition.x = x; v.mPosition.y = y; v.mPosition.z = z;
+      v.mInvMass = i === 0 || i === n ? 0 : n / (ROPE.kg * len);
+      ss.mVertices.push_back(v);
+    }
+    J.destroy(v);
+    for (let i = 0; i < n; i++) {
+      const e = new J.SoftBodySharedSettingsEdge(i, i + 1, 0);
+      e.mRestLength = len / n;
+      ss.mEdgeConstraints.push_back(e);
+      J.destroy(e);
+    }
+    ss.Optimize();
+    this.rv.Set(x1 - this.ox, y1 - this.oy, z1 - this.oz);
+    this.q.Set(0, 0, 0, 1);
+    const cs = new J.SoftBodyCreationSettings(ss, this.rv, this.q, LAYER.ROPE);
+    cs.mUpdatePosition = false; cs.mNumIterations = ROPE.passes; cs.mAllowSleeping = true;
+    cs.mVertexRadius = ROPE.radius; cs.mLinearDamping = ROPE.damping; cs.mFriction = ROPE.friction; cs.mUserData = 0;
+    const body = this.bi.CreateSoftBody(cs);
+    J.destroy(cs);
+    const mp = J.castObject(body.GetMotionProperties(), J.SoftBodyMotionProperties);
+    const base = J.getPointer(mp.GetVertex(0)) >> 2;
+    this.bi.AddBody(body.GetID(), J.EActivation_Activate);
+    const r = this.strandSpare.pop() ?? this.strands.length;
+    this.strands[r] = { body, base, n: n + 1, ax: x1, ay: y1, az: z1, ends: Float64Array.of(x1, y1, z1, x2, y2, z2), prev: cur.slice(), cur };
+    return r;
+  }
+
+  /** How many points rope `r` has (readRope writes 3 numbers each). */
+  ropePoints(r: number): number { return this.strands[r]?.n ?? 0; }
+
+  /**
+   * Rope r's ends held at (x1, y1, z1) and (x2, y2, z2) from now on, going on at the speed they came there at over the
+   * last `dt` s until held again (so it does not trail its ends by a frame). It wakes if they moved.
+   */
+  holdRope(r: number, x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, dt: number): void {
+    const o = this.strands[r];
+    if (!o) return;
+    const e = o.ends, moved = Math.max(Math.abs(x1 - e[0]), Math.abs(y1 - e[1]), Math.abs(z1 - e[2]), Math.abs(x2 - e[3]), Math.abs(y2 - e[4]), Math.abs(z2 - e[5]));
+    if (moved < 1e-4 && !o.body.IsActive()) return;
+    if (moved >= 1e-4) this.bi.ActivateBody(o.body.GetID());
+    const F = this.J.HEAPF32, k = dt > 0 ? 1 / dt : 0, a = o.base + VTX * 0, b = o.base + VTX * (o.n - 1);
+    F[a + VPOS] = x1 - o.ax; F[a + VPOS + 1] = y1 - o.ay; F[a + VPOS + 2] = z1 - o.az;
+    F[b + VPOS] = x2 - o.ax; F[b + VPOS + 1] = y2 - o.ay; F[b + VPOS + 2] = z2 - o.az;
+    F[a + VVEL] = (x1 - e[0]) * k; F[a + VVEL + 1] = (y1 - e[1]) * k; F[a + VVEL + 2] = (z1 - e[2]) * k;
+    F[b + VVEL] = (x2 - e[3]) * k; F[b + VVEL + 1] = (y2 - e[4]) * k; F[b + VVEL + 2] = (z2 - e[5]) * k;
+    e[0] = x1; e[1] = y1; e[2] = z1; e[3] = x2; e[4] = y2; e[5] = z2;
+  }
+
+  /** Rope r's points (world m), from one end to the other, between the last two steps as readInterpolated(). */
+  readRope(r: number, out: Float64Array): Float64Array {
+    const o = this.strands[r];
+    if (!o) return out;
+    const { prev, cur } = o, a = this.alpha;
+    for (let i = 0; i < cur.length; i++) out[i] = prev[i] + (cur[i] - prev[i]) * a;
+    return out;
+  }
+
+  /** Whether rope r is awake (moving, or not long still). */
+  ropeAwake(r: number): boolean { return !!this.strands[r]?.body.IsActive(); }
+
+  /** Takes rope r out of the world; its handle is given out again. */
+  removeRope(r: number): void {
+    const o = this.strands[r];
+    if (!o) return;
+    this.bi.RemoveBody(o.body.GetID());
+    this.bi.DestroyBody(o.body.GetID());
+    this.strands[r] = null;
+    this.strandSpare.push(r);
+  }
+
+  /** Rope `o`'s points as it last stepped (if it did, awake). */
+  private ropeSync(o: Strand): void {
     if (!o.body.IsActive()) return;
     const F = this.J.HEAPF32, { base, cur } = o;
     for (let m = 0; m < o.n; m++) {

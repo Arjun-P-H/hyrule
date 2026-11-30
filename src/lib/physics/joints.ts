@@ -449,6 +449,8 @@ export class Joints {
 
 /** A rope drawn: at most this many straight pieces, each about `piece` m along it. */
 const DRAWN = { most: 12, piece: 0.6 };
+/** How many straight pieces a slack rope `len` m long is drawn as. */
+export function pieces(len: number): number { return Math.min(DRAWN.most, Math.max(2, Math.ceil(len / DRAWN.piece))); }
 
 /**
  * A rope `len` m long from (x1, y1, z1) to (x2, y2, z2) as straight pieces into `out` (6 numbers each, end to end):
@@ -461,7 +463,7 @@ export function hang(out: number[], x1: number, y1: number, z1: number, x2: numb
 
 /** (x1, y1, z1) to (x2, y2, z2) sagging `s` m at its middle under the straight line (a parabola), about `len` m along, as pieces. */
 function sag(out: number[], x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, s: number, len: number): void {
-  const n = s < 0.01 ? 1 : Math.min(DRAWN.most, Math.max(2, Math.ceil(len / DRAWN.piece)));
+  const n = s < 0.01 ? 1 : pieces(len);
   for (let k = 0; k < n; k++) {
     const t = k / n, u = (k + 1) / n;
     out.push(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t - 4 * s * t * (1 - t), z1 + (z2 - z1) * t, x1 + (x2 - x1) * u, y1 + (y2 - y1) * u - 4 * s * u * (1 - u), z1 + (z2 - z1) * u);

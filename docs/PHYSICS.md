@@ -1020,12 +1020,13 @@ Every rope the physics holds is drawn, each frame, from where the engine has its
 - **ziplines:** the cable from post top to post top, sagging its sag at the middle;
 - **counterweight lifts:** the rope's three straight runs, deck to wheel, wheel to wheel, wheel to weight;
 - **gear lifts:** a straight piece from the drum's top to the platform's near edge;
-- **hauling:** the rope from the hauler's middle to the cart's board.
+- **hauling:** the rope from the hauler's middle to the cart's board, the engine's own rope ("The rope in hand",
+  below).
 
 `PhysicsSession.drawRopes` (session.ts) gathers them at the end of `frame()` into `ropeLines` (rocks/field.ts) as
 straight pieces, 6 numbers each; `Joints.strands` gives the joints' own. A rope longer than the distance between its
 ends hangs as a parabola sagging `sqrt(3·d·(len − d)/8)` (at most half its length), in 2 to 12 pieces of about 0.6 m
-(`hang`, joints.ts); a taut one is one piece. `packRocks` puts each piece into the rocks' GPU list after the rocks (so
+(`hang` and `pieces`, joints.ts); a taut one is one piece. `packRocks` puts each piece into the rocks' GPU list after the rocks (so
 rocks are never pushed out of the 512 there), within 160 m of the camera: a barrel stretched to the piece's length,
 turned along it, 3.5 cm thick, marked a rope (`m.w` 2). The rock shader leaves a rope where it is (as a free rock), never
 draws its nearest mesh (whose iron hoops would show), and colours it hemp, with its strands' twist up close. So ropes
@@ -1033,8 +1034,8 @@ have the rocks' lighting, shadows and smoothing for free.
 
 Measured (tests/physicsRopesDrawn.test.ts): a 2 m rope between ends 1.5 m apart is 4 pieces, its middle 0.53 m down,
 1.89 m along it. Seen in the game (headless Chrome, seed 193, no shader errors): the zipline at (224, 96) and the gear
-lift at (1520, −3188) show their rope. The haul rope and the bridges' ropes are checked by the tests only. Not measured:
-the GPU cost.
+lift at (1520, −3188) show their rope. The haul rope is checked in the game by its numbers ("The rope in hand"), not
+on screen; the bridges' ropes by the tests only. Not measured: the GPU cost.
 
 Not built:
 
@@ -1043,6 +1044,54 @@ Not built:
 - a rope bending round a wheel or a drum (the runs meet at the wheels' tops, the lift's rope runs straight);
 - a cut rope's two ends left hanging (it is gone once cut);
 - rope pieces casting shadows the same way: a piece 0.7 m and longer is in the shadow-casting set, a shorter one not.
+
+### The rope in hand
+
+While a cart or a wagon is in hand, its rope is the engine's soft body as a rope (`world.addRope`, `holdRope`,
+`readRope`, `removeRope`; `ROPE` in world.ts): a line of points, as many as the pieces it is drawn as plus one, each
+piece `len / pieces` long and not stretching, its two end points massless and held where the hands and the board are.
+So it hangs as a hung rope does, swings when the hands move and stop, and lies on the land and ruins where it is long
+enough to reach them. It is made when the rope is first drawn and taken out when it is let go (`session.heldRope`); it
+meets the land and ruins only (its own layer, `LAYER.ROPE`: in the simulation's pairs with the static layer, in none of
+the queries'), and sleeps once still.
+
+Rulings:
+
+- **Only the rope in hand.** It is the one rope in the game that goes slack in play: a bridge's drawn ropes run plank to
+  plank, centimetres long; a zipline's cable is taut with its sag set; the lifts' ropes carry their decks and weights,
+  and the gates' closers are springs (pushing as well as pulling), so a soft rope there would be the straight line
+  drawn now; a pot's chain is a rigid body on a cone joint and swings already. Cost if wrong: a counterweight lift's
+  rope with both its ends resting (slack) is still drawn as three straight runs.
+- **It meets the land and ruins, nothing else.** It is there to be seen, and the engine's soft bodies push the moving
+  bodies they meet. Cost: it passes through crates, the cart and the horse.
+- **Damping 2 /s.** Swept 0.4 to 3 on a 3 m rope across 2 m: at 0.4 it still swung at 10 s and slept after 645 steps;
+  at 2 it hangs at rest by 3 s, sleeps after 208 steps (3.5 s), and still swings 0.43 m past where it then hangs when
+  its ends are carried 1 m aside in 0.25 s; at 3, 0.29 m. Cost if wrong: its swings die sooner than hemp's.
+- **Held after the step, where its ends are drawn, and carried on.** `holdRope` puts the end points where the hands and
+  the board are drawn and gives them the speed they came there at; the engine moves massless soft-body points by their
+  speed (measured: held at z 0.05 going 3 m/s, after one step 0.10), so the rope does not trail its ends by a frame,
+  and its drawn ends are always at the hands and the board. Cost: the board is drawn up to one step behind where the
+  engine has it, so at a canter (8.4 m/s) the rope's end at the board is up to 0.14 m behind it (worked out, not
+  measured).
+- **Laid hanging.** It is made along the parabola `hang` draws, so it does not drop and bounce when taken in hand.
+
+Measured (tests/physicsSlackRope.test.ts): a 3 m rope across 2 m is 3.000 m along its points and sags 0.955 m (five
+pieces of 0.6 m rest 0.956 m low, worked by hand; a smooth rope, a catenary, would hang 1.006 m low). A 4 m rope from
+0.8 m and 0.5 m up, 1 m apart, lies with 4 of its 8 points on the ground, its lowest 0.020 m up (its points' radius),
+where the parabola went more than 0.3 m into the ground. Its ends carried 1 m aside in 0.25 s, its middle swings 0.429 m
+past and is 0.006 m off 6 s later. The origin moved 50 m, it hangs where it hung (within 0.01 m). The engine's first
+step with a soft body grows its pools once (96 kB); 20 ropes made and taken out after that leave less than 1 kB (50 left
+0 bytes in a separate run). In the session (tests/physicsCart.test.ts): the walker steps 0.4 m across the slack rope in
+hand and stands, and its middle swings 0.125 m across in the half second after (the parabola: 0.001 m); let go, the
+engine has no rope left. In the game (headless Chrome, seed 193, the cart 99 m from the spawn camp, read from the page):
+the rope taken at 0.8 m is the engine's rope of 3 points; walked away 2 s and stood, the cart rolled on to 0.43 m from
+the hands, and the rope's middle hung 0.32 m under the line between its ends (two pieces of 0.4 m across 0.43 m: 0.337 m,
+worked by hand); its ends were within 0.005–0.08 m of the hands and the board (one step behind them; it is drawn at
+them); let go, it was gone; no page errors. Not seen on screen: at 0.43 m from the board the hero's body hides it.
+
+Cost: one rope held moving over the land's window, 16–19 µs a step (an empty world, about 1 µs), the same with 3 points
+as with 6 (the engine's own cost of a soft body), and only while a rope is in hand. Measured with `bun` on the M1, the
+median of 1200 steps, both orders.
 
 ## Banners
 

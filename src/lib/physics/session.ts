@@ -16,7 +16,7 @@ import { elevation, lastFlow, lastLava, slope, surfaceAt, waterLevel } from '../
 import { ROCK_MSG, addFree, dropRock, freeRocks, looseBody, movedRock, rockMeet, rockOfCell, ropeLines, takeRock, type RockBody } from '../rocks/field';
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies, rockHull } from './rocks';
-import { Joints, hang, type Cable, type Link, type Pin } from './joints';
+import { Joints, pieces, type Cable, type Link, type Pin } from './joints';
 import { DRAW, HOIST, LIFT, PLATE, PORT, Props, ROPE, STANDARD, WHEEL, ZIP } from './props';
 import { Rewinds, viewPick } from './rewind';
 import { Forces } from './forces';
@@ -58,6 +58,8 @@ const PUSH = { force: 9000, speed: 1.6, ease: 0.4, onTop: 0.2 };
 const HAUL = { reach: 1.3, ride: 3, least: 0.6, most: 6000, hitch: 40000, slip: 1.5, ease: 0.3, snap: 20 };
 /** Where the rope in hand is tied this frame (session.tied). */
 const TIED = [0, 0, 0];
+/** The rope in hand's points this frame (its engine rope's, the most pieces a rope is drawn as and one). */
+const HELD = new Float64Array(3 * (pieces(Infinity) + 1));
 /** The hero's mass (kg): what they weigh on a crate or barrel afloat. */
 const HERO_MASS = 70;
 /**
@@ -173,6 +175,8 @@ export class PhysicsSession {
   private onDeck = false;
   /** The rope in hand: its joint, its hauler, the body it is tied to (the cart's board, or a wagon's bed: `wagon`, else −1), its length, its pull, and how far apart its ends were last frame. */
   private hauled: { j: number; a: HeroBody; hb: number; len: number; f: number; d: number; wagon: number } | null = null;
+  /** The rope in hand as it is seen: the engine's rope (world.addRope) while it is held, else −1. */
+  private heldRope = -1;
   private theirs = new Map<number, RockBody>();
   /** Other players' crates that hang in the air (floated there): weightless here too, or they would sag between two messages. */
   private light = new Set<RockBody>();
@@ -448,7 +452,7 @@ export class PhysicsSession {
     // (a limp body no longer read is the hero (or a foe) up again, or gone)
     for (const l of this.limps) if (l.body.live && this.clock - l.readAt > 0.1) { l.body.dispose(); l.owner = null; }
     this.obstacles.sweep(dt);
-    this.drawRopes();
+    this.drawRopes(dt);
     this.banners.draw();
     this.balls.draw();
     this.trebs.draw();
@@ -458,15 +462,23 @@ export class PhysicsSession {
 
   /**
    * Each frame, every rope there to be seen into ropeLines (docs/PHYSICS.md, "Ropes drawn"): the joints' (bridges,
-   * ziplines, counterweight lifts), the haul rope (from the hauler's middle, where it is tied, to the board's) and each
-   * gear lift's, from the top of its drum to its platform's near edge.
+   * ziplines, counterweight lifts), the haul rope (the engine's rope from the hauler's middle, where it is tied, to the
+   * board's: it hangs, swings and lies on the land; its ends drawn where they are now, and held there for the next
+   * steps) and each gear lift's, from the top of its drum to its platform's near edge.
    * shortcut: a lift's rope runs straight from the drum to the platform (no sheave over it), add a frame and a sheave if it should read as hoisting.
    */
-  private drawRopes(): void {
+  private drawRopes(dt: number): void {
     ropeLines.length = 0;
     this.stuck.strands(ropeLines);
-    const r = this.hauled, a = r && this.actors.get(r.a);
-    if (r && a && this.tied(r, TIED)) hang(ropeLines, a.x, a.y, a.z, TIED[0], TIED[1], TIED[2], r.len);
+    const r = this.hauled, a = r && this.actors.get(r.a), w = this.world;
+    if (r && a && this.tied(r, TIED)) {
+      const [x, y, z] = TIED;
+      if (this.heldRope < 0) this.heldRope = w.addRope(r.len, pieces(r.len), a.x, a.y, a.z, x, y, z);
+      const p = w.readRope(this.heldRope, HELD), n = w.ropePoints(this.heldRope);
+      p[0] = a.x; p[1] = a.y; p[2] = a.z; p[3 * n - 3] = x; p[3 * n - 2] = y; p[3 * n - 1] = z;
+      for (let i = 0; i < 3 * n - 3; i += 3) ropeLines.push(p[i], p[i + 1], p[i + 2], p[i + 3], p[i + 4], p[i + 5]);
+      w.holdRope(this.heldRope, a.x, a.y, a.z, x, y, z, dt);
+    }
     for (const g of this.lifts.values()) {
       const { drum, deck } = g;
       if (!deck) continue;
@@ -753,6 +765,8 @@ export class PhysicsSession {
   private letHaul(): void {
     if (this.hauled) this.world.unjoin(this.hauled.j);
     this.hauled = null;
+    if (this.heldRope >= 0) this.world.removeRope(this.heldRope);
+    this.heldRope = -1;
   }
   /** Every frame: the rope lets go when its hauler or board is gone or put elsewhere, a part is in the hands, or it pulls past HAUL.most. */
   private keepHaul(dt: number): void {
