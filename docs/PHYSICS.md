@@ -1380,6 +1380,42 @@ rings not kept clear.
 - Limits: a horse's capsule pushes without limit, so a horse walked into a post at 1.5 m/s knocks 5 to 7 lashings
   loose. Camps' banners still stop at cell x 0 (their names' range).
 
+## Log traps
+
+- Where: under a ruin's lintel that is not the gate's (the front row's first, nearest the middle), wherever a catch rope
+  staked on the platform can hold the log back and the rope and the log's swing clear the ruin's stones (`trapOf`,
+  `TRAP`). 172 of the 300 ruins about the spawn have one (166 and 165 of 300 for seeds 7 and 4242).
+- What: a timber 0.36 m square and 0.3 m short of each pillar (560 kg for a 4.32 m log), hung by two ropes from the
+  lintel's underside so it hangs 1.1 m over the platform (chest height), and held back 35 to 60° into the ruin by a
+  catch rope to a stake on the platform. All three are the engine's rope joints (`Joints.rope`), drawn as a bridge's
+  are. An engine sensor fills the gap under the lintel (1.2 m high, 0.6 m deep): anyone in it (the hero, a foe, a
+  horse) or any object lets the log go (its catch rope cut), and so does cutting the catch rope. It swings out through
+  the gap and back, striking what stands in it (the impacts' blows); its swing dies at 0.2 /s.
+- Measured (the spawn's nearest: a 4.32 m log on 5.74 m ropes, held back 47°): held, it lies 0.045 m from where it was
+  placed, still. Walked into, it goes once the hero is half a metre into the gap, swings at most 8.04 m/s (a free fall
+  gives 8.97) and 3.61 m out past the gap. It strikes a hero standing in the gap at 7.25 m/s. A crate thrown through
+  the gap lets it go. Cutting one of its hanging ropes drops that end 1.35 m. It is at rest 35 s after it is let go,
+  plumb in the gap. A horse walking into the gap lets it go too. Its letting go is sent to the other players (state
+  9), and their word lets it go here. In the game (seed 193, the trap at (18819.6, 20892.3): a 4.94 m log held back
+  58°), the hero stepping into the gap lets it go; it swings 3.57 m out past the gap and back, no page errors.
+- Rulings:
+  - Ruling: the catch rope really holds the log (the engine's rope), not a hidden latch. A rope holds only where it
+    pulls flat enough (across over down more than 1.25 × the tilt's tangent), so the stake goes by the far row's
+    pillars and the tilt is the steepest that holds: 37 to 60° (median 56°) over 900 ruins, 7.9 to 12.6 m/s at the
+    bottom. Cost if wrong: about 44% of ruins have no trap.
+  - Ruling: the log's damping is 0.2 /s (its ropes rubbing on the stone). The engine's 0.05 left it swinging 113 to
+    117 s, at 41 to 54 µs a frame. 0.2 brings it to rest in 32 to 35 s and keeps 0.90 of the first swing's speed (0.1:
+    60 s and 0.93; 0.3: 21 to 23 s and 0.86). Cost if wrong: a real one may swing longer.
+  - Ruling: one trap a ruin, let go once a session. Cost: walked through again, it hangs harmless; a new session hangs
+    it held back again.
+  - Ruling: the sensor lets it go for any object in the gap, one at rest too (as the plates' sensor feels a crate at
+    rest), so something lying in the gap lets it go as soon as the log comes into play. Cost if wrong: a trap that a
+    crate rolled into goes off unseen.
+- Cost: +4 to 11 µs a frame held (its sensor), +41 to 54 µs while it swings (about 35 s), at the spawn's nearest trap
+  (medians of 3 paired runs: held 20 vs 9, 16 vs 7, 8 vs 4; swinging 62 vs 8, 54 vs 6, 44 vs 4).
+- Limits: a cut hanging rope is gone whole (not left hanging), and the others are not told of it. No stake is drawn
+  where the catch rope meets the platform. None past cell x −32768 to 32767 (its names' range).
+
 ## Soft balls
 
 **Pressure soft bodies.** `PhysicsWorld.addBall(r, x, y, z, mass, pressure, roll)` is the engine's soft body closed

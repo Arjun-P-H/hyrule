@@ -16,8 +16,8 @@ import { elevation, lastFlow, lastLava, slope, surfaceAt, waterLevel } from '../
 import { ROCK_MSG, addFree, dropRock, freeRocks, looseBody, movedRock, rockMeet, rockOfCell, ropeLines, takeRock, type RockBody } from '../rocks/field';
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies, rockHull } from './rocks';
-import { Joints, pieces, type Cable, type Link, type Pin } from './joints';
-import { DRAW, HOIST, LIFT, PLATE, PORT, Props, ROPE, STANDARD, WHEEL, ZIP } from './props';
+import { Joints, pieces, type Cable, type Link, type Pin, type Rope } from './joints';
+import { DRAW, HOIST, LIFT, PLATE, PORT, Props, ROPE, STANDARD, TRAP, WHEEL, ZIP, type TrapSite } from './props';
 import { Rewinds, viewPick } from './rewind';
 import { Forces } from './forces';
 import { Banners } from './banners';
@@ -37,6 +37,8 @@ import type { WindowReply, WindowRequest } from './windowWorker';
 
 /** A pressure plate: the sensor over it (its handle, made for the plate's handle `on`; −1 none) and whether it was weighed last frame. */
 type Plate = { b: RockBody; s: number; on: number; felt: boolean };
+/** A log trap: its catch rope, its place, its sensor in the gap (−1: none), its log's body as last seen (−1: none), and whether it was let go. */
+type Trap = { r: Rope; t: TrapSite; s: number; on: number; sprung: boolean };
 
 /** n × n heights s apart from (x0, z0), each the land's height − oy, heights[z * n + x]. */
 export type Sampler = (x0: number, z0: number, n: number, s: number, oy: number, seed: number) => Promise<Float32Array>;
@@ -215,6 +217,8 @@ export class PhysicsSession {
   private bridges = new Map<string, { parts: Array<{ b: RockBody; p: Pin; j: number; go: boolean }>; down: boolean; at: number; plate?: Plate }>();
   /** The portcullises met, by ruin cell: the portcullis, its plate, whether it is held up, and the joint its motor was last set on. */
   private ports = new Map<string, { b?: RockBody; plate?: Plate; up: boolean; j: number }>();
+  /** Each log trap's log, and its trap. */
+  private traps = new Map<RockBody, Trap>();
   /** The lifts in play, by their wheel's cell: its clutch (the wheel's gear to the drum), whether it is in, the motor's joint. */
   /** Each zipline's trolley: its cable, and the joint (j) its motor was last set on and how (brake, free or back). */
   private zips = new Map<RockBody, { c: Cable; j: number; mode: string }>();
@@ -320,7 +324,7 @@ export class PhysicsSession {
       const l = this.stuck.link(a, b, k, rack, rack), key = (rack ? a : b).ix - LIFT.from + ',' + ((rack ? a : b).iz >> 1);
       if (!rack) this.lifts.set(key, { wheel: a, drum: b, clutch: l, j: -1, low: true, top: false });
       else { const g = this.lifts.get(key); if (g) g.deck = b; }
-    }, (b, c) => { this.stuck.cable(b, c); this.zips.set(b, { c, j: -1, mode: '' }); }, (r) => this.stuck.pulley(r), (a, b, s, at) => this.stuck.add(a, b, 'fixed', undefined, s, at));
+    }, (b, c) => { this.stuck.cable(b, c); this.zips.set(b, { c, j: -1, mode: '' }); }, (r) => this.stuck.pulley(r), (a, b, s, at) => this.stuck.add(a, b, 'fixed', undefined, s, at), (b, r, t) => this.traps.set(b, { r, t, s: -1, on: -1, sprung: false }));
     this.stuck = new Joints(this.world, this.rocks, CART.friction, STICK.strength);
     // (a watchtower's parts that still stand together have bodies together)
     this.rocks.anchor = (b) => { const a = this.props.standsAt(b); return a && this.stuck.tied(b) ? a : null; };
@@ -447,6 +451,7 @@ export class PhysicsSession {
     // (a bridge's rope that snapped takes the bridge apart at the gap nearest its plank, as a cut there does)
     for (const r of this.stuck.snapped) if (r.gaps) this.cutAt(r.b, r.gaps[0] === 0 ? r.gaps[1] : r.gaps[0], true);
     this.weighPlates();
+    this.watchTraps();
     this.driveBridges();
     this.liftPorts();
     this.driveLifts();
@@ -987,6 +992,37 @@ export class PhysicsSession {
     }
   }
 
+  /**
+   * Each log trap: its log's body (each new one) damped as TRAP.damp says; one not yet let go, let go once an actor, a
+   * horse or an object (not its log) is in the gap under it, its sensor kept there while its log is in play.
+   */
+  private watchTraps(): void {
+    const w = this.world;
+    for (const [b, k] of this.traps) {
+      const h = this.rocks.handle(b) ?? -1;
+      if (h !== k.on) {
+        if (k.s >= 0) { w.remove(k.s); k.s = -1; }
+        k.on = h;
+        if (h < 0) continue;
+        w.setDamping(h, TRAP.damp, TRAP.damp);
+        const { t } = k, [hd, hy] = TRAP.zone;
+        if (!k.sprung) k.s = w.addSensor(t.wide / 2 - 0.05, hy, hd, t.x, t.top + hy, t.z, 0, Math.sin(t.yaw / 2), 0, Math.cos(t.yaw / 2));
+      }
+      if (k.s < 0) continue;
+      for (const o of w.touching(k.s)) if (o !== h && (this.rocks.rock(o) || [...this.actors.values(), ...this.steeds.values()].some((a) => a.h === o))) { this.spring(b, true); break; }
+    }
+  }
+
+  /** Log trap b let go (its catch rope cut), once; `say`: the others are told (st 9). */
+  private spring(b: RockBody, say: boolean): void {
+    const k = this.traps.get(b);
+    if (!k || k.sprung) return;
+    k.sprung = true;
+    this.stuck.cut((r) => r === k.r);
+    if (k.s >= 0) { this.world.remove(k.s); k.s = -1; }
+    if (say) this.notes.push([ROCK_MSG.state, b.tier, b.ix, b.iz, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  }
+
   /** Whether plate p is weighed now (an actor, or an object of PLATE.weight kg or more, on it); its sensor kept over it while it is in play. */
   private feel(p: Plate): boolean {
     const w = this.world, h = this.rocks.handle(p.b);
@@ -1124,6 +1160,13 @@ export class PhysicsSession {
     const fired = this.trebs.cut(x0, y0, z0, x1, y1, z1, CUT.rad), dropped = this.pots.cut(x0, y0, z0, x1, y1, z1, CUT.rad);
     const torn = this.banners.cut(x0, y0, z0, x1, y1, z1) || fired || dropped;
     const r = this.stuck.ropeAt(x0, y0, z0, x1, y1, z1, CUT.rad);
+    // (a log trap's rope: its catch rope lets it go; one it hangs from goes, and that end falls)
+    // shortcut: a cut hanging rope is gone whole, not left hanging, and the others are not told; send it and hang it if it should be seen
+    if (r && !r.gaps) {
+      if (this.traps.get(r.b)?.r === r) this.spring(r.b, true);
+      else this.stuck.cut((q) => q === r);
+      return true;
+    }
     if (!r?.gaps) {
       // (or a zipline's cable: its trolley falls, the hero hung from it with it)
       // shortcut: the others are not told, and a cut cable (or lift rope) is whole again in a new session (the seed changed, back from the clouds); send it if cuts should be seen
@@ -1165,7 +1208,15 @@ export class PhysicsSession {
     if (d.length !== 18 || d[0] !== ROCK_MSG.state) return;
     for (let i = 1; i < 18; i++) if (!Number.isFinite(d[i])) return;
     const [, tier, ix, iz, st] = d;
-    if (!Number.isInteger(tier) || !Number.isInteger(ix) || !Number.isInteger(iz) || !Number.isInteger(st) || st < 0 || st > 8) return;
+    if (!Number.isInteger(tier) || !Number.isInteger(ix) || !Number.isInteger(iz) || !Number.isInteger(st) || st < 0 || st > 9) return;
+    if (st === 9) {
+      // a log trap let go: (tier, ix, iz) its log; the rest is 0
+      for (let i = 5; i < 18; i++) if (d[i] !== 0) return;
+      if (tier !== PROP_TIER || ix < TRAP.from || ix >= TRAP.to) return;
+      const a = this.named(ix, iz, false);
+      if (a) this.spring(a, false);
+      return;
+    }
     if (st === 7) {
       // a rope bridge cut: (tier, ix, iz) one of its planks, d[5] the gap; the rest is 0
       for (let i = 6; i < 18; i++) if (d[i] !== 0) return;

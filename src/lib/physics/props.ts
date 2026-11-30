@@ -208,6 +208,62 @@ function towerPart(s: TowerSite, k: number): { w: number; h: number; t: number; 
   return { w: Math.hypot(run, hi - lo), h: T.brace, t: T.brace, x: mx + nx * out, y: (lo + hi) / 2, z: mz + nz * out, q: yawed(yaw, Math.atan2(hi - lo, run)) };
 }
 
+/**
+ * A ruin's log trap: a timber `thick` m square, `clear` m short of each pillar of the gap under a lintel (not the gate's;
+ * the front row's first, nearest the middle), hung by two ropes from the lintel's underside over its ends (`inset` m
+ * in) so it hangs `rest` m over the platform, and held back into the ruin by a catch rope from its inner face to a
+ * stake `stake` m over the platform, `short` m short of the far row's pillars: at the steepest tilt from `tilt[0]` to
+ * `tilt[1]` degrees at which that rope pulls flat enough to hold it (`hold` times as flat as holding needs), and where
+ * the rope and the log's swing are clear of the ruin's stones. Let go (its catch rope cut) when anyone or any object
+ * is in the gap under the lintel (a sensor `zone` m deep and high either way of the gap's line and the platform's
+ * top + `zone[1]`), or when that rope is cut. Its swing dies away at `damp` /s (the ropes rubbing on the stone). Named (from + 32768 + the ruin's cell x, its cell z), up to `to`. Size
+ * 0.9: too big to break or take.
+ */
+export const TRAP = { from: TOWER.to, to: TOWER.to + 65536, thick: 0.36, rest: 1.1, clear: 0.3, inset: 0.1, tilt: [35, 60], hold: 1.25, short: 0.5, stake: 0.1, zone: [0.3, 0.6], damp: 0.2, size: 0.9 } as const;
+/**
+ * A log trap's place: the gap's middle (x, z) on its row's line, the platform's top, the way into the ruin (nx, nz),
+ * the ruin's yaw, the gap between the pillars' faces, the log's length, the lintel's underside, each hanging rope's
+ * length, how far the log is held back (rad from hanging straight down) and where its catch rope is staked.
+ */
+export type TrapSite = { x: number; z: number; top: number; nx: number; nz: number; yaw: number; wide: number; long: number; under: number; len: number; tilt: number; stake: [number, number, number] };
+
+/** Ruin s's log trap, or null. */
+export function trapOf(s: RuinSite): TrapSite | null {
+  const T = TRAP, yaw = s.boxes[0].yaw, cs = Math.cos(yaw), sn = Math.sin(yaw), g = gateGap(s), h = T.thick / 2;
+  // (from a row's line to the stake: the far row's line, less its pillars' half and `short`)
+  const reach = 2 * s.boxes[0].hz - 2.2 - 0.6 - T.short;
+  const at = (u: number, v: number): [number, number] => [s.x + cs * u + sn * v, s.z - sn * u + cs * v];
+  const clear = (u: number, v: number, y: number) => {
+    const [x, z] = at(u, v);
+    return !s.boxes.some((b, i) => { if (i === 0) return false; const [bu, bv] = toBoxLocal(b, x, z); return Math.abs(bu) < b.hx + 0.2 && Math.abs(bv) < b.hz + 0.2 && Math.abs(y - b.y) < b.hy + 0.2; });
+  };
+  // (its lintels are its only boxes 0.45 m high and 0.7 m deep)
+  const lintels = s.boxes.filter((b) => b.hy === 0.45 && b.hz === 0.7).map((b) => {
+    const dx = b.x - s.x, dz = b.z - s.z;
+    return { u: cs * dx - sn * dz, v: sn * dx + cs * dz, wide: 2 * (b.hx - 0.7) - 1.2, under: b.y - b.hy };
+  }).filter((l) => !g || Math.abs(l.v - g.v) > 0.01 || Math.abs(l.u - (g.ua + g.ub) / 2) > 0.01);
+  lintels.sort((a, b) => (a.v < 0 ? 0 : 1) - (b.v < 0 ? 0 : 1) || Math.abs(a.u) - Math.abs(b.u));
+  for (const l of lintels) {
+    const k = l.v < 0 ? 1 : -1, len = l.under - s.top - T.rest - h, long = l.wide - 2 * T.clear;
+    for (let deg = T.tilt[1]; deg >= T.tilt[0]; deg--) {
+      const t = deg * Math.PI / 180, lv = len * Math.sin(t), ly = l.under - len * Math.cos(t) - h;
+      const a = reach - lv - h, b = ly - (s.top + T.stake);
+      if (a <= 0 || a < T.hold * Math.tan(t) * b) continue;
+      // (the catch rope, then the log's ends and middle through its swing, clear of the ruin's stones)
+      let ok = true;
+      for (let i = 1; i < 24 && ok; i++) ok = clear(l.u, l.v + k * (lv + h + a * i / 24), ly - b * i / 24);
+      for (let i = 0; i <= 16 && ok; i++) {
+        const th = t * (1 - 2 * i / 16);
+        for (const du of [-long / 2, 0, long / 2]) ok &&= clear(l.u + du, l.v + k * len * Math.sin(th), l.under - len * Math.cos(th) - h);
+      }
+      if (!ok) break;
+      const [x, z] = at(l.u, l.v), [sx, sz] = at(l.u, l.v + k * (lv + h + a));
+      return { x, z, top: s.top, nx: k * sn, nz: k * cs, yaw, wide: l.wide, long, under: l.under, len, tilt: t, stake: [sx, s.top + T.stake, sz] };
+    }
+  }
+  return null;
+}
+
 type Known = { b: RockBody; out: boolean; gone?: boolean; dropped?: boolean; at?: readonly [number, number] }; // out: taken out by near() (so near() brings it back); gone: sunk, for good; dropped: sank here, only its owner's word brings it back; at: where it is from (a rope bridge's middle, so its planks come and go together)
 const SURF: [number, number] = [0, 0];
 
@@ -226,9 +282,10 @@ export class Props {
    * world; `tie`: of each rope of a bridge's planks; `gear`: of each lift's two links, a's hinge to b's (b turning k
    * times as far, the same way for k < 0), and its drum's to its platform's slider (`rack`: k m for each rad);
    * `cable`: of each zipline's trolley, to run it along its cable; `hoist`: of each counterweight lift's rope; `stick`:
-   * of each watchtower's lashing, a and b held at the world point `at` till held past `strength` N.
+   * of each watchtower's lashing, a and b held at the world point `at` till held past `strength` N; `trap`: of each log
+   * trap's log, its catch rope (told to `tie` too, as its two hanging ropes are) and its place.
    */
-  constructor(private seed: number, private pin?: (b: RockBody, p: Pin) => void, private tie?: (r: Rope) => void, private gear?: (a: RockBody, b: RockBody, k: number, rack: boolean) => void, private cable?: (b: RockBody, c: Cable) => void, private hoist?: (r: Pulley) => void, private stick?: (a: RockBody, b: RockBody, strength: number, at: readonly [number, number, number]) => void) {}
+  constructor(private seed: number, private pin?: (b: RockBody, p: Pin) => void, private tie?: (r: Rope) => void, private gear?: (a: RockBody, b: RockBody, k: number, rack: boolean) => void, private cable?: (b: RockBody, c: Cable) => void, private hoist?: (r: Pulley) => void, private stick?: (a: RockBody, b: RockBody, strength: number, at: readonly [number, number, number]) => void, private trap?: (b: RockBody, r: Rope, t: TrapSite) => void) {}
 
   /** Where watchtower part b's tower stands, and its reach (RockBodies.anchor's); null if b is none. */
   standsAt(b: RockBody): readonly [number, number, number] | null { return this.stands.get(b) ?? null; }
@@ -251,6 +308,9 @@ export class Props {
       const dx = ix - GATE.from + DRAW.from;
       this.make(dx, iz, true); this.make(dx, iz + 1, true);
       this.make(dx - DRAW.from + PLATE.from, iz / 2, true);
+      // (its log trap: named apart west of x = 0)
+      const tx = Math.floor(r.x / RUINS.cell);
+      if (tx >= -32768 && tx < 32768) this.make(TRAP.from + 32768 + tx, iz / 2, true);
     }
     const c = WHEEL.cell, d = PROPS.in + WHEEL.r;
     // shortcut: none west of x = 0 (a negative cell's name would fall among DRAW's), as gates; name them apart if the world goes there
@@ -323,6 +383,7 @@ export class Props {
   private build(ix: number, iz: number, out: boolean): Known | null {
     if (ix >= HOIST.to) return null;
     if (ix < TOWER.to) return ix >= TOWER.from ? this.towerPiece(ix, iz, out) : null;
+    if (ix < TRAP.to) return this.trapLog(ix, iz, out);
     if (ix >= HOIST.from) return this.hoistPart(ix, iz, out);
     if (ix >= ZIP.from) return this.zipPart(ix, iz, out);
     if (ix >= ROPE.from) return this.plank(ix, iz, out);
@@ -712,6 +773,24 @@ export class Props {
       this.stick?.(o.b, b, T.lash, k === 4 ? [px, s.deck, pz] : Math.hypot(e1[0] - px, e1[2] - pz) < Math.hypot(e2[0] - px, e2[2] - pz) ? e1 : e2);
     }
     return { b, out, at: [s.x, s.z] };
+  }
+
+  /** The log of the log trap of the ruin in cell (ix − TRAP.from − 32768, iz), held back where it hangs from its two ropes and its catch rope; or null. */
+  private trapLog(ix: number, iz: number, out: boolean): Known | null {
+    const T = TRAP, s = siteInCell(ix - T.from - 32768, iz, this.seed), t = s && trapOf(s);
+    if (!t) return null;
+    const h = T.thick / 2, lv = t.len * Math.sin(t.tilt), cs = Math.cos(t.yaw), sn = Math.sin(t.yaw), e = t.long / 2 - T.inset;
+    const b = looseBody(PROP_TIER, ix, iz, 8, T.size, Math.floor(hash01(ix, iz, this.seed + 23002) * 2 ** 32), t.long / T.size, T.thick / T.size, T.thick / T.size);
+    b.x = t.x + t.nx * lv; b.y = t.under - t.len * Math.cos(t.tilt) - h; b.z = t.z + t.nz * lv;
+    b.qy = Math.sin(t.yaw / 2); b.qw = Math.cos(t.yaw / 2);
+    movedRock(b);
+    // (each end from the lintel's underside straight over it when hanging; the catch rope from its inner face, its own ±z)
+    for (const k of [-1, 1]) this.tie?.({ a: null, pa: [t.x + cs * k * e, t.under, t.z - sn * k * e], b, pb: [k * e, h, 0], len: t.len });
+    const pb: [number, number, number] = [0, 0, h * Math.round(t.nx * sn + t.nz * cs)], [qx, qy, qz] = turned(b, pb);
+    const r: Rope = { a: null, pa: t.stake, b, pb, len: Math.hypot(t.stake[0] - qx, t.stake[1] - qy, t.stake[2] - qz) };
+    this.tie?.(r);
+    this.trap?.(b, r, t);
+    return { b, out };
   }
 
   /** A rope from pa of a (null: the world) to pb of b, as long as it is between them now, across gap `gap` of its bridge. */

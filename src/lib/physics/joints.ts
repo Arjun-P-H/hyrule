@@ -277,13 +277,13 @@ export class Joints {
   }
 
   /**
-   * The rope there to be seen (one spanning one gap of its bridge) nearest the stroke (x0, y0, z0)–(x1, y1, z1) as
-   * it lies now, if within `rad` m of it; else null.
+   * The rope there to be seen (one spanning one gap of its bridge, or one of no bridge: a log trap's) nearest the
+   * stroke (x0, y0, z0)–(x1, y1, z1) as it lies now, if within `rad` m of it; else null.
    */
   ropeAt(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, rad: number): Rope | null {
     let best: Rope | null = null, bd = rad;
     for (const { r } of this.ropes) {
-      if (!r.gaps || r.gaps[0] !== r.gaps[1]) continue;
+      if (r.gaps && r.gaps[0] !== r.gaps[1]) continue;
       const p = r.a ? turned(r.a, r.pa) : r.pa, q = turned(r.b, r.pb);
       const d = segments(x0, y0, z0, x1, y1, z1, p[0], p[1], p[2], q[0], q[1], q[2]);
       if (d < bd) { bd = d; best = r; }
