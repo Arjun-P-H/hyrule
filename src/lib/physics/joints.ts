@@ -58,10 +58,25 @@ export function turned(b: Pick<RockBody, 'x' | 'y' | 'z' | 'qx' | 'qy' | 'qz' | 
   return [b.x + x + b.qw * tx + b.qy * tz - b.qz * ty, b.y + y + b.qw * ty + b.qz * tx - b.qx * tz, b.z + z + b.qw * tz + b.qx * ty - b.qy * tx];
 }
 
+/** The turn a then b (quaternions x, y, z, w), into out[o..o+3]. */
+function twist(ax: number, ay: number, az: number, aw: number, bx: number, by: number, bz: number, bw: number, out: number[] | Float64Array, o: number): void {
+  out[o] = aw * bx + ax * bw + ay * bz - az * by;
+  out[o + 1] = aw * by - ax * bz + ay * bw + az * bx;
+  out[o + 2] = aw * bz + ax * by - ay * bx + az * bw;
+  out[o + 3] = aw * bw - ax * bx - ay * by - az * bz;
+}
+
+/** Wheel w's place and turn in deck a's own frame, into r (7 numbers). */
+function onDeck(a: RockBody, w: RockBody, r: number[]): void {
+  const p = turned({ x: 0, y: 0, z: 0, qx: -a.qx, qy: -a.qy, qz: -a.qz, qw: a.qw }, [w.x - a.x, w.y - a.y, w.z - a.z]);
+  r[0] = p[0]; r[1] = p[1]; r[2] = p[2];
+  twist(-a.qx, -a.qy, -a.qz, a.qw, w.qx, w.qy, w.qz, w.qw, r, 3);
+}
+
 export class Joints {
   private pairs: Pair[] = [];
-  /** Per object with wheels on it: the handle its wheels were set on (−1: none), the wheels in order and where each is, and whether they changed since. */
-  private decks = new Map<RockBody, { h: number; on: RockBody[]; at: WheelAt[]; changed: boolean }>();
+  /** Per object with wheels on it: the handle its wheels were set on (−1: none), the wheels in order and where each is, each one's pose on it when last put (onDeck), and whether they changed since. */
+  private decks = new Map<RockBody, { h: number; on: RockBody[]; at: WheelAt[]; rel: number[][]; changed: boolean }>();
   private lifted: RockBody[] = [];
   private pins: Array<{ b: RockBody; p: Pin; j: number; hb: number; at: number; s: number[] }> = [];
   private ropes: Array<{ r: Rope; j: number; ha: number; hb: number; f: number }> = [];
@@ -83,8 +98,10 @@ export class Joints {
     if (a === b || this.pairs.some((p) => (p.a === a && p.b === b) || (p.a === b && p.b === a))) return false;
     this.pairs.push({ a, b, kind, j: -1, ha: -1, hb: -1, f: 0 });
     if (kind === 'wheel') {
-      const d = this.decks.get(a) ?? this.decks.set(a, { h: -1, on: [], at: [], changed: true }).get(a)!;
-      d.on.push(b); d.at.push(w!); d.changed = true;
+      const d = this.decks.get(a) ?? this.decks.set(a, { h: -1, on: [], at: [], rel: [], changed: true }).get(a)!;
+      const r: number[] = [];
+      onDeck(a, b, r);
+      d.on.push(b); d.at.push(w!); d.rel.push(r); d.changed = true;
       this.rocks.mount(b, a);
     }
     return true;
@@ -313,7 +330,20 @@ export class Joints {
         if (!d.on.length) { if (h >= 0) this.world.unwheel(h); this.decks.delete(a); continue; }
         if (h >= 0) { this.world.addWheels(h, d.at); this.world.drive(h, 0, this.friction / WHEEL.brake, 0); }
       }
-      if (h < 0 || !this.world.isActive(h)) continue;
+      // (no body, beyond play: another player's word moves the deck alone, and its wheels go with it as they last lay on it)
+      // shortcut: they do not turn as it goes, upgrade if a cart rolling beyond play is ever seen close enough to tell
+      if (h < 0) {
+        for (let i = 0; i < d.on.length; i++) {
+          const w = d.on[i], r = d.rel[i], p = turned(a, [r[0], r[1], r[2]]);
+          w.x = p[0]; w.y = p[1]; w.z = p[2];
+          twist(a.qx, a.qy, a.qz, a.qw, r[3], r[4], r[5], r[6], WP, 0);
+          w.qx = WP[0]; w.qy = WP[1]; w.qz = WP[2]; w.qw = WP[3];
+          w.vx = a.vx; w.vy = a.vy; w.vz = a.vz;
+          movedRock(w);
+        }
+        continue;
+      }
+      if (!this.world.isActive(h)) continue;
       let locked = true;
       for (let i = 0; i < d.on.length && locked; i++) locked = this.world.spin(h, i) === 0;
       this.world.drive(h, 0, locked && Math.hypot(a.vx, a.vz) > ROLLS ? 0 : this.friction / WHEEL.brake, 0);
@@ -322,6 +352,7 @@ export class Joints {
         w.x = P[0]; w.y = P[1]; w.z = P[2]; w.qx = P[3]; w.qy = P[4]; w.qz = P[5]; w.qw = P[6];
         w.vx = a.vx; w.vy = a.vy; w.vz = a.vz;
         movedRock(w);
+        onDeck(a, w, d.rel[i]);
       }
     }
   }
@@ -329,7 +360,7 @@ export class Joints {
   /** Wheel b off a's wheels: a barrel of its own again. */
   private unwheel(a: RockBody, b: RockBody): void {
     const d = this.decks.get(a)!, i = d.on.indexOf(b);
-    d.on.splice(i, 1); d.at.splice(i, 1); d.changed = true;
+    d.on.splice(i, 1); d.at.splice(i, 1); d.rel.splice(i, 1); d.changed = true;
     this.rocks.mount(b, null);
   }
 

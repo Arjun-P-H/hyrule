@@ -264,6 +264,47 @@ test('it is sent part by part and then its joints; a player who hears that has a
   ses.dispose();
 });
 
+test("another player's cart beyond this player's play goes where its owner's word puts its deck, its wheels with it", async () => {
+  const first = await carted();
+  first.ses.outgoing(1e6);
+  expect(first.ses.cart(hero(1))).toBe(true);
+  const heard = first.ses.outgoing(2e6).map((d) => [...d]);
+  await step(first.ses, 5); await rested(first.ses, first.parts);
+  const rest = first.parts.map((b) => [ROCK_MSG.state, b.tier, b.ix + 1, b.iz, 2, b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 0, 0, 0, 0, 0, 0]);
+  first.ses.dispose();
+
+  // (this player 300 m off: none of it has an engine body here)
+  resetRocks();
+  const fx = F.x + 300, fy = E(fx, F.z) + PLAYER.groundBias;
+  const ses = new PhysicsSession(J, SEED, async (x0, z0, n, s, oy) => sampleWindow(E, x0, z0, n, s, oy), fx, fy, F.z);
+  const away = async (n: number) => {
+    for (let i = 0; i < n; i++) {
+      ses.frame(DT, fx, fy, F.z);
+      const free = freeRocks();
+      for (let k = free.length - 1; k >= 0; k--) if (free[k].state === 'flying' || free[k].state === 'rolling') ses.stepRock(free[k], DT);
+      await Promise.resolve();
+    }
+  };
+  await away(60);
+  for (const d of heard) { const e = [...d]; e[2] += 1; if (e[4] >= 4) e[6] += 1; ses.receive(e); }
+  for (const d of rest) ses.receive(d);
+  await away(10);
+  const theirs = freeRocks().filter((b) => b.tier === PROP_TIER && b.ix === rest[0][2]), deck = theirs.find((b) => b.iz === 1)!, wheels = theirs.filter((b) => b.iz >= 2 && b.iz <= 5);
+  expect(onWheels(ses, deck).length).toBe(4);
+  expect(body(ses, deck)).toBeUndefined();
+  const from = along(deck), gaps = wheels.map((w) => [w.x - deck.x, w.y - deck.y, w.z - deck.z]);
+  // (its owner's word ten times a second: the deck rolling 3 m along at 1.5 m/s)
+  const d0 = rest.find((d) => d[3] === 1)!;
+  for (let k = 1; k <= 20; k++) {
+    const e = [...d0]; e[4] = 1; e[5] += SX * 0.15 * k; e[7] += CZ * 0.15 * k; e[12] = SX * 1.5; e[14] = CZ * 1.5;
+    ses.receive(e);
+    await away(6);
+  }
+  expect(along(deck) - from).toBeCloseTo(3, 5);
+  wheels.forEach((w, i) => expect(Math.hypot(w.x - deck.x - gaps[i][0], w.y - deck.y - gaps[i][1], w.z - deck.z - gaps[i][2])).toBeLessThan(0.01));
+  ses.dispose();
+});
+
 test('let fall 4 m no part breaks; a gust sends it further than a crate and not out of play', async () => {
   const { ses, parts, deck } = await carted();
   for (const b of parts) let_go(b, b.x, b.y + 4, b.z);

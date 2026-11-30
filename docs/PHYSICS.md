@@ -477,6 +477,11 @@ Rulings (2026-11-30, the cart moved onto the engine's wheels):
   river and threw them in. Cost: the lift is at the deck's middle, not at its corners as four floating wheels' was.
 - It is lighter, 392 kg (deck 320, board 72) against 562: the engine's wheels have no mass. Cost: a gust sends it less
   far than before (fewer bodies to blow), and a yank flung it at 23 m/s, hence the 20 m/s rule in "Hauling".
+- A deck with no body (beyond this game's play, as another player's cart far off is) carries its wheels as they last
+  lay on it (`Joints.ride`): only the deck is sent while it moves, and the wheels were put only from its engine wheels,
+  so on the far player's screen they stayed where the cart was made (4.28 m behind in the check below). Cost: there they
+  do not turn as it goes; at rest they sit about 0.06 m from where the owner's engine has them (the owner's sag on its
+  springs, not sent).
 
 Measured, the tests: shoved at 3 m/s it rolls 2.49 m, wheel 0 turning 8.07 rad (8.31 for the distance at 0.3 m); walked
 into for 3 s it goes 4.30 m and 0.84 m more after the hero stops; a gust from 2 m behind sends it 6.46 m. (With hinged
@@ -486,9 +491,10 @@ Measured, the cost (`frame()` and the game's step of its rocks, the median of 30
 a script against the same tree with `HEAD`'s five physics files, two A/Bs): a cart at rest +11–13 µs a frame (hinged:
 +8); hauled at 2.5 m/s +98–103 µs (hinged: +225); 7 engine bodies in all against 11.
 
-Measured, the real game, with the hinged wheels (not run again since; `bun bench/physicsSync.ts --cart`, two players,
-land of slope 0.05 at most, 99 m from the camp, one run): 6 parts on both screens, the deck 0.09 m from its place; walked into for 3 s the deck went 4.54 m,
-its parts 0.000 m against it, the other player's parts 0.000 m from this one's.
+Measured, the real game (`bun bench/physicsSync.ts --cart`, two players, land of slope 0.05 at most, 99 m from the
+camp, the other player at the spawn, 3 runs): 6 parts on both screens, the deck 0.03–0.04 m from its place, the other
+player's parts 0.057 m at most from this one's; walked into for 3 s the deck went 4.23–4.34 m, its parts 0.000 m against
+it, the other player's parts 0.060–0.061 m from this one's. (Hinged, one run: 4.54 m, 0.000 m and 0.000 m.)
 
 Not built: a seat, shafts and a harness (a horse draws it by a rope, "Hauling"), parts to build one's own from. On a
 slope under 0.3 it rolls off by itself (the camp stands on such a slope). Design:
