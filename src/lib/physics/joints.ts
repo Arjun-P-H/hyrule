@@ -128,20 +128,21 @@ export class Joints {
     return n && n.j >= 0 && this.world.joined(n.j) ? n.j : -1;
   }
 
-  /** The trolley whose cable passes within `rad` m of the stroke (x0, y0, z0)–(x1, y1, z1), its cable gone for good; else null. */
-  uncable(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, rad: number): RockBody | null {
+  /** The trolley whose cable passes within `rad` m of the stroke (x0, y0, z0)–(x1, y1, z1), its cable and where it was
+   *  cut, the cable gone for good; else null. */
+  uncable(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, rad: number): { b: RockBody; c: Cable; at: [number, number, number] } | null {
+    const on = [0], y = (c: Cable, t: number) => c.y1 + (c.y2 - c.y1) * t - 4 * c.sag * t * (1 - t);
     for (let i = 0; i < this.cables.length; i++) {
       const n = this.cables[i], c = n.c;
       // (the sagging cable as 16 straight pieces: ≤ 2 cm off it at its 1 % sag)
-      let hit = false;
-      for (let k = 0; k < 16 && !hit; k++) {
-        const t = k / 16, u = (k + 1) / 16, at = (t: number) => c.y1 + (c.y2 - c.y1) * t - 4 * c.sag * t * (1 - t);
-        hit = segments(x0, y0, z0, x1, y1, z1, c.x1 + (c.x2 - c.x1) * t, at(t), c.z1 + (c.z2 - c.z1) * t, c.x1 + (c.x2 - c.x1) * u, at(u), c.z1 + (c.z2 - c.z1) * u) <= rad;
+      for (let k = 0; k < 16; k++) {
+        const t = k / 16, u = (k + 1) / 16;
+        if (segments(x0, y0, z0, x1, y1, z1, c.x1 + (c.x2 - c.x1) * t, y(c, t), c.z1 + (c.z2 - c.z1) * t, c.x1 + (c.x2 - c.x1) * u, y(c, u), c.z1 + (c.z2 - c.z1) * u, on) > rad) continue;
+        if (n.j >= 0) this.world.unjoin(n.j);
+        this.cables.splice(i, 1);
+        const s = (k + on[0]) / 16;
+        return { b: n.b, c, at: [c.x1 + (c.x2 - c.x1) * s, y(c, s), c.z1 + (c.z2 - c.z1) * s] };
       }
-      if (!hit) continue;
-      if (n.j >= 0) this.world.unjoin(n.j);
-      this.cables.splice(i, 1);
-      return n.b;
     }
     return null;
   }
@@ -157,16 +158,22 @@ export class Joints {
     return n && n.j >= 0 && this.world.joined(n.j) ? n.j : -1;
   }
 
-  /** The first object (a lift's deck) of the pulley whose rope passes within `rad` m of the stroke, its rope gone for good; else null. */
-  unpulley(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, rad: number): RockBody | null {
+  /** The pulley (a lift's) whose rope passes within `rad` m of the stroke, where it was cut and how much rope is left
+   *  from there to its first object and to its second, the rope gone for good; else null. */
+  unpulley(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, rad: number): { p: Pulley; at: [number, number, number]; left: number; right: number } | null {
+    const on = [0];
     for (let i = 0; i < this.pulleys.length; i++) {
-      const n = this.pulleys[i], { a, b, fa, fb } = n.p, pa = turned(a, n.p.pa), pb = turned(b, n.p.pb);
+      const n = this.pulleys[i], { a, b, fa, fb } = n.p;
       // (its three straight runs: up from the deck, across between the wheels, down to the weight)
-      const hit = segments(x0, y0, z0, x1, y1, z1, ...pa, ...fa) <= rad || segments(x0, y0, z0, x1, y1, z1, ...fa, ...fb) <= rad || segments(x0, y0, z0, x1, y1, z1, ...fb, ...pb) <= rad;
-      if (!hit) continue;
-      if (n.j >= 0) this.world.unjoin(n.j);
-      this.pulleys.splice(i, 1);
-      return a;
+      const run = [turned(a, n.p.pa), fa, fb, turned(b, n.p.pb)], len = [0, 1, 2].map((k) => Math.hypot(run[k + 1][0] - run[k][0], run[k + 1][1] - run[k][1], run[k + 1][2] - run[k][2]));
+      for (let k = 0; k < 3; k++) {
+        const [p, q] = [run[k], run[k + 1]];
+        if (segments(x0, y0, z0, x1, y1, z1, p[0], p[1], p[2], q[0], q[1], q[2], on) > rad) continue;
+        if (n.j >= 0) this.world.unjoin(n.j);
+        this.pulleys.splice(i, 1);
+        const t = on[0], left = len.slice(0, k).reduce((s, l) => s + l, 0) + t * len[k];
+        return { p: n.p, at: [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t], left, right: len[0] + len[1] + len[2] - left };
+      }
     }
     return null;
   }
@@ -470,8 +477,8 @@ function sag(out: number[], x1: number, y1: number, z1: number, x2: number, y2: 
   }
 }
 
-/** The least distance between the segments p0–p1 and q0–q1. */
-export function segments(px: number, py: number, pz: number, qx: number, qy: number, qz: number, rx: number, ry: number, rz: number, sx: number, sy: number, sz: number): number {
+/** The least distance between the segments p0–p1 and q0–q1 (`on`: on[0] set to how far along q0–q1 the nearest point is, 0 to 1). */
+export function segments(px: number, py: number, pz: number, qx: number, qy: number, qz: number, rx: number, ry: number, rz: number, sx: number, sy: number, sz: number, on?: number[]): number {
   const ux = qx - px, uy = qy - py, uz = qz - pz, vx = sx - rx, vy = sy - ry, vz = sz - rz, wx = px - rx, wy = py - ry, wz = pz - rz;
   const a = ux * ux + uy * uy + uz * uz, b = ux * vx + uy * vy + uz * vz, c = vx * vx + vy * vy + vz * vz;
   const d = ux * wx + uy * wy + uz * wz, e = vx * wx + vy * wy + vz * wz, den = a * c - b * b;
@@ -480,5 +487,6 @@ export function segments(px: number, py: number, pz: number, qx: number, qy: num
   let s = den > 1e-12 ? cl((b * e - c * d) / den) : 0;
   let t = c > 1e-12 ? (b * s + e) / c : 0;
   if (t < 0 || t > 1) { t = cl(t); s = a > 1e-12 ? cl((b * t - d) / a) : 0; }
+  if (on) on[0] = t;
   return Math.hypot(wx + s * ux - t * vx, wy + s * uy - t * vy, wz + s * uz - t * vz);
 }

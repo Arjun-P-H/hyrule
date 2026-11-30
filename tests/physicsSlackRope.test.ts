@@ -110,3 +110,59 @@ test('taken out, its handle is given out again and the engine has its memory bac
   expect(w.memoryUsed() - m0).toBeLessThan(1024);
   w.dispose();
 });
+
+test('one end loose, it hangs straight down from its held end, as long as it is', () => {
+  const w = new PhysicsWorld(J, G);
+  floor(w);
+  const r = w.addRope(2, 4, 0, 3, 0, 1.5, 3, 0, true);
+  run(w, 240);
+  const p = points(w, r), n = p.length;
+  console.log(`a 2 m rope let hang from 3 m up: its loose end at ${p[n - 3].toFixed(3)}, ${p[n - 2].toFixed(3)}, ${p[n - 1].toFixed(3)}, ${length(p).toFixed(3)} m along it`);
+  expect([p[0], p[1], p[2]]).toEqual([0, 3, 0]);
+  for (let i = 0; i < n; i += 3) { expect(Math.abs(p[i])).toBeLessThan(0.02); expect(Math.abs(p[i + 2])).toBeLessThan(0.02); }
+  expect(Math.abs(p[n - 2] - 1)).toBeLessThan(0.04);
+  expect(Math.abs(length(p) - 2)).toBeLessThan(0.04);
+  w.dispose();
+});
+
+test('one end loose and longer than the drop, it lies on the land from under its held end', () => {
+  const w = new PhysicsWorld(J, G);
+  floor(w);
+  const r = w.addRope(3, 6, 0, 1, 0, 2.8, 1, 0, true);
+  run(w, 300);
+  const p = points(w, r);
+  let touching = 0;
+  for (let i = 1; i < p.length; i += 3) { expect(p[i]).toBeGreaterThan(-0.005); if (p[i] < 0.05) touching++; }
+  console.log(`a 3 m rope let hang from 1 m up: ${touching} of ${p.length / 3} points on the ground, ${length(p).toFixed(3)} m along it`);
+  expect(touching).toBeGreaterThanOrEqual(3);
+  expect(Math.abs(length(p) - 3)).toBeLessThan(0.09);
+  w.dispose();
+});
+
+test('held, a rope with a loose end has only its held end moved: the loose one goes where the rope takes it', () => {
+  const w = new PhysicsWorld(J, G);
+  const r = w.addRope(2, 4, 0, 3, 0, 0, 1, 0, true);
+  run(w, 60);
+  for (let i = 1; i <= 30; i++) { w.holdRope(r, i * 0.02, 3, 0, 50, 50, 50, DT); w.advance(DT); }
+  const p = points(w, r), n = p.length;
+  expect(p[0]).toBeCloseTo(0.6, 3);
+  expect(Math.hypot(p[n - 3] - p[0], p[n - 2] - p[1], p[n - 1] - p[2])).toBeLessThanOrEqual(2.01);
+  expect(p[n - 2]).toBeLessThan(3);
+  w.dispose();
+});
+
+test('past the land\'s window a rope comes to rest on the land it is told of there, and sleeps', () => {
+  const w = new PhysicsWorld(J, G);
+  // (no window: all of it is past it)
+  w.beyond = (x) => 0.5 + 0.1 * x;
+  const r = w.addRope(4, 8, 0, 3, 0, 3, 3, 0, true);
+  run(w, 600);
+  const p = points(w, r);
+  let resting = 0;
+  for (let i = 3; i < p.length; i += 3) { const g = 0.5 + 0.1 * p[i]; expect(p[i + 1]).toBeGreaterThan(g - 0.005); if (p[i + 1] < g + 0.05) resting++; }
+  console.log(`a 4 m rope from 3 m over land 0.5 m up, past the window: ${resting} of ${p.length / 3 - 1} points on it, ${length(p).toFixed(3)} m along it, awake ${w.ropeAwake(r)}`);
+  expect(resting).toBeGreaterThanOrEqual(3);
+  expect(Math.abs(length(p) - 4)).toBeLessThan(0.12);
+  expect(w.ropeAwake(r)).toBe(false);
+  w.dispose();
+});

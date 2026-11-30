@@ -23,6 +23,7 @@ import { Forces } from './forces';
 import { Banners } from './banners';
 import { Trebuchets } from './trebuchets';
 import { Balls } from './balls';
+import { Hanging } from './hanging';
 import { Pots } from './pots';
 import { portalPass, type PortalPair } from './portalPass';
 import { PROP_TIER, ROCK_PROP_KIND } from '../rocks/tiers';
@@ -153,6 +154,7 @@ export class PhysicsSession {
   private banners: Banners;
   private trebs: Trebuchets;
   private balls: Balls;
+  private hanging: Hanging;
   private pots: Pots;
   private wagons: Wagons;
   /** The wagons moving this frame (x, z pairs). */
@@ -322,6 +324,8 @@ export class PhysicsSession {
     this.banners = new Banners(this.world, seed);
     this.trebs = new Trebuchets(this.world, seed);
     this.balls = new Balls(this.world, seed);
+    this.hanging = new Hanging(this.world);
+    this.world.beyond = (x, z) => elevation(x, z, seed, 0);
     this.pots = new Pots(this.world, seed);
     this.wagons = new Wagons(this.world, seed);
     // (what the hero stands on, another player's object and a limp body pass)
@@ -464,7 +468,8 @@ export class PhysicsSession {
    * Each frame, every rope there to be seen into ropeLines (docs/PHYSICS.md, "Ropes drawn"): the joints' (bridges,
    * ziplines, counterweight lifts), the haul rope (the engine's rope from the hauler's middle, where it is tied, to the
    * board's: it hangs, swings and lies on the land; its ends drawn where they are now, and held there for the next
-   * steps) and each gear lift's, from the top of its drum to its platform's near edge.
+   * steps), each cut rope's hanging halves (Hanging) and each gear lift's, from the top of its drum to its platform's
+   * near edge.
    * shortcut: a lift's rope runs straight from the drum to the platform (no sheave over it), add a frame and a sheave if it should read as hoisting.
    */
   private drawRopes(dt: number): void {
@@ -479,6 +484,7 @@ export class PhysicsSession {
       for (let i = 0; i < 3 * n - 3; i += 3) ropeLines.push(p[i], p[i + 1], p[i + 2], p[i + 3], p[i + 4], p[i + 5]);
       w.holdRope(this.heldRope, a.x, a.y, a.z, x, y, z, dt);
     }
+    this.hanging.draw(dt);
     for (const g of this.lifts.values()) {
       const { drum, deck } = g;
       if (!deck) continue;
@@ -1115,12 +1121,23 @@ export class PhysicsSession {
     if (!r?.gaps) {
       // (or a zipline's cable: its trolley falls, the hero hung from it with it)
       // shortcut: the others are not told, and a cut cable (or lift rope) is whole again in a new session (the seed changed, back from the clouds); send it if cuts should be seen
-      const b = this.stuck.uncable(x0, y0, z0, x1, y1, z1, CUT.rad);
-      if (b && this.ride?.b === b) this.letGo(this.ride.hero);
+      // (each half left hanging from its post, a lift rope's from its deck and its weight)
+      const u = this.stuck.uncable(x0, y0, z0, x1, y1, z1, CUT.rad);
+      if (u) {
+        const { c, at: [x, y, z] } = u;
+        if (this.ride?.b === u.b) this.letGo(this.ride.hero);
+        this.hanging.add(null, [c.x1, c.y1, c.z1], Math.hypot(x - c.x1, y - c.y1, z - c.z1), x, y, z);
+        this.hanging.add(null, [c.x2, c.y2, c.z2], Math.hypot(c.x2 - x, c.y2 - y, c.z2 - z), x, y, z);
+      }
       // (or a counterweight lift's rope: its deck sinks to its foot, its weight drops to its own)
-      const d = b ? null : this.stuck.unpulley(x0, y0, z0, x1, y1, z1, CUT.rad), g = d && this.hoists.get(d);
+      const d = u ? null : this.stuck.unpulley(x0, y0, z0, x1, y1, z1, CUT.rad), g = d && this.hoists.get(d.p.a);
       if (g) { g.go = false; g.j = -1; }
-      return torn || b !== null || d !== null;
+      if (d) {
+        const { p, at: [x, y, z] } = d;
+        this.hanging.add(p.a, p.pa, d.left, x, y, z);
+        this.hanging.add(p.b, p.pb, d.right, x, y, z);
+      }
+      return torn || u !== null || d !== null;
     }
     this.cutAt(r.b, r.gaps[0], true);
     return true;

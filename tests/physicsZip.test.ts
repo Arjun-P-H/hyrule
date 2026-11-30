@@ -6,7 +6,7 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import { DEFAULT_SEED as SEED, PLAYER } from '../src/lib/constants';
 import { PHYS, PhysicsWorld, loadJolt, type JoltModule } from '../src/lib/physics/world';
 import { elevation, waterLevel } from '../src/lib/terrainMath';
-import { freeRocks, resetRocks, type RockBody } from '../src/lib/rocks/field';
+import { freeRocks, resetRocks, ropeLines, type RockBody } from '../src/lib/rocks/field';
 import { PROP_TIER } from '../src/lib/rocks/tiers';
 import { sampleWindow } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
@@ -118,6 +118,20 @@ describe('a zipline in the land', () => {
 });
 
 /** The cable's point at t (0 at its top, 1 at its foot). */
+/** The rope drawn into ropeLines from (x, y, z) on, piece to piece (its points), and how long it is. */
+const chain = (x: number, y: number, z: number): { p: number[]; len: number } => {
+  const p = [x, y, z];
+  let len = 0;
+  for (let k = 0; k < 200; k++) {
+    let i = 0;
+    while (i < ropeLines.length && Math.hypot(ropeLines[i] - x, ropeLines[i + 1] - y, ropeLines[i + 2] - z) > 0.01) i += 6;
+    if (i >= ropeLines.length) break;
+    len += Math.hypot(ropeLines[i + 3] - x, ropeLines[i + 4] - y, ropeLines[i + 5] - z);
+    x = ropeLines[i + 3]; y = ropeLines[i + 4]; z = ropeLines[i + 5];
+    p.push(x, y, z);
+  }
+  return { p, len };
+};
 const on = (c: Cable, t: number): [number, number, number] => [c.x1 + (c.x2 - c.x1) * t, c.y1 + (c.y2 - c.y1) * t - 4 * c.sag * t * (1 - t), c.z1 + (c.z2 - c.z1) * t];
 type Hero = { x: number; y: number; z: number; yaw: number; vx: number; vy: number; vz: number; clinging: boolean; move: string };
 
@@ -199,6 +213,24 @@ describe('riding a zipline', () => {
     const y0 = trolley.y;
     await run(60);
     expect(trolley.y).toBeLessThan(y0 - 2);
+  });
+
+  test('cut, the cable hangs in two from its posts, each half as long as its part of it, down to the land and along it', async () => {
+    const { ses, run, c } = await atZip();
+    const [mx, my, mz] = on(c, 0.3), L = Math.hypot(c.x2 - c.x1, c.z2 - c.z1), bx = -(c.z2 - c.z1) / L, bz = (c.x2 - c.x1) / L;
+    expect(ses.cut(mx - bx, my, mz - bz, mx + bx, my, mz + bz)).toBe(true);
+    await run(300);
+    const halves = [[chain(c.x1, c.y1, c.z1), Math.hypot(mx - c.x1, my - c.y1, mz - c.z1)], [chain(c.x2, c.y2, c.z2), Math.hypot(c.x2 - mx, c.y2 - my, c.z2 - mz)]] as const;
+    for (const [{ p, len }, d] of halves) {
+      const n = p.length;
+      let under = Infinity;
+      for (let i = 0; i < n; i += 3) under = Math.min(under, p[i + 1] - E(p[i], p[i + 2]));
+      console.log(`a cut ${(L).toFixed(1)} m zipline: a half ${len.toFixed(2)} m long for ${d.toFixed(2)} m of cable, its free end ${(p[n - 2] - E(p[n - 3], p[n - 1])).toFixed(3)} m over the land, its lowest point ${under.toFixed(3)} m`);
+      expect(Math.abs(len - d) / d).toBeLessThan(0.05);
+      expect(under).toBeGreaterThan(-0.05);
+      expect(p[n - 2] - E(p[n - 3], p[n - 1])).toBeLessThan(0.25);
+    }
+    ses.dispose();
   });
 
   test('the action key away from the trolley grabs nothing', async () => {

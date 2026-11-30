@@ -8,7 +8,7 @@ import { PHYS, PhysicsWorld, loadJolt, sampleWindow, type JoltModule } from '../
 import { PhysicsSession } from '../src/lib/physics/session';
 import { PROP_TIER } from '../src/lib/rocks/tiers';
 import { elevation, waterLevel } from '../src/lib/terrainMath';
-import { collideRocks, freeRocks, resetRocks, type RockBody } from '../src/lib/rocks/field';
+import { collideRocks, freeRocks, resetRocks, ropeLines, type RockBody } from '../src/lib/rocks/field';
 import { HOIST, Props, ZIP } from '../src/lib/physics/props';
 import { turned, type Pin, type Pulley } from '../src/lib/physics/joints';
 
@@ -18,6 +18,21 @@ beforeAll(async () => { J = await loadJolt(); });
 const run = (w: PhysicsWorld, n: number) => { for (let i = 0; i < n; i++) w.advance(DT); };
 const pose = new Float64Array(13);
 const y = (w: PhysicsWorld, b: number) => { w.read(b, pose); return pose[1]; };
+
+/** The rope drawn into ropeLines from (x, y, z) on, piece to piece (its points), and how long it is. */
+const chain = (x: number, y: number, z: number): { p: number[]; len: number } => {
+  const p = [x, y, z];
+  let len = 0;
+  for (let k = 0; k < 200; k++) {
+    let i = 0;
+    while (i < ropeLines.length && Math.hypot(ropeLines[i] - x, ropeLines[i + 1] - y, ropeLines[i + 2] - z) > 0.01) i += 6;
+    if (i >= ropeLines.length) break;
+    len += Math.hypot(ropeLines[i + 3] - x, ropeLines[i + 4] - y, ropeLines[i + 5] - z);
+    x = ropeLines[i + 3]; y = ropeLines[i + 4]; z = ropeLines[i + 5];
+    p.push(x, y, z);
+  }
+  return { p, len };
+};
 
 describe('a pulley joint', () => {
   // (a 1000 kg box hung from its top under the wheel at (0, 10, 0), a 216 kg one under (2, 10, 0): rope 4.5 + 4.7 m)
@@ -212,6 +227,22 @@ describe('counterweight lifts in the land', () => {
     expect(deck.y - low).toBeLessThan(0.1);
     expect(weight.y - (wlow - rise)).toBeLessThan(0.1);
     expect(ses.pull(h)).toBe(false);
+    ses.dispose();
+  });
+
+  test('cut, its rope hangs in two from the deck and the weight, as long as it was all told, none of it under the land', async () => {
+    const { ses, run, deck, weight, wheel } = await atLift();
+    const r = parts(...CELL).ropes[0];
+    const mx = (deck.x + weight.x) / 2, mz = (deck.z + weight.z) / 2;
+    expect(ses.cut(mx, wheel + 0.5, mz, mx, wheel - 0.5, mz)).toBe(true);
+    await run(240);
+    const a = chain(...turned(deck, r.pa)), b = chain(...turned(weight, r.pb)), all = r.len + Math.hypot(r.fb[0] - r.fa[0], r.fb[2] - r.fa[2]);
+    let under = Infinity;
+    for (const { p } of [a, b]) for (let i = 0; i < p.length; i += 3) under = Math.min(under, p[i + 1] - E(p[i], p[i + 2]));
+    console.log(`a cut lift rope: ${a.len.toFixed(2)} m from the deck and ${b.len.toFixed(2)} m from the weight, of ${all.toFixed(2)} m, its lowest point ${under.toFixed(3)} m over the land`);
+    expect(Math.min(a.len, b.len)).toBeGreaterThan(1);
+    expect(Math.abs(a.len + b.len - all) / all).toBeLessThan(0.05);
+    expect(under).toBeGreaterThan(-0.05);
     ses.dispose();
   });
 });

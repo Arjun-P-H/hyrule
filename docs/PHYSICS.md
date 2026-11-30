@@ -942,8 +942,8 @@ its motor; 500 joins and unjoins leaked under 4 KB. Placed, about a third of cel
 search is ~4.7 ms a cell, on the main thread, once per cell a session. The first zipline of the seed: the hero hung
 within 0.05 m of 2.1 m under the trolley and went over 3 m along in 1.5 s; rode down no faster than 10.5 m/s and was let
 go within 3 m of the foot, still moving; let go mid-way, the trolley wound back to within 1 m of the top in 20 s; the
-cable cut at 0.6 of the way dropped the trolley over 2 m in 1 s (a stroke 2 m off did nothing). Not run in the real
-game (no bench).
+cable cut at 0.6 of the way dropped the trolley over 2 m in 1 s (a stroke 2 m off did nothing); cut at 0.3, its two
+halves hang from the posts and lie on the land ("Cut ropes left hanging").
 
 Not built:
 
@@ -991,8 +991,8 @@ Riding (`PhysicsSession`):
 - The hero's weight is on the deck while they stand on it (as on a rope bridge's plank), so the counterweight carries
   both: the motor's force is only half again the hero's weight (about 2.3 kN).
 - `cut(…)`: a stroke within 0.4 m of the rope (its three straight runs) unjoins it (`Joints.unpulley`); the motor
-  can't hold the deck, which sinks to its foot with whoever is on it, and the weight drops to its own. Tried after
-  the ziplines'.
+  can't hold the deck, which sinks to its foot with whoever is on it, and the weight drops to its own; the rope's two
+  halves are left hanging from the deck and the weight ("Cut ropes left hanging"). Tried after the ziplines'.
 
 Measured, the tests (`tests/physicsHoist.test.ts`): a 1000 kg box and a 216 kg one on a pulley moved as far as each
 other (within 0.05 m) with the rope held at its 9.2 m; at ratio 2 the first moved twice as far; joined and unjoined
@@ -1021,7 +1021,9 @@ Every rope the physics holds is drawn, each frame, from where the engine has its
 - **counterweight lifts:** the rope's three straight runs, deck to wheel, wheel to wheel, wheel to weight;
 - **gear lifts:** a straight piece from the drum's top to the platform's near edge;
 - **hauling:** the rope from the hauler's middle to the cart's board, the engine's own rope ("The rope in hand",
-  below).
+  below);
+- **cut ropes:** each half of a cut zipline cable or lift rope, the engine's rope with its cut end loose ("Cut ropes
+  left hanging", below).
 
 `PhysicsSession.drawRopes` (session.ts) gathers them at the end of `frame()` into `ropeLines` (rocks/field.ts) as
 straight pieces, 6 numbers each; `Joints.strands` gives the joints' own. A rope longer than the distance between its
@@ -1042,7 +1044,6 @@ Not built:
 - other players see none of the ropes of objects in their own game that another player is hauling (each game draws
   its own hauler's rope only);
 - a rope bending round a wheel or a drum (the runs meet at the wheels' tops, the lift's rope runs straight);
-- a cut rope's two ends left hanging (it is gone once cut);
 - rope pieces casting shadows the same way: a piece 0.7 m and longer is in the shadow-casting set, a shorter one not.
 
 ### The rope in hand
@@ -1057,7 +1058,7 @@ the queries'), and sleeps once still.
 
 Rulings:
 
-- **Only the rope in hand.** It is the one rope in the game that goes slack in play: a bridge's drawn ropes run plank to
+- **Only the rope in hand** (and a cut rope's halves, below). It is the one whole rope in the game that goes slack in play: a bridge's drawn ropes run plank to
   plank, centimetres long; a zipline's cable is taut with its sag set; the lifts' ropes carry their decks and weights,
   and the gates' closers are springs (pushing as well as pulling), so a soft rope there would be the straight line
   drawn now; a pot's chain is a rigid body on a cone joint and swings already. Cost if wrong: a counterweight lift's
@@ -1092,6 +1093,55 @@ them); let go, it was gone; no page errors. Not seen on screen: at 0.43 m from t
 Cost: one rope held moving over the land's window, 16–19 µs a step (an empty world, about 1 µs), the same with 3 points
 as with 6 (the engine's own cost of a soft body), and only while a rope is in hand. Measured with `bun` on the M1, the
 median of 1200 steps, both orders.
+
+### Cut ropes left hanging
+
+A cut zipline cable or counterweight lift rope (`PhysicsSession.cut`) is not gone: each half is the engine's rope (as
+the rope in hand) tied where the rope was tied and loose at the cut (`addRope(…, loose)`: its last point has mass, and
+`holdRope` holds only the first). `Joints.uncable` and `unpulley` say where the stroke met the rope; `Hanging`
+(hanging.ts) makes the halves, holds their tied ends each frame and draws them into `ropeLines`. They hang, swing, fall
+onto the land and lie along it, and sleep once still, there for the rest of the session.
+
+Rulings:
+
+- **Tied where the rope was.** A cable's halves hang from its two post tops, a lift rope's from the deck's top and the
+  weight's (the wheels are not bodies, so the rope comes off them). Cost if wrong: a cut lift rope's longer half does
+  not drape over its wheel; both fall at the deck and the weight.
+- **Each half as long as its part of the rope,** laid where that part was: a cable's from post top to the cut, a lift
+  rope's along its runs (`left` and `right`, each from its tie to the cut). Pieces of 1 m, at most 32 (an 80 m cable's
+  half: 2.5 m pieces); a half under 0.3 m is not hung.
+- **Past the window, the bare land.** The engine has land only in the window (64 m round the player) but a cable is up
+  to 80 m long, so its far half hangs from a post the engine has no land under. A rope's points past the window stop
+  where they sink into the land there (`world.beyond`, the session's `elevation`, looked up again only once a point is
+  0.25 m from where it last was), and a rope stopped there sleeps once it has been still 15 steps (the engine's own
+  sleep test sees the step of fall it gives those points first, and it never slept). Cost: past the window a rope stops
+  dead on the land, sliding down no slope and meeting no ruins; when the window comes to it, it lies on the land as it
+  is there, within a few centimetres of the window's.
+- **There for the session,** like the cut. Cost: a soft body asleep for each half (no cost measured asleep, below).
+- **It meets the land and ruins only,** as the rope in hand: it falls through the deck, the weight and crates.
+
+Measured (tests/physicsSlackRope.test.ts): a 2 m rope loose at one end, let go from 3 m up, hangs straight down to
+1.000 m, its loose end 0.007 m off the line under its tie, 2.000 m along it; 3 m from 1 m up, it lies with 4 of its 7
+points on the ground, 3.000 m along it; held, only its tied end goes where it is put. With no window (all of it
+past one) and a sloping land told of by `beyond`, a 4 m rope from 3 m up lies with 4 of its 8 points on that land,
+3.995 m along it, and sleeps. In the session: the first zipline of the seed (39.0 m) cut at 0.3 of the way hangs in two
+from its posts, 12.03 m and 27.84 m long for 12.03 m and 27.84 m of cable, their free ends 0.021 and 0.023 m over the
+land after 5 s, nothing lower than 0.025 m under it (the window's land, sampled every 0.5 m, against `elevation`; the
+far half past the window: 0.019 m over it) (tests/physicsZip.test.ts). The first lift's rope cut between its wheels
+hangs 7.16 m from the deck and 2.58 m from the weight, 9.73 m in all as it was, its lowest point 0.020 m over the land
+(tests/physicsHoist.test.ts).
+
+In the game (headless Chrome, seed 193, read from the page): the 39.0 m zipline at (224, 96) cut 0.4 of the way down,
+4.0 m over the land, hangs as two halves from its post tops, 16.03 m and 23.84 m long (18 and 25 points), both lying on
+the land within 0.4 s of being seen (the frame taken in between), nothing lower than 0.020 m over it (their points'
+radius), both asleep by 6.4 s; the window held all of the top half and 12 of the foot half's 25 points. Seen on
+screen: the cable across the sky before the cut, after it the top half lying across the slope; at 15 m it is hard to
+make out in the grass. No page errors. The lift's halves are checked by the tests only.
+
+Cost: a half falling and swinging, 32–47 µs a step (12, 42 and 62 m halves; an empty world, about 1 µs), until it
+sleeps after 3.2–5.3 s; asleep, 1.0–1.3 µs against 0.9–1.1 µs with none. Points past the window looked up the land 20
+times in all for the 42 m half, 40 for the 62 m one (about 9 µs each). A cut cable makes two. Measured with `bun` on
+the M1, the median of 900 steps.
 
 ## Banners
 
