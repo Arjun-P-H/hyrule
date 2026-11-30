@@ -479,6 +479,38 @@ test('hitched from the saddle, a horse setting off into a canter hauls it along,
   ses.dispose();
 }, 30000);
 
+test('hitched from the saddle with the horse\'s own body under the rider: it hauls the cart as before, and stopped, the cart comes to rest behind it', async () => {
+  const { ses, deck, board } = await carted();
+  const rider: Walker = { ...walker(-0.6), riding: true };
+  const horse = { x: rider.x, y: 0, z: rider.z, yaw: YAW + Math.PI };
+  const seat = () => { horse.x = rider.x; horse.z = rider.z; horse.y = E(rider.x, rider.z); rider.y = horse.y + PLAYER.groundBias + 1.6; };
+  const go = (v: number) => {
+    rider.x -= SX * v * DT; rider.z -= CZ * v * DT; rider.vx = -SX * v; rider.vz = -CZ * v;
+    seat();
+    ses.frame(DT, rider.x, rider.y, rider.z, rider, undefined, [horse]);
+    for (const b of freeRocks()) if (b.state === 'flying' || b.state === 'rolling') ses.stepRock(b, DT);
+  };
+  seat();
+  for (let i = 0; i < 5; i++) go(0);
+  expect(ses.haul(rider)).toBe(true);
+  let v = 0, most = 0;
+  for (let i = 0; i < 90; i++) { v += (HORSE.gaitSpeed[3] - v) * (1 - Math.exp(-HORSE.accel * DT)); go(v); most = Math.max(most, ses.haulForce); }
+  const speed = Math.hypot(deck.vx, deck.vz);
+  expect(ses.hauling).toBe(true);
+  expect(speed).toBeGreaterThan(5);
+  expect(up(deck)).toBeGreaterThan(0.9);
+  // (reined in over 1 s, then standing 3 s)
+  for (let i = 0; i < 60; i++) { v = Math.max(0, v - 8 * DT); go(v); most = Math.max(most, ses.haulForce); }
+  for (let i = 0; i < 180; i++) go(0);
+  const behind = (horse.x - board.x) * -SX + (horse.z - board.z) * -CZ;
+  console.log(`hitched with the horse's body: at ${speed.toFixed(2)} m/s at a canter; reined in, the board rests ${behind.toFixed(2)} m behind the horse's middle, the cart at ${Math.hypot(deck.vx, deck.vz).toFixed(2)} m/s, upright ${up(deck).toFixed(3)}, the rope's pull at most ${most.toFixed(0)} N, in hand ${ses.hauling}`);
+  expect(ses.hauling).toBe(true);
+  expect(behind).toBeGreaterThan(1.3);
+  expect(Math.hypot(deck.vx, deck.vz)).toBeLessThan(0.3);
+  expect(up(deck)).toBeGreaterThan(0.9);
+  ses.dispose();
+}, 30000);
+
 test('yanked away faster than any walker the grip gives: the cart is let go, not flung', async () => {
   const { ses, deck, board } = await carted();
   const h = walker(0.9);

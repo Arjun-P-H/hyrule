@@ -472,9 +472,9 @@ export class PhysicsWorld {
     return h;
   }
 
-  /** A kinematic upright capsule (the hero, a foe): drive it with moveKinematic() from advance()'s step callback. */
-  addActor(halfHeight: number, radius: number, x: number, y: number, z: number): number {
-    return this.add(new this.J.CapsuleShape(halfHeight, radius, undefined), x, y, z, 0, 0, 0, 1, 'actor');
+  /** A kinematic capsule (the hero, a foe: upright; a horse: turned along it by q): drive it with moveKinematic() from advance()'s step callback. */
+  addActor(halfHeight: number, radius: number, x: number, y: number, z: number, qx = 0, qy = 0, qz = 0, qw = 1): number {
+    return this.add(new this.J.CapsuleShape(halfHeight, radius, undefined), x, y, z, qx, qy, qz, qw, 'actor');
   }
 
   /**

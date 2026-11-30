@@ -124,7 +124,8 @@ since 2026-11-18 it has a body in the engine that stops what is thrown at it. De
   is thrown limp (the limp body's parts are the body then) and when no hero is passed. `PhysicsWorld.admit` is asked
   at each first touch of an actor and a moving body: the session lets through anything slower than 2.5 m/s (a crate
   walked into or pushed, at most about 1.5 m/s, is still pushed by force: the big crate and a stack must not move by
-  walking), the rock the hero stands on, another player's object and a limp body. Foes have no capsule (below).
+  walking), the rock the hero stands on, another player's object and a limp body. Walking foes, other players and
+  horses have capsules too ("Impacts").
 
 Measured, tests (flat ground, a throwaway script, 9000 N for 2 s): 0.8 m crate 2.57 m at a steady 1.35 m/s, coasts
 0.07 m; barrel upright 2.80 m; barrel on its side 3.05 m, rolls on 0.93 m; 1.3 m crate 0.00 m; bottom crate of two
@@ -1495,6 +1496,50 @@ capsules but the path check alone, 16 of 78 crates hurled at a foe (two kinds, 5
 body at 3.8 to 11.5 m/s and harmed it not: the capsule stopped them short of where the path check looks. With the
 blows judging, of 13 crates at 12 m/s across the smallest foe 6 struck its body and all 6 harmed it.
 
+### Horses and other players
+
+`frame(…, foes, horses)`: `combat/world.ts` passes other players standing among the foes (`rivals`, not dead, lying
+or limp: pose `down`, or the limp body's weight on) and the horses alive among its beasts (not the colossi). Another
+player has the foe's capsule. A horse in the land's window has a kinematic capsule along its heading where the game
+strikes it (`STEED`: 0.85 m either way of its middle, radius 0.575 m, its middle 1.175 m over its hooves), made,
+moved each step and taken out as the hero's is.
+
+Rulings (2026-11-30):
+- A horse meets whatever it walks into, at any speed (`admit` lets nothing through it but another player's object):
+  it shoves a crate aside as an animal of 500 kg does, where the hero pushes by a limited force. Cost: it moves the
+  1.3 m crate and the cart too, and at a gallop it sends a crate off at its own speed, which harms whom it then
+  reaches as a rolling object does.
+- Its body is the shape the game already strikes, legs not solid. Cost: a stone under 0.6 m passes under its belly.
+- What is thrown at a horse harms it by the game's path check, as before (a horse makes no `blows`); the engine only
+  stops it. Cost: the path check's glance (× −0.25) then turns the crate the engine bounced back toward the flank,
+  where it drops.
+- Another player's body stops what is thrown at it but takes no harm from it here, and pushes nothing (their own
+  game pushes, and says so). Cost: a crate thrown at another player stops without harming them (no message for it).
+- The hero's own horse has its body too. Cost: a hauled cart rolls on into its rump when it is reined in, and rests
+  there.
+
+Measured, the tests: a horse walking at 1.9 m/s into the 0.8 m crate for 3 s sent it 3.44 m along its way (0.26 m
+aside); one passing 1.8 m off left it within 0.02 m; a crate hurled at a horse's flank at 8 m/s came to rest 0.81 m
+short of its middle (before: 0.58 m past it). Hitched from the saddle with the horse's body under the rider, the
+cart kept to the horse at a canter (8.43 m/s, the rope's pull at most 6195 N, as without it); reined in, it rested
+against the rump, its board 1.47 m behind the horse's middle.
+
+Measured, the cost (`frame()` and the rocks' steps, the median of 300 frames, 3 runs, the order not swapped): 8
+horses walking 12–22 m about the spawn camp +7–13 µs a frame. Only horses within the land's window (64 m across)
+have bodies, so a herd grazing by the hero is the most there usually is.
+
+Measured, the real game (a throwaway script in headless Chrome, the herd 683 m from the spawn, 3 runs): 3 horses
+within 25 m of the hero and 4 horse bodies (one more within the window), each 0.000 m from its horse; a conjured crate
+flung from 3 m at a horse's flank at 8 m/s came no nearer its axis than 1.10, 1.18 and 1.27 m (its body begins about
+1 m off for this crate), resting 0.82 and 1.44 m short of its middle in two runs; in the third the horse had moved and
+the crate passed by its body, the path check's wider reach still striking it. Each time the horse took the blow
+(health 64 to 38–47).
+
+Not checked with two players: each game's horses shove its own copies of the objects; a crate shoved is sent once it
+has moved (as any object woken by a neighbour), and another player's object passes this game's horses. A horse
+walking into a crate was not seen in the real game. The `combat/world.ts` lines that pass horses and other players
+stay uncommitted (the owner's work in progress).
+
 Not built: impacts from other players' objects (each browser sounds its own); sounds by material (wood, stone, metal: one sound
 for all). Changed with a session: a body rolling into the hero at 1.4 to 2.5 m/s no longer hurts (under `BODY.min`).
 
@@ -1649,9 +1694,9 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 - The window lags a worker's reply behind the hero: a rock thrown in the first moments of a session, before the
   first window arrives, is the old rock.
 - The hero and loose objects: objects on land do not feel the hero's weight (only floaters do); the hero's capsule is
-  upright and full height whatever they do (crouched, climbing, swimming, on horseback); foes, rivals and horses have
-  no body, so what is thrown at them passes through (a hit slows it); no pushing pose; foes push but are not slowed behind the crate and do not ride; rivals and horses
-  neither push nor ride; a foe-pushed crate goes about 1.45 m/s, over `STONE.rollHarm` (1.4), so one that reaches the
+  upright and full height whatever they do (crouched, climbing, swimming, on horseback); no pushing pose; foes push
+  but are not slowed behind the crate and do not ride; other players push nothing here (their own games do) and
+  nobody rides a horse's back by the engine; a foe-pushed crate goes about 1.45 m/s, over `STONE.rollHarm` (1.4), so one that reaches the
   hero can harm; a crate another player is moving is not pushed; the
   hero's facing does not turn with a spinning crate underfoot; a small crate is climbed only by jumping at it.
 - A crate or barrel at rest has harmed no one yet (`struck` is cleared): once rewound, conjured or another

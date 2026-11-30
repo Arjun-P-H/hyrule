@@ -68,6 +68,13 @@ const HERO_MASS = 70;
  * its blows as the hero is.
  */
 const BODY = { half: 0.55, r: 0.35, mid: 0.9, min: 2.5, jump: 1 };
+/**
+ * A horse's body in the engine: a kinematic capsule along its heading, where combat/world.ts strikes it (BEAST_HALF
+ * either way of its middle, between BEAST_LOW and BEAST_HIGH over its hooves: half its straight part, its radius, its
+ * middle over the ground, m). Unlike the hero's it meets what it walks into at any speed: it shoves a crate aside as an
+ * animal of 500 kg does. shortcut: the legs are not solid (a stone under 0.6 m passes under its belly), upgrade if one should trip a horse.
+ */
+const STEED = { half: 0.85, r: 0.575, mid: 1.175 };
 /** Limp bodies the engine moves at once (each ~0.18 ms a step, docs/PHYSICS.md): the hero's and slain foes'; more lie Verlet. */
 const LIMP_MAX = 4;
 /** surfaceAt()'s out for a cart's wheels. */
@@ -217,6 +224,8 @@ export class PhysicsSession {
   private foePush = new Map<object, Push>();
   /** The hero's and walking foes' capsules (BODY), by their body: where each is to be this frame, what it stands on, when last placed. */
   private actors = new Map<HeroBody, { h: number; x: number; y: number; z: number; ride: RockBody | null; seen: number }>();
+  /** The horses' capsules (STEED), by the horse: where each is to be this frame, turned along its heading, when last placed. */
+  private steeds = new Map<HeroBody, { h: number; x: number; y: number; z: number; qx: number; qy: number; qz: number; qw: number; seen: number }>();
   /** The hero is pushing something (or was a moment ago): the game walks it, so it stays behind what it pushes and does not slide off its face. */
   get pushing(): boolean { return this.clock - this.heroPush.at < 0.25; }
   /** The floating crate or barrel the hero stands on this frame (its handle), and where their feet are. */
@@ -235,6 +244,7 @@ export class PhysicsSession {
     this.shove(this.heroPush);
     for (const p of this.foePush.values()) this.shove(p);
     for (const a of this.actors.values()) this.world.moveKinematic(a.h, a.x, a.y, a.z);
+    for (const a of this.steeds.values()) this.world.moveKinematic(a.h, a.x, a.y, a.z, a.qx, a.qy, a.qz, a.qw);
   };
   /** The hero `body`'s capsule this frame, made the first time; `ride` the rock it stands on. */
   private stand(body: HeroBody, ride: RockBody | null): void {
@@ -243,6 +253,14 @@ export class PhysicsSession {
     if (!a) this.actors.set(body, a = { h: this.world.addActor(BODY.half, BODY.r, body.x, y, body.z), x: body.x, y, z: body.z, ride, seen: 0 });
     else if (Math.hypot(body.x - a.x, y - a.y, body.z - a.z) > BODY.jump) this.world.teleport(a.h, body.x, y, body.z, 0, 0, 0, 1);
     a.x = body.x; a.y = y; a.z = body.z; a.ride = ride; a.seen = this.clock;
+  }
+  /** Horse H's capsule this frame, made the first time: its axis (the capsule's own y) turned level along its heading. */
+  private steed(H: HeroBody): void {
+    const c = Math.cos(H.yaw / 2) * Math.SQRT1_2, s = Math.sin(H.yaw / 2) * Math.SQRT1_2, y = H.y + STEED.mid;
+    let a = this.steeds.get(H);
+    if (!a) this.steeds.set(H, a = { h: this.world.addActor(STEED.half, STEED.r, H.x, y, H.z, c, s, -s, c), x: H.x, y, z: H.z, qx: c, qy: s, qz: -s, qw: c, seen: 0 });
+    else if (Math.hypot(H.x - a.x, y - a.y, H.z - a.z) > BODY.jump) this.world.teleport(a.h, H.x, y, H.z, c, s, -s, c);
+    a.x = H.x; a.y = y; a.z = H.z; a.qx = c; a.qy = s; a.qz = -s; a.qw = c; a.seen = this.clock;
   }
   private shove(p: Push): void {
     const h = p.b ? this.rocks.handle(p.b) : undefined;
@@ -307,14 +325,19 @@ export class PhysicsSession {
       const b = this.rocks.rock(o);
       // (of the bodies that are not rocks only a camp's pot and a wagon: the trebuchet's arm and a limp body pass)
       if (!b) return this.pots.knocks(o) || this.wagons.knocks(o);
-      if (speed < BODY.min || this.puppets.has(b)) return false;
+      if (this.puppets.has(b)) return false;
+      for (const a of this.steeds.values()) if (a.h === ah) return true;
+      if (speed < BODY.min) return false;
       for (const a of this.actors.values()) if (a.h === ah) return b !== a.ride;
       return true;
     };
   }
 
-  /** Once a frame, ahead of the rocks' steps: (x, y, z) the hero; `foes` the foes' bodies that walked this frame (they push too). */
-  frame(dt: number, x: number, y: number, z: number, hero?: HeroBody, foes?: Iterable<HeroBody>): void {
+  /**
+   * Once a frame, ahead of the rocks' steps: (x, y, z) the hero; `foes` the foes' bodies that walked this frame (they push
+   * too) and other players' standing; `horses` the horses (their hooves' height, heading), each shoving what it walks into.
+   */
+  frame(dt: number, x: number, y: number, z: number, hero?: HeroBody, foes?: Iterable<HeroBody>, horses?: Iterable<HeroBody>): void {
     const w = this.world;
     // (the record is used once: a frame in which the hero was not stepped pushes and carries nothing)
     // (each names a rock for one step of it only)
@@ -363,6 +386,9 @@ export class PhysicsSession {
     }
     for (const [f, p] of this.foePush) if (p.seen !== this.clock) this.foePush.delete(f);
     for (const [k, a] of this.actors) if (a.seen !== this.clock) { w.remove(a.h); this.actors.delete(k); }
+    // (only where the engine has land: beyond it no object has a body to meet)
+    if (horses) for (const H of horses) if (w.windowHolds(H.x, H.z)) this.steed(H);
+    for (const [k, a] of this.steeds) if (a.seen !== this.clock) { w.remove(a.h); this.steeds.delete(k); }
     // (on land a crate stood on stays asleep: only water, or a rope bridge's ropes, give under the hero's weight)
     this.weighed = floor && (floor.afloat || isPlank(floor) || isHoistDeck(floor)) && !this.puppets.has(floor) && hero!.y - m!.top <= PUSH.onTop ? this.rocks.handle(floor) : undefined;
     if (this.weighed !== undefined) { floor!.still = 0; this.wx = hero!.x; this.wy = m!.top; this.wz = hero!.z; }
