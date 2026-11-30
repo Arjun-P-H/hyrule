@@ -867,10 +867,10 @@ export class PhysicsWorld {
     this.bi.AddForce(this.bodies[h]!.GetID(), this.v, this.J.EActivation_Activate);
   }
 
-  /** A force (N) on body h at the world point (px, py, pz) for the next step: it turns it as well as moving it (a weight stood on its edge). */
-  addForceAt(h: number, fx: number, fy: number, fz: number, px: number, py: number, pz: number): void {
+  /** A force (N) on body h at the world point (px, py, pz) for the next step: it turns it as well as moving it (a weight stood on its edge). Not `wake`: only if it is awake (the engine adds no force to a sleeping body). */
+  addForceAt(h: number, fx: number, fy: number, fz: number, px: number, py: number, pz: number, wake = true): void {
     this.v.Set(fx, fy, fz); this.rv.Set(px - this.ox, py - this.oy, pz - this.oz);
-    this.bi.AddForce(this.bodies[h]!.GetID(), this.v, this.rv, this.J.EActivation_Activate);
+    this.bi.AddForce(this.bodies[h]!.GetID(), this.v, this.rv, wake ? this.J.EActivation_Activate : this.J.EActivation_DontActivate);
   }
 
   /** A torque (N·m) on a body for the next step: it turns it without moving it. Call it every step it acts. */

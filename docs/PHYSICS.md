@@ -1481,6 +1481,11 @@ Not built:
 - keeping where it was knocked: one taken out comes back by its fire;
 - a bounce tuned: how high it bounces has not been measured.
 
+Hay bales as the engine's volume soft bodies (tried 2026-11-30, dropped): the engine meets a rigid body with a soft body
+only at its points' spheres, so a small box fell between the points; a stiff bale threw a 512 kg crate back at 0.66–0.79
+of the speed it landed at (point damping and the contact's mass scale did not stop it), and one without its diagonals
+had no stiffness against shear.
+
 shortcuts in the code: drawn as cloth; one taken out comes back by its fire.
 
 ## Camp pots
@@ -1572,7 +1577,8 @@ put it.
 
 The hero's weight. When the hero stands on a floater, the session pushes it down each step with 70 kg × g at the
 hero's feet (`PhysicsWorld.addForceAt`, the engine's `AddForce` at a point), so it sinks lower and tips toward where
-they stand. The floater they stand on is kept awake. A crate stood on upon the land is not pushed, and still sleeps.
+they stand. The floater they stand on is kept awake. Since 2026-11-30 every other loose object stood on bears it
+too ("The hero's weight").
 
 From the water. Swimming into a floater pushes it, as walking into it does on the land. A jump while swimming within
 arm's reach of a floater whose top rides between 0.2 m under and 1 m over the water puts the hero standing on top of
@@ -1641,6 +1647,48 @@ once per sample per window and the answer kept.
   - A conjured crate is still refused on ice (`conjure` reads `elevation`).
   - `props.ts` still counts a camp prop missing over frozen water as sunk.
   - Nothing breaks the ice.
+
+## The hero's weight
+
+The engine's own character presses down with its mass on what it stands on and pushes what it meets. The hero is not
+the engine's character (the game walks them), so the session does the first part. Whatever loose object of this game's
+the hero stands on bears their weight where their feet are: each engine step, 70 kg under the world's 22 m/s²
+(`HERO_MASS`, `PLAYER.gravity`), a force at that point (`PhysicsWorld.addForceAt`), so the object sinks or tips toward
+them as it would. If they came onto it faster than 1 m/s (`LAND`; their speed the frame before), their landing is a
+blow there: their 70 kg's speed coming down, given in one step. It is not done for another player's object (its owner's
+game decides).
+
+Before, only a floating object, a rope bridge's plank or a counterweight lift's deck felt the hero. Now a cart dips
+on its springs toward the end they stand on, a floated crate sags under them, and anything they land on takes the blow.
+
+- Measured (`tests/physicsWeight.test.ts`):
+  - On a cart's deck, 0.42 m from its middle toward one end: that end went 2.5 cm lower, the other 0.0 cm.
+  - A crate on level land, stood on for 5 s, moved 0.1 mm and slept again once they stepped off.
+  - A floating crate rests 0.164 m under the water line with the hero standing on it. Landed on from 2 m, it went
+    down to 0.339 m.
+  - A crate floated 1 m up ("A gust and a float", 512 kg) sags to 0.75 m under them, and can still be ridden as it
+    is blown (a scratch script, not a test).
+- Measured, the real game (seed 193, solo, headless Chrome, the dev server, a cart made at the spawn, 4 runs):
+  - Standing 0.42 m toward one end of its deck: that end 5.5–5.6 cm lower, the other 1.7–1.8 cm.
+  - The land there slopes 8.6 %. Woken by their weight, the cart crept 0.38–0.39 m in 2 s.
+  - Landed on from 2 m (put straight over its end as it then lay), its up tipped to 0.996 at worst. It rolled off
+    downhill with the hero aboard: 14.6 m in 3 s, 34 m by 6 s, where they fell off and it came to rest. Carts on a
+    slope roll ("Carts"); their weight woke this one from its locked wheels. No page errors.
+- Rulings:
+  - Ruling: the landing's blow is the hero's whole momentum coming down, given in one step, with no cap. A 20 m fall
+    gives 2.1 kN·s, and a lashed tower's lashing gives at 15 kN. Cost if wrong: a hard landing knocks things more than
+    a real one would (legs spread it over their bend).
+  - Ruling: the hero only. Foes and horses press on nothing here. Cost: a foe on a cart's deck does not dip it.
+  - Ruling: what sleeps under them stays asleep (the engine adds no force to a sleeping body: `addForceAt`'s `wake`
+    false) until they come onto it or move 0.25 m on it (`WAKE`). A floater, a plank or a lift's deck is kept awake.
+    Woken every frame, a crate stood on never slept (+35–65 µs a frame). Cost: a crate stood on at rest near a ledge
+    does not tip later under them unless they move.
+- Cost: +2–3 µs a frame once what they stand on sleeps (a crate on level land; `frame()` and the game's step of its
+  rocks, the median of 300 frames, the 2nd and 3rd of three runs: 17 and 17 µs stood on, 15 and 14 µs beside it).
+- Limits:
+  - The weight is one point at the hero's feet, not spread over two.
+  - Other players' heroes press on nothing here (their own games press for them).
+  - The blow is not sent: each game's hero lands on its own copy.
 
 ## Impacts
 
@@ -1899,7 +1947,7 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
   player comes near; then it moves on as it was moving (time stood still for it).
 - The window lags a worker's reply behind the hero: a rock thrown in the first moments of a session, before the
   first window arrives, is the old rock.
-- The hero and loose objects: objects on land do not feel the hero's weight (only floaters do); the hero's capsule is
+- The hero and loose objects: the hero's capsule is
   upright and full height whatever they do (crouched, climbing, swimming, on horseback); no pushing pose; foes push
   but are not slowed behind the crate and do not ride; other players push nothing here (their own games do) and
   nobody rides a horse's back by the engine; a foe-pushed crate goes about 1.45 m/s, over `STONE.rollHarm` (1.4), so one that reaches the
@@ -1923,7 +1971,7 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
   anywhere.
 - Gust and float: crates and barrels only (no stones, hero, glider, foes, grass); no standing wind or updraft; one
   floating object; no picture of the wind, no glow, no prompt, no cost; a floating object stuck to others does not
-  lift them; it hangs 1 m over where it lay, not over the land beneath it; the hero's weight is not felt, so a
+  lift them; it hangs 1 m over where it lay, not over the land beneath it; the hero's weight sags it only 0.25 m, so a
   floating crate can be ridden as far as it is blown; a gust is far stronger downhill.
 - Rewinding: crates and barrels only (no stones, foes or the hero); one object at a time; no glow, trail or prompt;
   a rewinding object is stopped by nothing in its way; of a stuck group only the picked object is played back (the

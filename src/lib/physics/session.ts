@@ -65,6 +65,10 @@ const TIED = [0, 0, 0];
 const HELD = new Float64Array(3 * (pieces(Infinity) + 1));
 /** The hero's mass (kg): what they weigh on a crate or barrel afloat. */
 const HERO_MASS = 70;
+/** A landing slower than this (m/s) is a step, not a blow. */
+const LAND = 1;
+/** The hero moving this far (m) on what they stand on wakes it again under their weight. */
+const WAKE = 0.25;
 /**
  * The hero's body in the engine: an upright kinematic capsule (half its straight part, its radius, its middle over
  * the feet, m), following the hero on their feet. It meets only what comes at it faster than `min` m/s (a crate
@@ -240,9 +244,16 @@ export class PhysicsSession {
   private steeds = new Map<HeroBody, { h: number; x: number; y: number; z: number; qx: number; qy: number; qz: number; qw: number; seen: number }>();
   /** The hero is pushing something (or was a moment ago): the game walks it, so it stays behind what it pushes and does not slide off its face. */
   get pushing(): boolean { return this.clock - this.heroPush.at < 0.25; }
-  /** The floating crate or barrel the hero stands on this frame (its handle), and where their feet are. */
+  /** The loose object the hero stands on this frame (its handle), and where their feet are. */
   private weighed: number | undefined = undefined;
   private wx = 0; private wy = 0; private wz = 0;
+  /** What the hero stood on last frame, how fast they were coming down then (m/s, up +), and their landing's blow (N, for one step) on what they now stand on. */
+  private stoodOn: RockBody | null = null;
+  private heroVy = 0;
+  private landing = 0;
+  /** Whether the weight wakes what it presses on this frame, and where the hero stood when it last did. */
+  private weighWake = false;
+  private wakeX = 0; private wakeZ = 0;
   // (a limited force, not a kinematic hero: the big crate and a stack must not move by walking)
   private push = (): void => {
     this.rewinds.step(this.propsNow, this.isPuppet);
@@ -251,8 +262,8 @@ export class PhysicsSession {
     this.forces.step(PHYS.dt, this.propsNow, this.skipForce);
     this.rocks.buoy(PHYS.dt, this.propsNow, this.beingRewound, this.clock);
     this.turnWheels();
-    // (the hero standing on it, where they stand: it sinks lower and tips toward them)
-    if (this.weighed !== undefined) this.world.addForceAt(this.weighed, 0, -HERO_MASS * PLAYER.gravity, 0, this.wx, this.wy, this.wz);
+    // (the hero standing on it, where they stand: it sinks lower and tips toward them; landing on it, a blow there)
+    if (this.weighed !== undefined) { this.world.addForceAt(this.weighed, 0, -HERO_MASS * PLAYER.gravity - this.landing, 0, this.wx, this.wy, this.wz, this.weighWake); this.landing = 0; }
     this.shove(this.heroPush);
     for (const p of this.foePush.values()) this.shove(p);
     for (const a of this.actors.values()) this.world.moveKinematic(a.h, a.x, a.y, a.z);
@@ -409,9 +420,21 @@ export class PhysicsSession {
     // (only where the engine has land: beyond it no object has a body to meet)
     if (horses) for (const H of horses) if (w.windowHolds(H.x, H.z)) this.steed(H);
     for (const [k, a] of this.steeds) if (a.seen !== this.clock) { w.remove(a.h); this.steeds.delete(k); }
-    // (on land a crate stood on stays asleep: only water, or a rope bridge's ropes, give under the hero's weight)
-    this.weighed = floor && (floor.afloat || isPlank(floor) || isHoistDeck(floor)) && !this.puppets.has(floor) && hero!.y - m!.top <= PUSH.onTop ? this.rocks.handle(floor) : undefined;
-    if (this.weighed !== undefined) { floor!.still = 0; this.wx = hero!.x; this.wy = m!.top; this.wz = hero!.z; }
+    // (whatever loose object of this game's the hero stands on bears their weight, as the engine's character presses on
+    // what it stands on; coming onto it at more than LAND m/s, the step before, their landing is a blow on it)
+    this.weighed = floor && !this.puppets.has(floor) && hero!.y - m!.top <= PUSH.onTop ? this.rocks.handle(floor) : undefined;
+    if (this.weighed !== undefined) {
+      const came = floor !== this.stoodOn, kept = floor!.afloat || isPlank(floor!) || isHoistDeck(floor!);
+      if (came && this.heroVy < -LAND) this.landing = -HERO_MASS * this.heroVy / PHYS.dt;
+      // (a floater, a plank or a lift's deck is kept awake under them; anything else is woken as they come onto it or
+      // move WAKE m on it, and may sleep under their weight: a crate on the land is held still by it)
+      this.weighWake = kept || came || Math.hypot(hero!.x - this.wakeX, hero!.z - this.wakeZ) > WAKE;
+      if (this.weighWake) { this.wakeX = hero!.x; this.wakeZ = hero!.z; }
+      if (kept) floor!.still = 0;
+      this.wx = hero!.x; this.wy = m!.top; this.wz = hero!.z;
+    }
+    this.stoodOn = this.weighed !== undefined ? floor : null;
+    this.heroVy = hero?.vy ?? 0;
     this.propsNow.length = 0;
     for (const b of freeRocks()) if (b.tier === PROP_TIER) this.propsNow.push(b);
     if (hero) this.onDeck = floor !== null && floor === this.myCart[0] && hero.y - m!.top <= PUSH.onTop;
