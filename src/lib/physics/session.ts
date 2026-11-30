@@ -12,9 +12,9 @@
  * set it moving), who sends its state ten times a second (outgoing); the others' is a puppet corrected by it (receive).
  */
 import { PLAYER } from '../constants';
-import { elevation, lastFlow, lastLava, slope, surfaceAt, waterLevel } from '../terrainMath';
+import { elevation, lastFlow, lastIce, lastLava, slope, surfaceAt, waterLevel } from '../terrainMath';
 import { ROCK_MSG, addFree, dropRock, freeRocks, looseBody, movedRock, rockMeet, rockOfCell, ropeLines, takeRock, type RockBody } from '../rocks/field';
-import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
+import { PHYS, PhysicsWorld, groundSurface, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies, rockHull } from './rocks';
 import { Joints, pieces, type Cable, type Link, type Pin, type Rope } from './joints';
 import { DRAW, HOIST, LIFT, PLATE, PORT, Props, ROPE, STANDARD, TRAP, WHEEL, ZIP, type TrapSite } from './props';
@@ -303,6 +303,9 @@ export class PhysicsSession {
   /** `stop`: called on dispose (the sampler's worker goes with the session). */
   constructor(J: JoltModule, readonly seed: number, private sample: Sampler, x: number, y: number, z: number, private stop: () => void = () => {}) {
     this.world = new PhysicsWorld(J, PLAYER.gravity, near64(x), Math.round(y), near64(z));
+    // (what lies on frozen water slips on it: docs/PHYSICS.md, "Ice")
+    const ice: [number, number] = [0, 0];
+    this.world.iceAt = (x, z) => { surfaceAt(x, z, seed, ice); return ice[1] > ice[0] && lastIce(); };
     this.rocks = new RockBodies(this.world, seed);
     this.obstacles = new Obstacles(this.world, seed);
     this.props = new Props(seed, (b, p) => {
@@ -712,7 +715,7 @@ export class PhysicsSession {
     let base = -Infinity, wet = false;
     for (const p of CART_PARTS) {
       if (!isCartWheel(p.iz)) continue;
-      const [land, water] = surfaceAt(wx(p), wz(p), this.seed, CART_SURF);
+      const [land, water] = groundSurface(wx(p), wz(p), this.seed, CART_SURF);
       if (water > land && lastLava() > 0) return false;
       wet ||= land < water + 0.3;
       base = Math.max(base, land, water - 0.3);

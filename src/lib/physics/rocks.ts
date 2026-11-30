@@ -15,7 +15,7 @@ import { PROP_TIER } from '../rocks/tiers';
 import { trunksNear, type Trunk } from '../forest/collision';
 import { lastFlow, surfaceAt } from '../terrainMath';
 import { ruinSiteAt, toBoxLocal } from '../ruins';
-import { PHYS, type PhysicsWorld } from './world';
+import { PHYS, groundSurface, type PhysicsWorld } from './world';
 
 let unit: Float32Array[] | null = null;
 /** Kind k's coarsest mesh, its vertices' positions (unit scale), for the rock's hull. */
@@ -141,7 +141,8 @@ export class RockBodies {
     b.wx = S[10]; b.wy = S[11]; b.wz = S[12];
     this.remember(h, b);
     movedRock(b);
-    const [land, water] = surfaceAt(b.x, b.z, this.seed, SURF);
+    // (frozen water is land: what lies on the ice is on the land)
+    const [land, water] = groundSurface(b.x, b.z, this.seed, SURF);
     // (a crate or barrel floats: buoy() holds it up)
     if (b.tier !== PROP_TIER && b.y - b.roll < water && water > land + 0.3) { this.release(b); return 'water'; }
     // (pressed under the land by a pile, measured at 2 in 1,000: back on top of it)
@@ -175,7 +176,7 @@ export class RockBodies {
       // (not one asleep: the engine wakes what it buoys, and one floating still would never sleep)
       if (h === undefined || b.state === 'carried' || skip(b) || !w.isActive(h)) continue;
       w.read(h, S);
-      const [land, water] = surfaceAt(S[0], S[2], this.seed, SURF);
+      const [land, water] = groundSurface(S[0], S[2], this.seed, SURF);
       // (a cart's deck carries its wheels' wood, which has no body: it floats as they all would, at the engine's 1000 kg/m³)
       let lift = FLOAT.buoyancy;
       for (const [m, on] of this.mounted) if (on === b) lift += FLOAT.buoyancy * 1000 * Math.PI * (0.4 * m.size * Math.max(m.ax, m.az)) ** 2 * m.size * m.ay / w.mass(h);

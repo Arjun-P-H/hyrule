@@ -1603,6 +1603,45 @@ Not built: a splash when a floater lands; waves that differ from place to place.
 the engine (`?physics=off`) crates and barrels still sink. `props.ts` still counts a camp prop missing from play whose
 place is under water as sunk. Not checked: a cart walked or gusted in from a real bank, or made half on a bank and half on the water.
 
+## Ice
+
+Frozen water is land to the engine, and its top (the ice) is the ground. `groundSurface` and `groundAt` (world.ts)
+apply this rule: where `surfaceAt` gives water over the land and `lastIce()` holds, the land is the water's top. The
+window worker samples the land through `groundAt`, so the engine's height field over a frozen lake is its ice, not
+the bed (7.00 m under it at the test lake). `RockBodies.step`, `RockBodies.buoy` and a cart's wheels read the ground
+the same way, so nothing floats or sinks on ice: it lies on it.
+
+Each contact with the land on ice slips. `PhysicsWorld.slip` is called from the contact listener's `OnContactAdded`
+and `OnContactPersisted`. When the window sample nearest the contact point is ice, it sets the contact's
+`mCombinedFriction` to `ICE.friction` (0.05). The session says which samples are ice (`PhysicsWorld.iceAt`), asked
+once per sample per window and the answer kept.
+
+- Where: frozen water is 352 of the 3218 wet points (0.3 m deep or more) on a 250 m grid 40 km square about the spawn
+  camp (seed 193), about 11 %. The nearest is 6 to 9 km from the spawn camp for seeds 193, 7 and 4242.
+- Measured (`tests/physicsIce.test.ts`, a frozen lake whose ice is 49.29 m over a bed at 42.29 m):
+  - A crate let fall on the ice rests with its foot 0.020 m into it (the height field's rounding), not afloat, in
+    play. A stone rests 0.079 m over it, in play. Before this change the crate floated and the stone sank.
+  - Thrown at 5 m/s, a crate slid 9.85 m on the ice and 1.09 m on dry land (0.62 m on the bed before).
+  - A cart made on the ice stands its deck 0.384 m over it, as on dry land (0.384 m), not afloat.
+  - In the real game (seed 193, headless Chrome, the dev server), a cart made on that lake's ice stood its deck
+    0.384 m over it, not afloat. Walked into, it moved 2.44 m and came to rest. No page errors.
+- Rulings:
+  - Ruling: ice friction is 0.05 (wood on ice), set on each contact, not on the land body. The land is one body, and
+    only its ice slips. Cost if wrong: things slide farther or less far than they should.
+  - Ruling: a contact is on ice when its nearest window sample is (0.5 m apart). Cost: within 0.25 m of a frozen
+    shore, a contact may get the wrong friction.
+  - Ruling: frozen water is land for the engine and the rocks' step only. `elevation()`, which the rest of the game
+    reads, still gives the bed. Cost: see the limits.
+- Cost: sampling a window takes the same time (142.1 against 141.7 ms by the camp, 142.0 against 141.6 ms by the lake,
+  `elevation` against `groundAt`). A falling watchtower's step measured no difference with the friction hook on or off
+  (on: 191, 170, 128, 130, 130 µs; off: 159, 173, 226, 128, 153, 139 µs).
+- Limits:
+  - Without the engine (`?physics=off`, and stones beyond the window), things still sink on ice.
+  - Soft bodies (the camp ball, ropes, banners) do not slip.
+  - A conjured crate is still refused on ice (`conjure` reads `elevation`).
+  - `props.ts` still counts a camp prop missing over frozen water as sunk.
+  - Nothing breaks the ice.
+
 ## Impacts
 
 The engine's contact listener (`PhysicsWorld.contacts`, filled in each `advance`) records every new contact between

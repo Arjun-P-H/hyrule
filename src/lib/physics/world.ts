@@ -18,6 +18,7 @@
  * Everything created with `new` on the Jolt module is destroyed here: the module's heap is a fixed 128 MB.
  */
 import type Jolt from 'jolt-physics/wasm-compat';
+import { lastIce, surfaceAt } from '../terrainMath';
 
 export type JoltModule = typeof Jolt;
 
@@ -166,6 +167,9 @@ export class PhysicsWorld {
   private win = -1;
   private winX = 0; private winZ = 0; private winN = 0; private winS = 0;
   private winH: Float32Array | null = null;
+  /** Whether the land at (x, z) is ice (the session's; null: never), and its answer for each of the window's samples (−1: not asked yet). */
+  iceAt: ((x: number, z: number) => boolean) | null = null;
+  private iced = new Int8Array(0);
   // scratch (made once)
   /** Each mutable compound's part numbers in the engine's order, and the number its next part gets. */
   private mutable = new Map<number, { ids: number[]; next: number }>();
@@ -261,7 +265,7 @@ export class PhysicsWorld {
       const v = this.vAt(a1 ? b2 : b1, o.GetX() + p.GetX(), o.GetY() + p.GetY(), o.GetZ() + p.GetZ());
       return this.admit(a1 ? h2 : h1, a1 ? h1 : h2, Math.hypot(v[0], v[1], v[2])) ? yes : J.ValidateResult_RejectAllContactsForThisBodyPair;
     };
-    L.OnContactPersisted = () => {};
+    L.OnContactPersisted = (p1: number, p2: number, pm: number, ps: number) => this.slip(p1, p2, pm, ps);
     L.OnContactRemoved = (pp: number) => {
       const p = J.wrapPointer(pp, J.SubShapeIDPair);
       const h1 = this.byId.get(p.GetBody1ID().GetIndexAndSequenceNumber()), h2 = this.byId.get(p.GetBody2ID().GetIndexAndSequenceNumber());
@@ -269,7 +273,8 @@ export class PhysicsWorld {
       this.sensed.get(h1)?.delete(h2);
       this.sensed.get(h2)?.delete(h1);
     };
-    L.OnContactAdded = (p1: number, p2: number, pm: number) => {
+    L.OnContactAdded = (p1: number, p2: number, pm: number, ps: number) => {
+      this.slip(p1, p2, pm, ps);
       const b1 = J.wrapPointer(p1, J.Body), b2 = J.wrapPointer(p2, J.Body), m = J.wrapPointer(pm, J.ContactManifold);
       const h1 = b1.GetUserData() - 1, h2 = b2.GetUserData() - 1, a1 = this.kinds[h1] === 'actor', a2 = this.kinds[h2] === 'actor';
       const s1 = this.sensed.get(h1), s2 = this.sensed.get(h2);
@@ -286,6 +291,19 @@ export class PhysicsWorld {
       out.push(px + this.ox, py + this.oy, pz + this.oz, speed);
     };
     this.sys.SetContactListener(L);
+  }
+
+  /** A contact (in the engine's step) with the land at a sample of the window that is ice slips: its friction ICE.friction. */
+  private slip(p1: number, p2: number, pm: number, ps: number): void {
+    if (!this.iceAt || this.win < 0) return;
+    const J = this.J, win = this.win + 1;
+    if (J.wrapPointer(p1, J.Body).GetUserData() !== win && J.wrapPointer(p2, J.Body).GetUserData() !== win) return;
+    const p = J.wrapPointer(pm, J.ContactManifold).GetWorldSpaceContactPointOn1(0), n = this.winN, s = this.winS;
+    const i = Math.round((p.GetX() + this.ox - this.winX) / s), k = Math.round((p.GetZ() + this.oz - this.winZ) / s);
+    if (i < 0 || k < 0 || i >= n || k >= n) return;
+    let ice = this.iced[k * n + i];
+    if (ice < 0) ice = this.iced[k * n + i] = this.iceAt(this.winX + i * s, this.winZ + k * s) ? 1 : 0;
+    if (ice) J.wrapPointer(ps, J.ContactSettings).mCombinedFriction = ICE.friction;
   }
 
   /** b's velocity at the engine-space point (x, y, z), v + ω × r, in pv. */
@@ -646,6 +664,8 @@ export class PhysicsWorld {
     J.destroy(st);
     this.winX = x0; this.winZ = z0; this.winN = n; this.winS = s;
     this.winH = heights;
+    if (this.iced.length !== n * n) this.iced = new Int8Array(n * n);
+    this.iced.fill(-1);
   }
 
   /** Whether the window holds (x, z) at least `edge` m in from its rim. */
@@ -1777,6 +1797,19 @@ function crossing(p: Float64Array, a: number, b: number, c: number, x0: number, 
   const t = (fx * qx + fy * qy + fz * qz) / det;
   return t < -1e-6 || t > 1 + 1e-6 ? -1 : Math.min(1, Math.max(0, t));
 }
+
+/** Ice: a contact with the land where the water is frozen slips, its friction `friction` (the engine's contact settings). */
+export const ICE = { friction: 0.05 } as const;
+
+/** surfaceAt() for the engine, into `out`: frozen water is land, its top the ice (so nothing floats or sinks there). */
+export function groundSurface(x: number, z: number, seed: number, out: [number, number]): [number, number] {
+  surfaceAt(x, z, seed, out);
+  if (out[1] > out[0] && lastIce()) out[0] = out[1];
+  return out;
+}
+const GROUND: [number, number] = [0, 0];
+/** The engine's ground at (x, z): the land, or the ice over frozen water. */
+export function groundAt(x: number, z: number, seed: number): number { return groundSurface(x, z, seed, GROUND)[0]; }
 
 /** The land's heights for setWindow(): n × n samples s apart from (x0, z0), less oy, by the world's own function. */
 export function sampleWindow(elevation: (x: number, z: number) => number, x0: number, z0: number, n: number, s: number, oy: number): Float32Array {
