@@ -5,9 +5,9 @@
  */
 import { beforeAll, expect, test } from 'bun:test';
 import { DEFAULT_SEED as SEED, PLAYER } from '../src/lib/constants';
-import { spawnCamp } from '../src/lib/combat/foes';
+import { campsNear, spawnCamp } from '../src/lib/combat/foes';
 import { elevation, slope, waterLevel } from '../src/lib/terrainMath';
-import { piecesDrawn, resetRocks } from '../src/lib/rocks/field';
+import { piecesDrawn, resetRocks, setRocksOn } from '../src/lib/rocks/field';
 import { PHYS, loadJolt, sampleWindow, type JoltModule, type PhysicsWorld } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
 import { WAGON, wagonOf } from '../src/lib/physics/wagons';
@@ -69,6 +69,13 @@ test("a camp's wagon stands 11 m from its fire on gentle dry land, square across
   expect(slope(site.x, site.z, SEED)).toBeLessThan(WAGON.slope);
   expect(E(site.x, site.z)).toBeGreaterThan(waterLevel(site.x, site.z, SEED) + 0.3);
   expect(Math.abs(FX * (camp.x - site.x) / d + FZ * (camp.z - site.z) / d)).toBeLessThan(1e-9);
+});
+
+test("where a camp's wagon stands is the seed's alone: the same with no rocks in the world, as in a view without them", () => {
+  resetRocks();
+  const camps = campsNear(0, 0, 6000, SEED, []).slice(0, 300), was = camps.map((c) => wagonOf(c, SEED));
+  setRocksOn(false);
+  try { expect(camps.map((c) => wagonOf(c, SEED))).toEqual(was); } finally { setRocksOn(true); }
 });
 
 test('in play it stands on its four wheels on the land, braked: still on the slope there', async () => {

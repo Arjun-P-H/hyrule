@@ -8,7 +8,7 @@ import { FOE } from '../constants';
 import { campsNear, type Camp } from '../combat/foes';
 import { trunksNear, type Trunk } from '../forest/collision';
 import { hash01 } from '../noise';
-import { piecesDrawn } from '../rocks/field';
+import { laidRocksNear, piecesDrawn, type RockCircle } from '../rocks/field';
 import { ruinSiteAt, toBoxLocal } from '../ruins';
 import { elevation, slope, waterLevel } from '../terrainMath';
 import type { PhysicsWorld } from './world';
@@ -42,7 +42,7 @@ const PARTS = [
 const WHEELS = [-1, 1].flatMap((fz) => [-1, 1].map((fx) => ({ at: [W.wheel.x * fx, W.wheel.y, W.wheel.z * fz] as const, r: W.wheel.r, width: W.wheel.width, steer: fz > 0 ? W.wheel.steer : 0 })));
 /** The pole's end about the bed's middle. */
 const TIP: Vec = [0, -BY - PY, W.tip];
-const CAMPS: Camp[] = [], TR: Trunk[] = [];
+const CAMPS: Camp[] = [], TR: Trunk[] = [], LAID: RockCircle[] = [];
 
 /** Camp c's wagon, or null where no way round its fire is gentle, dry and clear. */
 export function wagonOf(c: Camp, seed: number): WagonSite | null {
@@ -50,7 +50,9 @@ export function wagonOf(c: Camp, seed: number): WagonSite | null {
   for (let k = 0; k < W.tries; k++) {
     const a = a0 + k * 2 * Math.PI / W.tries, x = c.x + Math.cos(a) * W.far, z = c.z + Math.sin(a) * W.far;
     if (slope(x, z, seed) > W.slope || elevation(x, z, seed, 0) < waterLevel(x, z, seed) + 0.3) continue;
-    if (trunksNear(x, z, seed, TR).some((t) => Math.hypot(t.x - x, t.z - z) < t.r + W.clear)) continue;
+    // (the seed's boulders, not the session's rocks: those move in play and are none in a view without them)
+    const blocks = (t: { x: number; z: number; r: number }) => Math.hypot(t.x - x, t.z - z) < t.r + W.clear;
+    if (trunksNear(x, z, seed, TR, false).some(blocks) || laidRocksNear(x, z, seed, LAID).some(blocks)) continue;
     if ((ruinSiteAt(x, z, seed)?.boxes ?? []).some((r) => { const [u, v] = toBoxLocal(r, x, z); return Math.abs(u) < r.hx + W.clear && Math.abs(v) < r.hz + W.clear; })) continue;
     // (its front square across the way to the fire)
     return { key: `w${Math.round(c.x)},${Math.round(c.z)}`, x, z, yaw: Math.atan2(-Math.sin(a), Math.cos(a)) };

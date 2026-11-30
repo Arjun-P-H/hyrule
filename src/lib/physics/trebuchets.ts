@@ -61,7 +61,7 @@ const FRAME = [
  */
 export function trebuchetOf(c: Camp, seed: number): TrebuchetSite | null {
   const T = TREB, cx = Math.floor(c.x / FOE.campCell), cz = Math.floor(c.z / FOE.campCell);
-  const a0 = 2 * Math.PI * hash01(cx, cz * 4 + (c.key < 0 ? 3 : 1), seed + 23040);
+  const a0 = 2 * Math.PI * hash01(cx, cz * 4 + (c.key === -1 ? 3 : 1), seed + 23040);
   for (const far of T.far) ways: for (let k = 0; k < 8; k++) {
     const a = a0 + k * Math.PI / 4, fx = -Math.cos(a), fz = -Math.sin(a), x = c.x - fx * far, z = c.z - fz * far;
     let land = -Infinity, low = Infinity;

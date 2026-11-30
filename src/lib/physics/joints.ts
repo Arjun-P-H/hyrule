@@ -9,8 +9,11 @@ import { WHEEL, type PhysicsWorld } from './world';
 
 /** A wheel on the engine's wheels of the object it is on (PhysicsWorld.addWheels): where its spring hangs from in that object's frame, its radius and width. */
 type WheelAt = Parameters<PhysicsWorld['addWheels']>[1][number];
-/** A pair stuck together (`fixed`, by the engine's joint j while both have bodies), or b a wheel on a's wheels (`wheel`: no joint; see Joints.ride). */
-type Pair = { a: RockBody; b: RockBody; kind: 'fixed' | 'wheel'; j: number; ha: number; hb: number; f: number };
+/**
+ * A pair stuck together (`fixed`, by the engine's joint j while both have bodies; `at`: a ball joint there instead, in
+ * a's frame), or b a wheel on a's wheels (`wheel`: no joint; see Joints.ride).
+ */
+type Pair = { a: RockBody; b: RockBody; kind: 'fixed' | 'wheel'; j: number; ha: number; hb: number; f: number; s?: number; at?: readonly [number, number, number] };
 const WP = new Float64Array(7);
 /**
  * How fast (m/s) an object on wheels must go for its wheels' friction to be let off while they are locked. The engine's
@@ -85,18 +88,26 @@ export class Joints {
   private pulleys: Array<{ p: Pulley; j: number; ha: number; hb: number }> = [];
   /** The ropes that snapped in the last sweep (gone for good). */
   readonly snapped: Rope[] = [];
+  /** The lashings that gave in the last sweep: each its two objects. */
+  readonly gave: Array<readonly [RockBody, RockBody]> = [];
   /** `friction`: a hinge's and a wheel's (N·m). `strength` (N): a stuck pair pulled (or pushed) apart harder tears. */
   constructor(private world: PhysicsWorld, private rocks: RockBodies, private friction = 0, private strength = Infinity) {}
 
-  get count(): number { return this.pairs.length; }
+  /** The pairs stuck, lashings not counted. */
+  get count(): number { return this.pairs.length - this.lashings; }
+  /** The lashings holding (pairs with a strength of their own). */
+  get lashings(): number { return this.pairs.reduce((n, p) => n + (p.s === undefined ? 0 : 1), 0); }
 
   /**
    * a and b are stuck from now on (nothing if they are the same or already are): `fixed`, or b a wheel at `w` on a's
-   * engine wheels (`wheel`: it has no body while it is, and is put where its wheel is). True if the pair is new.
+   * engine wheels (`wheel`: it has no body while it is, and is put where its wheel is). `strength` (N): a lashing, which
+   * gives alone held harder (not at the joints' own strength, freeing the looser one of everything). `at`: held only at
+   * that world point (as both lie now), each free to turn about it, as a lashing holds. True if the pair is new.
    */
-  add(a: RockBody, b: RockBody, kind: 'fixed' | 'wheel' = 'fixed', w?: WheelAt): boolean {
+  add(a: RockBody, b: RockBody, kind: 'fixed' | 'wheel' = 'fixed', w?: WheelAt, strength?: number, at?: readonly [number, number, number]): boolean {
     if (a === b || this.pairs.some((p) => (p.a === a && p.b === b) || (p.a === b && p.b === a))) return false;
-    this.pairs.push({ a, b, kind, j: -1, ha: -1, hb: -1, f: 0 });
+    const local = at && turned({ x: 0, y: 0, z: 0, qx: -a.qx, qy: -a.qy, qz: -a.qz, qw: a.qw }, [at[0] - a.x, at[1] - a.y, at[2] - a.z]);
+    this.pairs.push({ a, b, kind, j: -1, ha: -1, hb: -1, f: 0, s: strength, at: local });
     if (kind === 'wheel') {
       const d = this.decks.get(a) ?? this.decks.set(a, { h: -1, on: [], at: [], rel: [], changed: true }).get(a)!;
       const r: number[] = [];
@@ -110,6 +121,11 @@ export class Joints {
   /** b turns on the world from now on (a gate's leaf on its post): not a pair, so not in `count`, `group` or `forget`. */
   pin(b: RockBody, p: Pin): void {
     this.pins.push({ b, p, j: -1, hb: -1, at: 0, s: [] });
+  }
+
+  /** Whether b is stuck to anything. */
+  tied(b: RockBody): boolean {
+    return this.pairs.some((p) => p.a === b || p.b === b);
   }
 
   /** r's two ends are tied from now on (a rope bridge's planks): joined while each end that is an object has a body. */
@@ -224,6 +240,15 @@ export class Joints {
     return out.slice(1);
   }
 
+  /** a and b are stuck no more (to each other: each stays stuck to the rest). True if they were. */
+  unpair(a: RockBody, b: RockBody): boolean {
+    const i = this.pairs.findIndex((p) => (p.a === a && p.b === b) || (p.a === b && p.b === a));
+    if (i < 0) return false;
+    if (this.pairs[i].j >= 0) this.world.unjoin(this.pairs[i].j);
+    this.pairs.splice(i, 1);
+    return true;
+  }
+
   /** b is stuck to nothing any more. True if it was stuck. */
   forget(b: RockBody): boolean {
     let was = false;
@@ -285,13 +310,14 @@ export class Joints {
    * Once a frame, after the engine has stepped: pairs with a carried object are forgotten, and a pair the engine
    * held with more than its strength (eased: EASE) tears (the one of it stuck to fewest is freed of everything; the freed objects
    * are returned, for the message); a rope pulled past its strength snaps (`snapped`); then each joint missing is
-   * made (bind). A pair with a `driven` object (moved by the game, not the engine: its joint's force is whatever
+   * made (bind). A lashing (a pair with its own strength) held past it gives alone (`gave`). A pair with a `driven` object (moved by the game, not the engine: its joint's force is whatever
    * it takes, measured 195 kN eased dragging a partner through a rewind) does not tear, and its force starts afresh.
    */
   sweep(driven?: (b: RockBody) => boolean): readonly RockBody[] {
     const lifted = this.lifted;
     lifted.length = 0;
     this.snapped.length = 0;
+    this.gave.length = 0;
     for (const p of this.pairs) {
       if (p.a.state === 'carried' && !lifted.includes(p.a)) lifted.push(p.a);
       if (p.b.state === 'carried' && !lifted.includes(p.b)) lifted.push(p.b);
@@ -302,7 +328,9 @@ export class Joints {
       if (!p || p.j < 0 || !this.world.joined(p.j)) continue;
       if (driven && (driven(p.a) || driven(p.b))) { p.f = 0; continue; }
       p.f += (this.world.force(p.j) - p.f) * EASE;
-      if (!(p.f > this.strength)) continue;
+      if (!(p.f > (p.s ?? this.strength))) continue;
+      // (a lashing: only it gives; the others are not told)
+      if (p.s !== undefined) { this.gave.push([p.a, p.b]); this.unpair(p.a, p.b); continue; }
       // shortcut: a torn stack frees a whole object, not the one joint (a pair's tear frees the looser end of everything), upgrade if stacks should split pair by pair
       const ties = (b: RockBody) => this.pairs.reduce((n, q) => n + (q.a === b || q.b === b ? 1 : 0), 0);
       const o = ties(p.a) < ties(p.b) ? p.a : p.b;
@@ -380,7 +408,7 @@ export class Joints {
       if (p.j >= 0) this.world.unjoin(p.j);
       p.j = -1;
       if (ha < 0 || hb < 0) continue;
-      p.j = this.world.joinFixed(ha, hb);
+      p.j = p.at ? this.world.joinPoint(ha, hb, ...turned(p.a, p.at)) : this.world.joinFixed(ha, hb);
       p.ha = ha; p.hb = hb;
     }
     for (const n of this.pins) {

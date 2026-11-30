@@ -259,6 +259,19 @@ export function rockBodiesNear(x: number, z: number, seed: number, range: number
   return out;
 }
 
+/**
+ * The seed's own boulders' circles round (x, z), as the scatter lays them: not as play has moved them, nor none in a
+ * view without rocks, so every game agrees (where a prop stands). Made afresh each call: for what is cached.
+ */
+export function laidRocksNear(x: number, z: number, seed: number, out: RockCircle[]): RockCircle[] {
+  out.length = 0;
+  for (let t = ROCK_SOLID_FROM; t < ROCK_TIERS.length; t++) {
+    const cell = ROCK_TIERS[t].cell, cx = Math.floor(x / cell), cz = Math.floor(z / cell);
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const c = bodyIn(t, cx + dx, cz + dz, seed)?.circle; if (c) out.push(c); }
+  }
+  return out;
+}
+
 const NEAR_C: RockBody[] = [];
 /**
  * The boulders' circles round (x, z) (the tiers from ROCK_BLOCKING_FROM up, and the big free rocks lying still):

@@ -76,6 +76,8 @@ const BODY = { half: 0.55, r: 0.35, mid: 0.9, min: 2.5, jump: 1 };
  * either way of its middle, between BEAST_LOW and BEAST_HIGH over its hooves: half its straight part, its radius, its
  * middle over the ground, m). Unlike the hero's it meets what it walks into at any speed: it shoves a crate aside as an
  * animal of 500 kg does. shortcut: the legs are not solid (a stone under 0.6 m passes under its belly), upgrade if one should trip a horse.
+ * shortcut: it pushes with no limit, so one walked into a watchtower's post at 1.5 m/s knocks 5-7 of its 20 lashings
+ * loose (tests/physicsTower.test.ts's spawn tower), upgrade if horses should stop at it.
  */
 const STEED = { half: 0.85, r: 0.575, mid: 1.175 };
 /** Limp bodies the engine moves at once (each ~0.18 ms a step, docs/PHYSICS.md): the hero's and slain foes'; more lie Verlet. */
@@ -282,7 +284,8 @@ export class PhysicsSession {
     // holds for 0.1 s after the last touch, or half the force would not shift a crate)
     // Only a crate or barrel with a body, and only one the walker faces (a boulder brushed in a sprint, a rolling stone, a
     // crate backed into with the shield up are no push).
-    if (wall && m!.into > 0 && wall.tier === PROP_TIER && this.rocks.handle(wall) !== undefined && !this.puppets.has(wall)
+    // A standing watchtower's part (anchored) is a wall: its lashings, not the walker, decide whether it goes.
+    if (wall && m!.into > 0 && wall.tier === PROP_TIER && this.rocks.handle(wall) !== undefined && !this.puppets.has(wall) && !this.rocks.anchor?.(wall)
       && -(Math.sin(body!.yaw) * m!.nx + Math.cos(body!.yaw) * m!.nz) > 0.5) { p.b = wall; p.at = this.clock; }
     // (touching it and no longer walking into it: the push ends at once)
     else if (wall && wall === p.b) p.b = null;
@@ -317,8 +320,10 @@ export class PhysicsSession {
       const l = this.stuck.link(a, b, k, rack, rack), key = (rack ? a : b).ix - LIFT.from + ',' + ((rack ? a : b).iz >> 1);
       if (!rack) this.lifts.set(key, { wheel: a, drum: b, clutch: l, j: -1, low: true, top: false });
       else { const g = this.lifts.get(key); if (g) g.deck = b; }
-    }, (b, c) => { this.stuck.cable(b, c); this.zips.set(b, { c, j: -1, mode: '' }); }, (r) => this.stuck.pulley(r));
+    }, (b, c) => { this.stuck.cable(b, c); this.zips.set(b, { c, j: -1, mode: '' }); }, (r) => this.stuck.pulley(r), (a, b, s, at) => this.stuck.add(a, b, 'fixed', undefined, s, at));
     this.stuck = new Joints(this.world, this.rocks, CART.friction, STICK.strength);
+    // (a watchtower's parts that still stand together have bodies together)
+    this.rocks.anchor = (b) => { const a = this.props.standsAt(b); return a && this.stuck.tied(b) ? a : null; };
     this.rewinds = new Rewinds(this.world, this.rocks, (b) => this.stuck.group(b));
     this.forces = new Forces(this.world, this.rocks);
     this.banners = new Banners(this.world, seed);
@@ -438,6 +443,7 @@ export class PhysicsSession {
     this.forces.sweep(this.skipForce);
     if (this.forces.now && !free.includes(this.forces.now)) this.forces.drop();
     for (const b of this.stuck.sweep((b) => b === this.rewinds.now || this.isPuppet(b))) this.notes.push(note(b, 5, null));
+    for (const [a, b] of this.stuck.gave) this.notes.push(note(a, 8, b));
     // (a bridge's rope that snapped takes the bridge apart at the gap nearest its plank, as a cut there does)
     for (const r of this.stuck.snapped) if (r.gaps) this.cutAt(r.b, r.gaps[0] === 0 ? r.gaps[1] : r.gaps[0], true);
     this.weighPlates();
@@ -1159,7 +1165,7 @@ export class PhysicsSession {
     if (d.length !== 18 || d[0] !== ROCK_MSG.state) return;
     for (let i = 1; i < 18; i++) if (!Number.isFinite(d[i])) return;
     const [, tier, ix, iz, st] = d;
-    if (!Number.isInteger(tier) || !Number.isInteger(ix) || !Number.isInteger(iz) || !Number.isInteger(st) || st < 0 || st > 7) return;
+    if (!Number.isInteger(tier) || !Number.isInteger(ix) || !Number.isInteger(iz) || !Number.isInteger(st) || st < 0 || st > 8) return;
     if (st === 7) {
       // a rope bridge cut: (tier, ix, iz) one of its planks, d[5] the gap; the rest is 0
       for (let i = 6; i < 18; i++) if (d[i] !== 0) return;
@@ -1169,7 +1175,7 @@ export class PhysicsSession {
       return;
     }
     if (st >= 4) {
-      // stuck to (4) or a wheel on the wheels of (6): d[5..7] the other object's name; unstuck from everything (5); the rest is 0
+      // stuck to (4) or a wheel on the wheels of (6), or a lashing to it gave (8): d[5..7] the other object's name; unstuck from everything (5); the rest is 0
       const joins = st !== 5;
       for (let i = joins ? 8 : 5; i < 18; i++) if (d[i] !== 0) return;
       if (tier !== PROP_TIER) return;
@@ -1178,6 +1184,7 @@ export class PhysicsSession {
       if (st === 6 && (ix < CONJURE.from || !isCartWheel(iz) || d[6] !== ix || d[7] !== 1)) return;
       const a = this.named(ix, iz, false), o = joins ? this.named(d[6], d[7], false) : null;
       if (!a || (joins && !o)) return;
+      if (st === 8) { this.stuck.unpair(a, o!); return; }
       // (only objects that lie together here too: a peer cannot weld crates metres apart, nor grow the list without end)
       if (o && Math.hypot(o.x - a.x, o.y - a.y, o.z - a.z) > STICK.reach * 0.5 * (o.size + a.size) + 0.5) return;
       if (!o) this.stuck.forget(a);
@@ -1276,6 +1283,6 @@ export async function startPhysics(seed: number, x: number, y: number, z: number
 }
 
 /** A joint for the other players: st 4, a is stuck to o; st 6, a (a cart's wheel) is hinged to o (its deck); st 5, a is stuck to nothing any more. */
-function note(a: RockBody, st: 4 | 5 | 6, o: RockBody | null): number[] {
+function note(a: RockBody, st: 4 | 5 | 6 | 8, o: RockBody | null): number[] {
   return [ROCK_MSG.state, a.tier, a.ix, a.iz, st, o ? o.tier : 0, o ? o.ix : 0, o ? o.iz : 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 }

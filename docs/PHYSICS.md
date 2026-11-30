@@ -1560,6 +1560,38 @@ struck at 7.99 m/s, from 6 m at 15.48, each once, and made none in the second af
 still water it splashed once, at 9.43 m/s, at the water line. In the game, from 4 m: an `impact` at 12.29 m/s on land,
 a `splash` at 11.57 into water, no `thud`. The dust: 2 sprites at 2 m/s, 8 at 14.
 
+
+### Watchtowers
+
+- Where: a camp whose trebuchet's stone comes down on gentle, dry land clear of the fire, its crates and wagon, trunks,
+  ruins and the seed's boulders gets a lashed timber tower (`towerOf`, `TOWER`). Its middle is 23 m along the
+  trebuchet's line, and a corner faces the trebuchet. 74 of the 100 camps about the spawn have one.
+- What: 13 of the game's own objects (four posts, a floor 3.4 m up, four rails, four braces). They are held by 20
+  lashings, each a ball joint (the engine's point joint) where two timbers meet, giving alone past 15 kN. It stands by
+  its braces, as a real one does; knock out a post and it folds. Its parts are in play together while it stands
+  (`RockBodies.anchor`).
+- Measured: standing 5 s, its parts move under 1 mm. The spawn trebuchet's stone brings it down (all 13 parts move over
+  1 m, the floor falls 4.0 m). A 512 kg crate at 12 m/s knocks 4 lashings loose. A lashing that gives is sent to the
+  other players (state 8).
+- Rulings:
+  - Ruling: lashings are ball joints, not fixed ones. Fixed joints made it one rigid body: struck, only the floor fell.
+    Cost if wrong: a tower racks more freely than real lashings would let it.
+  - Ruling: 15 kN a lashing. The worst load while it settles is 8.9 kN (the solver hangs the floor from one diagonal),
+    and the stone still brings it down up to about 20 kN. Cost if wrong: a heavier blow elsewhere than measured may
+    not bring it down.
+  - Ruling: posts stand on the land, not pinned. Pinned feet held the frame up while lashings gave. Cost if wrong: a
+    tower slides as a whole when shoved hard at its foot.
+  - Ruling: a standing tower is a wall to the hero and foes (their 9 kN push broke lashings). Cost if wrong: a loose
+    part can be pushed only once it is free.
+  - Ruling: camp keys below 0 (every camp west of x = 0) were taken for the spawn camp's, so those camps had no crates,
+    banner or tower. Now only key −1 is the spawn camp. Cost: their trebuchets face a new way; their crates appear.
+  - Ruling: towers and wagons are placed clear of the seed's boulders as laid (`laidRocksNear`), not of the session's
+    rocks, which move in play and are absent in a view without rocks. Cost: none measured (the same towers on fresh
+    fields, 300 camps × 3 seeds).
+- Cost: +14 µs a frame standing, +83 µs while it falls (spawn trebuchet, warm medians of 3 runs; 62 vs 48 and 160 vs 77).
+- Limits: a horse's capsule pushes without limit, so a horse walked into a post at 1.5 m/s knocks 5 to 7 lashings
+  loose. Camps' banners still stop at cell x 0 (their names' range).
+
 ### Blows on the hero
 
 Contacts with the hero's capsule (`addActor`, see "The hero and loose objects") go to `PhysicsWorld.blows` instead:

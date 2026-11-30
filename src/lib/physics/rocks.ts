@@ -15,7 +15,7 @@ import { PROP_TIER } from '../rocks/tiers';
 import { trunksNear, type Trunk } from '../forest/collision';
 import { lastFlow, surfaceAt } from '../terrainMath';
 import { ruinSiteAt, toBoxLocal } from '../ruins';
-import type { PhysicsWorld } from './world';
+import { PHYS, type PhysicsWorld } from './world';
 
 let unit: Float32Array[] | null = null;
 /** Kind k's coarsest mesh, its vertices' positions (unit scale), for the rock's hull. */
@@ -72,7 +72,18 @@ export class RockBodies {
   private held = new Map<RockBody, number[]>();
   /** Rocks riding on another's engine wheels (a cart's wheels, put where those are by Joints), each to what it rides on: no bodies of their own. */
   private mounted = new Map<RockBody, RockBody>();
+  /**
+   * Where an object that is one of a group (a watchtower's part while it stands) is in the window from: (x, z), and how
+   * far the group reaches from there (m); null, its own place. So a group's parts have bodies all together or none.
+   */
+  anchor: ((b: RockBody) => readonly [number, number, number] | null) | null = null;
   constructor(private world: PhysicsWorld, private seed: number) {}
+
+  /** Whether the window holds b (or its group: anchor). */
+  private holds(b: RockBody): boolean {
+    const a = this.anchor?.(b);
+    return a ? this.world.windowHolds(a[0], a[1], PHYS.edge + a[2]) : this.world.windowHolds(b.x, b.z);
+  }
 
   get count(): number { return this.of.size; }
   has(b: RockBody): boolean { return this.of.has(b); }
@@ -106,7 +117,7 @@ export class RockBodies {
     const w = this.world;
     // (one riding on wheels goes where they do: a stone that set it moving moved nothing)
     if (this.mounted.has(b)) { b.state = 'loose'; return 'rest'; }
-    if (!w.windowHolds(b.x, b.z)) {
+    if (!this.holds(b)) {
       this.release(b);
       if (b.tier !== PROP_TIER) return stepRock(b, dt, this.seed);
       // (it waits there with what speed it had, as through a portal to far away: it moves on when the window comes)
@@ -193,7 +204,7 @@ export class RockBodies {
   /** A body lying still gets its engine body (awake: it settles on the land, then sleeps), if it has none and the window holds it. */
   ensure(b: RockBody): void {
     if (b.state === 'carried' || b.state === 'ground') { this.held.delete(b); return; }
-    if (this.of.has(b) || this.mounted.has(b) || !this.world.windowHolds(b.x, b.z)) return;
+    if (this.of.has(b) || this.mounted.has(b) || !this.holds(b)) return;
     const k = this.held.get(b);
     this.held.delete(b);
     // (only where it stopped: one the game or another player has put elsewhere since is a crate lying still)
@@ -219,7 +230,7 @@ export class RockBodies {
     for (const [b, h] of this.of) {
       // shortcut: a rock lying still that the window leaves loses its body for good (it is solid to other rocks again
       // only once it is thrown or pushed), upgrade when piles of rocks should survive the player walking away and back.
-      if (b.state === 'carried' || b.state === 'ground' || !free.includes(b) || !this.world.windowHolds(b.x, b.z)) this.release(b);
+      if (b.state === 'carried' || b.state === 'ground' || !free.includes(b) || !this.holds(b)) this.release(b);
       else if (b.state === 'loose' && this.world.isActive(h)) { b.state = 'rolling'; b.still = 0; this.woken.set(b, [b.x, b.y, b.z]); }
     }
   }

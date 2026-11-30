@@ -206,7 +206,9 @@ test('conjured away while it rewinds, what was stuck to it stops there', async (
   c.state = 'rolling'; c.vx = Math.sin(h.yaw) * 9; c.vz = Math.cos(h.yaw) * 9; c.vy = 0; c.still = 0;
   await step(s.ses, 5); await rested(s, c);
   expect(aim(s, c)).toBe(true);
-  await step(s.ses, 8);
+  // (the way back starts from rest, as the roll ended: A going with it within 16 steps; the steps it lay settling at
+  // the end of its record come first, 0 to 5 of them as the world's other bodies have it)
+  for (let i = 0; i < 16 && Math.hypot(A.vx, A.vz) <= 0.3; i++) await step(s.ses, 1);
   expect(Math.hypot(A.vx, A.vz)).toBeGreaterThan(0.3);
   const was = place(A);
   expect(s.ses.conjure(on(h, -8))).toBe(true);
