@@ -1704,6 +1704,56 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
   crate does). A moored raft never sleeps on a river (its swell keeps it awake). A cart floated on the water ("Water",
   "A raft") is a raft too, but has no pole.
 
+## Rope swings
+
+- Where: a 256 m cell with a tall tree (8 m or more, of the first 12 looked at) at the edge of a drop has a rope swing
+  from it (`swingAt`, `SWING`, props.ts). The cell is looked at from 4 × 4 places; only those with water, or a 1.5 m
+  fall, within 6 m have their trees looked at (at most 6 places). Of the 8 ways from the tree, those with water or a
+  1.5 m fall 7 m off are tried. The bough reaches 2 m out of the trunk (its middle at that height) at 5 m up, or 0.7
+  of the tree's height, at least a metre under its top. It points square to the way the rope swings, over dry ground
+  no steeper than 0.5. The land 0.8 of the rope's length out must be 2 m lower (or water), and no other trunk may be
+  within 1.2 m of the swing. A tree on an island is passed over. 71 of the 625 cells about the spawn camp have one,
+  the nearest 454 m from it. Their ropes are 5.7 to 12.1 m.
+- What: the bough, a log (`log`) 2.15 m long and 0.2 m thick, pinned where it is (as a zipline's post), its end
+  0.15 m past the knot. A rope runs from the knot to the middle of a bar's top. The bar is a log 0.6 m long and
+  0.1 m thick (4.7 kg), lying along the bough and hanging 2.3 m over the ground. Named (`PROP_TIER`,
+  `cellName(SWING, cell x)`, cell z × 2 + k): 0 the bough, 1 the bar.
+- Hung: the action key (`PhysicsSession.pull`) with the bar within 1.2 m level, and 1.2 to 2.8 m over the hero's feet,
+  hangs the hero 2.1 m under it (the zipline's hang). The run goes into the swing as the two meet (momentum: the hero's
+  70 kg with the bar's 4.7). The hero swings with the bar and faces as before. A jump or the action key lets go
+  (`letGo`), and the hero flies on as it moved. Where the feet would go under the land (or the water), the hero lets
+  go a frame early, as it moved. A blade's stroke or an arrow through the rope cuts it, as a log trap's: the bar falls,
+  and the hero hung from it lets go.
+- Measured, the tests (`tests/physicsSwings.test.ts`, the swing nearest the spawn, a 6.6 m rope): at rest 5 s the bar
+  is 0.006 m from where it hung; grabbed at 5 m/s it swung 2.47 m out over the drop and back 2.36 m the other way,
+  the hero exactly under the bar throughout; let go on the way out, the hero kept its speed (over 1.5 m/s outward)
+  and the bar swung on; of 6 rides on 3 swings (6 m/s each way) 4 let go at the land, and the feet never went under
+  it; a stroke through the rope let the hero go and dropped the bar. In the game (the nearest swing, then one
+  1256 m out to keep clear of the colossus): both parts in play, the bar 2.26 m over the ground. Grabbed at run speed
+  (5.4 m/s), it swung 2.66 m out, the feet at least 0.04 m over the land. Grabbed at sprint speed (8.6 m/s) and let
+  go 2.37 m out moving out at 3.34 m/s, the hero landed 8.64 m on, over the drop. Hung still for 3 s, the hero was
+  0.00 m level from the bar and 2.10 m under it. No page errors.
+- Rulings:
+  - Ruling: a drop-first look. Trees by rivers alone gave 1 to 4 swings in 625 cells; tall trees at any drop gave 85
+    to 259, but looking at every tree took 24 ms a cell (a place's trees cost 0.34 ms to find). Looking first for a
+    fall or water near each place and capping the looks gives 18 to 74 at 1.6 to 2.1 ms a cell. Cost if wrong:
+    fewer swings than there are fitting trees.
+  - Ruling: the hero's weight does not load the rope. The bar's own weight swings it, and a pendulum swings the same
+    whatever it carries; the session's weight on what the hero stands on (`weighed`) would make a 4.7 kg bar swing as
+    if gravity were 16 times stronger. Cost if wrong: the rope never breaks under a rider.
+  - Ruling: the world's gravity is the game's (22 m/s²), so a swing rises v² / 44 m: 0.47 m at 4.7 m/s, not the
+    1.1 m it would at 9.81. Cost: swings are short and quick (a 6.6 m rope swings out and back in 3.3 s).
+  - Ruling: the hero hangs straight under the bar, not along the rope (as on a zipline). The game draws the hero upright
+    in its own pose, not a hanging one. Cost: at the far end of a swing the hero hangs plumb, not in line with the rope.
+- Cost: +3 µs a frame while a swing hangs still in the window, +31 µs while it swings with the hero hung (11 vs 8 and
+  39 vs 8; the swing nearest the spawn, the hero 1 m behind its bar, the same session with and without it, warm
+  medians of 6 runs each, both orders). A cell is looked over in 1.6 ms on average and 17 ms at the second worst of
+  100 (5 to 6 ms at the 99th percentile of 625), once, when first met.
+- Limits: the others are not told of a ride (each player's own swing). No pumping: a swing only gets the speed of the
+  run that met it. The bough is often inside the canopy, so the rope can look as if it hangs from the leaves. Trunks
+  more than about 9 m along the swing from the bar are not checked. Grabbing a bar that is still swinging gives the
+  hero its speed.
+
 ## Ice
 
 Frozen water is land to the engine, and its top (the ice) is the ground. `groundSurface` and `groundAt` (world.ts)
@@ -2093,7 +2143,7 @@ Design of the solids: `docs/superpowers/specs/2026-11-15-ragdoll-solids-design.m
 ## Names
 
 What the game and the other players share of an object is its name (tier, ix, iz). A feature built one to a cell (a
-ruin's gate, portcullis, drawbridge and plate, a camp's standard or wall, a river's raft, a water wheel, lift, rope bridge, zipline or hoist in
+ruin's gate, portcullis, drawbridge and plate, a camp's standard or wall, a river's raft, a tree's rope swing, a water wheel, lift, rope bridge, zipline or hoist in
 its 256 m cell) takes ix = its range's start + `CELL0` + the cell's x (`cellName`, props.ts; `CELL0` = 4096), so a cell
 west of x = 0 is named inside its range as one east of it is. Until 2026-11-30 it was the range's start + the cell's x:
 a cell west of 0 fell into the range before it, and none of these were put there. Watchtowers and log traps had their

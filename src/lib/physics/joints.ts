@@ -264,6 +264,9 @@ export class Joints {
     return was;
   }
 
+  /** Whether rope r is still tied (not cut). */
+  has(r: Rope): boolean { return this.ropes.some((n) => n.r === r); }
+
   /** The ropes that `cut` says to, gone for good (their joints with them). */
   cut(cut: (r: Rope) => boolean): Rope[] {
     const out: Rope[] = [];

@@ -17,7 +17,7 @@ import { ROCK_MSG, addFree, dropRock, freeRocks, looseBody, movedRock, rockMeet,
 import { PHYS, PhysicsWorld, groundSurface, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies, rockHull } from './rocks';
 import { Joints, pieces, turned, type Cable, type Link, type Pin, type Rope } from './joints';
-import { DRAW, HOIST, LIFT, PLATE, PORT, Props, RAFT, ROPE, STANDARD, TRAP, WHEEL, ZIP, type Raft, type TrapSite } from './props';
+import { DRAW, HOIST, LIFT, PLATE, PORT, Props, RAFT, ROPE, STANDARD, SWING, TRAP, WHEEL, ZIP, type Raft, type TrapSite } from './props';
 import { Rewinds, viewPick } from './rewind';
 import { Forces } from './forces';
 import { Banners } from './banners';
@@ -482,6 +482,7 @@ export class PhysicsSession {
     this.liftPorts();
     this.driveLifts();
     this.driveZips();
+    this.driveSwings();
     this.driveHoists();
     this.trebs.step();
     // (playing alone nothing takes them)
@@ -903,6 +904,18 @@ export class PhysicsSession {
       this.hang();
       return true;
     }
+    // (a rope swing's bar within reach overhead, its rope whole: the hero hangs from it, the run carried into the swing as the two meet)
+    // shortcut: the others are not told (each player's own swing); send it if swingers should see each other's
+    for (const [b, r] of this.props.swings) {
+      const h = this.rocks.handle(b), up = b.y - hero.y;
+      if (this.ride || h === undefined || !this.stuck.has(r) || Math.hypot(b.x - hero.x, b.z - hero.z) > SWING.reach[0] || up < SWING.reach[1] || up > SWING.reach[2]) continue;
+      this.world.read(h, B);
+      const k = HERO_MASS / (HERO_MASS + this.world.mass(h));
+      this.world.setVelocity(h, B[7] + ((hero.vx ?? 0) - B[7]) * k, B[8] + ((hero.vy ?? 0) - B[8]) * k, B[9] + ((hero.vz ?? 0) - B[9]) * k, B[10], B[11], B[12]);
+      this.ride = { hero, b };
+      this.hang();
+      return true;
+    }
     // (a raft, the hero aboard: cast off from its stake, or poled where the bed is within reach)
     // shortcut: the others are not told (their raft stays moored, its logs puppets of this player's); send it if rafts should be shared
     for (const g of this.props.rafts.values()) if (this.pole(g, hero)) return true;
@@ -952,14 +965,14 @@ export class PhysicsSession {
     return true;
   }
 
-  /** The hero hung under its trolley, moving with it and facing along its cable. */
+  /** The hero hung under its trolley (or rope swing's bar), moving with it (and facing along a trolley's cable). */
   private hang(): void {
-    const { hero, b } = this.ride!, h = this.rocks.handle(b), c = this.zips.get(b)!.c;
+    const { hero, b } = this.ride!, h = this.rocks.handle(b), c = this.zips.get(b)?.c;
     if (h === undefined) return;
     this.world.read(h, B);
-    hero.x = B[0]; hero.y = B[1] - ZIP.hang; hero.z = B[2];
+    hero.x = B[0]; hero.y = B[1] - (c ? ZIP.hang : SWING.hang); hero.z = B[2];
     hero.vx = B[7]; hero.vy = B[8]; hero.vz = B[9];
-    hero.yaw = Math.atan2(c.x2 - c.x1, c.z2 - c.z1);
+    if (c) hero.yaw = Math.atan2(c.x2 - c.x1, c.z2 - c.z1);
     hero.clinging = true;
     hero.move = 'air';
   }
@@ -984,6 +997,22 @@ export class PhysicsSession {
       }
       if (this.ride?.b === b) this.hang();
     }
+  }
+
+  /**
+   * Each frame: the hero hung from a rope swing's bar swings with it; its rope gone (cut), or where the hero's feet
+   * would go under the land (or the water) there, it lets go, as it moved.
+   * shortcut: the hero's weight does not load the rope (the bar's own weight swings it: a pendulum's swing is the same whatever it carries); weigh it if the rope should break under a rider
+   */
+  private driveSwings(): void {
+    const ride = this.ride, r = ride && this.props.swings.get(ride.b);
+    if (!ride || !r) return;
+    const h = this.rocks.handle(ride.b);
+    if (!this.stuck.has(r) || h === undefined) { this.letGo(ride.hero); return; }
+    this.world.read(h, B);
+    const [land, water] = surfaceAt(B[0], B[2], this.seed, SURF2);
+    if (B[1] - SWING.hang < Math.max(land, water)) { ride.hero.vx = B[7]; ride.hero.vy = B[8]; ride.hero.vz = B[9]; this.letGo(ride.hero); return; }
+    this.hang();
   }
 
   /**
@@ -1224,6 +1253,7 @@ export class PhysicsSession {
     // (a log trap's rope: its catch rope lets it go; one it hangs from goes, and that end falls)
     // shortcut: a cut hanging rope is gone whole, not left hanging, and the others are not told; send it and hang it if it should be seen
     if (r && !r.gaps) {
+      if (this.ride?.b === r.b) this.letGo(this.ride.hero);
       if (this.traps.get(r.b)?.r === r) this.spring(r.b, true);
       else this.stuck.cut((q) => q === r);
       return true;

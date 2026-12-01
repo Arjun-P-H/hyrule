@@ -16,7 +16,7 @@ import { ruinSitesNear, siteInCell, type RuinSite } from '../ruins';
 import { turned, type Cable, type Pin, type Pulley, type Rope } from './joints';
 import { WIND } from './forces';
 import { elevation, lastFlow, lastIce, lastLava, slope, surfaceAt, waterLevel } from '../terrainMath';
-import { trunksNear, type Trunk } from '../forest/collision';
+import { trunkSection, trunksNear, type Trunk } from '../forest/collision';
 import { ruinSiteAt, toBoxLocal } from '../ruins';
 import { trebuchetOf } from './trebuchets';
 import { wagonOf } from './wagons';
@@ -402,7 +402,83 @@ export type RaftSite = { x: number; z: number; water: number; fx: number; fz: nu
 /** A raft in a game: its logs (log 2 the middle), and its rope to the stake while moored; (sx, sz) toward its bank. */
 export type Raft = { logs: RockBody[]; mooring: Rope | null; sx: number; sz: number };
 const LOG = ROCK_KINDS.indexOf('log');
+/** b lying level along (fx, fz) (a unit way): its own y turned to x, then x to that way; its own −x is up. */
+function lying(b: RockBody, fx: number, fz: number): void {
+  const yaw = Math.atan2(-fz, fx), ya = Math.sin(yaw / 2), yc = Math.cos(yaw / 2), r = Math.SQRT1_2;
+  b.qx = -ya * r; b.qy = ya * r; b.qz = -yc * r; b.qw = yc * r;
+}
 const RAFT_FOOT = [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const;
+
+/**
+ * Rope swings: one a `cell` m cell, from a bough of its first tall tree (`tall` m or more, of `talls` looked at) at the
+ * edge of a drop: from `grid`² places in it, those with water or a fall of `fall` m within `near` m (at most `looks` of
+ * them), the trees about each. The bough, `thick` m thick, reaches `bough` m (and `past` m on) out of the trunk at
+ * `high` (5 m, or 0.7 of the tree's height, a metre under its top), square to the way it swings: over dry ground no
+ * steeper than `flat`, the land `out` of the rope's length out that way `drop` m lower (or water), no other trunk
+ * within `clear` m of the swing. A rope from the bough's end to a bar (`bar`: m long, thick) hanging `rest` m over the
+ * ground (the rope at least `rope` m). Named (SWING.from + CELL0 + cell x, cell z × 2 + k): 0 the bough, 1 the bar.
+ * Size 0.9. Hung from the bar the hero is `hang` m under it; it is grabbed within `reach` m (level, then its height
+ * over the hero's feet, least and most).
+ */
+export const SWING = {
+  from: RAFT.to, to: RAFT.to + 2 * CELL0, cell: 256, grid: 4, fall: 1.5, near: 6, looks: 6, tall: 8, talls: 12, ways: 7,
+  drop: 2, dry: 0.3, flat: 0.5, bough: 2, past: 0.15, thick: 0.2, high: [5, 0.7], island: 2, rope: 3, rest: 2.3, out: 0.8,
+  clear: 1.2, bar: [0.6, 0.1], size: 0.9, hang: ZIP.hang, reach: [1.2, 1.2, 2.8],
+} as const;
+/** Where a rope swing hangs: its bar's rest over (x, z) on land `land` high, under the bough's end `py` high, swinging out (dx, dz); its rope `len` m; the bough from (bx, bz) in its tree's trunk (the tree's (tx, tz)). */
+export type SwingSite = { x: number; z: number; land: number; py: number; dx: number; dz: number; len: number; bx: number; bz: number; tx: number; tz: number };
+const AXES = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const, SECTION = new Float64Array(3), CLEAR: Trunk[] = [];
+
+/** The rope swing of cell (cx, cz) (see SWING), or null. */
+// shortcut: a cell's look takes 1.6 ms on average, 5-6 ms at the 99th percentile and up to 17 ms (each place's trees 0.34 ms), once, when first met; look from fewer places if it hitches
+export function swingAt(cx: number, cz: number, seed: number): SwingSite | null {
+  const W = SWING, C = W.cell;
+  let looks = 0, talls = 0;
+  for (let i = 0; i < W.grid * W.grid; i++) {
+    const x = (cx + ((i % W.grid) + 0.5) / W.grid) * C, z = (cz + (Math.floor(i / W.grid) + 0.5) / W.grid) * C, [l0, w0] = surfaceAt(x, z, seed, SURF);
+    if (w0 > l0 + W.dry) continue;
+    let fall = false;
+    for (const [ax, az] of AXES) { const [l, w] = surfaceAt(x + ax * W.near, z + az * W.near, seed, SURF); if ((fall = w > l + W.dry || l < l0 - W.fall)) break; }
+    if (!fall) continue;
+    if (++looks > W.looks) return null;
+    for (const t of trunksNear(x, z, seed, TRUNKS, false)) {
+      if (t.top < W.tall || Math.floor(t.x / C) !== cx || Math.floor(t.z / C) !== cz) continue;
+      if (++talls > W.talls) return null;
+      const s = swingBy(t, seed);
+      if (s) return s;
+    }
+  }
+  return null;
+}
+
+/** A rope swing from tree t (see SWING), or null: of the 8 ways from it a drop or water lies `ways` m off, the first that fits. */
+function swingBy(t: Trunk, seed: number): SwingSite | null {
+  const W = SWING, [tl] = surfaceAt(t.x, t.z, seed, SURF);
+  // (not an island's tree)
+  if (Math.abs(t.y - tl) > W.island) return null;
+  const py = t.y + Math.min(t.top - 1, Math.max(W.high[0], W.high[1] * t.top));
+  trunkSection(t, py - t.y, SECTION);
+  const bx = SECTION[0], bz = SECTION[1];
+  for (let a = 0; a < 8; a++) {
+    const dx = Math.cos(a * Math.PI / 4), dz = Math.sin(a * Math.PI / 4), [l, w] = surfaceAt(t.x + dx * W.ways, t.z + dz * W.ways, seed, SURF);
+    if (!(w > l + W.dry) && l > tl - W.fall) continue;
+    for (const side of [1, -1]) {
+      const x = bx - dz * side * W.bough, z = bz + dx * side * W.bough, [land, wet] = surfaceAt(x, z, seed, SURF);
+      if (land < wet + W.dry || lastIce() || slope(x, z, seed) > W.flat) continue;
+      const len = py - (land + W.rest + W.bar[1] / 2);
+      if (len < W.rope) continue;
+      const [ol, ow] = surfaceAt(x + dx * W.out * len, z + dz * W.out * len, seed, SURF);
+      if (!(ow > ol + W.dry && !lastIce()) && ol > land - W.drop) continue;
+      const r = W.out * len, crossed = trunksNear(x, z, seed, CLEAR, false).some((u) => {
+        if (u.x === t.x && u.z === t.z) return false;
+        const px = u.x - x, pz = u.z - z, k = Math.max(-r, Math.min(r, px * dx + pz * dz));
+        return Math.hypot(px - k * dx, pz - k * dz) < W.clear + u.r;
+      });
+      if (!crossed) return { x, z, land, py, dx, dz, len, bx, bz, tx: t.x, tz: t.z };
+    }
+  }
+  return null;
+}
 
 /** The raft moored in cell (cx, cz) (see RAFT), or null (`span`: the cell's rope bridge, if already found). */
 // shortcut: a cell's look takes 1.6 ms on average and up to 15 ms (wide water searched 40 m across from 64 places), once, when first met; look from fewer places if it hitches
@@ -455,6 +531,9 @@ export class Props {
   /** The rafts this game has met, by their cell (`ix,cz`). */
   readonly rafts = new Map<string, Raft>();
   private raftOf = new Map<RockBody, Raft>();
+  private swingSites = new Map<string, SwingSite | null>();
+  /** Each rope swing's bar made, and its rope. */
+  readonly swings = new Map<RockBody, Rope>();
   /** Each watchtower part and wall block made: its tower's or wall's middle and reach (RockBodies.anchor's: across x, and across z if not the same). */
   private stands = new Map<RockBody, readonly number[]>();
   /** Each wall block made: where it was laid. */
@@ -512,6 +591,10 @@ export class Props {
     const rc = RAFT.cell, rd = PROPS.in + RAFT.shore;
     for (let cx = Math.max(-CELL0, Math.floor((x - rd) / rc)); cx <= Math.min(CELL0 - 1, Math.floor((x + rd) / rc)); cx++) for (let cz = Math.floor((z - rd) / rc); cz <= Math.floor((z + rd) / rc); cz++) {
       if (this.raftSite(cx, cz)) for (let k = 0; k <= RAFT.logs; k++) this.make(cellName(RAFT, cx), cz * 8 + k, true);
+    }
+    const sc = SWING.cell, sd = PROPS.in;
+    for (let cx = Math.max(-CELL0, Math.floor((x - sd) / sc)); cx <= Math.min(CELL0 - 1, Math.floor((x + sd) / sc)); cx++) for (let cz = Math.floor((z - sd) / sc); cz <= Math.floor((z + sd) / sc); cz++) {
+      if (this.swingSite(cx, cz)) for (let k = 0; k < 2; k++) this.make(cellName(SWING, cx), cz * 2 + k, true);
     }
     const e = ROPE.cell, f = PROPS.in + ROPE.span[1];
     for (let cx = Math.max(-CELL0, Math.floor((x - f) / e)); cx <= Math.min(CELL0 - 1, Math.floor((x + f) / e)); cx++) for (let cz = Math.floor((z - f) / e); cz <= Math.floor((z + f) / e); cz++) {
@@ -579,6 +662,7 @@ export class Props {
     if (ix < TRAP.to) return this.trapLog(ix, iz, out);
     if (ix < WALL.to) return this.wallBlock(ix, iz, out);
     if (ix < RAFT.to) return this.raftPart(ix, iz, out);
+    if (ix < SWING.to) return this.swingPart(ix, iz, out);
     if (ix >= HOIST.from) return this.hoistPart(ix, iz, out);
     if (ix >= ZIP.from) return this.zipPart(ix, iz, out);
     if (ix >= ROPE.from) return this.plank(ix, iz, out);
@@ -961,6 +1045,39 @@ export class Props {
     return s;
   }
 
+  /** The rope swing of cell (cx, cz), cached. */
+  private swingSite(cx: number, cz: number): SwingSite | null {
+    const key = cx + ',' + cz;
+    let s = this.swingSites.get(key);
+    if (s === undefined) this.swingSites.set(key, s = swingAt(cx, cz, this.seed));
+    return s;
+  }
+
+  /** Part k of the rope swing named (ix, iz) (see SWING), or null: its bough out of the trunk, pinned; its bar hung from the bough's end by its rope. */
+  private swingPart(ix: number, iz: number, out: boolean): Known | null {
+    const W = SWING, cz = Math.floor(iz / 2), k = iz - 2 * cz, s = this.swingSite(cellOf(W, ix), cz);
+    if (!s || k > 1) return null;
+    const seed = Math.floor(hash01(ix, iz, this.seed + 23002) * 2 ** 32), ux = (s.x - s.bx) / W.bough, uz = (s.z - s.bz) / W.bough;
+    if (k === 0) {
+      const L = W.bough + W.past, b = looseBody(PROP_TIER, ix, iz, LOG, W.size, seed, W.thick / W.size, L / W.size, W.thick / W.size);
+      b.x = s.bx + ux * L / 2; b.y = s.py; b.z = s.bz + uz * L / 2;
+      lying(b, ux, uz);
+      movedRock(b);
+      // (pinned where it is, a hinge with no play, as a zipline's post)
+      this.pin?.(b, { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: -0.001, hi: 0.001, q0: [b.qx, b.qy, b.qz, b.qw] });
+      return { b, out, at: [s.x, s.z] };
+    }
+    const [L, D] = W.bar, b = looseBody(PROP_TIER, ix, iz, LOG, W.size, seed, D / W.size, L / W.size, D / W.size);
+    b.x = s.x; b.y = s.land + W.rest; b.z = s.z;
+    lying(b, ux, uz);
+    movedRock(b);
+    // (from the bough's end to the middle of the bar's top: its own −x is up)
+    const r: Rope = { a: null, pa: [s.x, s.py, s.z], b, pb: [-D / 2, 0, 0], len: s.len };
+    this.swings.set(b, r);
+    this.tie?.(r);
+    return { b, out, at: [s.x, s.z] };
+  }
+
   /** Part k of the raft named (ix, iz) (see RAFT), or null: a log lashed to the one before it, or the stake, its rope tied to the bank's log. */
   private raftPart(ix: number, iz: number, out: boolean): Known | null {
     const R = RAFT, cz = Math.floor(iz / 8), k = iz - 8 * cz, s = this.raftSite(cellOf(R, ix), cz), [L, D] = R.log;
@@ -985,9 +1102,7 @@ export class Props {
     }
     const b = looseBody(PROP_TIER, ix, iz, LOG, R.size, seed, D / R.size, L / R.size, D / R.size), c = (k - (R.logs - 1) / 2) * (D + R.gap);
     b.x = s.x + s.sx * c; b.y = s.water; b.z = s.z + s.sz * c;
-    // (lying along the flow: its own y turned to x, then x to the flow's way)
-    const yaw = Math.atan2(-s.fz, s.fx), ya = Math.sin(yaw / 2), yc = Math.cos(yaw / 2), r = Math.SQRT1_2;
-    b.qx = -ya * r; b.qy = ya * r; b.qz = -yc * r; b.qw = yc * r;
+    lying(b, s.fx, s.fz);
     movedRock(b);
     raft.logs[k] = b;
     this.raftOf.set(b, raft);
