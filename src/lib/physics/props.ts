@@ -379,6 +379,59 @@ function wallSite(c: Camp, seed: number): WallSite | null {
 
 for (let c = 0; c < WALL.courses; c++) for (const [u, l] of courseOf(c)) LAYOUT.push([c, u, l]);
 
+/**
+ * A raft (docs/PHYSICS.md, "Rafts"): a 256 m cell a river runs through (`flow` m/s, `deep` m deep where it is looked
+ * for: the first place of a `grid` × `grid` look) has one moored at the nearer
+ * bank within `shore` m across the flow: `logs` logs (`log`: length, thickness; `gap` apart) side by side along the
+ * flow, `off` m out from the shore where the water is `under` m deep under all of it and `clear` m from the cell's
+ * water wheel and rope bridge (it swings on its rope about that far), lashed log to log (a fixed
+ * joint, giving past `lash` N), and tied by a rope (`slack` m slack) from its bank log's upstream end to a stake
+ * (`stake`, `sunk` m in the land) `up` m up the bank, on land `bank` m over the water and no steeper than `steep`.
+ * Aboard, the action key casts it off (pushed `push` m/s off the bank), then poles it `push` m/s the way the hero faces
+ * (up to `top` m/s through the water) where the bed is within `pole` m. Named (from + CELL0 + its cell x, its cell
+ * z × 8 + k): logs 0 to 4 from the river's side to the bank's, 5 its stake. Size 0.9. Its logs are in play together
+ * while lashed, within `reach` m of the middle log.
+ */
+export const RAFT = {
+  from: WALL.to, to: WALL.to + 2 * CELL0, cell: 256, grid: 8, deep: 0.8, flow: [0.1, 2.5], clear: 12, shore: 40, off: [1.2, 6], under: 0.6,
+  bank: 0.3, steep: 0.5, up: 1, logs: 5, log: [3, 0.3], gap: 0.01, stake: [0.15, 0.9, 0.15], sunk: 0.3, moor: 8, slack: 0.3, lash: 20000,
+  pole: 3, push: 1.2, top: 2.5, reach: 2, size: 0.9,
+} as const;
+/** Where a raft lies: its middle on the water (`water` high), the flow's way (fx, fz), toward its bank (sx, sz), its stake's middle. */
+export type RaftSite = { x: number; z: number; water: number; fx: number; fz: number; sx: number; sz: number; stake: readonly [number, number, number] };
+/** A raft in a game: its logs (log 2 the middle), and its rope to the stake while moored; (sx, sz) toward its bank. */
+export type Raft = { logs: RockBody[]; mooring: Rope | null; sx: number; sz: number };
+const LOG = ROCK_KINDS.indexOf('log');
+const RAFT_FOOT = [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const;
+
+/** The raft moored in cell (cx, cz) (see RAFT), or null (`span`: the cell's rope bridge, if already found). */
+// shortcut: a cell's look takes 1.6 ms on average and up to 15 ms (wide water searched 40 m across from 64 places), once, when first met; look from fewer places if it hitches
+export function raftAt(cx: number, cz: number, seed: number, span: Span | null = spanAt(cx, cz, seed)): RaftSite | null {
+  const R = RAFT, [L, D] = R.log, w = R.logs * (D + R.gap) / 2, wheel = wheelAt(cx, cz, seed);
+  const deep = (x: number, z: number, d: number) => { const [l, t] = surfaceAt(x, z, seed, SURF); return t - l >= d && !lastIce() && !(lastLava() > 0); };
+  for (let i = 0; i < R.grid * R.grid; i++) {
+    const x = (cx + ((i % R.grid) + 0.5) / R.grid) * R.cell, z = (cz + (Math.floor(i / R.grid) + 0.5) / R.grid) * R.cell;
+    if (!deep(x, z, R.deep)) continue;
+    const [fx, fz, speed] = lastFlow();
+    if (speed < R.flow[0] || speed > R.flow[1]) continue;
+    for (const side of [1, -1]) {
+      const sx = -fz * side, sz = fx * side;
+      let shore = -1;
+      for (let k = 0.5; k <= R.shore && shore < 0; k += 0.5) { const [l, t] = surfaceAt(x + sx * k, z + sz * k, seed, SURF); if (l >= t) shore = k; }
+      if (shore < 0) continue;
+      const kx = x + sx * (shore + R.up), kz = z + sz * (shore + R.up), [kl, kw] = surfaceAt(kx, kz, seed, SURF);
+      if (kl < kw + R.bank || slope(kx, kz, seed) > R.steep) continue;
+      for (let off = R.off[0]; off <= Math.min(R.off[1], shore); off += 0.5) {
+        const mx = x + sx * (shore - off), mz = z + sz * (shore - off);
+        if ((wheel && Math.hypot(mx - wheel.x, mz - wheel.z) < R.clear) || (span && segDist(mx, mz, span.ax, span.az, span.bx, span.bz) < R.clear)) continue;
+        if (!RAFT_FOOT.every(([a, c]) => deep(mx + fx * a * L / 2 + sx * c * w, mz + fz * a * L / 2 + sz * c * w, R.under))) continue;
+        return { x: mx, z: mz, water: surfaceAt(mx, mz, seed, SURF)[1], fx, fz, sx, sz, stake: [kx, kl + R.stake[1] / 2 - R.sunk, kz] };
+      }
+    }
+  }
+  return null;
+}
+
 /** Block k of wall s: its size (m, its own x along the wall, y, z), middle and turn; null past the last. */
 function wallPart(s: WallSite, k: number): { w: number; h: number; t: number; x: number; y: number; z: number; q: [number, number, number, number] } | null {
   const W = WALL, H = W.block[1];
@@ -398,6 +451,10 @@ export class Props {
   private hoists = new Map<string, Site | null>();
   private towers = new Map<string, TowerSite | null>();
   private walls = new Map<string, WallSite | null>();
+  private raftSites = new Map<string, RaftSite | null>();
+  /** The rafts this game has met, by their cell (`ix,cz`). */
+  readonly rafts = new Map<string, Raft>();
+  private raftOf = new Map<RockBody, Raft>();
   /** Each watchtower part and wall block made: its tower's or wall's middle and reach (RockBodies.anchor's: across x, and across z if not the same). */
   private stands = new Map<RockBody, readonly number[]>();
   /** Each wall block made: where it was laid. */
@@ -411,12 +468,15 @@ export class Props {
    * of each watchtower's lashing, a and b held at the world point `at` till held past `strength` N; `trap`: of each log
    * trap's log, its catch rope (told to `tie` too, as its two hanging ropes are) and its place.
    */
-  constructor(private seed: number, private pin?: (b: RockBody, p: Pin) => void, private tie?: (r: Rope) => void, private gear?: (a: RockBody, b: RockBody, k: number, rack: boolean) => void, private cable?: (b: RockBody, c: Cable) => void, private hoist?: (r: Pulley) => void, private stick?: (a: RockBody, b: RockBody, strength: number, at: readonly [number, number, number]) => void, private trap?: (b: RockBody, r: Rope, t: TrapSite) => void) {}
+  constructor(private seed: number, private pin?: (b: RockBody, p: Pin) => void, private tie?: (r: Rope) => void, private gear?: (a: RockBody, b: RockBody, k: number, rack: boolean) => void, private cable?: (b: RockBody, c: Cable) => void, private hoist?: (r: Pulley) => void, private stick?: (a: RockBody, b: RockBody, strength: number, at: readonly [number, number, number], fixed?: boolean) => void, private trap?: (b: RockBody, r: Rope, t: TrapSite) => void) {}
 
-  /** Where watchtower part b's tower stands, or wall block b's wall while b lies where it was laid, and its reach (RockBodies.anchor's); null if none. */
+  /** Where watchtower part b's tower stands, wall block b's wall while b lies where it was laid, or raft log b's raft is, and its reach (RockBodies.anchor's); null if none. */
   standsAt(b: RockBody): readonly number[] | null {
     const l = this.laid.get(b);
     if (l && Math.hypot(b.x - l[0], b.y - l[1], b.z - l[2]) > WALL.laid) return null;
+    // (a raft's log: about its middle log, wherever the raft has gone)
+    const r = this.raftOf.get(b), m = r && (r.logs[2] ?? b);
+    if (m) return [m.x, m.z, RAFT.reach];
     return this.stands.get(b) ?? null;
   }
   /** Whether b is a wall's block (it stands while it lies where it was laid, held by nothing). */
@@ -448,6 +508,10 @@ export class Props {
     const c = WHEEL.cell, d = PROPS.in + WHEEL.r;
     for (let cx = Math.max(-CELL0, Math.floor((x - d) / c)); cx <= Math.min(CELL0 - 1, Math.floor((x + d) / c)); cx++) for (let cz = Math.floor((z - d) / c); cz <= Math.floor((z + d) / c); cz++) {
       this.make(cellName(WHEEL, cx), cz, true); this.make(cellName(LIFT, cx), 2 * cz, true); this.make(cellName(LIFT, cx), 2 * cz + 1, true);
+    }
+    const rc = RAFT.cell, rd = PROPS.in + RAFT.shore;
+    for (let cx = Math.max(-CELL0, Math.floor((x - rd) / rc)); cx <= Math.min(CELL0 - 1, Math.floor((x + rd) / rc)); cx++) for (let cz = Math.floor((z - rd) / rc); cz <= Math.floor((z + rd) / rc); cz++) {
+      if (this.raftSite(cx, cz)) for (let k = 0; k <= RAFT.logs; k++) this.make(cellName(RAFT, cx), cz * 8 + k, true);
     }
     const e = ROPE.cell, f = PROPS.in + ROPE.span[1];
     for (let cx = Math.max(-CELL0, Math.floor((x - f) / e)); cx <= Math.min(CELL0 - 1, Math.floor((x + f) / e)); cx++) for (let cz = Math.floor((z - f) / e); cz <= Math.floor((z + f) / e); cz++) {
@@ -514,6 +578,7 @@ export class Props {
     if (ix < TOWER.to) return ix >= TOWER.from ? this.towerPiece(ix, iz, out) : null;
     if (ix < TRAP.to) return this.trapLog(ix, iz, out);
     if (ix < WALL.to) return this.wallBlock(ix, iz, out);
+    if (ix < RAFT.to) return this.raftPart(ix, iz, out);
     if (ix >= HOIST.from) return this.hoistPart(ix, iz, out);
     if (ix >= ZIP.from) return this.zipPart(ix, iz, out);
     if (ix >= ROPE.from) return this.plank(ix, iz, out);
@@ -696,33 +761,10 @@ export class Props {
 
   /** The rope bridge of cell (cx, cz): at the first place of its look across a river of the span, or null. */
   private span(cx: number, cz: number): Span | null {
-    const key = cx + ',' + cz, had = this.spans.get(key);
-    if (had !== undefined) return had;
-    const R = ROPE, seed = this.seed, wheel = wheelAt(cx, cz, seed);
-    let found: Span | null = null;
-    for (let i = 0; i < R.grid * R.grid && !found; i++) {
-      const x = (cx + ((i % R.grid) + 0.5) / R.grid) * R.cell, z = (cz + (Math.floor(i / R.grid) + 0.5) / R.grid) * R.cell;
-      const [land, water] = surfaceAt(x, z, seed, SURF);
-      if (water <= land || lastIce() || lastLava() > 0) continue;
-      const [fx, fz, speed] = lastFlow();
-      if (speed < R.flow) continue;
-      // (out across the flow each way to the first land `bank` over this water: its distance, or −1)
-      const bank = (dx: number, dz: number) => {
-        for (let d = 0.25; d <= R.span[1]; d += 0.25) if (surfaceAt(x + dx * d, z + dz * d, seed, SURF)[0] >= water + R.bank) return d;
-        return -1;
-      };
-      const da = bank(-fz, fx), db = bank(fz, -fx);
-      if (da < 0 || db < 0 || da + db < R.span[0] || da + db > R.span[1]) continue;
-      const ax = x - fz * da, az = z + fx * da, bx = x + fz * db, bz = z - fx * db;
-      // (not through the cell's water wheel: its rim clear of the planks by `clear`)
-      if (wheel && segDist(wheel.x, wheel.z, ax, az, bx, bz) < WHEEL.r + R.plank[2] / 2 + R.clear) continue;
-      const ay = elevation(ax, az, seed, 0) + R.lift, by = elevation(bx, bz, seed, 0) + R.lift;
-      const sag = Math.min(R.sag * (da + db), Math.min(ay, by) - R.plank[1] - water - R.clear);
-      if (Math.abs(ay - by) > R.even || sag < R.taut) continue;
-      found = { ax, ay, az, bx, by, bz, n: Math.round((da + db) / R.pitch), sag };
-    }
-    this.spans.set(key, found);
-    return found;
+    const key = cx + ',' + cz;
+    let s = this.spans.get(key);
+    if (s === undefined) this.spans.set(key, s = spanAt(cx, cz, this.seed));
+    return s;
   }
 
   /** Plank iz − 64·cz of the rope bridge of cell (ix − ROPE.from, cz), tied to the one before it (made first) and to both banks. */
@@ -911,6 +953,48 @@ export class Props {
     return { b, out, at: [s.x, s.z] };
   }
 
+  /** The raft of cell (cx, cz), cached. */
+  private raftSite(cx: number, cz: number): RaftSite | null {
+    const key = cx + ',' + cz;
+    let s = this.raftSites.get(key);
+    if (s === undefined) this.raftSites.set(key, s = raftAt(cx, cz, this.seed, this.span(cx, cz)));
+    return s;
+  }
+
+  /** Part k of the raft named (ix, iz) (see RAFT), or null: a log lashed to the one before it, or the stake, its rope tied to the bank's log. */
+  private raftPart(ix: number, iz: number, out: boolean): Known | null {
+    const R = RAFT, cz = Math.floor(iz / 8), k = iz - 8 * cz, s = this.raftSite(cellOf(R, ix), cz), [L, D] = R.log;
+    if (!s || k > R.logs) return null;
+    // (the parts before it first: each log is lashed to the one before, the stake's rope tied to the last)
+    const prev = k > 0 ? this.make(ix, iz - 1, out) : null, seed = Math.floor(hash01(ix, iz, this.seed + 23002) * 2 ** 32);
+    const key = ix + ',' + cz, raft = this.rafts.get(key) ?? { logs: [], mooring: null, sx: s.sx, sz: s.sz };
+    this.rafts.set(key, raft);
+    if (k === R.logs) {
+      const [w, h, t] = R.stake, b = looseBody(PROP_TIER, ix, iz, 8, R.size, seed, w / R.size, h / R.size, t / R.size);
+      [b.x, b.y, b.z] = s.stake;
+      movedRock(b);
+      // (pinned where it stands, a hinge with no play, as a zipline's post)
+      this.pin?.(b, { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: -0.001, hi: 0.001, q0: [0, 0, 0, 1] });
+      if (prev) {
+        // (from the stake's top to the top of the bank log's upstream end: its own −x is up, −y up the river)
+        const pa = [0, h / 2 - 0.05, 0] as const, pb = [-D / 2, -(L / 2 - 0.15), 0] as const, [ax, ay, az] = turned(b, pa), [bx, by, bz] = turned(prev.b, pb);
+        raft.mooring = { a: b, pa, b: prev.b, pb, len: Math.hypot(bx - ax, by - ay, bz - az) + R.slack };
+        this.tie?.(raft.mooring);
+      }
+      return { b, out, at: [b.x, b.z] };
+    }
+    const b = looseBody(PROP_TIER, ix, iz, LOG, R.size, seed, D / R.size, L / R.size, D / R.size), c = (k - (R.logs - 1) / 2) * (D + R.gap);
+    b.x = s.x + s.sx * c; b.y = s.water; b.z = s.z + s.sz * c;
+    // (lying along the flow: its own y turned to x, then x to the flow's way)
+    const yaw = Math.atan2(-s.fz, s.fx), ya = Math.sin(yaw / 2), yc = Math.cos(yaw / 2), r = Math.SQRT1_2;
+    b.qx = -ya * r; b.qy = ya * r; b.qz = -yc * r; b.qw = yc * r;
+    movedRock(b);
+    raft.logs[k] = b;
+    this.raftOf.set(b, raft);
+    if (prev) this.stick?.(prev.b, b, R.lash, [(prev.b.x + b.x) / 2, b.y, (prev.b.z + b.z) / 2], true);
+    return { b, out };
+  }
+
   /** Part k of the watchtower named (ix, iz) (see TOWER), or null; its lashings to the parts before it told of. */
   private towerPiece(ix: number, iz: number, out: boolean): Known | null {
     const T = TOWER, cz = Math.floor(iz / 32), r = iz - 32 * cz, k = r & 15, s = this.towerAt(ix - T.from - 32768, cz, r >= 16);
@@ -965,6 +1049,33 @@ function laid(s: Span, k: number): { x: number; y: number; z: number; qx: number
   return { x: s.ax + t * dx, y: s.ay + t * (s.by - s.ay) - 4 * s.sag * t * (1 - t) - ROPE.plank[1] / 2, z: s.az + t * dz, qx: sy * sp, qy: sy * cp, qz: cy * sp, qw: cy * cp };
 }
 
+/** The rope bridge of cell (cx, cz) (see ROPE): its banks' ends and planks, or null. */
+function spanAt(cx: number, cz: number, seed: number): Span | null {
+  const R = ROPE, wheel = wheelAt(cx, cz, seed);
+  let found: Span | null = null;
+  for (let i = 0; i < R.grid * R.grid && !found; i++) {
+    const x = (cx + ((i % R.grid) + 0.5) / R.grid) * R.cell, z = (cz + (Math.floor(i / R.grid) + 0.5) / R.grid) * R.cell;
+    const [land, water] = surfaceAt(x, z, seed, SURF);
+    if (water <= land || lastIce() || lastLava() > 0) continue;
+    const [fx, fz, speed] = lastFlow();
+    if (speed < R.flow) continue;
+    // (out across the flow each way to the first land `bank` over this water: its distance, or −1)
+    const bank = (dx: number, dz: number) => {
+      for (let d = 0.25; d <= R.span[1]; d += 0.25) if (surfaceAt(x + dx * d, z + dz * d, seed, SURF)[0] >= water + R.bank) return d;
+      return -1;
+    };
+    const da = bank(-fz, fx), db = bank(fz, -fx);
+    if (da < 0 || db < 0 || da + db < R.span[0] || da + db > R.span[1]) continue;
+    const ax = x - fz * da, az = z + fx * da, bx = x + fz * db, bz = z - fx * db;
+    // (not through the cell's water wheel: its rim clear of the planks by `clear`)
+    if (wheel && segDist(wheel.x, wheel.z, ax, az, bx, bz) < WHEEL.r + R.plank[2] / 2 + R.clear) continue;
+    const ay = elevation(ax, az, seed, 0) + R.lift, by = elevation(bx, bz, seed, 0) + R.lift;
+    const sag = Math.min(R.sag * (da + db), Math.min(ay, by) - R.plank[1] - water - R.clear);
+    if (Math.abs(ay - by) > R.even || sag < R.taut) continue;
+    found = { ax, ay, az, bx, by, bz, n: Math.round((da + db) / R.pitch), sag };
+  }
+  return found;
+}
 /** Where the water wheel of cell (cx, cz) turns: the first place of its look where a river flows deep enough, or null. */
 function wheelAt(cx: number, cz: number, seed: number): { x: number; z: number; water: number; fx: number; fz: number } | null {
   const W = WHEEL, foot = W.dip + W.bed;

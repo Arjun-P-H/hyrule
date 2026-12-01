@@ -43,7 +43,7 @@ export function rockHull(b: RockBody): Float32Array {
 }
 
 const S = new Float64Array(13), SURF: [number, number] = [0, 0], SLOPE: [number, number] = [0, 0];
-const BARREL = ROCK_KINDS.indexOf('barrel'), ASHLAR = ROCK_KINDS.indexOf('ashlar');
+const BARREL = ROCK_KINDS.indexOf('barrel'), ASHLAR = ROCK_KINDS.indexOf('ashlar'), LOG = ROCK_KINDS.indexOf('log');
 /** What is remembered of each rock's body: the place and velocity last written to the rock, its age at its last thud. */
 const KEPT = 7;
 
@@ -57,7 +57,9 @@ const ROCK_TURN_DAMPING = 0.05; // (measured: 20 throws go 0.85 × as far as ste
  */
 /** A floater meeting the water at over this downward speed (m/s) splashes. */
 const SPLASH_FALL = 1.5;
-const FLOAT = { buoyancy: 1.6, drag: 0.5, turnDrag: 0.05, damp: 2, calm: 0.03, calmFor: 0.5 };
+// (glide: a log's level motion is eased toward the water's more slowly, so a raft poled glides on: docs/PHYSICS.md, "Rafts")
+// (reuse: a floater's water, land and current are looked up again once it has gone that far, m)
+const FLOAT = { buoyancy: 1.6, drag: 0.5, turnDrag: 0.05, damp: 2, glide: 0.5, calm: 0.03, calmFor: 0.5, reuse: 0.25 };
 
 /** How far (m) a body woken by a neighbour must move before it is claimed: settling and touching are not a move (else two games wake each other for ever). */
 const PASSIVE_MOVE = 0.25;
@@ -70,6 +72,10 @@ export class RockBodies {
   private wrote = new Float64Array(64 * KEPT);
   /** Crates and barrels the window left while they moved: where each stopped and the velocity it had. */
   private held = new Map<RockBody, number[]>();
+  /** The land under each floater as buoy() found it this step, for step() to use (a river's surface is the dearest call a floater makes). */
+  private landOf = new Map<RockBody, number>();
+  /** Each floater's last look at the water: where (x, z), the land and water there, and the current (x, z m/s). */
+  private surf = new Map<RockBody, Float64Array>();
   /** Rocks riding on another's engine wheels (a cart's wheels, put where those are by Joints), each to what it rides on: no bodies of their own. */
   private mounted = new Map<RockBody, RockBody>();
   /**
@@ -142,10 +148,12 @@ export class RockBodies {
     b.wx = S[10]; b.wy = S[11]; b.wz = S[12];
     this.remember(h, b);
     movedRock(b);
+    // (a crate, barrel or log floats: buoy() holds it up and found the land under it this step; stone, a wall's block, sinks)
+    const floats = b.tier === PROP_TIER && b.kind !== ASHLAR, kept = floats ? this.landOf.get(b) : undefined;
+    this.landOf.delete(b);
     // (frozen water is land: what lies on the ice is on the land)
-    const [land, water] = groundSurface(b.x, b.z, this.seed, SURF);
-    // (a crate or barrel floats: buoy() holds it up; stone, a wall's block, sinks)
-    if ((b.tier !== PROP_TIER || b.kind === ASHLAR) && b.y - b.roll < water && water > land + 0.3) { this.release(b); return 'water'; }
+    const land = kept ?? groundSurface(b.x, b.z, this.seed, SURF)[0], water = SURF[1];
+    if (!floats && b.y - b.roll < water && water > land + 0.3) { this.release(b); return 'water'; }
     // (pressed under the land by a pile, measured at 2 in 1,000: back on top of it)
     if (b.y + b.reach < land - 0.5) {
       b.y = land + b.roll; b.vx = 0; b.vy = 0; b.vz = 0;
@@ -177,7 +185,14 @@ export class RockBodies {
       // (not one asleep: the engine wakes what it buoys, and one floating still would never sleep)
       if (h === undefined || b.kind === ASHLAR || b.state === 'carried' || skip(b) || !w.isActive(h)) continue;
       w.read(h, S);
-      const [land, water] = groundSurface(S[0], S[2], this.seed, SURF);
+      let c = this.surf.get(b);
+      if (!c || Math.hypot(S[0] - c[0], S[2] - c[1]) > FLOAT.reuse) {
+        const [l, wt] = groundSurface(S[0], S[2], this.seed, SURF), [fx, fz, sp] = lastFlow();
+        if (!c) this.surf.set(b, c = new Float64Array(6));
+        c[0] = S[0]; c[1] = S[2]; c[2] = l; c[3] = wt; c[4] = fx * sp; c[5] = fz * sp;
+      }
+      const land = c[2], water = c[3];
+      this.landOf.set(b, land);
       // (a cart's deck carries its wheels' wood, which has no body: it floats as they all would, at the engine's 1000 kg/m³)
       let lift = FLOAT.buoyancy;
       for (const [m, on] of this.mounted) if (on === b) lift += FLOAT.buoyancy * 1000 * Math.PI * (0.4 * m.size * Math.max(m.ax, m.az)) ** 2 * m.size * m.ay / w.mass(h);
@@ -188,14 +203,14 @@ export class RockBodies {
       // (falling in, not bobbing: a swell's dip is well under this)
       if (!was && S[8] < -SPLASH_FALL) this.splashes.push(S[0], water, S[2], -S[8]);
       // (a river's current, down its bed; none on a lake)
-      const [fx, fz, speed] = lastFlow(), cx = fx * speed, cz = fz * speed;
+      const cx = c[4], cz = c[5], speed = Math.hypot(cx, cz);
       // (moving water swells under it, and it rides and rocks on the swell; still water lets it settle and sleep, and it
       // is drawn on the swell: awake for ever, every floater on a lake would be sent to the other players 10 times a second)
       const swell = speed > 0 ? bobAt(S[0], S[2], t, SLOPE) : (SLOPE[0] = SLOPE[1] = 0);
       // (the engine's drags go as the speed squared: a bob or a rock of a centimetre would go on for a minute; so it is
       // eased toward the water's own motion: still, or the current)
-      const k = Math.exp(-FLOAT.damp * dt);
-      w.setVelocity(h, cx + (S[7] - cx) * k, S[8] * k, cz + (S[9] - cz) * k, S[10] * k, S[11] * k, S[12] * k);
+      const k = Math.exp(-FLOAT.damp * dt), g = b.kind === LOG ? Math.exp(-FLOAT.glide * dt) : k;
+      w.setVelocity(h, cx + (S[7] - cx) * g, S[8] * k, cz + (S[9] - cz) * g, S[10] * k, S[11] * k, S[12] * k);
       w.buoy(h, S[0], water + swell, S[2], lift, FLOAT.drag, FLOAT.turnDrag, dt, cx, cz, SLOPE[0], SLOPE[1]);
       // (and the engine never puts a buoyed body to sleep itself: still for calmFor s, it is put to sleep, and lies 'loose')
       b.still = Math.hypot(S[7], S[8], S[9]) + Math.hypot(S[10], S[11], S[12]) * b.reach < FLOAT.calm ? b.still + dt : 0;
@@ -216,9 +231,9 @@ export class RockBodies {
 
   private make(b: RockBody): void {
     const w = this.world;
-    // (a wheel, a barrel scaled thin, is a true cylinder: the mesh's ten-sided hull thumps along and stops in a metre, measured)
-    const h = b.kind === BARREL && b.ay < 0.5
-      ? w.addCylinder(0.5 * b.size * b.ay, 0.4 * b.size * Math.max(b.ax, b.az), b.x, b.y, b.z, 'dynamic', b.qx, b.qy, b.qz, b.qw, ROCK_TURN_DAMPING)
+    // (a wheel, a barrel scaled thin, is a true cylinder: the mesh's ten-sided hull thumps along and stops in a metre, measured; a log is one too)
+    const h = (b.kind === BARREL && b.ay < 0.5) || b.kind === LOG
+      ? w.addCylinder(0.5 * b.size * b.ay, (b.kind === LOG ? 0.5 : 0.4) * b.size * Math.max(b.ax, b.az), b.x, b.y, b.z, 'dynamic', b.qx, b.qy, b.qz, b.qw, ROCK_TURN_DAMPING)
       : w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCK_TURN_DAMPING);
     w.setVelocity(h, b.vx, b.vy, b.vz, b.wx, b.wy, b.wz);
     this.of.set(b, h);
@@ -255,6 +270,7 @@ export class RockBodies {
     this.world.wakeBox(b.x - r, b.y - r, b.z - r, b.x + r, b.y + r, b.z + r);
     this.world.remove(h);
     this.of.delete(b);
+    this.surf.delete(b);
     this.at[h] = undefined;
   }
 

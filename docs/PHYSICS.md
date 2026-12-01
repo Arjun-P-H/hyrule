@@ -1653,6 +1653,57 @@ Not built: a splash when a floater lands; waves that differ from place to place.
 the engine (until it has loaded) crates and barrels still sink. `props.ts` still counts a camp prop missing from play whose
 place is under water as sunk. Not checked: a cart walked or gusted in from a real bank, or made half on a bank and half on the water.
 
+## Rafts
+
+- Where: a 256 m cell a river runs through (0.1 to 2.5 m/s, 0.8 m deep where it is looked for, the first fit of an
+  8 × 8 look) has a raft moored at the nearer bank within 40 m across the flow (`raftAt`, `RAFT`, props.ts): 1.2 to 6 m
+  out from the shore where the water is 0.6 m deep under all of it, 12 m from the cell's water wheel and rope bridge
+  (it swings on its rope about that far), its stake 1 m up the bank on land 0.3 m over the water and no steeper than
+  0.5. 36 of the 625 cells about the spawn camp have one, the nearest 487 m from it.
+- What: five logs (`log`, a new rock kind: a cylinder with ridged bark and ringed ends, the engine's true cylinder
+  for its body) 3 m long and 0.3 m thick, side by side along the flow 1 cm apart, each lashed to the next by a fixed
+  joint that gives past 20 kN; a stake (a post pinned where it stands, as a zipline's) and a rope from its top to the
+  top of the bank log's upstream end, 0.3 m slack. Named (`PROP_TIER`, `cellName(RAFT, cell x)`, cell z × 8 + k):
+  logs 0 to 4 from the river's side to the bank's, 5 the stake. Its logs are in play together while lashed, within
+  2 m of the middle log wherever the raft has gone (`RockBodies.anchor`). Logs float as crates do.
+- Aboard (over its logs, on them), the action key (`PhysicsSession.pull`) casts it off: the rope goes and the raft is
+  pushed 1.2 m/s off the bank; the river carries it, and the hero rides it (the ride on a moving rock). Pressed again
+  where the bed is within 3 m under the hero, it is poled 1.2 m/s the way the hero faces, up to 2.5 m/s through the
+  water (the current not counted). A blade's stroke or an arrow through its rope cuts it, as a log trap's.
+- Measured, the tests (`tests/physicsRafts.test.ts`, the raft nearest the spawn, on a 1.44 m/s river): moored 10 s,
+  its bank log 4.93 m from the stake and moving 0.015 m/s, its logs still lashed; cast off with the hero aboard, carried
+  13.34 m in 10 s, the hero still on its middle; out from the bank in 4 s, 0.88 m cast off alone and 3.00 m poled
+  four times; a stroke through its rope set it adrift; a 512 kg crate at 12 m/s tore one log off, which floated on.
+  In the game (the same raft): all 6 parts in play, cast off it went 9.88 m down the river in 8 s with the hero
+  0.75 m from its middle, all four presses poled it, no page errors.
+- Rulings:
+  - Ruling: logs lashed by fixed joints, log to log, not ball joints. Two ball joints along a seam are a hinge, and a
+    grid of them under crossbeams is a parallelogram that folds. Cost if wrong: a raft is stiffer than lashed logs.
+  - Ruling: 20 kN a lashing. The worst load measured in use is 5.8 kN (eased), when the moored raft swings onto its
+    rope; a 512 kg crate at 12 m/s breaks one. Cost if wrong: a heavier blow than measured may not break it.
+  - Ruling: a blade cuts the raft's rope, not its lashings. A stroke near a seam would cut it, and a fight aboard
+    would take the raft apart; the lashings are not drawn, so there is nothing to aim at. Cost: offered as "a blade
+    cuts it apart"; heavy blows still break lashings.
+  - Ruling: a log glides: the water eases its level motion toward the current at 0.5 /s, not 2 /s (bobbing and
+    rocking still 2 /s). At 2 /s four pushes moved it 1.46 m more than none; at 0.5 /s, 2.11 m. Cost: a raft takes
+    about 2 s to come up to the current's speed.
+  - Ruling: every floater (crates and barrels too) looks the water, the land under it and the current up again once it
+    has gone 0.25 m, not every step, and its step uses the land its float found (`RockBodies.buoy`, `step`). The river's
+    surface is the dearest call a floater makes (about 16 µs). Cost: the water and current are up to 0.25 m stale; the
+    raft's frame cost went from +258 to +154 µs.
+  - Ruling: a rope bridge's place is found by a function of the cell (`spanAt`), which `Props` caches, so a raft can
+    keep clear of it. Cost: none (the same bridges; their tests pass).
+- Cost: +154 µs a frame while a raft is in the window, moored or adrift (163 vs 9 and 162 vs 11; the raft nearest the
+  spawn, the hero by its stake, the same session with and without it, warm medians of 6 runs each, both orders). Most
+  is the engine carrying five floating bodies that never sleep on a river (logs as hulls cost the same). A cell is
+  looked over in 1.6 ms on average, 15 ms at worst, once, when first met.
+- Limits: the others are not told of a cast-off or a pole (their raft stays moored, its logs the puppets of the player
+  moving them). A raft cast off is not moored again (a new session finds it at its bank). No paddling: over
+  water deeper than 3 m it goes where the river takes it. Nothing steers it but the pole and the current; it does not
+  turn to the flow. The lashings are not drawn. A raft that leaves the window waits there until the hero comes (as a
+  crate does). A moored raft never sleeps on a river (its swell keeps it awake). A cart floated on the water ("Water",
+  "A raft") is a raft too, but has no pole.
+
 ## Ice
 
 Frozen water is land to the engine, and its top (the ice) is the ground. `groundSurface` and `groundAt` (world.ts)
@@ -2042,7 +2093,7 @@ Design of the solids: `docs/superpowers/specs/2026-11-15-ragdoll-solids-design.m
 ## Names
 
 What the game and the other players share of an object is its name (tier, ix, iz). A feature built one to a cell (a
-ruin's gate, portcullis, drawbridge and plate, a camp's standard or wall, a water wheel, lift, rope bridge, zipline or hoist in
+ruin's gate, portcullis, drawbridge and plate, a camp's standard or wall, a river's raft, a water wheel, lift, rope bridge, zipline or hoist in
 its 256 m cell) takes ix = its range's start + `CELL0` + the cell's x (`cellName`, props.ts; `CELL0` = 4096), so a cell
 west of x = 0 is named inside its range as one east of it is. Until 2026-11-30 it was the range's start + the cell's x:
 a cell west of 0 fell into the range before it, and none of these were put there. Watchtowers and log traps had their

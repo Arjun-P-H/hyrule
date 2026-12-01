@@ -16,8 +16,8 @@ import { elevation, lastFlow, lastLava, slope, surfaceAt, waterLevel } from '../
 import { ROCK_MSG, addFree, dropRock, freeRocks, looseBody, movedRock, rockMeet, rockOfCell, ropeLines, takeRock, type RockBody } from '../rocks/field';
 import { PHYS, PhysicsWorld, groundSurface, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies, rockHull } from './rocks';
-import { Joints, pieces, type Cable, type Link, type Pin, type Rope } from './joints';
-import { DRAW, HOIST, LIFT, PLATE, PORT, Props, ROPE, STANDARD, TRAP, WHEEL, ZIP, type TrapSite } from './props';
+import { Joints, pieces, turned, type Cable, type Link, type Pin, type Rope } from './joints';
+import { DRAW, HOIST, LIFT, PLATE, PORT, Props, RAFT, ROPE, STANDARD, TRAP, WHEEL, ZIP, type Raft, type TrapSite } from './props';
 import { Rewinds, viewPick } from './rewind';
 import { Forces } from './forces';
 import { Banners } from './banners';
@@ -338,7 +338,7 @@ export class PhysicsSession {
       const l = this.stuck.link(a, b, k, rack, rack), key = (rack ? a : b).ix - LIFT.from + ',' + ((rack ? a : b).iz >> 1);
       if (!rack) this.lifts.set(key, { wheel: a, drum: b, clutch: l, j: -1, low: true, top: false });
       else { const g = this.lifts.get(key); if (g) g.deck = b; }
-    }, (b, c) => { this.stuck.cable(b, c); this.zips.set(b, { c, j: -1, mode: '' }); }, (r) => this.stuck.pulley(r), (a, b, s, at) => this.stuck.add(a, b, 'fixed', undefined, s, at), (b, r, t) => this.traps.set(b, { r, t, s: -1, on: -1, sprung: false }));
+    }, (b, c) => { this.stuck.cable(b, c); this.zips.set(b, { c, j: -1, mode: '' }); }, (r) => this.stuck.pulley(r), (a, b, s, at, fixed) => this.stuck.add(a, b, 'fixed', undefined, s, fixed ? undefined : at), (b, r, t) => this.traps.set(b, { r, t, s: -1, on: -1, sprung: false }));
     this.stuck = new Joints(this.world, this.rocks, CART.friction, STICK.strength);
     // (a watchtower's parts that still stand together have bodies together, as a wall's blocks that lie where they were laid)
     this.rocks.anchor = (b) => { const a = this.props.standsAt(b); return a && (this.props.isLaid(b) || this.stuck.tied(b)) ? a : null; };
@@ -903,9 +903,44 @@ export class PhysicsSession {
       this.hang();
       return true;
     }
+    // (a raft, the hero aboard: cast off from its stake, or poled where the bed is within reach)
+    // shortcut: the others are not told (their raft stays moored, its logs puppets of this player's); send it if rafts should be shared
+    for (const g of this.props.rafts.values()) if (this.pole(g, hero)) return true;
     // (a trebuchet, from beside its foot: let go, or wound back)
     // shortcut: the others are not told (their trebuchet stands cocked); send it if shots should be seen
     return this.trebs.pull(hero);
+  }
+
+  /**
+   * The action key aboard raft g (over its lashed logs, on them): its rope cast off and the raft pushed off its bank;
+   * cast off, poled the way the hero faces where the bed is within reach (RAFT.pole). True if either.
+   */
+  private pole(g: Raft, hero: HeroBody): boolean {
+    const R = RAFT, [L, D] = R.log, m = g.logs[2], hm = m && this.rocks.handle(m);
+    if (hm === undefined) return false;
+    const [ex, , ez] = turned(m, [0, 1, 0]), ax = ex - m.x, az = ez - m.z, dx = hero.x - m.x, dz = hero.z - m.z;
+    if (Math.abs(dx * ax + dz * az) > L / 2 + 0.3 || Math.abs(-dx * az + dz * ax) > R.logs * (D + R.gap) / 2 + 0.3 || hero.y < m.y - 0.3 || hero.y > m.y + 1.5) return false;
+    const raft = [m, ...this.stuck.group(m)];
+    let fx = 0, fz = 0, dv: number = R.push;
+    const r = g.mooring;
+    g.mooring = null;
+    if (r && this.stuck.cut((q) => q === r).length) { fx = -g.sx; fz = -g.sz; }
+    else {
+      const [land, water] = surfaceAt(hero.x, hero.z, this.seed, SURF2);
+      if (water - land > R.pole) return false;
+      // (up to `top` through the water: the current's own speed not counted)
+      const [cx, cz, speed] = lastFlow();
+      fx = Math.sin(hero.yaw); fz = Math.cos(hero.yaw);
+      this.world.read(hm, B);
+      dv = Math.min(R.push, Math.max(0, R.top - ((B[7] - cx * speed) * fx + (B[9] - cz * speed) * fz)));
+    }
+    for (const b of raft) {
+      const h = this.rocks.handle(b);
+      if (h === undefined) continue;
+      this.world.read(h, B);
+      this.world.setVelocity(h, B[7] + fx * dv, B[8], B[9] + fz * dv, B[10], B[11], B[12]);
+    }
+    return true;
   }
 
   /** The hero hung from a trolley lets go (a jump, the action key), falling on as it moved. True if it was hung. */
