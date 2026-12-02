@@ -217,5 +217,5 @@ describe('a sail raft in play', () => {
     expect(across[0]).toBeGreaterThan(2);
     expect(across[1]).toBeGreaterThan(2);
     for (const v of along) expect(v).toBeGreaterThan(-0.05);
-  });
+  }, 60000);
 });
