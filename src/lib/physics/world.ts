@@ -153,7 +153,7 @@ export class PhysicsWorld {
   // (a joint's handle is never given out twice: a body's removal takes its joints, and whoever still holds such a
   // handle must not find a later joint under it)
   /** `axis`: a hinge's or slider's world axis as joined (a gear's needs it); `on`: the joints a gear works through (it goes with them). */
-  private joints = new Map<number, { c: Jolt.Constraint; a: number; b: number; axis?: [number, number, number]; on?: [number, number] }>();
+  private joints = new Map<number, { c: Jolt.Constraint; a: number; b: number; axis?: [number, number, number]; on?: [number, number]; post?: number }>();
   private nextJoint = 0;
   private tables = new Map<number, Jolt.GroupFilterTable>();
   private nextTable = 1;
@@ -1130,13 +1130,14 @@ export class PhysicsWorld {
       at(nrm).Set(-uz * ty, uz * tx - ux * tz, ux * ty);
       at(bin).Set(ux, 0, uz);
     };
-    const st = new J.PathConstraintSettings(), p = this.bodies[b]!.GetCenterOfMassPosition();
+    const st = new J.PathConstraintSettings(), p = this.bodies[b]!.GetCenterOfMassPosition(), post = this.post(b), q = this.bodies[post]!.GetPosition();
     st.mPath = path;
-    this.v.Set(x1 - this.ox, y1 - this.oy, z1 - this.oz); st.mPathPosition = this.v;
-    st.mPathFraction = near(p.GetX() - this.v.GetX(), p.GetY() - this.v.GetY(), p.GetZ() - this.v.GetZ());
+    st.mPathFraction = near(p.GetX() - (x1 - this.ox), p.GetY() - (y1 - this.oy), p.GetZ() - (z1 - this.oz));
+    // (where it starts on its post: the path is in the post's frame)
+    this.v.Set(x1 - this.ox - q.GetX(), y1 - this.oy - q.GetY(), z1 - this.oz - q.GetZ()); st.mPathPosition = this.v;
     st.mRotationConstraintType = J.EPathRotationConstraintType_ConstrainToPath;
     st.mMaxFrictionForce = friction;
-    return this.constrain(st, -1, b);
+    return this.constrain(st, -1, b, undefined, post);
   }
 
   /**
@@ -1210,16 +1211,25 @@ export class PhysicsWorld {
   }
 
   /** (a = −1: b is joined to the world itself, a gate on its post) */
-  private constrain(st: Jolt.TwoBodyConstraintSettings, a: number, b: number, axis?: [number, number, number]): number {
-    const A = a < 0 ? this.jolt.sGetFixedToWorldBody() :this.bodies[a]!, B = this.bodies[b]!;
+  private constrain(st: Jolt.TwoBodyConstraintSettings, a: number, b: number, axis?: [number, number, number], post = a < 0 ? this.post(b) : undefined): number {
+    const A = this.bodies[post ?? a]!, B = this.bodies[b]!;
     const c = st.Create(A, B);
     this.J.destroy(st);
     this.sys.AddConstraint(c);
     if (a >= 0) this.bi.ActivateBody(A.GetID());
     this.bi.ActivateBody(B.GetID());
     const j = this.nextJoint++;
-    this.joints.set(j, { c, a, b, axis });
+    this.joints.set(j, { c, a, b, axis, post });
     return j;
+  }
+
+  /**
+   * What a joint to the world (a = −1) holds to: a static post of its own 1 km under b, which rebase() moves as it moves
+   * every body. Held to the engine's own fixed body, it was pulled back to where the origin had been once woken.
+   */
+  private post(b: number): number {
+    const p = this.bodies[b]!.GetPosition();
+    return this.add(new this.J.SphereShape(0.05), p.GetX() + this.ox, p.GetY() + this.oy - 1000, p.GetZ() + this.oz, 0, 0, 0, 1, 'static');
   }
 
   /** Removes a joint (nothing if it is gone already), and the gears that work through it. */
@@ -1230,6 +1240,7 @@ export class PhysicsWorld {
     this.sys.RemoveConstraint(o.c);
     for (const h of [o.a, o.b]) { const body = this.bodies[h]; if (body) this.bi.ActivateBody(body.GetID()); }
     this.joints.delete(j);
+    if (o.post !== undefined) this.remove(o.post);
   }
 
   /** Whether joint j still exists (remove() of either body removes it). */

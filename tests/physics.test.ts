@@ -177,6 +177,24 @@ describe('far from the origin', () => {
     expect(Math.abs(w.rayDown(fx + 3, e(fx + 3, fz) + 20, fz, 40) - e(fx + 3, fz))).toBeLessThan(0.05);
     w.dispose();
   });
+
+  test('hinged, ball-jointed and on a cable to the world, and woken after a rebase, bodies stay where they hung', () => {
+    const w = new PhysicsWorld(J, G);
+    const leaf = w.addBox(0.5, 1, 0.05, 0.5, 5, 0), bob = w.addSphere(0.2, 3, 4, 0), trolley = w.addBox(0.2, 0.2, 0.2, 10, 5, 0);
+    w.joinHingeAt(-1, leaf, 0, 5, 0, 0, 1, 0, -1, 1, 0);
+    w.joinPoint(-1, bob, 3, 5, 0);
+    // (a level cable, the trolley gripped so it does not run along it)
+    w.joinCable(trolley, 8, 5, 0, 12, 5, 0, 0, 1e5);
+    run(w, 60);
+    const at = [leaf, bob, trolley].map((h) => Array.from(w.read(h, S).slice(0, 3)));
+    w.rebase(100, 0, -100);
+    for (const h of [leaf, bob, trolley]) w.addForce(h, 1, 0, 0);
+    run(w, 30);
+    const d = [leaf, bob, trolley].map((h, i) => Math.hypot(w.read(h, S)[0] - at[i][0], S[1] - at[i][1], S[2] - at[i][2]));
+    console.log(`after a rebase of 141 m, woken: the leaf ${d[0].toFixed(3)} m from where it hung, the bob ${d[1].toFixed(3)} m, the trolley ${d[2].toFixed(3)} m`);
+    for (const x of d) expect(x).toBeLessThan(0.01);
+    w.dispose();
+  });
 });
 
 describe('shapes, actors and layers', () => {

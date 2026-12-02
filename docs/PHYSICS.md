@@ -31,8 +31,12 @@ combat/world.ts stepStones(dt):  rockPhysics.frame(dt, hero)  once, then  rockPh
 
 - `src/lib/physics/world.ts`, `PhysicsWorld`: the only file that touches Jolt. Bodies are numbered handles;
   positions outside are ordinary world numbers, inside they are relative to an origin kept within 2 km of the hero
-  (`rebase`), because the engine is single precision. A fixed 60 Hz step from an accumulator (`advance`), at most
-  three a frame. Combat passes its own `dt`, so pause and slow motion hold the bodies too.
+  (`rebase`), because the engine is single precision. A joint to the world (a gate's hinge, a wheel's axle, a zipline's
+  cable) holds to a static post of its own 1 km under its body, which a rebase moves with every body. Until 2026-12-02
+  it held to the engine's own fixed body, which a rebase does not move: once woken, what it held was pulled back to
+  where the origin had been (141 m in the test, `tests/physics.test.ts`; in the game by the 2 km the origin moves at a
+  time, inferred). A fixed 60 Hz step from an accumulator (`advance`), at most three a frame. Combat passes its own
+  `dt`, so pause and slow motion hold the bodies too.
 - The land is one height field of 128 × 128 samples 0.5 m apart that follows the hero (`setWindow`), replaced in
   place when the hero is 6 m from its middle. Its heights are sampled by a worker (`windowWorker.ts`; 16,384 calls of
   `elevation()` are 150-210 ms).
@@ -955,8 +959,8 @@ Not built:
 - a cut cable seen or heard.
 
 shortcuts in the code: a clinging hero can't be hurt (as on a colossus), so a rider is safe until let go; a cut cable
-is whole again in a new session. A cable is anchored in world space, like the pins: a rebase of the world's origin
-does not move it.
+is whole again in a new session. A cable is anchored to a post 1 km under its trolley, as the pins are, so a rebase
+of the world's origin moves it with everything else.
 
 ## Counterweight lifts
 
