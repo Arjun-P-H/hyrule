@@ -263,6 +263,7 @@ export class PhysicsSession {
     this.banners.blow(PHYS.dt, this.forces);
     this.forces.step(PHYS.dt, this.propsNow, this.skipForce);
     this.rocks.buoy(PHYS.dt, this.propsNow, this.beingRewound, this.clock);
+    this.rocks.rockers(this.clock);
     // (a raft lying still sleeps whole, before the wind or the hero's weight can wake it this step: after them, it would undo their push)
     for (const g of this.props.rafts.values()) this.rocks.rest([...g.logs, g.mast, g.sail, g.mooring?.a ?? null]);
     this.sailWind();

@@ -10,7 +10,7 @@
  * a shove or a stone wakes them. The window not holding one freezes it where it is (never stepRock()'s rolling ball).
  */
 import { bobAt, movedRock, rockBodiesNear, stepRock, type RockBody } from '../rocks/field';
-import { buildRockModels, ROCK_KINDS, ROCK_LODS, ROCK_VERTEX_BYTES } from '../rocks/models';
+import { buildRockModels, LOGAN_FOOT, ROCK_KINDS, ROCK_LODS, ROCK_VERTEX_BYTES } from '../rocks/models';
 import { PROP_TIER } from '../rocks/tiers';
 import { trunksNear, type Trunk } from '../forest/collision';
 import { lastFlow, surfaceAt } from '../terrainMath';
@@ -23,7 +23,8 @@ function unitHull(k: number): Float32Array {
   if (!unit) {
     const m = buildRockModels(), dv = new DataView(m.vertices);
     unit = ROCK_KINDS.map((_, kind) => {
-      const { first, count } = m.meshes[kind * ROCK_LODS + ROCK_LODS - 1];
+      // (a rocking stone's from its middle level: the coarsest is twelve points, and its body is cut close to it)
+      const { first, count } = m.meshes[kind * ROCK_LODS + (ROCK_KINDS[kind] === 'logan' ? 1 : ROCK_LODS - 1)];
       const p = new Float32Array(count * 3);
       for (let v = 0; v < count; v++) {
         const o = (first + v) * ROCK_VERTEX_BYTES;
@@ -43,7 +44,17 @@ export function rockHull(b: RockBody): Float32Array {
 }
 
 const S = new Float64Array(13), SURF: [number, number] = [0, 0], SLOPE: [number, number] = [0, 0];
-const BARREL = ROCK_KINDS.indexOf('barrel'), ASHLAR = ROCK_KINDS.indexOf('ashlar'), LOG = ROCK_KINDS.indexOf('log'), CANVAS = ROCK_KINDS.indexOf('sail');
+const BARREL = ROCK_KINDS.indexOf('barrel'), ASHLAR = ROCK_KINDS.indexOf('ashlar'), LOG = ROCK_KINDS.indexOf('log'), CANVAS = ROCK_KINDS.indexOf('sail'), LOGAN = ROCK_KINDS.indexOf('logan');
+/**
+ * A rocking stone (docs/PHYSICS.md, "Rocking stones"): granite (kg/m³), hung at a pin `pin` (unit mesh) over its foot's
+ * bottom with its centre of mass `give` under the pin (the engine's offset centre of mass: under the pin it swings back,
+ * over it it would turn over), its turning eased at `damp` /s. Not rocked on its foot's ball: the engine has no rolling
+ * resistance, and a stone rocking on a ball, soft enough for a walker's weight to tip it, keeps a swing of a degree or
+ * two (measured: give 0.03 eased at 1 /s, 1.2° after 40 s). Low, so a push at a walker's chest rocks it as one about its
+ * foot would (pinned at the ball's middle, chest high, a push hardly does). It may sleep only once it has turned slower
+ * than `calm` rad/s for `hold` s: the engine puts a slow rocker to sleep at the end of a swing.
+ */
+const ROCKER = { density: 2600, pin: 0.15, give: 0.03, damp: 0.3, calm: 0.005, hold: 3 };
 // (a sail's box is 2 cm thick to be solid; canvas is about 0.4 kg/m²: at the props' 1000 kg/m³ a raft's sail weighed 45 kg, 2.6 m up, and rocked it awake)
 const CANVAS_DENSITY = 20;
 /** What is remembered of each rock's body: the place and velocity last written to the rock, its age at its last thud. */
@@ -76,6 +87,8 @@ export class RockBodies {
   private held = new Map<RockBody, number[]>();
   /** The land under each floater as buoy() found it this step, for step() to use (a river's surface is the dearest call a floater makes). */
   private landOf = new Map<RockBody, number>();
+  /** When each rocking stone last turned faster than ROCKER.calm (s, the session's clock). */
+  private rocked = new Map<RockBody, number>();
   /** Each floater's last look at the water: where (x, z), the land and water there, and the current (x, z m/s). */
   private surf = new Map<RockBody, Float64Array>();
   /** Rocks riding on another's engine wheels (a cart's wheels, put where those are by Joints), each to what it rides on: no bodies of their own. */
@@ -151,7 +164,7 @@ export class RockBodies {
     this.remember(h, b);
     movedRock(b);
     // (a crate, barrel or log floats: buoy() holds it up and found the land under it this step; stone, a wall's block, sinks)
-    const floats = b.tier === PROP_TIER && b.kind !== ASHLAR, kept = floats ? this.landOf.get(b) : undefined;
+    const floats = b.tier === PROP_TIER && b.kind !== ASHLAR && b.kind !== LOGAN, kept = floats ? this.landOf.get(b) : undefined;
     this.landOf.delete(b);
     // (frozen water is land: what lies on the ice is on the land)
     const land = kept ?? groundSurface(b.x, b.z, this.seed, SURF)[0], water = SURF[1];
@@ -185,7 +198,7 @@ export class RockBodies {
     for (const b of props) {
       const h = this.of.get(b);
       // (not one asleep: the engine wakes what it buoys, and one floating still would never sleep)
-      if (h === undefined || b.kind === ASHLAR || b.state === 'carried' || skip(b) || !w.isActive(h)) continue;
+      if (h === undefined || b.kind === ASHLAR || b.kind === LOGAN || b.state === 'carried' || skip(b) || !w.isActive(h)) continue;
       w.read(h, S);
       let c = this.surf.get(b);
       if (!c || Math.hypot(S[0] - c[0], S[2] - c[1]) > FLOAT.reuse) {
@@ -217,6 +230,16 @@ export class RockBodies {
       // (and the engine never puts a buoyed body to sleep itself: still for calmFor s, it is put to sleep, and lies 'loose')
       b.still = Math.hypot(S[7], S[8], S[9]) + Math.hypot(S[10], S[11], S[12]) * b.reach < FLOAT.calm ? b.still + dt : 0;
       if (b.still > FLOAT.calmFor) w.sleep(h);
+    }
+  }
+
+  /** Before each engine step (`t` s, the session's clock): each rocking stone may sleep only once it has rocked slowly a while (see ROCKER). */
+  rockers(t: number): void {
+    for (const [b, h] of this.of) {
+      if (b.kind !== LOGAN) continue;
+      this.world.read(h, S);
+      if (Math.hypot(S[10], S[11], S[12]) > ROCKER.calm) this.rocked.set(b, t);
+      this.world.allowSleep(h, !(t - (this.rocked.get(b) ?? -Infinity) < ROCKER.hold));
     }
   }
 
@@ -252,7 +275,14 @@ export class RockBodies {
     // (a wheel, a barrel scaled thin, is a true cylinder: the mesh's ten-sided hull thumps along and stops in a metre, measured; a log is one too)
     const h = (b.kind === BARREL && b.ay < 0.5) || b.kind === LOG
       ? w.addCylinder(0.5 * b.size * b.ay, (b.kind === LOG ? 0.5 : 0.4) * b.size * Math.max(b.ax, b.az), b.x, b.y, b.z, 'dynamic', b.qx, b.qy, b.qz, b.qw, ROCK_TURN_DAMPING)
-      : w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCK_TURN_DAMPING, b.kind === CANVAS ? CANVAS_DENSITY : 1000);
+      : b.kind === LOGAN
+        ? w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCKER.damp, ROCKER.density, [0, (LOGAN_FOOT.y - LOGAN_FOOT.r + ROCKER.pin - ROCKER.give) * b.size, 0])
+        : w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCK_TURN_DAMPING, b.kind === CANVAS ? CANVAS_DENSITY : 1000);
+    if (b.kind === LOGAN) {
+      // (hung at its pin (see ROCKER), free to turn every way about it: the engine's point joint, gone with its body; the pin is b's own (0, f, 0), turned as b is)
+      const f = (LOGAN_FOOT.y - LOGAN_FOOT.r + ROCKER.pin) * b.size;
+      w.joinPoint(-1, h, b.x + 2 * (b.qx * b.qy - b.qw * b.qz) * f, b.y + (1 - 2 * (b.qx * b.qx + b.qz * b.qz)) * f, b.z + 2 * (b.qy * b.qz + b.qw * b.qx) * f);
+    }
     w.setVelocity(h, b.vx, b.vy, b.vz, b.wx, b.wy, b.wz);
     this.of.set(b, h);
     this.at[h] = b;
@@ -289,6 +319,7 @@ export class RockBodies {
     this.world.remove(h);
     this.of.delete(b);
     this.surf.delete(b);
+    this.rocked.delete(b);
     this.at[h] = undefined;
   }
 

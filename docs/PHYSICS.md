@@ -1816,6 +1816,62 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
   the same everywhere and always. Cast off, a sail raft never sleeps (the wind never drops below 1.8 m/s). The wind's
   clock is the session's own, out of phase with the grass and the banners.
 
+## Rocking stones
+
+- Where: a 256 m cell's highest point of a 4 × 4 look, climbed to its summit on the land's 0.5 m lattice in strides of
+  4 m, then 1 m, then 0.5 m (at most 120), has a rocking stone (`loganAt`, `LOGAN`, props.ts) where the summit stands
+  1.5 m over the land 15 m about it every eighth of the way round, the land 2 m about it within 0.3 m of it (no
+  needle), dry (0.3 m over any water), clear by 3 m of trees, the seed's boulders and ruins, and 40 m from a camp. 9 of
+  the 625 cells about the spawn camp have one, the nearest 1301 m from it.
+- What: `logan`, a new rock kind: a squat boulder (1.2 × 0.85 × 1.1 of its size about its middle) on a rounded foot
+  (`LOGAN_FOOT`: the cap of a ball 0.7 of its size round, to 25°), drawn as the boulders are. Its size is 1.5 to 1.8
+  (hashed), granite (2600 kg/m³): 57.3 t at 1.8, 4.3 m across and 3.1 m tall. Named `cellName(LOGAN, cell x)`, cell z.
+  Its foot hangs 2 cm over the summit.
+- Its body: its hull, its centre of mass put 0.03 of its size under a pin 0.15 of its size over its foot's bottom (the
+  engine's offset centre of mass: `addHull` takes `com`), the pin held to the world by a point joint, the stone free to
+  turn every way about it. Its turning is eased at 0.3 /s. Hung under the pin, its own weight swings it back upright; a
+  weight on it or a blow tips it. It may sleep only once it has turned slower than 0.005 rad/s for 3 s
+  (`RockBodies.rockers`, `PhysicsWorld.allowSleep`).
+- In play the hero climbs it, as every prop of size 1 or more (locomotion.ts), so weight and blows rock it: standing on
+  its top off its middle tips it toward the hero, walking across tips it the other way, a trebuchet's stone rocks it.
+- Measured, the tests (`tests/physicsLogan.test.ts`): the engine puts a hull's centre of mass where asked (5.250 m, its
+  origin staying at 5.000 m). A stone hung by a point 0.05 m over its centre of mass and tipped 0.15 rad swings back
+  through upright (within 0.000 rad) and is 0.001 rad off after 20 s; hung 0.05 m under it, it turns over (3.01 rad).
+  The finest mesh has 6 vertices on the foot's cap. The stone nearest the spawn: at rest 6 s, 0.00° from upright,
+  where it was put, asleep. Pushed at a walker's chest (1.2 m over the summit) with 9 kN for 1 s, it rocked to 3.1°,
+  back through upright, and after 40 s was 0.23° off and asleep. The hero standing on it 0.8 m from its middle tipped
+  it 1.29° toward them. Struck by a trebuchet's stone (170 kg at 22 m/s), it rocked to 2.0°, and after 30 s was 0.18°
+  off, asleep, on its summit. In the game (the same stone): in play, upright, asleep. The hero dropped onto its top
+  1.2 m off its middle: it rocked to 2.28° and stood 2.13° toward them. Walked across to 0.33 m the other side: 1.15°
+  toward them, 0.025 m from its summit. No page errors.
+- Rulings:
+  - Ruling: hung from a pin, not rocked on its foot. The engine has no rolling resistance, and a stone rocking on a ball
+    (its hull and a ball in one body, its centre of mass under the ball's middle) never settled. Soft enough for the
+    hero's weight to tip it a degree (its centre of mass 0.03 of its size under the ball's middle) and eased at 1 /s, it
+    was 1.2° off upright after 40 s. Stiffer (0.1) and eased at 0.3 /s, it kept a swing of 1 to 2° for good. A lone
+    ball on a flat box, its centre of mass low, did the same (1.2° after 40 s). None of the solver's settings changed it
+    (warm starting, Baumgarte, penetration slop, speculative distance, 30 velocity steps). Cost: its foot slides over the
+    summit as it rocks instead of rolling (2 cm over it, unseen), and it cannot be knocked off its hill.
+  - Ruling: the pin is low, 0.15 of its size over its foot's bottom (27 cm at 1.8), its centre of mass 0.03 under it. A
+    weight tips it as one rocking on its foot would (by how far its centre of mass is under the pin), and a push at a
+    walker's chest has about the lever it would have about its foot. Pinned at the ball's middle (chest high), a 9 kN
+    push for 1 s rocked it 0.27°. Cost: its centre of mass is low in it, not at its middle, so it swings faster than a
+    real one would (inferred, not measured against one).
+  - Ruling: it may sleep only once it has turned slower than 0.005 rad/s for 3 s. The engine put it to sleep at the end
+    of a slow swing, 0.7° off upright; at 0.02 rad/s a slow return counted as still and it slept 1° off. Cost: awake 3 s
+    after it stops, and while someone stands on it (in the game, still awake 6 s after the hero landed).
+  - Ruling: its turning is eased at 0.3 /s, a calibration. Pushed, it swings back through upright 3 times and sleeps in
+    about 18 s; at 0.6 /s it went through once. Cost: none seen.
+  - Ruling: the climb to the summit in strides (4 m, 1 m, 0.5 m). A cell is looked over in 1.79 ms on average and 11 ms
+    at the worst of 100 (5.35 ms in 0.5 m steps), with the same 9 stones in 625 cells. Cost if wrong: a summit a 4 m
+    stride steps past is missed.
+- Cost: +3 µs a frame while a rocking stone at rest is in the window (10 vs 7), +26 µs while it rocks (33 vs 7, pushed).
+  Measured on the stone nearest the spawn, the hero 6 m from it, the same session with and without it, warm medians of
+  6 runs each, both orders.
+- Limits: the hero cannot push it (they climb it), and hanging on its side while climbing puts no weight on it. The
+  others are not told of its rocking, and their heroes' weight does not tip it. It cannot topple or be knocked off its
+  hill: its pin holds.
+
 ## Ice
 
 Frozen water is land to the engine, and its top (the ice) is the ground. `groundSurface` and `groundAt` (world.ts)
@@ -2205,7 +2261,7 @@ Design of the solids: `docs/superpowers/specs/2026-11-15-ragdoll-solids-design.m
 ## Names
 
 What the game and the other players share of an object is its name (tier, ix, iz). A feature built one to a cell (a
-ruin's gate, portcullis, drawbridge and plate, a camp's standard or wall, a river's raft, a lake's sail raft, a tree's rope swing, a water wheel, lift, rope bridge, zipline or hoist in
+ruin's gate, portcullis, drawbridge and plate, a camp's standard or wall, a river's raft, a lake's sail raft, a tree's rope swing, a hilltop's rocking stone, a water wheel, lift, rope bridge, zipline or hoist in
 its 256 m cell) takes ix = its range's start + `CELL0` + the cell's x (`cellName`, props.ts; `CELL0` = 4096), so a cell
 west of x = 0 is named inside its range as one east of it is. Until 2026-11-30 it was the range's start + the cell's x:
 a cell west of 0 fell into the range before it, and none of these were put there. Watchtowers and log traps had their

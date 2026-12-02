@@ -435,16 +435,40 @@ export class PhysicsWorld {
     return this.add(new this.J.CylinderShape(halfHeight, radius, Math.min(0.05, 0.5 * radius, 0.5 * halfHeight), undefined), x, y, z, qx, qy, qz, qw, kind, turnDamping);
   }
 
-  /** The convex hull of `points` (x, y, z triples about the body's origin): a rock. `turnDamping` (1/s) slows its rolling; `density` kg/m³. */
-  addHull(points: Float32Array, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number, kind: BodyKind = 'dynamic', turnDamping = 0.05, density = 1000): number {
+  /**
+   * The convex hull of `points` (x, y, z triples about the body's origin): a rock. `turnDamping` (1/s) slows its rolling;
+   * `density` kg/m³; `com`, its centre of mass about its origin where not the hull's own (the engine's offset centre of
+   * mass: its mass and its turning as before, but about that point).
+   */
+  addHull(points: Float32Array, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number, kind: BodyKind = 'dynamic', turnDamping = 0.05, density = 1000, com?: readonly [number, number, number]): number {
     const J = this.J, st = new J.ConvexHullShapeSettings();
     st.mDensity = density;
     for (let i = 0; i < points.length; i += 3) { this.v.Set(points[i], points[i + 1], points[i + 2]); st.mPoints.push_back(this.v); }
     const res = st.Create();
     if (res.HasError()) { const msg = res.GetError().c_str(); J.destroy(st); throw new Error(`hull: ${msg}`); }
-    const h = this.add(res.Get(), x, y, z, qx, qy, qz, qw, kind, turnDamping);
+    const h = this.add(this.centred(res.Get(), com), x, y, z, qx, qy, qz, qw, kind, turnDamping);
     J.destroy(st); // (it held a reference to the shape it made: the body holds its own now)
     return h;
+  }
+
+  /** `shape` with its centre of mass at `com` (about its origin; the engine's offset centre of mass), or as it is. */
+  private centred(shape: Jolt.Shape, com?: Vec3T): Jolt.Shape {
+    if (!com) return shape;
+    const c = shape.GetCenterOfMass();
+    this.w.Set(com[0] - c.GetX(), com[1] - c.GetY(), com[2] - c.GetZ());
+    return new this.J.OffsetCenterOfMassShape(shape, this.w);
+  }
+
+  /** Whether the engine may put body h to sleep (set only when it changes: allowing it restarts the sleep timer). */
+  allowSleep(h: number, on: boolean): void {
+    const b = this.bodies[h]!;
+    if (b.GetAllowSleeping() !== on) b.SetAllowSleeping(on);
+  }
+
+  /** Body h's centre of mass (world). */
+  centre(h: number): [number, number, number] {
+    const p = this.bodies[h]!.GetCenterOfMassPosition();
+    return [p.GetX() + this.ox, p.GetY() + this.oy, p.GetZ() + this.oz];
   }
 
   /**

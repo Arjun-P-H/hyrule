@@ -17,9 +17,10 @@
  *   ashlar   a dressed stone block, its edges chamfered (made by hand: a wall's stone, docs/PHYSICS.md "Walls")
  *   log      a log, its bark in ridges and its sawn ends ringed (made by hand: a raft's, docs/PHYSICS.md "Rafts")
  *   sail     a box scaled thin into a sheet of canvas (made by hand: a sail raft's, docs/PHYSICS.md "Sail rafts")
+ *   logan    a squat boulder perched on a rounded foot (a rocking stone's, docs/PHYSICS.md "Rocking stones")
  */
 
-export const ROCK_KINDS = ['boulder', 'crag', 'slab', 'tall', 'block', 'shard', 'stone', 'cluster', 'crate', 'barrel', 'ashlar', 'log', 'sail'] as const;
+export const ROCK_KINDS = ['boulder', 'crag', 'slab', 'tall', 'block', 'shard', 'stone', 'cluster', 'crate', 'barrel', 'ashlar', 'log', 'sail', 'logan'] as const;
 export type RockKind = (typeof ROCK_KINDS)[number];
 export const ROCK_LODS = 3;
 /** Bytes a vertex takes: position (3 × f32), normal (4 × snorm8), attributes (4 × unorm8: occlusion, height, hollow, material: 255 stone, 0 wood, 64 canvas, 128 iron). */
@@ -103,7 +104,16 @@ type Shape = {
   base: number; taper: number;
   /** Bias of the cuts' normals toward the horizontal (1: all round the sides, as a standing stone's). */
   side: number;
+  /** A rounded foot in place of the flat base (see LOGAN_FOOT). */
+  foot?: typeof LOGAN_FOOT;
 };
+
+/**
+ * A rocking stone's foot (unit mesh): the cap, to `cap` rad from the bottom, of a ball of radius `r` about (0, y, 0), its
+ * bottom at the ellipsoid's; past it, a cone tangent to the ball; within `smooth` of straight down, the stone's surface is
+ * the foot itself, noise and all pressed onto it (its body rocks on that ball: physics/rocks.ts).
+ */
+export const LOGAN_FOOT = { r: 0.7, y: -0.15, cap: (25 * Math.PI) / 180, smooth: 0.5 } as const;
 
 type StoneKind = Exclude<RockKind, 'cluster' | 'crate' | 'barrel' | 'ashlar' | 'log' | 'sail'>;
 
@@ -115,6 +125,7 @@ const SHAPES: Record<StoneKind, Shape> = {
   block: { r: [0.94, 0.86, 0.9], cuts: 8, lo: 0.42, hi: 0.54, soft: 0.0, noise: [[1.4, 0.06], [3.4, 0.03]], base: 0.6, taper: 0, side: 0.5 },
   shard: { r: [0.52, 1.5, 0.46], cuts: 4, lo: 0.55, hi: 0.75, soft: 0.0, noise: [[1.3, 0.05], [3.0, 0.025]], base: 0.7, taper: 0.62, side: 0.9 },
   stone: { r: [1.1, 0.66, 0.86], cuts: 1, lo: 0.8, hi: 0.9, soft: 0.5, noise: [[1.0, 0.05], [2.4, 0.02]], base: 0.5, taper: 0, side: 0.0 },
+  logan: { r: [1.2, 0.85, 1.1], cuts: 5, lo: 0.7, hi: 0.85, soft: 0.2, noise: [[0.9, 0.12], [2.3, 0.06]], base: 1, taper: 0, side: 0.8, foot: LOGAN_FOOT },
 };
 
 type Mesh = { pos: Float32Array; nrm: Int8Array; attr: Uint8Array; count: number };
@@ -159,6 +170,12 @@ function shapeVertex(dir: V3, shape: Shape, planes: Array<{ n: V3; c: number }>,
   }
   const l = Math.hypot(x, y, z) || 1;
   x += (x / l) * nz; y += (y / l) * nz; z += (z / l) * nz;
+  // a rounded foot (the ball's cap, then a cone tangent to it), the surface itself near straight down
+  const F = shape.foot;
+  if (F) {
+    const q = Math.hypot(x, z), qc = F.r * Math.sin(F.cap), f = q <= qc ? F.y - Math.sqrt(F.r * F.r - q * q) : F.y - F.r * Math.cos(F.cap) + (q - qc) * Math.tan(F.cap);
+    if (y < f || dir[1] < -F.smooth) y = f;
+  }
   // the flat base
   const floor = -shape.base * shape.r[1];
   if (y < floor) y = floor;

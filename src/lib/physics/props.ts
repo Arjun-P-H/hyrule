@@ -11,7 +11,7 @@ import { campInCell, campsNear, spawnCamp, type Camp } from '../combat/foes';
 import { hash01 } from '../noise';
 import { addFree, dropRock, freeRocks, laidRocksNear, looseBody, movedRock, type RockBody, type RockCircle } from '../rocks/field';
 import { PROP_TIER } from '../rocks/tiers';
-import { ROCK_KINDS } from '../rocks/models';
+import { LOGAN_FOOT, ROCK_KINDS } from '../rocks/models';
 import { ruinSitesNear, siteInCell, type RuinSite } from '../ruins';
 import { turned, type Cable, type Pin, type Pulley, type Rope } from './joints';
 import { WIND } from './forces';
@@ -401,7 +401,7 @@ export const RAFT = {
 export type RaftSite = { x: number; z: number; water: number; fx: number; fz: number; sx: number; sz: number; stake: readonly [number, number, number] };
 /** A raft in a game: its logs (log 2 the middle), and its rope to the stake while moored; (sx, sz) toward its bank; a sail raft's mast and sail. */
 export type Raft = { logs: RockBody[]; mooring: Rope | null; sx: number; sz: number; mast: RockBody | null; sail: RockBody | null };
-const LOG = ROCK_KINDS.indexOf('log'), CANVAS = ROCK_KINDS.indexOf('sail');
+const LOG = ROCK_KINDS.indexOf('log'), CANVAS = ROCK_KINDS.indexOf('sail'), LOGAN_KIND = ROCK_KINDS.indexOf('logan');
 /** b lying level along (fx, fz) (a unit way): its own y turned to x, then x to that way; its own −x is up. */
 function lying(b: RockBody, fx: number, fz: number): void {
   const yaw = Math.atan2(-fz, fx), ya = Math.sin(yaw / 2), yc = Math.cos(yaw / 2), r = Math.SQRT1_2;
@@ -438,6 +438,49 @@ export type SwingSite = { x: number; z: number; land: number; py: number; dx: nu
  */
 export const SAIL = { from: SWING.to, to: SWING.to + 2 * CELL0, looks: 4, room: 30, mast: [0.12, 3.6], cloth: [1.6, 1.4, 0.02], foot: 1.9, gap: 0.03, wind: 6, calm: 0.3, pull: 265 } as const;
 const SAIL_SPREAD = [-Math.PI / 4, 0, Math.PI / 4] as const;
+/**
+ * Rocking stones: a 256 m cell's highest point of a `grid` × `grid` look, climbed (at most `climb` steps, 4 m long, then
+ * 1 m, then 0.5 m) to its summit on the land's 0.5 m lattice (the height field's points, so the stone stands upright on one), has a logan stone where
+ * the summit stands `rise` m over the land `ring` m about it, the land 2 m about it within `top` m of it (no needle),
+ * dry (`dry` m over any water), clear by `clear` m of trees, the seed's boulders and ruins, and 40 m of a camp. Its size
+ * (the unit mesh's scale) in `size`, too big to roll (combat/stones.ts). Named (LOGAN.from + CELL0 + cell x, cell z).
+ * Its foot hangs `lift` m over the summit, held by its pin (RockBodies), clear of the height field's point there.
+ */
+export const LOGAN = { from: SAIL.to, to: SAIL.to + 2 * CELL0, cell: 256, grid: 4, climb: 120, ring: 15, rise: 1.5, top: 0.3, dry: 0.3, clear: 3, camp: 40, size: [1.5, 1.8], lift: 0.02 } as const;
+/** Where a rocking stone stands: on the summit (x, z), the land `land` high there; its size. */
+export type LoganSite = { x: number; z: number; land: number; size: number };
+const ROUND8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const, CAMPS: Camp[] = [];
+
+/** The rocking stone of cell (cx, cz) (see LOGAN), or null. */
+export function loganAt(cx: number, cz: number, seed: number): LoganSite | null {
+  const L = LOGAN, C = L.cell;
+  let x = 0, z = 0, h = -Infinity;
+  for (let i = 0; i < L.grid * L.grid; i++) {
+    const px = (cx + ((i % L.grid) + 0.5) / L.grid) * C, pz = (cz + (Math.floor(i / L.grid) + 0.5) / L.grid) * C, e = elevation(px, pz, seed, 0);
+    if (e > h) { h = e; x = px; z = pz; }
+  }
+  x = Math.round(x * 2) / 2; z = Math.round(z * 2) / 2; h = elevation(x, z, seed, 0);
+  // (in strides of 4 m, then 1 m, then the lattice's 0.5 m)
+  for (let k = 0, d = 4; d >= 0.5; d /= d === 1 ? 2 : 4) for (; ; k++) {
+    let nx = x, nz = z;
+    for (const [dx, dz] of ROUND8) { const e = elevation(x + dx * d, z + dz * d, seed, 0); if (e > h) { h = e; nx = x + dx * d; nz = z + dz * d; } }
+    if (nx === x && nz === z) break;
+    if (k === L.climb) return null;
+    x = nx; z = nz;
+  }
+  if (Math.floor(x / C) !== cx || Math.floor(z / C) !== cz) return null;
+  for (let a = 0; a < 8; a++) {
+    const c = Math.cos((a * Math.PI) / 4), n = Math.sin((a * Math.PI) / 4);
+    if (elevation(x + c * L.ring, z + n * L.ring, seed, 0) >= h - L.rise || elevation(x + c * 2, z + n * 2, seed, 0) < h - L.top) return null;
+  }
+  const [l, w] = surfaceAt(x, z, seed, SURF);
+  if (l < w + L.dry) return null;
+  const blocks = (r: { x: number; z: number; r: number }) => Math.hypot(r.x - x, r.z - z) < r.r + L.clear;
+  if (trunksNear(x, z, seed, TRUNKS, false).some(blocks) || laidRocksNear(x, z, seed, LAID).some(blocks)) return null;
+  if ((ruinSiteAt(x, z, seed)?.boxes ?? []).some((r) => { const [u, v] = toBoxLocal(r, x, z); return Math.abs(u) < r.hx + L.clear && Math.abs(v) < r.hz + L.clear; })) return null;
+  if (campsNear(x, z, L.camp, seed, CAMPS).length) return null;
+  return { x, z, land: h, size: L.size[0] + (L.size[1] - L.size[0]) * hash01(cx, cz, seed + 23101) };
+}
 const AXES = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const, SECTION = new Float64Array(3), CLEAR: Trunk[] = [];
 
 /** The rope swing of cell (cx, cz) (see SWING), or null. */
@@ -577,6 +620,7 @@ export class Props {
   private walls = new Map<string, WallSite | null>();
   private raftSites = new Map<string, RaftSite | null>();
   private sailSites = new Map<string, RaftSite | null>();
+  private loganSites = new Map<string, LoganSite | null>();
   /** The rafts this game has met, by their cell (`ix,cz`). */
   readonly rafts = new Map<string, Raft>();
   private raftOf = new Map<RockBody, Raft>();
@@ -643,6 +687,10 @@ export class Props {
     }
     for (let cx = Math.max(-CELL0, Math.floor((x - rd) / rc)); cx <= Math.min(CELL0 - 1, Math.floor((x + rd) / rc)); cx++) for (let cz = Math.floor((z - rd) / rc); cz <= Math.floor((z + rd) / rc); cz++) {
       if (this.sailSite(cx, cz)) for (let k = 0; k <= RAFT.logs + 2; k++) this.make(cellName(SAIL, cx), cz * 8 + k, true);
+    }
+    const lc = LOGAN.cell, ld = PROPS.in;
+    for (let cx = Math.max(-CELL0, Math.floor((x - ld) / lc)); cx <= Math.min(CELL0 - 1, Math.floor((x + ld) / lc)); cx++) for (let cz = Math.floor((z - ld) / lc); cz <= Math.floor((z + ld) / lc); cz++) {
+      if (this.loganSite(cx, cz)) this.make(cellName(LOGAN, cx), cz, true);
     }
     const sc = SWING.cell, sd = PROPS.in;
     for (let cx = Math.max(-CELL0, Math.floor((x - sd) / sc)); cx <= Math.min(CELL0 - 1, Math.floor((x + sd) / sc)); cx++) for (let cz = Math.floor((z - sd) / sc); cz <= Math.floor((z + sd) / sc); cz++) {
@@ -716,6 +764,7 @@ export class Props {
     if (ix < RAFT.to) return this.raftPart(ix, iz, out);
     if (ix < SWING.to) return this.swingPart(ix, iz, out);
     if (ix < SAIL.to) return this.raftPart(ix, iz, out);
+    if (ix < LOGAN.to) return this.loganStone(ix, iz, out);
     if (ix >= HOIST.from) return this.hoistPart(ix, iz, out);
     if (ix >= ZIP.from) return this.zipPart(ix, iz, out);
     if (ix >= ROPE.from) return this.plank(ix, iz, out);
@@ -1106,6 +1155,14 @@ export class Props {
     return s;
   }
 
+  /** The rocking stone of cell (cx, cz), cached. */
+  private loganSite(cx: number, cz: number): LoganSite | null {
+    const key = cx + ',' + cz;
+    let s = this.loganSites.get(key);
+    if (s === undefined) this.loganSites.set(key, s = loganAt(cx, cz, this.seed));
+    return s;
+  }
+
   /** The rope swing of cell (cx, cz), cached. */
   private swingSite(cx: number, cz: number): SwingSite | null {
     const key = cx + ',' + cz;
@@ -1137,6 +1194,17 @@ export class Props {
     this.swings.set(b, r);
     this.tie?.(r);
     return { b, out, at: [s.x, s.z] };
+  }
+
+  /** The rocking stone named (ix, iz) (see LOGAN), or null: upright over its summit, its foot's bottom `lift` over the land. */
+  private loganStone(ix: number, iz: number, out: boolean): Known | null {
+    const s = this.loganSite(cellOf(LOGAN, ix), iz);
+    if (!s) return null;
+    const b = looseBody(PROP_TIER, ix, iz, LOGAN_KIND, s.size, Math.floor(hash01(ix, iz, this.seed + 23002) * 2 ** 32)), t = 2 * Math.PI * hash01(ix, iz, this.seed + 23001);
+    b.x = s.x; b.y = s.land + LOGAN.lift - (LOGAN_FOOT.y - LOGAN_FOOT.r) * s.size; b.z = s.z;
+    b.qy = Math.sin(t / 2); b.qw = Math.cos(t / 2);
+    movedRock(b);
+    return { b, out };
   }
 
   /** Part k of the raft (or sail raft: see SAIL) named (ix, iz) (see RAFT), or null: a log lashed to the one before it, or the stake, its rope tied to the bank's log; a sail raft's mast, or its sail. */
