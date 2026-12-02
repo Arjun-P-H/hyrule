@@ -175,6 +175,8 @@ export class PhysicsWorld {
   private grounds = new Int8Array(0);
   /** The dynamic bodies that touched sand or mud in the last step, and its rolling resistance: noted in the engine's step (slip), put in before the next (drag). */
   private dragged = new Map<number, number>();
+  /** Bodies with a rolling resistance of their own on any land (setRoll): the more of it and the ground's is taken. */
+  private rolls = new Map<number, number>();
   // scratch (made once)
   /** Each mutable compound's part numbers in the engine's order, and the number its next part gets. */
   private mutable = new Map<number, { ids: number[]; next: number }>();
@@ -308,8 +310,13 @@ export class PhysicsWorld {
     if (u1 !== win && u2 !== win) return;
     const p = J.wrapPointer(pm, J.ContactManifold).GetWorldSpaceContactPointOn1(0), g = GROUND[this.ground(p.GetX() + this.ox, p.GetZ() + this.oz)];
     if (g.friction !== GROUND[EARTH].friction) J.wrapPointer(ps, J.ContactSettings).mCombinedFriction = g.friction;
-    const h = (u1 === win ? u2 : u1) - 1;
-    if (g.roll > 0 && this.kinds[h] === 'dynamic') this.dragged.set(h, g.roll);
+    const h = (u1 === win ? u2 : u1) - 1, roll = Math.max(g.roll, this.rolls.get(h) ?? 0);
+    if (roll > 0 && this.kinds[h] === 'dynamic') this.dragged.set(h, roll);
+  }
+
+  /** Body h rolls on any land with rolling resistance c at least (as GROUND's roll: a stone is not round). */
+  setRoll(h: number, c: number): void {
+    this.rolls.set(h, c);
   }
 
   /** The kind of ground at (x, z), an index into GROUND: the window's nearest sample's (asked of groundOf once a window); earth outside the window or with no groundOf. */
@@ -614,6 +621,7 @@ export class PhysicsWorld {
     this.bi.DestroyBody(b.GetID());
     this.bodies[h] = null;
     this.mutable.delete(h);
+    this.rolls.delete(h);
     if (this.kinds[h] === 'dynamic') this.dyn.splice(this.dyn.indexOf(h), 1);
     if (h === this.win) { this.win = -1; this.winH = null; }
     this.spare.push(h);

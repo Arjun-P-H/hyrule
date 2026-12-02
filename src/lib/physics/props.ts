@@ -10,7 +10,7 @@ import { FOE, HERO, PLAYER, RUINS } from '../constants';
 import { campInCell, campsNear, spawnCamp, type Camp } from '../combat/foes';
 import { hash01 } from '../noise';
 import { addFree, dropRock, freeRocks, laidRocksNear, looseBody, movedRock, type RockBody, type RockCircle } from '../rocks/field';
-import { PROP_TIER } from '../rocks/tiers';
+import { PROP_TIER, ROCK_EXTENT } from '../rocks/tiers';
 import { LOGAN_FOOT, ROCK_KINDS } from '../rocks/models';
 import { ruinSitesNear, siteInCell, type RuinSite } from '../ruins';
 import { turned, type Cable, type Pin, type Pulley, type Rope } from './joints';
@@ -595,6 +595,58 @@ export function cageOf(s: RuinSite): CageSite | null {
 /** (x, z) and y as (x, y, z). */
 const withY = ([x, z]: [number, number], y: number): [number, number, number] => [x, y, z];
 
+/**
+ * A camp's rockslide (docs/PHYSICS.md, "Rockslides"): on a slope over the camp, a wedge log (`log`: long, thick; kind
+ * log) pinned across the fall line, and `stones` stones (kind `rock`, size `stone`, scaled `shape` into a round
+ * stone) resting on the slope above it, `apart` m apart along it, `gap` m off it. Looked for on `rings` rings from
+ * `near[0]` to `near[1]` m from the fire, `ways` ways round each from a hashed start: where the land falls toward the
+ * fire (its way down within acos(`aim`) of the way to the fire), as steep as `slope`, `rise` m or more over the fire's
+ * land, `dry` m over any water, clear by `clear` m of trees, the seed's boulders and ruins and by `held` m of the camp's
+ * standard, wagon, watchtower, wall and trebuchet. A stroke within `hit` m of the log's line, or a body striking it at
+ * `knock` m/s or more, lets it go. Its stones' bodies are balls (RockBodies.ball). Named (cellName(SLIDE, the camp's cell x), its cell z · 8, + 4 for the spawn camp's,
+ * + 0 the log, 1… its stones). The log size `prop` (too big to take).
+ */
+export const SLIDE = {
+  from: CAGE.to, to: CAGE.to + 2 * CELL0, near: [20, 60], rings: 5, ways: 16, aim: Math.cos((35 * Math.PI) / 180), slope: [0.3, 0.8], rise: 3, dry: 0.3, clear: 1, held: 8,
+  log: [4, 0.25], stones: 3, rock: 'boulder', stone: 1.1, shape: [0.5, 0.8, 0.5], apart: 1.3, gap: 0.02, cross: 0.05, roll: 0.15, hit: 0.4, knock: 4, prop: 0.9,
+} as const;
+/** Where a rockslide is: its log's middle (x, z) on the land `land` high there, the land's way down (dx, dz, a unit vector) and its slope. */
+export type SlideSite = { x: number; z: number; land: number; dx: number; dz: number; slope: number };
+const SLIDES_SEEN = new Map<string, SlideSite | null>();
+/** A rockslide stone's body (RockBodies.ball): a ball of radius r, its mesh's half width and half height averaged, its middle `at` over its origin (its mesh's middle). */
+export const SLIDE_BALL = (() => {
+  const X = ROCK_EXTENT[ROCK_KINDS.indexOf(SLIDE.rock)], [sx, sy] = SLIDE.shape, s = SLIDE.stone;
+  return { r: ((X.rxz * sx + ((X.top - X.bottom) / 2) * sy) / 2) * s, at: ((X.top + X.bottom) / 2) * sy * s, roll: SLIDE.roll };
+})();
+
+/** Camp c's rockslide (see SLIDE), or null; worked out once a camp. */
+export const slideOf = (c: Camp, seed: number): SlideSite | null => once(SLIDES_SEEN, c, seed, () => slideSite(c, seed));
+
+function slideSite(c: Camp, seed: number): SlideSite | null {
+  const S = SLIDE, cx = Math.floor(c.x / FOE.campCell), cz = Math.floor(c.z / FOE.campCell) * 2 + (c.key === -1 ? 1 : 0), reach = S.log[0] / 2 + 1;
+  const a0 = 2 * Math.PI * hash01(cx, cz, seed + 23130), base = elevation(c.x, c.z, seed, 0), E = (x: number, z: number) => elevation(x, z, seed, 0);
+  for (let r = 0; r < S.rings; r++) for (let k = 0; k < S.ways; k++) {
+    const d = S.near[0] + ((S.near[1] - S.near[0]) * r) / (S.rings - 1), a = a0 + (2 * Math.PI * k) / S.ways;
+    const x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d, land = E(x, z);
+    if (land - base < S.rise || land < waterLevel(x, z, seed) + S.dry) continue;
+    // (the land's way down, over a metre either side)
+    const gx = (E(x + 1, z) - E(x - 1, z)) / 2, gz = (E(x, z + 1) - E(x, z - 1)) / 2, slope = Math.hypot(gx, gz);
+    if (slope < S.slope[0] || slope > S.slope[1]) continue;
+    const dx = -gx / slope, dz = -gz / slope;
+    if (((c.x - x) * dx + (c.z - z) * dz) / d < S.aim) continue;
+    // (level along the log where its stones lie, over a metre: they would roll along it and off its end)
+    const back = S.log[1] + SLIDE_BALL.r;
+    if ([-1, 0, 1].some((k) => { const px = x - dz * k * S.apart - dx * back, pz = z + dx * k * S.apart - dz * back; return Math.abs(E(px - dz * 0.5, pz + dx * 0.5) - E(px + dz * 0.5, pz - dx * 0.5)) > S.cross; })) continue;
+    const blocks = (q: { x: number; z: number; r: number }) => Math.hypot(q.x - x, q.z - z) < q.r + reach + S.clear;
+    if (trunksNear(x, z, seed, TRUNKS, false).some(blocks) || laidRocksNear(x, z, seed, LAID).some(blocks)) continue;
+    if ((ruinSiteAt(x, z, seed)?.boxes ?? []).some((b) => { const [u, v] = toBoxLocal(b, x, z); return Math.abs(u) < b.hx + reach + S.clear && Math.abs(v) < b.hz + reach + S.clear; })) continue;
+    const tb = trebuchetOf(c, seed);
+    if ((tb && Math.hypot(tb.x - x, tb.z - z) < S.held) || campHeld(c, seed).some(([hx, hz]) => Math.hypot(hx - x, hz - z) < S.held)) continue;
+    return { x, z, land, dx, dz, slope };
+  }
+  return null;
+}
+
 /** Where a rocking stone stands: on the summit (x, z), the land `land` high there; its size. */
 export type LoganSite = { x: number; z: number; land: number; size: number };
 const ROUND8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const, CAMPS: Camp[] = [];
@@ -815,6 +867,7 @@ export class Props {
       if (ix >= -CELL0 && ix < CELL0 && this.wallAt(ix, cz, c.key === -1)) for (let k = 0; k < WALL.blocks; k++) this.make(cellName(WALL, ix), cz * 128 + (c.key === -1 ? 64 : 0) + k, true);
       if (ix >= -CELL0 && ix < CELL0 && tentOf(c, this.seed)) for (let k = 0; k < 3; k++) this.make(cellName(TENT, ix), cz * 8 + (c.key === -1 ? 4 : 0) + k, true);
       if (ix >= -CELL0 && ix < CELL0 && quintainOf(c, this.seed)) for (let k = 0; k < 4; k++) this.make(cellName(QUINTAIN, ix), cz * 8 + (c.key === -1 ? 4 : 0) + k, true);
+      if (ix >= -CELL0 && ix < CELL0 && slideOf(c, this.seed)) for (let k = 0; k <= SLIDE.stones; k++) this.make(cellName(SLIDE, ix), cz * 8 + (c.key === -1 ? 4 : 0) + k, true);
     }
     for (const r of ruinSitesNear(x, z, PROPS.in + 16, this.seed, 4)) {
       const ix = cellName(GATE, Math.floor(r.x / RUINS.cell)), iz = Math.floor(r.z / RUINS.cell) * 2;
@@ -919,6 +972,7 @@ export class Props {
     if (ix < TENT.to) return this.tentPart(ix, iz, out);
     if (ix < QUINTAIN.to) return this.quintainPart(ix, iz, out);
     if (ix < CAGE.to) return this.cage(ix, iz, out);
+    if (ix < SLIDE.to) return this.slidePart(ix, iz, out);
     if (ix >= HOIST.from) return this.hoistPart(ix, iz, out);
     if (ix >= ZIP.from) return this.zipPart(ix, iz, out);
     if (ix >= ROPE.from) return this.plank(ix, iz, out);
@@ -1397,6 +1451,37 @@ export class Props {
     if (k === 1) this.pin?.(b, { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: -Math.PI, hi: Math.PI, q0: [0, b.qy, 0, b.qw], friction: Q.rub });
     if (k === 2 && arm) this.stick?.(arm.b, b, Infinity, [b.x, b.y, b.z], true);
     if (k === 3 && arm) this.tie?.({ a: arm.b, pa: [Q.inset - e, -Q.arm[1] / 2, 0], b, pb: [0, Q.sack[1] / 2, 0], len: Q.rope });
+    return { b, out };
+  }
+
+  /**
+   * Part k of the rockslide named (ix, iz) (see SLIDE), or null: its wedge log laid level across the fall line on the
+   * land and pinned there (a hinge with no play), or stone k resting on the slope above it.
+   */
+  private slidePart(ix: number, iz: number, out: boolean): Known | null {
+    const S = SLIDE, cx = cellOf(S, ix), cz = Math.floor(iz / 8), n = iz - 8 * cz, k = n & 3, seed = this.seed;
+    const camp = n < 4 ? campInCell(cx, cz, seed) : spawnCamp(seed);
+    if (k > S.stones || !camp || Math.floor(camp.x / FOE.campCell) !== cx || Math.floor(camp.z / FOE.campCell) !== cz) return null;
+    const s = slideOf(camp, seed);
+    if (!s) return null;
+    const ax = -s.dz, az = s.dx, rnd = Math.floor(hash01(ix, iz, seed + 23002) * 2 ** 32);
+    if (k === 0) {
+      // (a cylinder about its own y, turned a quarter about y × along onto the way along it)
+      const b = looseBody(PROP_TIER, ix, iz, LOG, S.prop, rnd, (2 * S.log[1]) / S.prop, S.log[0] / S.prop, (2 * S.log[1]) / S.prop), h = Math.SQRT1_2;
+      b.qx = az * h; b.qy = 0; b.qz = -ax * h; b.qw = h;
+      b.x = s.x; b.y = s.land + S.log[1]; b.z = s.z;
+      movedRock(b);
+      this.pin?.(b, { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: -0.001, hi: 0.001, q0: [b.qx, b.qy, b.qz, b.qw] });
+      return { b, out };
+    }
+    // (its ball resting on the slope `gap` off it and `gap` off the log: a m back from the log's line, where a ball whose
+    // middle is r·√(1+s²) over a plane falling s is r + r_log + gap from the log's middle)
+    const { r, at } = SLIDE_BALL, [sx, sy, sz] = S.shape, o = (k - (S.stones + 1) / 2) * S.apart, t = 2 * Math.PI * hash01(ix, iz, seed + 23001);
+    const q = Math.hypot(1, s.slope), K = r * q - S.log[1], D = r + S.log[1] + S.gap, back = (-s.slope * K + Math.sqrt((s.slope * K) ** 2 - q * q * (K * K - D * D))) / (q * q);
+    const b = looseBody(PROP_TIER, ix, iz, ROCK_KINDS.indexOf(S.rock), S.stone, rnd, sx, sy, sz);
+    b.x = s.x + ax * o - s.dx * back; b.z = s.z + az * o - s.dz * back; b.y = elevation(b.x, b.z, seed, 0) + r * q + S.gap - at;
+    b.qy = Math.sin(t / 2); b.qw = Math.cos(t / 2);
+    movedRock(b);
     return { b, out };
   }
 

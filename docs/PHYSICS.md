@@ -2004,6 +2004,59 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
   need the renderer's lanterns, the user's files); nothing in the cage, and its door does not open. Not tried: the hero
   walking into it.
 
+## Rockslides
+
+- Where: a camp has a rockslide on a slope over it (`slideOf`, `SLIDE`, props.ts), looked for on 5 rings from 20 to
+  60 m from its fire, 16 ways round each from a hashed start, the first spot where the land falls toward the fire (its
+  way down within 35° of the way to the fire), as steep as 0.3 to 0.8, 3 m or more over the fire's land and 0.3 m over
+  any water; level along the log where its stones lie (the land falls 0.05 m or less over a metre along the log at
+  each stone's spot); clear by 1 m of trees, the seed's boulders and ruins, and by 8 m of the camp's standard, wagon,
+  watchtower, wall and trebuchet. 9 of the 25 camps within 1.5 km of the spawn camp have one (the spawn camp among
+  them, 50 m up a slope of 0.51), 18 of 60 within 3 km of it.
+- What: a wedge log (kind log, 4 m long, 0.5 m thick) laid level across the fall line on the land, pinned there (a
+  hinge with no play), and three stones resting on the slope above it, 1.3 m apart along it: kind boulder, size 1.1,
+  scaled 0.5 × 0.8 × 0.5 (1.16 m across, 1.11 m tall). A stone's body is a ball (`RockBodies.ball`; radius 0.57 m, its
+  mesh's half width and half height averaged, its middle 0.15 m over its origin; 768 kg), rolling with a resistance of
+  0.15 on any land (`PhysicsWorld.setRoll`, as sand's 0.2 slows a wheel). Each is set at rest: its ball's middle
+  r·√(1 + s²) over the land, a plane falling s, and 2 cm farther from the log's middle than the two touching. All four
+  are props (size 0.9 and 1.1: too big to break or take), named `cellName(SLIDE, the camp's cell x)`, iz = its cell z
+  × 8 (+ 4 for the spawn camp) + 0 the log, 1 to 3 the stones.
+- Let go: a stroke handed to `PhysicsSession.cut` within 0.4 m of the log's line (taken as it runs: a blade's knee
+  high, the log on the land), or a body striking the log at 4 m/s or more (the engine's contacts), unpins the log
+  (`Joints.unpin`) and wakes what is about it; the stones roll down onto the camp, striking whoever is in their way as
+  any rock does.
+- Measured, the tests (`tests/physicsSlides.test.ts`): all 9 held 5 s: their logs moved 0.0000 m, their stones 0.009 m
+  at most, the fastest 0.000 m/s at the end. The spawn camp's, a blade's stroke from 1.2 m past its log's end: 6 s on
+  the log was 16.4 m nearer the camp and the stones 31.6, 28.9 and 25.8 m, 11.4 to 13.2 m lower. A crate falling onto
+  the log at 8 m/s let it go (the stones 21.4, 20.9 and 20.1 m nearer the camp in 6 s); one set down on it at 1 m/s
+  did not (0.002 m, still pinned); a stroke 1 m past its end did not (0.000 m). One standing 8 m below on the fall
+  line was struck at 9.10 m/s. A sweep (not kept as a test), all 9 let go by a stroke: each stone went 5.0 to 31.5 m
+  toward its camp in 6 s. In the game (headless Chrome, the spawn camp's, 44 m from the hero's start): 4 parts in
+  play, held 3 s they moved 0.000 m; the attack key once from 1.2 m past the log's end: all four moving 0.25 s on, 12
+  to 14 m down at 2 s, drawn tumbling down, and 16.3, 32.6, 28.7 and 26.8 m nearer the camp at 6 s (two more runs
+  alike). Moved off 80 ms after the key, the hero let nothing go: the swing strikes later. No page errors.
+- Rulings:
+  - Ruling: a stone's body is a ball, not its hull. The boulder's hull has a flat foot: let go, hull stones stopped
+    0.5 to 4 m on at most of the sites, pushed off at 2 to 3 m/s or with the finer meshes' hulls alike. Cost: a stone
+    rolls as a ball does and does not tumble over its corners; its body and its drawn mesh differ by a few cm.
+  - Ruling: the stones roll with a resistance of 0.15 on any land (the engine has none). With none, a stone against a
+    level log on a cross slope of 0.01 rolled along it (0.23 m/s after 2 s) and off its end; with it, all 9 held. Cost:
+    they roll down slower than a ball would, and stop on level ground.
+  - Ruling: the land is level along the log where the stones lie. At two of the first 9 spots the land fell 0.09 and
+    0.63 m in a metre along it, and their stones rolled off its end within 4 s. Cost: none in number (still 9 of 25: the
+    search goes on to the next spot).
+  - Ruling: a stone is set at rest against the log, not level with its foot on the land: set so (its ball in the land
+    on a slope), the 0.75 slope's stones were gone within 4 s (inferred: pushed out of the land).
+  - Ruling: a body striking the log lets it go at 4 m/s, not at any touch: the crate set down at 1 m/s did not. Cost:
+    a walker does not (their touches are blows, not contacts): the hero cannot kick it free.
+- Cost: +5 µs a frame while a rockslide is held in play (20 vs 15), +122 µs while it rolls (138 vs 16, struck once).
+  Measured on the tests' rockslide, the hero 1.2 m past its log's end, the same session with and without it, warm
+  medians of 6 runs each, both orders. `slideOf` takes 4.88 ms on average and 22.1 ms at the worst of those 60 camps (their
+  tents', quintains' and trebuchets' spots worked out first), once a camp: up to 80 spots, a dozen land heights each.
+- Limits: the others are not told it was let go (their stones stay held); not checked: whether one let go is set
+  again when its camp leaves play and comes back. One a camp; its stones do not break; nothing marks the log as the
+  thing to strike.
+
 ## Ice
 
 Frozen water is land to the engine, and its top (the ice) is the ground. `groundSurface` and `groundAt` (world.ts)
@@ -2393,7 +2446,7 @@ Design of the solids: `docs/superpowers/specs/2026-11-15-ragdoll-solids-design.m
 ## Names
 
 What the game and the other players share of an object is its name (tier, ix, iz). A feature built one to a cell (a
-ruin's gate, portcullis, drawbridge and plate, a camp's standard, wall, tent or quintain, a ruin's hanging cage, a river's raft, a lake's sail raft, a tree's rope swing, a hilltop's rocking stone, a water wheel, lift, rope bridge, zipline or hoist in
+ruin's gate, portcullis, drawbridge and plate, a camp's standard, wall, tent, quintain or rockslide, a ruin's hanging cage, a river's raft, a lake's sail raft, a tree's rope swing, a hilltop's rocking stone, a water wheel, lift, rope bridge, zipline or hoist in
 its 256 m cell) takes ix = its range's start + `CELL0` + the cell's x (`cellName`, props.ts; `CELL0` = 4096), so a cell
 west of x = 0 is named inside its range as one east of it is. Until 2026-11-30 it was the range's start + the cell's x:
 a cell west of 0 fell into the range before it, and none of these were put there. Watchtowers and log traps had their

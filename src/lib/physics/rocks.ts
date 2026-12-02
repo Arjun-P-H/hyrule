@@ -103,6 +103,8 @@ export class RockBodies {
    * So a group's parts have bodies all together or none.
    */
   anchor: ((b: RockBody) => readonly number[] | null) | null = null;
+  /** Rock b's body as a ball (radius r, its middle `at` over b's origin, its rolling resistance on land `roll`), not its hull, or null (a rockslide's stone: the boulder's hull has a flat foot, and stops rolling). */
+  ball?: (b: RockBody) => { r: number; at: number; roll: number } | null;
   constructor(private world: PhysicsWorld, private seed: number) {}
 
   /** Whether the window holds b (or its group: anchor). */
@@ -277,11 +279,15 @@ export class RockBodies {
   private make(b: RockBody): void {
     const w = this.world;
     // (a wheel, a barrel scaled thin, is a true cylinder: the mesh's ten-sided hull thumps along and stops in a metre, measured; a log is one too)
-    const h = (b.kind === BARREL && b.ay < 0.5) || b.kind === LOG
+    const ball = this.ball?.(b);
+    const h = ball
+      ? w.addCompound([{ ball: ball.r, at: [0, ball.at, 0] }], b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCK_TURN_DAMPING)
+      : (b.kind === BARREL && b.ay < 0.5) || b.kind === LOG
       ? w.addCylinder(0.5 * b.size * b.ay, (b.kind === LOG ? 0.5 : 0.4) * b.size * Math.max(b.ax, b.az), b.x, b.y, b.z, 'dynamic', b.qx, b.qy, b.qz, b.qw, ROCK_TURN_DAMPING)
       : b.kind === LOGAN
         ? w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCKER.damp, ROCKER.density, [0, (LOGAN_FOOT.y - LOGAN_FOOT.r + ROCKER.pin - ROCKER.give) * b.size, 0])
         : w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCK_TURN_DAMPING, b.kind === CANVAS ? CANVAS_DENSITY : b.kind === SACK ? SACK_DENSITY : b.kind === CAGE_KIND ? CAGE_DENSITY : 1000);
+    if (ball) w.setRoll(h, ball.roll);
     if (b.kind === LOGAN) {
       // (hung at its pin (see ROCKER), free to turn every way about it: the engine's point joint, gone with its body; the pin is b's own (0, f, 0), turned as b is)
       const f = (LOGAN_FOOT.y - LOGAN_FOOT.r + ROCKER.pin) * b.size;

@@ -17,7 +17,7 @@ import { ROCK_MSG, addFree, chainLines, dropRock, freeRocks, looseBody, movedRoc
 import { PHYS, PhysicsWorld, groundSurface, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies, rockHull } from './rocks';
 import { Joints, pieces, segments, turned, type Cable, type Link, type Pin, type Rope } from './joints';
-import { CAGE, DRAW, HOIST, LIFT, PLATE, PORT, Props, QUINTAIN, RAFT, ROPE, SAIL, STANDARD, SWING, TRAP, WHEEL, ZIP, type Raft, type TrapSite } from './props';
+import { CAGE, DRAW, HOIST, LIFT, PLATE, PORT, Props, QUINTAIN, SLIDE, SLIDE_BALL, RAFT, ROPE, SAIL, STANDARD, SWING, TRAP, WHEEL, ZIP, type Raft, type TrapSite } from './props';
 import { Rewinds, viewPick } from './rewind';
 import { Forces, WIND } from './forces';
 import { vnoise } from '../noise';
@@ -325,6 +325,7 @@ export class PhysicsSession {
     // (what touches the land grips and drags as the ground there does: docs/PHYSICS.md, "The ground")
     this.world.groundOf = (x, z, sl) => groundKind(x, z, seed, sl);
     this.rocks = new RockBodies(this.world, seed);
+    this.rocks.ball = (b) => (b.tier === PROP_TIER && b.ix >= SLIDE.from && b.ix < SLIDE.to && (b.iz & 3) > 0 ? SLIDE_BALL : null);
     this.obstacles = new Obstacles(this.world, seed);
     this.props = new Props(seed, (b, p) => {
       this.stuck.pin(b, p);
@@ -461,6 +462,8 @@ export class PhysicsSession {
       this.impacts.push({ x: c[k + 2], y: c[k + 3], z: c[k + 4], speed: c[k + 5], water: false });
     }
     for (let k = 0; k < sp.length && this.impacts.length < IMPACT.max; k += 4) this.impacts.push({ x: sp[k], y: sp[k + 1], z: sp[k + 2], speed: sp[k + 3], water: true });
+    // (a body striking a rockslide's wedge log hard lets it go)
+    for (let k = 0; k < c.length; k += 6) if (c[k + 5] >= SLIDE.knock) for (const h of [c[k], c[k + 1]]) { const b = this.rocks.rock(h); if (this.isWedge(b)) this.letSlide(b); }
     this.blows.length = 0;
     const bw = w.blows;
     for (let k = 0; k < bw.length; k += 6) {
@@ -1362,6 +1365,14 @@ export class PhysicsSession {
       w.setVelocity(hs, om * rz, 0, -om * rx, 0, om, 0);
       hit = true;
     }
+    // (a rockslide's wedge log, struck along its line (it lies on the land: the stroke as it runs): let go)
+    for (const b of freeRocks()) {
+      if (!this.isWedge(b)) continue;
+      const [ex, ey, ez] = turned(b, [0, SLIDE.log[0] / 2, 0]), [fx, fy, fz] = turned(b, [0, -SLIDE.log[0] / 2, 0]);
+      if (segments(x0, y0, z0, x1, y1, z1, ex, ey, ez, fx, fy, fz) > SLIDE.hit) continue;
+      this.letSlide(b);
+      hit = true;
+    }
     // (a hanging cage, struck along its upright middle line: pushed along the stroke)
     for (const b of freeRocks()) {
       const hb = b.tier === PROP_TIER && b.ix >= CAGE.from && b.ix < CAGE.to ? this.rocks.handle(b) : undefined, e = CAGE.size[1] / 2;
@@ -1374,6 +1385,21 @@ export class PhysicsSession {
       hit = true;
     }
     return hit;
+  }
+
+  /** b is a rockslide's wedge log still pinned. */
+  private isWedge(b: RockBody | undefined): b is RockBody {
+    return !!b && b.tier === PROP_TIER && b.ix >= SLIDE.from && b.ix < SLIDE.to && (b.iz & 3) === 0 && this.stuck.pinned(b) !== null;
+  }
+
+  /**
+   * Wedge log b let go: unpinned, and it and what rests against it woken, to roll down.
+   * shortcut: the others are not told (their stones stay held), and a new session holds them back again; send it if a slide should be seen.
+   */
+  private letSlide(b: RockBody): void {
+    const r = SLIDE.log[0];
+    this.stuck.unpin(b);
+    this.world.wakeBox(b.x - r, b.y - r, b.z - r, b.x + r, b.y + r, b.z + r);
   }
 
   /**

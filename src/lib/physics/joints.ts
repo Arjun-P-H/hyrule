@@ -219,6 +219,16 @@ export class Joints {
     this.bind();
   }
 
+  /** b is pinned no more: its joint to the world (and its springs) go, and are not made again. */
+  unpin(b: RockBody): void {
+    const i = this.pins.findIndex((n) => n.b === b);
+    if (i < 0) return;
+    const n = this.pins[i];
+    if (n.j >= 0) this.world.unjoin(n.j);
+    for (const j of n.s) this.world.unjoin(j);
+    this.pins.splice(i, 1);
+  }
+
   /** b's hinge to the world this frame (j) and how far it had turned from its pin's q0 when joined (at, rad; a slider's m), or null. */
   pinned(b: RockBody): { j: number; at: number } | null {
     const n = this.pins.find((n) => n.b === b);
