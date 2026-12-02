@@ -43,7 +43,9 @@ export function rockHull(b: RockBody): Float32Array {
 }
 
 const S = new Float64Array(13), SURF: [number, number] = [0, 0], SLOPE: [number, number] = [0, 0];
-const BARREL = ROCK_KINDS.indexOf('barrel'), ASHLAR = ROCK_KINDS.indexOf('ashlar'), LOG = ROCK_KINDS.indexOf('log');
+const BARREL = ROCK_KINDS.indexOf('barrel'), ASHLAR = ROCK_KINDS.indexOf('ashlar'), LOG = ROCK_KINDS.indexOf('log'), CANVAS = ROCK_KINDS.indexOf('sail');
+// (a sail's box is 2 cm thick to be solid; canvas is about 0.4 kg/m²: at the props' 1000 kg/m³ a raft's sail weighed 45 kg, 2.6 m up, and rocked it awake)
+const CANVAS_DENSITY = 20;
 /** What is remembered of each rock's body: the place and velocity last written to the rock, its age at its last thud. */
 const KEPT = 7;
 
@@ -218,6 +220,22 @@ export class RockBodies {
     }
   }
 
+  /**
+   * Bodies joined together, floaters among them (a raft): all put to sleep at once when each afloat has lain still for
+   * calmFor s. buoy() puts each to sleep alone, and what it is joined to wakes it again the next step.
+   */
+  rest(bs: readonly (RockBody | null)[]): void {
+    let awake = false, floats = false;
+    for (const b of bs) {
+      if (!b) continue;
+      const h = this.of.get(b);
+      if (h === undefined || (b.afloat && !(b.still > FLOAT.calmFor))) return;
+      awake ||= this.world.isActive(h);
+      floats ||= b.afloat;
+    }
+    if (awake && floats) for (const b of bs) if (b) this.world.sleep(this.of.get(b)!);
+  }
+
   /** A body lying still gets its engine body (awake: it settles on the land, then sleeps), if it has none and the window holds it. */
   ensure(b: RockBody): void {
     if (b.state === 'carried' || b.state === 'ground') { this.held.delete(b); return; }
@@ -234,7 +252,7 @@ export class RockBodies {
     // (a wheel, a barrel scaled thin, is a true cylinder: the mesh's ten-sided hull thumps along and stops in a metre, measured; a log is one too)
     const h = (b.kind === BARREL && b.ay < 0.5) || b.kind === LOG
       ? w.addCylinder(0.5 * b.size * b.ay, (b.kind === LOG ? 0.5 : 0.4) * b.size * Math.max(b.ax, b.az), b.x, b.y, b.z, 'dynamic', b.qx, b.qy, b.qz, b.qw, ROCK_TURN_DAMPING)
-      : w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCK_TURN_DAMPING);
+      : w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCK_TURN_DAMPING, b.kind === CANVAS ? CANVAS_DENSITY : 1000);
     w.setVelocity(h, b.vx, b.vy, b.vz, b.wx, b.wy, b.wz);
     this.of.set(b, h);
     this.at[h] = b;

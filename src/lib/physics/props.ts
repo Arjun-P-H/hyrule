@@ -399,9 +399,9 @@ export const RAFT = {
 } as const;
 /** Where a raft lies: its middle on the water (`water` high), the flow's way (fx, fz), toward its bank (sx, sz), its stake's middle. */
 export type RaftSite = { x: number; z: number; water: number; fx: number; fz: number; sx: number; sz: number; stake: readonly [number, number, number] };
-/** A raft in a game: its logs (log 2 the middle), and its rope to the stake while moored; (sx, sz) toward its bank. */
-export type Raft = { logs: RockBody[]; mooring: Rope | null; sx: number; sz: number };
-const LOG = ROCK_KINDS.indexOf('log');
+/** A raft in a game: its logs (log 2 the middle), and its rope to the stake while moored; (sx, sz) toward its bank; a sail raft's mast and sail. */
+export type Raft = { logs: RockBody[]; mooring: Rope | null; sx: number; sz: number; mast: RockBody | null; sail: RockBody | null };
+const LOG = ROCK_KINDS.indexOf('log'), CANVAS = ROCK_KINDS.indexOf('sail');
 /** b lying level along (fx, fz) (a unit way): its own y turned to x, then x to that way; its own −x is up. */
 function lying(b: RockBody, fx: number, fz: number): void {
   const yaw = Math.atan2(-fz, fx), ya = Math.sin(yaw / 2), yc = Math.cos(yaw / 2), r = Math.SQRT1_2;
@@ -427,6 +427,17 @@ export const SWING = {
 } as const;
 /** Where a rope swing hangs: its bar's rest over (x, z) on land `land` high, under the bough's end `py` high, swinging out (dx, dz); its rope `len` m; the bough from (bx, bz) in its tree's trunk (the tree's (tx, tz)). */
 export type SwingSite = { x: number; z: number; land: number; py: number; dx: number; dz: number; len: number; bx: number; bz: number; tx: number; tz: number };
+/**
+ * Sail rafts: a raft (see RAFT) on still water (under its `flow`[0] m/s: a lake) moored at a shore as a river's is (the
+ * first fit of its 8 × 8 look, of the first `looks` places on still water, its logs along x or z), where the water is open (`under` deep) `room` m downwind of it
+ * and 45° either side. On its middle log a mast (`mast`: m thick, tall), its foot `gap` m over the log, lashed as the
+ * logs are; before the mast (`gap` m off it) a square sail (`cloth`: m wide, high, thick), its foot `foot` m over the
+ * deck, lashed to the mast, square to the wind and furled while moored. Named (SAIL.from + CELL0 + cell x, cell z × 8
+ * + k): logs 0 to 4, 5 the stake, 6 the mast, 7 the sail. Cast off, the wind (`wind` m/s at its strongest, `calm` of
+ * that at its weakest, as the grass's gusts go) drives it by its sail: `pull` N for each (m/s)² of the wind across it.
+ */
+export const SAIL = { from: SWING.to, to: SWING.to + 2 * CELL0, looks: 4, room: 30, mast: [0.12, 3.6], cloth: [1.6, 1.4, 0.02], foot: 1.9, gap: 0.03, wind: 6, calm: 0.3, pull: 265 } as const;
+const SAIL_SPREAD = [-Math.PI / 4, 0, Math.PI / 4] as const;
 const AXES = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const, SECTION = new Float64Array(3), CLEAR: Trunk[] = [];
 
 /** The rope swing of cell (cx, cz) (see SWING), or null. */
@@ -483,27 +494,64 @@ function swingBy(t: Trunk, seed: number): SwingSite | null {
 /** The raft moored in cell (cx, cz) (see RAFT), or null (`span`: the cell's rope bridge, if already found). */
 // shortcut: a cell's look takes 1.6 ms on average and up to 15 ms (wide water searched 40 m across from 64 places), once, when first met; look from fewer places if it hitches
 export function raftAt(cx: number, cz: number, seed: number, span: Span | null = spanAt(cx, cz, seed)): RaftSite | null {
-  const R = RAFT, [L, D] = R.log, w = R.logs * (D + R.gap) / 2, wheel = wheelAt(cx, cz, seed);
-  const deep = (x: number, z: number, d: number) => { const [l, t] = surfaceAt(x, z, seed, SURF); return t - l >= d && !lastIce() && !(lastLava() > 0); };
+  const R = RAFT, wheel = wheelAt(cx, cz, seed);
+  const clear = (mx: number, mz: number) => !(wheel && Math.hypot(mx - wheel.x, mz - wheel.z) < R.clear) && !(span && segDist(mx, mz, span.ax, span.az, span.bx, span.bz) < R.clear);
   for (let i = 0; i < R.grid * R.grid; i++) {
     const x = (cx + ((i % R.grid) + 0.5) / R.grid) * R.cell, z = (cz + (Math.floor(i / R.grid) + 0.5) / R.grid) * R.cell;
-    if (!deep(x, z, R.deep)) continue;
+    if (!deepAt(x, z, R.deep, seed)) continue;
     const [fx, fz, speed] = lastFlow();
     if (speed < R.flow[0] || speed > R.flow[1]) continue;
-    for (const side of [1, -1]) {
-      const sx = -fz * side, sz = fx * side;
-      let shore = -1;
-      for (let k = 0.5; k <= R.shore && shore < 0; k += 0.5) { const [l, t] = surfaceAt(x + sx * k, z + sz * k, seed, SURF); if (l >= t) shore = k; }
-      if (shore < 0) continue;
-      const kx = x + sx * (shore + R.up), kz = z + sz * (shore + R.up), [kl, kw] = surfaceAt(kx, kz, seed, SURF);
-      if (kl < kw + R.bank || slope(kx, kz, seed) > R.steep) continue;
-      for (let off = R.off[0]; off <= Math.min(R.off[1], shore); off += 0.5) {
-        const mx = x + sx * (shore - off), mz = z + sz * (shore - off);
-        if ((wheel && Math.hypot(mx - wheel.x, mz - wheel.z) < R.clear) || (span && segDist(mx, mz, span.ax, span.az, span.bx, span.bz) < R.clear)) continue;
-        if (!RAFT_FOOT.every(([a, c]) => deep(mx + fx * a * L / 2 + sx * c * w, mz + fz * a * L / 2 + sz * c * w, R.under))) continue;
-        return { x: mx, z: mz, water: surfaceAt(mx, mz, seed, SURF)[1], fx, fz, sx, sz, stake: [kx, kl + R.stake[1] / 2 - R.sunk, kz] };
-      }
+    const s = moorAt(x, z, fx, fz, seed, clear);
+    if (s) return s;
+  }
+  return null;
+}
+
+/** Whether the water at (x, z) is `d` m deep, not frozen and not lava (its flow then lastFlow()'s). */
+function deepAt(x: number, z: number, d: number, seed: number): boolean {
+  const [l, t] = surfaceAt(x, z, seed, SURF);
+  return t - l >= d && !lastIce() && !(lastLava() > 0);
+}
+
+/**
+ * A raft moored off (x, z), its logs along (fx, fz) (see RAFT): the shore searched for either way across them, the
+ * stake up its bank, the raft `off` m out where the water under all of it is deep enough and `keep` holds; or null.
+ */
+function moorAt(x: number, z: number, fx: number, fz: number, seed: number, keep: (mx: number, mz: number) => boolean): RaftSite | null {
+  const R = RAFT, [L, D] = R.log, w = R.logs * (D + R.gap) / 2;
+  for (const side of [1, -1]) {
+    const sx = -fz * side, sz = fx * side;
+    let shore = -1;
+    for (let k = 0.5; k <= R.shore && shore < 0; k += 0.5) { const [l, t] = surfaceAt(x + sx * k, z + sz * k, seed, SURF); if (l >= t) shore = k; }
+    if (shore < 0) continue;
+    const kx = x + sx * (shore + R.up), kz = z + sz * (shore + R.up), [kl, kw] = surfaceAt(kx, kz, seed, SURF);
+    if (kl < kw + R.bank || slope(kx, kz, seed) > R.steep) continue;
+    for (let off = R.off[0]; off <= Math.min(R.off[1], shore); off += 0.5) {
+      const mx = x + sx * (shore - off), mz = z + sz * (shore - off);
+      if (!keep(mx, mz) || !RAFT_FOOT.every(([a, c]) => deepAt(mx + fx * a * L / 2 + sx * c * w, mz + fz * a * L / 2 + sz * c * w, R.under, seed))) continue;
+      return { x: mx, z: mz, water: surfaceAt(mx, mz, seed, SURF)[1], fx, fz, sx, sz, stake: [kx, kl + R.stake[1] / 2 - R.sunk, kz] };
     }
+  }
+  return null;
+}
+
+/** The sail raft moored in cell (cx, cz) (see SAIL), or null: the first place of the raft's look on still water (of the first `looks` such), its logs along x or z. */
+// shortcut: a cell's look takes 1.1 ms on average and 22 ms at worst, once, when first met (each of its first `looks` still places'
+// shore searched both ways: all 64 took up to 91 ms in a cell of open lake); look from fewer places if it hitches
+export function sailAt(cx: number, cz: number, seed: number): RaftSite | null {
+  const R = RAFT, wl = Math.hypot(WIND.x, WIND.z), wx = WIND.x / wl, wz = WIND.z / wl;
+  const open = (mx: number, mz: number) => {
+    for (let d = SAIL.room / 3; d <= SAIL.room; d += SAIL.room / 3) for (const a of SAIL_SPREAD) {
+      const c = Math.cos(a), n = Math.sin(a);
+      if (!deepAt(mx + (wx * c - wz * n) * d, mz + (wz * c + wx * n) * d, R.under, seed)) return false;
+    }
+    return true;
+  };
+  for (let i = 0, tried = 0; i < R.grid * R.grid && tried < SAIL.looks; i++) {
+    const x = (cx + ((i % R.grid) + 0.5) / R.grid) * R.cell, z = (cz + (Math.floor(i / R.grid) + 0.5) / R.grid) * R.cell;
+    if (!deepAt(x, z, R.deep, seed) || lastFlow()[2] >= R.flow[0]) continue;
+    tried++;
+    for (const [fx, fz] of [[1, 0], [0, 1]] as const) { const s = moorAt(x, z, fx, fz, seed, open); if (s) return s; }
   }
   return null;
 }
@@ -528,6 +576,7 @@ export class Props {
   private towers = new Map<string, TowerSite | null>();
   private walls = new Map<string, WallSite | null>();
   private raftSites = new Map<string, RaftSite | null>();
+  private sailSites = new Map<string, RaftSite | null>();
   /** The rafts this game has met, by their cell (`ix,cz`). */
   readonly rafts = new Map<string, Raft>();
   private raftOf = new Map<RockBody, Raft>();
@@ -591,6 +640,9 @@ export class Props {
     const rc = RAFT.cell, rd = PROPS.in + RAFT.shore;
     for (let cx = Math.max(-CELL0, Math.floor((x - rd) / rc)); cx <= Math.min(CELL0 - 1, Math.floor((x + rd) / rc)); cx++) for (let cz = Math.floor((z - rd) / rc); cz <= Math.floor((z + rd) / rc); cz++) {
       if (this.raftSite(cx, cz)) for (let k = 0; k <= RAFT.logs; k++) this.make(cellName(RAFT, cx), cz * 8 + k, true);
+    }
+    for (let cx = Math.max(-CELL0, Math.floor((x - rd) / rc)); cx <= Math.min(CELL0 - 1, Math.floor((x + rd) / rc)); cx++) for (let cz = Math.floor((z - rd) / rc); cz <= Math.floor((z + rd) / rc); cz++) {
+      if (this.sailSite(cx, cz)) for (let k = 0; k <= RAFT.logs + 2; k++) this.make(cellName(SAIL, cx), cz * 8 + k, true);
     }
     const sc = SWING.cell, sd = PROPS.in;
     for (let cx = Math.max(-CELL0, Math.floor((x - sd) / sc)); cx <= Math.min(CELL0 - 1, Math.floor((x + sd) / sc)); cx++) for (let cz = Math.floor((z - sd) / sc); cz <= Math.floor((z + sd) / sc); cz++) {
@@ -663,6 +715,7 @@ export class Props {
     if (ix < WALL.to) return this.wallBlock(ix, iz, out);
     if (ix < RAFT.to) return this.raftPart(ix, iz, out);
     if (ix < SWING.to) return this.swingPart(ix, iz, out);
+    if (ix < SAIL.to) return this.raftPart(ix, iz, out);
     if (ix >= HOIST.from) return this.hoistPart(ix, iz, out);
     if (ix >= ZIP.from) return this.zipPart(ix, iz, out);
     if (ix >= ROPE.from) return this.plank(ix, iz, out);
@@ -1045,6 +1098,14 @@ export class Props {
     return s;
   }
 
+  /** The sail raft of cell (cx, cz), cached. */
+  private sailSite(cx: number, cz: number): RaftSite | null {
+    const key = cx + ',' + cz;
+    let s = this.sailSites.get(key);
+    if (s === undefined) this.sailSites.set(key, s = sailAt(cx, cz, this.seed));
+    return s;
+  }
+
   /** The rope swing of cell (cx, cz), cached. */
   private swingSite(cx: number, cz: number): SwingSite | null {
     const key = cx + ',' + cz;
@@ -1078,14 +1139,38 @@ export class Props {
     return { b, out, at: [s.x, s.z] };
   }
 
-  /** Part k of the raft named (ix, iz) (see RAFT), or null: a log lashed to the one before it, or the stake, its rope tied to the bank's log. */
+  /** Part k of the raft (or sail raft: see SAIL) named (ix, iz) (see RAFT), or null: a log lashed to the one before it, or the stake, its rope tied to the bank's log; a sail raft's mast, or its sail. */
   private raftPart(ix: number, iz: number, out: boolean): Known | null {
-    const R = RAFT, cz = Math.floor(iz / 8), k = iz - 8 * cz, s = this.raftSite(cellOf(R, ix), cz), [L, D] = R.log;
-    if (!s || k > R.logs) return null;
+    const R = RAFT, sails = ix >= SAIL.from, cz = Math.floor(iz / 8), k = iz - 8 * cz, [L, D] = R.log;
+    const s = sails ? this.sailSite(cellOf(SAIL, ix), cz) : this.raftSite(cellOf(R, ix), cz);
+    if (!s || k > R.logs + (sails ? 2 : 0)) return null;
     // (the parts before it first: each log is lashed to the one before, the stake's rope tied to the last)
     const prev = k > 0 ? this.make(ix, iz - 1, out) : null, seed = Math.floor(hash01(ix, iz, this.seed + 23002) * 2 ** 32);
-    const key = ix + ',' + cz, raft = this.rafts.get(key) ?? { logs: [], mooring: null, sx: s.sx, sz: s.sz };
+    const key = ix + ',' + cz, raft = this.rafts.get(key) ?? { logs: [], mooring: null, sx: s.sx, sz: s.sz, mast: null, sail: null };
     this.rafts.set(key, raft);
+    if (k > R.logs) {
+      const S = SAIL, deck = s.water + D / 2;
+      if (k === R.logs + 1) {
+        // (the mast upright on the middle log, lashed to it)
+        const [t, H] = S.mast, mid = this.make(ix, cz * 8 + 2, out)!, b = looseBody(PROP_TIER, ix, iz, LOG, R.size, seed, t / R.size, H / R.size, t / R.size);
+        b.x = s.x; b.y = deck + S.gap + H / 2; b.z = s.z;
+        movedRock(b);
+        raft.mast = b;
+        this.raftOf.set(b, raft);
+        this.stick?.(mid.b, b, R.lash, [b.x, deck, b.z], true);
+        return { b, out };
+      }
+      // (the sail before the mast, square to the wind (its own z downwind), lashed to it)
+      const [w, h, t] = S.cloth, wl = Math.hypot(WIND.x, WIND.z), nx = WIND.x / wl, nz = WIND.z / wl, off = S.mast[0] / 2 + t / 2 + S.gap, yaw = Math.atan2(nx, nz);
+      const b = looseBody(PROP_TIER, ix, iz, CANVAS, R.size, seed, w / R.size, h / R.size, t / R.size);
+      b.x = s.x + nx * off; b.y = deck + S.foot + h / 2; b.z = s.z + nz * off;
+      b.qy = Math.sin(yaw / 2); b.qw = Math.cos(yaw / 2);
+      movedRock(b);
+      raft.sail = b;
+      this.raftOf.set(b, raft);
+      if (prev) this.stick?.(prev.b, b, R.lash, [b.x, b.y, b.z], true);
+      return { b, out };
+    }
     if (k === R.logs) {
       const [w, h, t] = R.stake, b = looseBody(PROP_TIER, ix, iz, 8, R.size, seed, w / R.size, h / R.size, t / R.size);
       [b.x, b.y, b.z] = s.stake;

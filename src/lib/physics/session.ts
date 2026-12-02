@@ -17,9 +17,10 @@ import { ROCK_MSG, addFree, dropRock, freeRocks, looseBody, movedRock, rockMeet,
 import { PHYS, PhysicsWorld, groundSurface, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies, rockHull } from './rocks';
 import { Joints, pieces, turned, type Cable, type Link, type Pin, type Rope } from './joints';
-import { DRAW, HOIST, LIFT, PLATE, PORT, Props, RAFT, ROPE, STANDARD, SWING, TRAP, WHEEL, ZIP, type Raft, type TrapSite } from './props';
+import { DRAW, HOIST, LIFT, PLATE, PORT, Props, RAFT, ROPE, SAIL, STANDARD, SWING, TRAP, WHEEL, ZIP, type Raft, type TrapSite } from './props';
 import { Rewinds, viewPick } from './rewind';
-import { Forces } from './forces';
+import { Forces, WIND } from './forces';
+import { vnoise } from '../noise';
 import { Banners } from './banners';
 import { Trebuchets } from './trebuchets';
 import { Balls } from './balls';
@@ -262,6 +263,9 @@ export class PhysicsSession {
     this.banners.blow(PHYS.dt, this.forces);
     this.forces.step(PHYS.dt, this.propsNow, this.skipForce);
     this.rocks.buoy(PHYS.dt, this.propsNow, this.beingRewound, this.clock);
+    // (a raft lying still sleeps whole, before the wind or the hero's weight can wake it this step: after them, it would undo their push)
+    for (const g of this.props.rafts.values()) this.rocks.rest([...g.logs, g.mast, g.sail, g.mooring?.a ?? null]);
+    this.sailWind();
     this.turnWheels();
     // (the hero standing on it, where they stand: it sinks lower and tips toward them; landing on it, a blow there)
     if (this.weighed !== undefined) { this.world.addForceAt(this.weighed, 0, -HERO_MASS * PLAYER.gravity - this.landing, 0, this.wx, this.wy, this.wz, this.weighWake); this.landing = 0; }
@@ -940,7 +944,7 @@ export class PhysicsSession {
     if (r && this.stuck.cut((q) => q === r).length) { fx = -g.sx; fz = -g.sz; }
     else {
       const [land, water] = surfaceAt(hero.x, hero.z, this.seed, SURF2);
-      if (water - land > R.pole) return false;
+      if (water - land > R.pole) return !!g.sail && this.trim(g, hero.yaw);
       // (up to `top` through the water: the current's own speed not counted)
       const [cx, cz, speed] = lastFlow();
       fx = Math.sin(hero.yaw); fz = Math.cos(hero.yaw);
@@ -953,7 +957,52 @@ export class PhysicsSession {
       this.world.read(h, B);
       this.world.setVelocity(h, B[7] + fx * dv, B[8], B[9] + fz * dv, B[10], B[11], B[12]);
     }
+    // (a sail raft's sail set square to the hero's facing)
+    if (g.sail) this.trim(g, hero.yaw);
     return true;
+  }
+
+  /**
+   * A sail raft's sail turned about its mast to face `yaw` (its own z that way, upright), and lashed to it again there.
+   * False: its mast or sail is not in play, or the sail is torn off.
+   */
+  private trim(g: Raft, yaw: number): boolean {
+    const m = g.mast, s = g.sail;
+    if (!m || !s) return false;
+    const hm = this.rocks.handle(m), hs = this.rocks.handle(s);
+    if (hm === undefined || hs === undefined || !this.stuck.group(m).includes(s)) return false;
+    this.world.read(hs, B);
+    const y = B[1];
+    this.world.read(hm, B);
+    const off = SAIL.mast[0] / 2 + SAIL.cloth[2] / 2 + SAIL.gap, x = B[0] + Math.sin(yaw) * off, z = B[2] + Math.cos(yaw) * off, qy = Math.sin(yaw / 2), qw = Math.cos(yaw / 2);
+    this.stuck.unpair(m, s);
+    this.world.teleport(hs, x, y, z, 0, qy, 0, qw);
+    this.world.setVelocity(hs, B[7], B[8], B[9], 0, 0, 0);
+    s.x = x; s.y = y; s.z = z; s.qx = 0; s.qy = qy; s.qz = 0; s.qw = qw;
+    this.stuck.add(m, s, 'fixed', undefined, RAFT.lash);
+    return true;
+  }
+
+  /**
+   * Before each engine step: the wind on each sail raft cast off, by its sail: SAIL.pull × the square of the wind's speed
+   * across the sail as it meets the moving raft, along the sail's face, put on the raft's middle log (not up on the sail:
+   * at its height it would capsize the raft). The wind blows as the grass sways (WIND), its gusts as a banner's.
+   * shortcut: this clock is the session's own, out of phase with the grass's and the banners'; share one if they are seen to differ
+   */
+  private sailWind(): void {
+    const W = WIND, S = SAIL, wl = Math.hypot(W.x, W.z);
+    for (const g of this.props.rafts.values()) {
+      const m = g.logs[2], s = g.sail;
+      if (!m || !s) continue;
+      const hm = this.rocks.handle(m);
+      if (hm === undefined || (g.mooring && this.stuck.has(g.mooring)) || this.rocks.handle(s) === undefined || !this.stuck.group(m).includes(s)) continue;
+      this.world.read(hm, B);
+      const gust = 0.5 + 0.5 * vnoise(B[0] * W.gust - W.x * this.clock * 0.35, B[2] * W.gust - W.z * this.clock * 0.35, 991);
+      const v = S.wind * (S.calm + (1 - S.calm) * gust), rx = (W.x / wl) * v - B[7], rz = (W.z / wl) * v - B[9];
+      const [fx, , fz] = turned(s, [0, 0, 1]), nl = Math.hypot(fx - s.x, fz - s.z), nx = (fx - s.x) / nl, nz = (fz - s.z) / nl;
+      const p = rx * nx + rz * nz, f = S.pull * p * Math.abs(p);
+      this.world.addForceAt(hm, f * nx, 0, f * nz, B[0], B[1], B[2]);
+    }
   }
 
   /** The hero hung from a trolley lets go (a jump, the action key), falling on as it moved. True if it was hung. */

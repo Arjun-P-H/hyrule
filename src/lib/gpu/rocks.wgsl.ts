@@ -378,8 +378,13 @@ fn fsRock(i: RkOut) -> @location(0) vec4f {
   if (prop) {
     // wood: brown with a grain stretched along the object's own y; iron: near black
     let grain = 1.0 + 0.12 * vnoise((i.loc.x + i.loc.z) * 14.0, i.loc.y, i32(i.c.w & 255u) + 77);
-    albedo = select(vec3f(0.07, 0.07, 0.08), vec3f(0.30, 0.19, 0.10) * (0.85 + 0.3 * tv) * grain, i.attr.w < 0.25);
-    if (i.attr.w < -1.5) {
+    albedo = select(vec3f(0.07, 0.07, 0.08), vec3f(0.30, 0.19, 0.10) * (0.85 + 0.3 * tv) * grain, i.attr.w < 0.125);
+    if (i.attr.w >= 0.125 && i.attr.w < 0.375) {
+      // canvas (64): undyed linen, paler and greyer than the logs (twice this clipped to white in the sun), its weave
+      // across (x) and down (y) its own face (gone with distance)
+      let weave = 1.0 + 0.06 * sin(i.loc.x * 140.0) * sin(i.loc.y * 140.0) * (1.0 - smoothstep(1.5, 6.0, dist));
+      albedo = vec3f(0.36, 0.32, 0.23) * (0.9 + 0.2 * tv) * weave;
+    } else if (i.attr.w < -1.5) {
       // cloth: dyed wool, a gold band along its foot, its weave across (u) and down (v) it (gone with distance)
       // shortcut: every cloth is the banners' red; carry a dye in the vertex's two free attr bytes when tents or sails need their own
       let v = i.loc.y;

@@ -1754,6 +1754,64 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
   more than about 9 m along the swing from the bar are not checked. Grabbing a bar that is still swinging gives the
   hero its speed.
 
+## Sail rafts
+
+- Where: a 256 m cell with a lake (water still under 0.1 m/s, 0.8 m deep where it is looked for) has a raft moored at
+  a shore as a river's is (`sailAt`, `SAIL`, props.ts). It takes the first fit of the raft's 8 × 8 look, of the cell's
+  first 4 places on still water, its logs along x or z. The water must be open (0.6 m deep) 10, 20 and 30 m downwind of
+  it, and 45° either side. 5 of the 625 cells about the spawn camp have one, the nearest 1063 m from it.
+- What: the river raft's five logs and stake ("Rafts"); a mast, a log 0.12 m thick and 3.6 m tall (40.7 kg), standing
+  on the middle log's middle 3 cm over it, lashed to it as the logs are (a fixed joint that gives past 20 kN); and a
+  sail (`sail`, a new rock kind: a box of canvas, drawn as undyed linen sewn of four bolts), 1.6 m wide, 1.4 m high
+  and 2 cm thick (0.9 kg). The sail hangs 3 cm before the mast, its foot 1.9 m over the deck, lashed to the mast.
+  Named as a raft's (`cellName(SAIL, cell x)`, cell z × 8 + k): 6 the mast, 7 the sail. Moored, its sail is square to
+  the wind and furled: the wind does not push it.
+- Aboard, the action key (`PhysicsSession.pull`) casts it off as a river raft's, and sets the sail square to the way
+  the hero faces: turned about the mast and lashed to it again there. Pressed again over deep water (the bed more than
+  3 m down) it sets the sail again; where the bed is within 3 m it poles the raft too. Cast off, the wind pushes it by
+  its sail (`sailWind`): 265 N for each (m/s)² of the wind across the sail's face, the wind meeting the moving raft,
+  put on the middle log. The wind blows the grass's way (`WIND`), 6 m/s at its strongest and 1.8 m/s at its calmest,
+  its gusts as a banner's. A raft lying still sleeps whole (`RockBodies.rest`).
+- Measured, the tests (`tests/physicsSails.test.ts`, the sail raft nearest the spawn): moored 10 s with the hero
+  aboard, its bank log 4.58 m from the stake and moving 0.001 m/s; moored with no one aboard, every part asleep after
+  1 s; cast off facing downwind, the sail square to the facing, it went 15.22 m in 15 s (1.07 m/s at the end), the hero
+  0.52 m from its middle; pressed again facing 0.9 rad off, the sail turned square to it; set 60° off the wind for 7 s
+  it went 2.82 and 3.84 m across it; set 60°, −60°, 120° and 180° off, it moved downwind at 0.19, 0.27, 0.27 and
+  1.09 m/s (never into the wind); asleep at its mooring with its rope cut, the wind alone carried it 5.03 m in 5 s. In
+  the game (the same raft): all 8 parts in play; cast off facing downwind, 15.93 m along the wind in 15 s, the hero
+  0.47 m from its middle; turned 0.9 rad off, the sail square to the new facing, and in 10 s more 5.09 m across the
+  wind toward it and 4.17 m along; no page errors.
+- Rulings:
+  - Ruling: no keel. A raft sails downwind or across, never into the wind: nothing in the water resists its sliding
+    sideways, and a square sail edge-on to the wind gets no push. Cost: no tacking upwind.
+  - Ruling: the sail is set square to the hero's facing by the action key, turned at once by lashing it again about the
+    mast, not on a hinge with a motor. Cost: it turns in a frame, without swinging round.
+  - Ruling: the wind's push goes on the middle log, not up on the sail. At the sail's height the heeling (about
+    11 kN·m in the strongest wind) beats the raft's righting (about 3.5 kN·m), and it would capsize. Cost: the raft
+    never heels in a gust.
+  - Ruling: 265 N per (m/s)², a calibration for play. A real sail this size is about 1.6: the raft's water drag is
+    linear (about 530 N per m/s) and the game's breeze is light, so it would crawl at 0.1 m/s. Cost: the sail is about
+    165 times stronger than real canvas.
+  - Ruling: the sail weighs what canvas does (20 kg/m³ over its 2 cm box, 0.4 kg/m²; `addHull` takes a density). At
+    the props' 1000 kg/m³ it weighed 45 kg, 2.6 m up, and the raft rocked (0.05 rad/s) for 30 s and never slept.
+    Cost: none seen (the push does not depend on it).
+  - Ruling: a raft lying still sleeps whole: once each of its logs afloat has been still 0.5 s, all its parts and its
+    stake are put to sleep at once, right after the water's step and before the wind or the hero's weight can wake it.
+    The water put each still log to sleep alone, and its lashings woke it the next step, so a raft never slept
+    (+360 µs a frame moored). Done after the wind, it put a raft the wind had just woken back to sleep. Cost: none on a
+    river, where the swell keeps a raft moving.
+  - Ruling: a cell tries at most 4 places on still water. A cell of open lake took up to 91 ms, every place's shore
+    looked for 40 m both ways along both axes. 4 gives 22 ms at worst over 725 cells, and the same 5 rafts in 625.
+    Cost if wrong: a lake whose shore lies past a cell's first 4 still places gets no sail raft there.
+- Cost: +11 µs a frame while a sail raft lies moored in the window (18 vs 7), +132 µs while it sails (140 vs 8, its
+  rope cut, carried downwind). Measured on the raft nearest the spawn, the hero by its stake, the same session with and
+  without it, warm medians of 6 runs each, both orders. Sailing, it is eight bodies awake. A cell is looked over in
+  1.4 ms on average and 19 ms at the worst of 100, once, when first met.
+- Limits: the others are not told of a cast-off or a sail set (their raft stays moored, as a river's). The sail is a
+  flat box: it does not belly or flap, and a blade does not tear it (its lashing breaks past 20 kN). The wind's way is
+  the same everywhere and always. Cast off, a sail raft never sleeps (the wind never drops below 1.8 m/s). The wind's
+  clock is the session's own, out of phase with the grass and the banners.
+
 ## Ice
 
 Frozen water is land to the engine, and its top (the ice) is the ground. `groundSurface` and `groundAt` (world.ts)
@@ -2143,7 +2201,7 @@ Design of the solids: `docs/superpowers/specs/2026-11-15-ragdoll-solids-design.m
 ## Names
 
 What the game and the other players share of an object is its name (tier, ix, iz). A feature built one to a cell (a
-ruin's gate, portcullis, drawbridge and plate, a camp's standard or wall, a river's raft, a tree's rope swing, a water wheel, lift, rope bridge, zipline or hoist in
+ruin's gate, portcullis, drawbridge and plate, a camp's standard or wall, a river's raft, a lake's sail raft, a tree's rope swing, a water wheel, lift, rope bridge, zipline or hoist in
 its 256 m cell) takes ix = its range's start + `CELL0` + the cell's x (`cellName`, props.ts; `CELL0` = 4096), so a cell
 west of x = 0 is named inside its range as one east of it is. Until 2026-11-30 it was the range's start + the cell's x:
 a cell west of 0 fell into the range before it, and none of these were put there. Watchtowers and log traps had their

@@ -16,12 +16,13 @@
  *   crate    a framed wooden cube            barrel  a hooped wooden drum (made by hand, not from the icosphere)
  *   ashlar   a dressed stone block, its edges chamfered (made by hand: a wall's stone, docs/PHYSICS.md "Walls")
  *   log      a log, its bark in ridges and its sawn ends ringed (made by hand: a raft's, docs/PHYSICS.md "Rafts")
+ *   sail     a box scaled thin into a sheet of canvas (made by hand: a sail raft's, docs/PHYSICS.md "Sail rafts")
  */
 
-export const ROCK_KINDS = ['boulder', 'crag', 'slab', 'tall', 'block', 'shard', 'stone', 'cluster', 'crate', 'barrel', 'ashlar', 'log'] as const;
+export const ROCK_KINDS = ['boulder', 'crag', 'slab', 'tall', 'block', 'shard', 'stone', 'cluster', 'crate', 'barrel', 'ashlar', 'log', 'sail'] as const;
 export type RockKind = (typeof ROCK_KINDS)[number];
 export const ROCK_LODS = 3;
-/** Bytes a vertex takes: position (3 × f32), normal (4 × snorm8), attributes (4 × unorm8: occlusion, height, hollow, material: 255 stone, 0 wood, 128 iron). */
+/** Bytes a vertex takes: position (3 × f32), normal (4 × snorm8), attributes (4 × unorm8: occlusion, height, hollow, material: 255 stone, 0 wood, 64 canvas, 128 iron). */
 export const ROCK_VERTEX_BYTES = 20;
 
 type V3 = [number, number, number];
@@ -104,7 +105,7 @@ type Shape = {
   side: number;
 };
 
-type StoneKind = Exclude<RockKind, 'cluster' | 'crate' | 'barrel' | 'ashlar' | 'log'>;
+type StoneKind = Exclude<RockKind, 'cluster' | 'crate' | 'barrel' | 'ashlar' | 'log' | 'sail'>;
 
 const SHAPES: Record<StoneKind, Shape> = {
   boulder: { r: [1.0, 0.84, 0.95], cuts: 4, lo: 0.62, hi: 0.8, soft: 0.2, noise: [[0.9, 0.15], [2.3, 0.07]], base: 0.55, taper: 0, side: 0.2 },
@@ -248,7 +249,7 @@ function buildCluster(sub: number, seed: number): Mesh {
 }
 
 /** A crate, a barrel or a dressed stone, made by hand: every face three vertices of its own with the face's normal, no noise. */
-function buildProp(kind: 'crate' | 'barrel' | 'ashlar' | 'log', lod: number): Mesh {
+function buildProp(kind: 'crate' | 'barrel' | 'ashlar' | 'log' | 'sail', lod: number): Mesh {
   const pos: number[] = [], nrm: number[] = [], attr: number[] = [];
   /** A triangle, wound to face `hint`, shaded by its own plane. */
   const tri = (a: V3, b: V3, c: V3, hint: V3, ao: number, mat: number) => {
@@ -265,7 +266,22 @@ function buildProp(kind: 'crate' | 'barrel' | 'ashlar' | 'log', lod: number): Me
     }
   };
   const quad = (a: V3, b: V3, c: V3, d: V3, hint: V3, ao: number, mat: number) => { tri(a, b, c, hint, ao, mat); tri(a, c, d, hint, ao, mat); };
-  if (kind === 'log') {
+  if (kind === 'sail') {
+    // a unit cube of canvas (64), scaled thin: its two broad faces (±z) sewn of 4 bolts of cloth (finest only, every
+    // other one a little shaded), its edges a little shaded
+    const h = 0.5, S = [-1, 1], bolts = lod === 0 ? 4 : 1;
+    for (let a = 0; a < 3; a++) {
+      const b = (a + 1) % 3, c = (a + 2) % 3;
+      for (const s of S) {
+        const p = (sb: number, sc: number): V3 => { const o: V3 = [0, 0, 0]; o[a] = s * h; o[b] = sb * h; o[c] = sc * h; return o; }, n: V3 = [0, 0, 0];
+        n[a] = s;
+        for (let k = 0, m = a === 2 ? bolts : 1; k < m; k++) {
+          const x0 = -1 + (2 * k) / m, x1 = -1 + (2 * (k + 1)) / m;
+          quad(p(x0, -1), p(x1, -1), p(x1, 1), p(x0, 1), n, a !== 2 ? 200 : k & 1 ? 235 : 255, 64);
+        }
+      }
+    }
+  } else if (kind === 'log') {
     // a cylinder about y, radius 0.5 (its body is the engine's true cylinder): the bark in ridges (every other side
     // darker), each sawn end a lighter heart within a ring of bark
     const sides = [12, 9, 7][lod], ring = (y: number, r: number, k: number): V3 => { const a = (k / sides) * Math.PI * 2; return [Math.cos(a) * r, y, Math.sin(a) * r]; };
@@ -360,7 +376,7 @@ export function buildRockModels(): RockModels {
   const extent: RockModels['extent'] = [];
   ROCK_KINDS.forEach((kind, ki) => {
     SUBS.forEach((sub, lod) => {
-      meshes.push(kind === 'crate' || kind === 'barrel' || kind === 'ashlar' || kind === 'log' ? buildProp(kind, lod) : kind === 'cluster' ? buildCluster(sub + (lod === 2 ? 0 : 1), ki + 1) : buildMesh(kind, sub, ki + 1));
+      meshes.push(kind === 'crate' || kind === 'barrel' || kind === 'ashlar' || kind === 'log' || kind === 'sail' ? buildProp(kind, lod) : kind === 'cluster' ? buildCluster(sub + (lod === 2 ? 0 : 1), ki + 1) : buildMesh(kind, sub, ki + 1));
       if (lod === 0) {
         const m = meshes[meshes.length - 1];
         let rxz = 0, ry = 0, top = -Infinity, bottom = Infinity;

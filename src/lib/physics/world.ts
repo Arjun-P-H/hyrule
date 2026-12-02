@@ -435,9 +435,10 @@ export class PhysicsWorld {
     return this.add(new this.J.CylinderShape(halfHeight, radius, Math.min(0.05, 0.5 * radius, 0.5 * halfHeight), undefined), x, y, z, qx, qy, qz, qw, kind, turnDamping);
   }
 
-  /** The convex hull of `points` (x, y, z triples about the body's origin): a rock. `turnDamping` (1/s) slows its rolling. */
-  addHull(points: Float32Array, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number, kind: BodyKind = 'dynamic', turnDamping = 0.05): number {
+  /** The convex hull of `points` (x, y, z triples about the body's origin): a rock. `turnDamping` (1/s) slows its rolling; `density` kg/m³. */
+  addHull(points: Float32Array, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number, kind: BodyKind = 'dynamic', turnDamping = 0.05, density = 1000): number {
     const J = this.J, st = new J.ConvexHullShapeSettings();
+    st.mDensity = density;
     for (let i = 0; i < points.length; i += 3) { this.v.Set(points[i], points[i + 1], points[i + 2]); st.mPoints.push_back(this.v); }
     const res = st.Create();
     if (res.HasError()) { const msg = res.GetError().c_str(); J.destroy(st); throw new Error(`hull: ${msg}`); }

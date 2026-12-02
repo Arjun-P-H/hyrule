@@ -4,7 +4,7 @@
  */
 import { beforeAll, expect, test } from 'bun:test';
 import { elevation, lastFlow, lastIce, lastLava, surfaceAt } from '../src/lib/terrainMath';
-import { DEFAULT_SEED as SEED, HERO, PLAYER } from '../src/lib/constants';
+import { CHUNK_SIZE, DEFAULT_SEED as SEED, HERO, PLAYER } from '../src/lib/constants';
 import { spawnCamp } from '../src/lib/combat/foes';
 import { PROP_TIER, ROCK_PROP_KIND } from '../src/lib/rocks/tiers';
 import { ROCK_KINDS } from '../src/lib/rocks/models';
@@ -144,8 +144,15 @@ test('a crate asleep on a lake is drawn bobbing on the water, and stays asleep w
   expect(b.state).toBe('loose');
   const y = b.y, frame = createRockFrame(), drawn: number[] = [];
   for (let t = 0; t < 3; t += 0.1) {
-    const f = new Float32Array(packRocks(b.x, b.z, frame, t).list);
-    drawn.push(f[(frame.nList - 1) * 16 + 1]);
+    const f = new Float32Array(packRocks(b.x, b.z, frame, t).list), u = new Uint32Array(frame.list);
+    // (the crate's own entry, the nearest of its kind to where it lies: a lake's sail raft may be drawn after it)
+    let i = -1, best = Infinity;
+    for (let j = 0; j < frame.nList; j++) {
+      const d = Math.hypot(f[j * 16] - (b.x - Math.floor(b.x / CHUNK_SIZE) * CHUNK_SIZE), f[j * 16 + 2] - (b.z - Math.floor(b.z / CHUNK_SIZE) * CHUNK_SIZE));
+      if (u[j * 16 + 13] === b.kind && d < best) { best = d; i = j; }
+    }
+    expect(best).toBeLessThan(0.01);
+    drawn.push(f[i * 16 + 1]);
   }
   const range = Math.max(...drawn) - Math.min(...drawn);
   console.log(`lake bob: drawn ${range.toFixed(3)} m up and down over 3 s`);
