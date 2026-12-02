@@ -16,8 +16,8 @@ import { elevation, lastFlow, lastLava, slope, surfaceAt, waterLevel } from '../
 import { ROCK_MSG, addFree, dropRock, freeRocks, looseBody, movedRock, rockMeet, rockOfCell, ropeLines, takeRock, type RockBody } from '../rocks/field';
 import { PHYS, PhysicsWorld, groundSurface, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies, rockHull } from './rocks';
-import { Joints, pieces, turned, type Cable, type Link, type Pin, type Rope } from './joints';
-import { DRAW, HOIST, LIFT, PLATE, PORT, Props, RAFT, ROPE, SAIL, STANDARD, SWING, TRAP, WHEEL, ZIP, type Raft, type TrapSite } from './props';
+import { Joints, pieces, segments, turned, type Cable, type Link, type Pin, type Rope } from './joints';
+import { DRAW, HOIST, LIFT, PLATE, PORT, Props, QUINTAIN, RAFT, ROPE, SAIL, STANDARD, SWING, TRAP, WHEEL, ZIP, type Raft, type TrapSite } from './props';
 import { Rewinds, viewPick } from './rewind';
 import { Forces, WIND } from './forces';
 import { vnoise } from '../noise';
@@ -209,6 +209,8 @@ export class PhysicsSession {
   readonly impacts: Impact[] = [];
   /** This frame's blows on the hero's and foes' bodies (docs/PHYSICS.md, "Impacts"): an object of this game meeting a capsule. */
   readonly blows: Blow[] = [];
+  /** When each quintain's shield was last struck (see strike). */
+  private struckAt = new WeakMap<RockBody, number>();
   /** When each rock last made an impact: a rock rattling to rest is one sound, not twenty. */
   private hitAt = new WeakMap<RockBody, number>();
   /** Another player's object, shown here as it is there. */
@@ -1297,8 +1299,8 @@ export class PhysicsSession {
   cut(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean {
     // shortcut: the others are not told of a tear (their banners hang whole); send the tears if they should be seen
     // (both looked at: a stroke can tear a banner and loose a trebuchet)
-    const fired = this.trebs.cut(x0, y0, z0, x1, y1, z1, CUT.rad), dropped = this.pots.cut(x0, y0, z0, x1, y1, z1, CUT.rad);
-    const torn = this.banners.cut(x0, y0, z0, x1, y1, z1) || fired || dropped;
+    const fired = this.trebs.cut(x0, y0, z0, x1, y1, z1, CUT.rad), dropped = this.pots.cut(x0, y0, z0, x1, y1, z1, CUT.rad), struck = this.strike(x0, y0, z0, x1, y1, z1);
+    const torn = this.banners.cut(x0, y0, z0, x1, y1, z1) || fired || dropped || struck;
     const r = this.stuck.ropeAt(x0, y0, z0, x1, y1, z1, CUT.rad);
     // (a log trap's rope: its catch rope lets it go; one it hangs from goes, and that end falls)
     // shortcut: a cut hanging rope is gone whole, not left hanging, and the others are not told; send it and hang it if it should be seen
@@ -1331,6 +1333,35 @@ export class PhysicsSession {
     }
     this.cutAt(r.b, r.gaps[0], true);
     return true;
+  }
+
+  /**
+   * A stroke from (x0, y0, z0) to (x1, y1, z1) through a quintain's shield (see QUINTAIN): its arm turns `kick` rad/s
+   * more (an arrow's step `arrow`), as square as the stroke is to the arm, the shield with it; each shield once in
+   * `again` s (combat hands a blow on each frame of it). True if one turned.
+   * shortcut: a blow sets the arm's turning, not an impulse from the blade's weight and speed; give strokes a momentum if blows should differ.
+   * shortcut: the others are not told of a blow (their quintain stands still); send it if it should be seen.
+   */
+  private strike(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean {
+    const Q = QUINTAIN, w = this.world, up = y0 === y1 ? Q.up : 0, dx = x1 - x0, dz = z1 - z0, len = Math.hypot(dx, dz);
+    let hit = false;
+    if (len < 1e-6) return hit;
+    for (const s of freeRocks()) {
+      if (s.tier !== PROP_TIER || s.ix < Q.from || s.ix >= Q.to || (s.iz & 3) !== 2) continue;
+      const arm = freeRocks().find((a) => a.tier === PROP_TIER && a.ix === s.ix && a.iz === s.iz - 1), hs = this.rocks.handle(s), ha = arm && this.rocks.handle(arm);
+      if (hs === undefined || ha === undefined) continue;
+      // (the shield's middle line, along the arm out from the post)
+      const rx = s.x - arm!.x, rz = s.z - arm!.z, r = Math.hypot(rx, rz) || 1, ex = (rx / r) * Q.shield[0] / 2, ez = (rz / r) * Q.shield[0] / 2;
+      if (segments(x0, y0 + up, z0, x1, y1 + up, z1, s.x - ex, s.y, s.z - ez, s.x + ex, s.y, s.z + ez) > Q.hit) continue;
+      if (this.clock - (this.struckAt.get(s) ?? -Infinity) < Q.again) continue;
+      this.struckAt.set(s, this.clock);
+      w.read(ha, B);
+      const om = Math.max(-Q.spin, Math.min(Q.spin, B[11] + (up ? Q.kick : Q.arrow) * (rz * dx - rx * dz) / (r * len)));
+      w.setVelocity(ha, 0, 0, 0, 0, om, 0);
+      w.setVelocity(hs, om * rz, 0, -om * rx, 0, om, 0);
+      hit = true;
+    }
+    return hit;
   }
 
   /**

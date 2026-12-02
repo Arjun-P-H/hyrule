@@ -32,7 +32,7 @@ const EASE = 0.25;
  * A hinge to the world: about the axis (ax, ay, az) through (x, y, z), from `lo` to `hi` rad of the turn `q0` (the
  * object's when pinned). `slide`: a slider instead, along the axis from `lo` to `hi` m of (x, y, z), its middle's then.
  */
-export type Pin = { x: number; y: number; z: number; ax: number; ay: number; az: number; lo: number; hi: number; q0: readonly [number, number, number, number]; slide?: boolean; springs?: readonly PinSpring[] };
+export type Pin = { x: number; y: number; z: number; ax: number; ay: number; az: number; lo: number; hi: number; q0: readonly [number, number, number, number]; slide?: boolean; springs?: readonly PinSpring[]; friction?: number };
 /** A spring from the world point `a` to the point `pb` of a pinned object (its own frame), `len` m at rest, of `stiffness` N/m and `damping` N·s/m (a gate's closer). */
 type PinSpring = { a: readonly [number, number, number]; pb: readonly [number, number, number]; len: number; stiffness: number; damping: number };
 /**
@@ -440,7 +440,7 @@ export class Joints {
       const now = 2 * Math.atan2(rx * p.ax + ry * p.ay + rz * p.az, rw);
       // (a full turn or more: no limits, a wheel on its axle)
       const free = p.hi - p.lo >= 2 * Math.PI;
-      n.j = this.world.joinHingeAt(-1, hb, p.x, p.y, p.z, p.ax, p.ay, p.az, free ? -Math.PI : p.lo - now, free ? Math.PI : p.hi - now, this.friction);
+      n.j = this.world.joinHingeAt(-1, hb, p.x, p.y, p.z, p.ax, p.ay, p.az, free ? -Math.PI : p.lo - now, free ? Math.PI : p.hi - now, p.friction ?? this.friction);
       n.hb = hb; n.at = now;
       // (its springs with it: at their length when it is where it was pinned, so swung they pull it back)
       for (const j of n.s) this.world.unjoin(j);

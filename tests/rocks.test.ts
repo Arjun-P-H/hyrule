@@ -99,13 +99,13 @@ describe('rock tiers', () => {
     expect(models.extent[9].rxz).toBeLessThan(0.42);
   });
 
-  it('the material byte: stone 255 on every rock and dressed stone vertex, wood 0 or iron 128 on every crate, barrel and log vertex, canvas 64 on every sail vertex', () => {
+  it('the material byte: stone 255 on every rock and dressed stone vertex, wood 0 or iron 128 on every crate, barrel and log vertex, canvas 64 on every sail and sack vertex', () => {
     const a = new Uint8Array(models.vertices);
     models.meshes.forEach((m, i) => {
       const kind = ROCK_KINDS[Math.floor(i / ROCK_LODS)], prop = kind === 'crate' || kind === 'barrel' || kind === 'log';
       for (let v = m.first; v < m.first + m.count; v++) {
         const mat = a[v * ROCK_VERTEX_BYTES + 19];
-        if (kind === 'sail') expect(mat).toBe(64); else if (prop) expect(mat === 0 || mat === 128).toBe(true); else expect(mat).toBe(255);
+        if (kind === 'sail' || kind === 'sack') expect(mat).toBe(64); else if (prop) expect(mat === 0 || mat === 128).toBe(true); else expect(mat).toBe(255);
       }
     });
   });

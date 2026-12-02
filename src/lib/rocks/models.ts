@@ -18,9 +18,10 @@
  *   log      a log, its bark in ridges and its sawn ends ringed (made by hand: a raft's, docs/PHYSICS.md "Rafts")
  *   sail     a box scaled thin into a sheet of canvas (made by hand: a sail raft's, docs/PHYSICS.md "Sail rafts")
  *   logan    a squat boulder perched on a rounded foot (a rocking stone's, docs/PHYSICS.md "Rocking stones")
+ *   sack     a box of canvas, filled (made by hand as a sail is: a quintain's, docs/PHYSICS.md "Quintains")
  */
 
-export const ROCK_KINDS = ['boulder', 'crag', 'slab', 'tall', 'block', 'shard', 'stone', 'cluster', 'crate', 'barrel', 'ashlar', 'log', 'sail', 'logan'] as const;
+export const ROCK_KINDS = ['boulder', 'crag', 'slab', 'tall', 'block', 'shard', 'stone', 'cluster', 'crate', 'barrel', 'ashlar', 'log', 'sail', 'logan', 'sack'] as const;
 export type RockKind = (typeof ROCK_KINDS)[number];
 export const ROCK_LODS = 3;
 /** Bytes a vertex takes: position (3 × f32), normal (4 × snorm8), attributes (4 × unorm8: occlusion, height, hollow, material: 255 stone, 0 wood, 64 canvas, 128 iron). */
@@ -115,7 +116,7 @@ type Shape = {
  */
 export const LOGAN_FOOT = { r: 0.7, y: -0.15, cap: (25 * Math.PI) / 180, smooth: 0.5 } as const;
 
-type StoneKind = Exclude<RockKind, 'cluster' | 'crate' | 'barrel' | 'ashlar' | 'log' | 'sail'>;
+type StoneKind = Exclude<RockKind, 'cluster' | 'crate' | 'barrel' | 'ashlar' | 'log' | 'sail' | 'sack'>;
 
 const SHAPES: Record<StoneKind, Shape> = {
   boulder: { r: [1.0, 0.84, 0.95], cuts: 4, lo: 0.62, hi: 0.8, soft: 0.2, noise: [[0.9, 0.15], [2.3, 0.07]], base: 0.55, taper: 0, side: 0.2 },
@@ -266,7 +267,7 @@ function buildCluster(sub: number, seed: number): Mesh {
 }
 
 /** A crate, a barrel or a dressed stone, made by hand: every face three vertices of its own with the face's normal, no noise. */
-function buildProp(kind: 'crate' | 'barrel' | 'ashlar' | 'log' | 'sail', lod: number): Mesh {
+function buildProp(kind: 'crate' | 'barrel' | 'ashlar' | 'log' | 'sail' | 'sack', lod: number): Mesh {
   const pos: number[] = [], nrm: number[] = [], attr: number[] = [];
   /** A triangle, wound to face `hint`, shaded by its own plane. */
   const tri = (a: V3, b: V3, c: V3, hint: V3, ao: number, mat: number) => {
@@ -283,7 +284,7 @@ function buildProp(kind: 'crate' | 'barrel' | 'ashlar' | 'log' | 'sail', lod: nu
     }
   };
   const quad = (a: V3, b: V3, c: V3, d: V3, hint: V3, ao: number, mat: number) => { tri(a, b, c, hint, ao, mat); tri(a, c, d, hint, ao, mat); };
-  if (kind === 'sail') {
+  if (kind === 'sail' || kind === 'sack') {
     // a unit cube of canvas (64), scaled thin: its two broad faces (±z) sewn of 4 bolts of cloth (finest only, every
     // other one a little shaded), its edges a little shaded
     const h = 0.5, S = [-1, 1], bolts = lod === 0 ? 4 : 1;
@@ -393,7 +394,7 @@ export function buildRockModels(): RockModels {
   const extent: RockModels['extent'] = [];
   ROCK_KINDS.forEach((kind, ki) => {
     SUBS.forEach((sub, lod) => {
-      meshes.push(kind === 'crate' || kind === 'barrel' || kind === 'ashlar' || kind === 'log' || kind === 'sail' ? buildProp(kind, lod) : kind === 'cluster' ? buildCluster(sub + (lod === 2 ? 0 : 1), ki + 1) : buildMesh(kind, sub, ki + 1));
+      meshes.push(kind === 'crate' || kind === 'barrel' || kind === 'ashlar' || kind === 'log' || kind === 'sail' || kind === 'sack' ? buildProp(kind, lod) : kind === 'cluster' ? buildCluster(sub + (lod === 2 ? 0 : 1), ki + 1) : buildMesh(kind, sub, ki + 1));
       if (lod === 0) {
         const m = meshes[meshes.length - 1];
         let rxz = 0, ry = 0, top = -Infinity, bottom = Infinity;

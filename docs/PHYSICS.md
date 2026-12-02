@@ -1915,6 +1915,54 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
   between its held rows and no ridge pole (it is held over it); the hero walking under its ridge pole (1.68 m up) was
   not tried; no way in, and nothing inside.
 
+## Quintains
+
+- Where: most camps have a quintain 8 m from their fire (`quintainOf`, `QUINTAIN`, props.ts), found as a tent's spot
+  is (`campSpot`, shared with the tents: the first of 8 ways round the fire from a hashed start): ±1.6 m about its post
+  dry and within 0.3 m of level, clear by 1 m of trees, boulders and ruins, by 3 m of the ring crates, 5 m of the wagon,
+  3 m of the standard, 5.5 m of a watchtower or wall and 4.5 m of the tent. Its arm's way at rest is hashed. 13 of the
+  25 camps within 1.5 km of the spawn camp have one.
+- What: a post 0.14 m square and 1.75 m tall, pinned where it stands (a hinge with no play); on its top, 1 cm over it,
+  an arm 2.2 m long (0.08 m square) on a hinge about the post, free to turn, its pivot rubbing at 2 N·m; under the
+  arm's one end a shield (0.5 m along the arm, 0.6 m high, 0.04 m thick, its face square to the arm's turning) stuck
+  to the arm; from 5 cm in from its other end a sack hung by a rope 0.5 m long, its foot 0.78 m over the land. The
+  sack is a new rock kind, `sack`: a box of canvas drawn as a sail is, 0.26 × 0.4 × 0.26 m, sand and straw at 600
+  kg/m³ (16 kg). All four are props (size 0.9: too big to break or take), named `cellName(QUINTAIN, cell x)`, iz = the
+  cell's z × 8 (+ 4 for the spawn camp) + 0 the post, 1 the arm, 2 the shield, 3 the sack.
+- A blow: combat hands each blade stroke and arrow step to `PhysicsSession.cut`, which hands it to `strike`. A stroke
+  within 0.4 m of the shield's middle line (a level one, a blade's, taken 0.9 m over where it runs: chest high, as the
+  banners take it) turns the arm 3 rad/s more (an arrow's step 1 rad/s), times how square the stroke is to the arm
+  (the sine of the angle between them, signed), the shield with it, up to 8 rad/s. Each shield takes one blow in
+  0.4 s: combat hands a blow on to `cut` on each frame of it. The sack lags on its rope and swings out; it and the arm
+  trade their turning back and forth as it swings.
+- Measured, the tests (`tests/physicsQuintains.test.ts`): the quintain nearest the spawn camp, 5 s in play: its parts
+  moved 0.0000 m, the sack 0.000 m off plumb under the arm's end. Struck once by a blade from 1.5 m, square to its
+  shield: the arm turned 167° in 2.5 s and the sack swung out to 1.25 m from the post (1.05 m hanging). A stroke handed
+  on over 20 frames turned it 32.6° in 0.5 s, as one handed on once did. With one standing a quarter turn on, where the
+  sack comes round: struck once, no blow; struck twice 0.5 s apart, a blow at 2.45 m/s. A stroke through its rope
+  dropped the sack to the land. In the game (headless Chrome, the quintain 326 m from the spawn camp): all 4 parts in
+  play; the attack key once from 1.5 m, square to the shield: the arm turned 202° in 3 s and the sack swung out to
+  1.24 m from the post. No page errors.
+- Rulings:
+  - Ruling: a blow sets the arm turning 3 rad/s more; it is not an impulse from the blade's weight and speed (combat
+    hands on only the stroke's line). Cost: every blade stroke turns it alike, a thrust as a slash.
+  - Ruling: its pivot rubs at 2 N·m, its own (`Pin.friction`); every other hinge rubs at the carts' 40 N·m. At 40 the
+    arm stopped within 0.33 s of a blow and turned 60° in 2.5 s; at 0.5, 2 and 5 N·m it turned alike (the sack's swing
+    governs it). Cost if wrong: a real pivot may stop sooner.
+  - Ruling: one blow a shield in 0.4 s (the shortest move takes 0.4 s). Cost: two blows within 0.4 s are one.
+  - Ruling: struck once, its sack comes round at about 2 m/s, under the 2.5 m/s below which objects pass walkers
+    (`BODY.min`), so it strikes no one; struck twice it does, at 2.45 m/s, under the 3 m/s that harms. A blow of 5
+    rad/s struck a body in its way at 1.74 m/s, 6 rad/s at 2.44. Cost: the sack never knocks the striker down.
+  - Ruling: a camp's standard, wagon, watchtower and wall are worked out once a camp for both its spots (`campHeld`):
+    its tower and wall take 2.8 and 4.8 ms. With the tent's worked out, a quintain's spot takes 0.76 ms on average and
+    6.9 ms at the worst of 60 camps; worked out again for it, 8.25 and 15.4 ms.
+- Cost: +9 µs a frame while a quintain at rest is in play (144 vs 135), +65 µs while it turns (200 vs 135, struck
+  once). Measured on the quintain nearest the spawn camp, the hero 1.5 m from its shield, the same session with and
+  without it, warm medians of 6 runs each, both orders.
+- Limits: the others are not told of a blow (their quintain stands still), nor of a cut rope; heavier moves turn it
+  no faster. Not tried: an arrow's turn (1 rad/s), the hero walking into it (props under size 1 are pushed, not
+  climbed, so it should turn), and whether a cut rope stays cut once the quintain leaves play and comes back.
+
 ## Ice
 
 Frozen water is land to the engine, and its top (the ice) is the ground. `groundSurface` and `groundAt` (world.ts)
@@ -2304,7 +2352,7 @@ Design of the solids: `docs/superpowers/specs/2026-11-15-ragdoll-solids-design.m
 ## Names
 
 What the game and the other players share of an object is its name (tier, ix, iz). A feature built one to a cell (a
-ruin's gate, portcullis, drawbridge and plate, a camp's standard, wall or tent, a river's raft, a lake's sail raft, a tree's rope swing, a hilltop's rocking stone, a water wheel, lift, rope bridge, zipline or hoist in
+ruin's gate, portcullis, drawbridge and plate, a camp's standard, wall, tent or quintain, a river's raft, a lake's sail raft, a tree's rope swing, a hilltop's rocking stone, a water wheel, lift, rope bridge, zipline or hoist in
 its 256 m cell) takes ix = its range's start + `CELL0` + the cell's x (`cellName`, props.ts; `CELL0` = 4096), so a cell
 west of x = 0 is named inside its range as one east of it is. Until 2026-11-30 it was the range's start + the cell's x:
 a cell west of 0 fell into the range before it, and none of these were put there. Watchtowers and log traps had their

@@ -464,26 +464,54 @@ export const TENT = {
 } as const;
 /** Where a tent stands: its middle (x, z) on the land, its highest corner's land, the way its ridge runs (ux, uz, a unit vector). */
 export type TentSite = { x: number; z: number; land: number; ux: number; uz: number };
-const TENTS_SEEN = new Map<string, TentSite | null>();
+const TENTS_SEEN = new Map<string, TentSite | null>(), QUINTAINS_SEEN = new Map<string, TentSite | null>();
+/** Where each camp's standard, wagon, watchtower and wall stand, and which `SpotNeeds` distance keeps clear of each. */
+const HELD_SEEN = new Map<string, Array<[number, number, 'standard' | 'wagon' | 'tower']>>();
 
-/** Camp c's tent (see TENT), or null; worked out once a camp. */
-export function tentOf(c: Camp, seed: number): TentSite | null {
-  const key = `${seed},${Math.floor(c.x / FOE.campCell)},${Math.floor(c.z / FOE.campCell)},${c.key === -1}`;
-  let t = TENTS_SEEN.get(key);
-  if (t === undefined) TENTS_SEEN.set(key, t = tentSite(c, seed));
+/** What camp c is known by in the maps above. */
+const campKey = (c: Camp, seed: number) => `${seed},${Math.floor(c.x / FOE.campCell)},${Math.floor(c.z / FOE.campCell)},${c.key === -1}`;
+
+/** Camp c's in `seen` (made by `make` once a camp). */
+function once<T>(seen: Map<string, T>, c: Camp, seed: number, make: () => T): T {
+  const key = campKey(c, seed);
+  let t = seen.get(key);
+  if (t === undefined) seen.set(key, t = make());
   return t;
 }
 
-function tentSite(c: Camp, seed: number): TentSite | null {
-  const T = TENT, cx = Math.floor(c.x / FOE.campCell), cz = Math.floor(c.z / FOE.campCell) * 2 + (c.key === -1 ? 1 : 0), reach = Math.hypot(T.ridge, T.wide) / 2;
-  const a0 = 2 * Math.PI * hash01(cx, cz, seed + 23110), yaw = 2 * Math.PI * hash01(cx, cz, seed + 23111), ux = Math.cos(yaw), uz = Math.sin(yaw);
-  // (what else the camp holds, worked out once and only for a way clear of the rest: its tower and wall cost milliseconds)
-  let held: Array<[number, number, number]> | null = null;
+/** Camp c's standard, wagon, watchtower and wall, worked out once a camp for every feature's spot: its tower and wall take milliseconds. */
+const campHeld = (c: Camp, seed: number) => once(HELD_SEEN, c, seed, () => {
+  const st = standardOf(c, seed), wg = wagonOf(c, seed), tw = towerOf(c, seed), wa = wallOf(c, seed), h: Array<[number, number, 'standard' | 'wagon' | 'tower']> = [];
+  if (st) h.push([st.px, st.pz, 'standard']);
+  if (wg) h.push([wg.x, wg.z, 'wagon']);
+  if (tw) h.push([tw.x, tw.z, 'tower']);
+  if (wa) h.push([wa.x, wa.z, 'tower']);
+  return h;
+});
+
+/** Camp c's tent (see TENT), or null; worked out once a camp. */
+export const tentOf = (c: Camp, seed: number): TentSite | null => once(TENTS_SEEN, c, seed, () => campSpot(c, seed, TENT, [TENT.ridge / 2, TENT.wide / 2], 23110));
+/** Camp c's quintain (see QUINTAIN): where its post stands, the way its arm lies at rest; or null. Worked out once a camp. */
+export const quintainOf = (c: Camp, seed: number): TentSite | null => once(QUINTAINS_SEEN, c, seed, () => campSpot(c, seed, QUINTAIN, [QUINTAIN.reach, QUINTAIN.reach], 23120));
+
+/** What a feature by a camp's fire needs of its spot (see campSpot). */
+type SpotNeeds = { far: number; tries: number; uneven: number; clear: number; crate: number; wagon: number; standard: number; tower: number; tent?: number };
+
+/**
+ * A spot `far` m from camp c's fire for a feature ±half[0] along its long way and ±half[1] across it: the first of
+ * `tries` ways round the fire from a hashed start (salt) where its four corners are dry and within `uneven` m of each
+ * other, and it is clear by `clear` m (past its corners) of trees, the seed's boulders and ruins, by `crate` m of the
+ * camp's ring objects and by `standard`, `wagon`, `tower` (and `tent`) m of those. Its long way is hashed (salt + 1);
+ * its land is its highest corner's.
+ */
+function campSpot(c: Camp, seed: number, T: SpotNeeds, half: readonly [number, number], salt: number): TentSite | null {
+  const cx = Math.floor(c.x / FOE.campCell), cz = Math.floor(c.z / FOE.campCell) * 2 + (c.key === -1 ? 1 : 0), reach = Math.hypot(half[0], half[1]);
+  const a0 = 2 * Math.PI * hash01(cx, cz, seed + salt), yaw = 2 * Math.PI * hash01(cx, cz, seed + salt + 1), ux = Math.cos(yaw), uz = Math.sin(yaw);
   ways: for (let k = 0; k < T.tries; k++) {
     const a = a0 + (k * 2 * Math.PI) / T.tries, x = c.x + Math.cos(a) * T.far, z = c.z + Math.sin(a) * T.far;
     let land = -Infinity, low = Infinity;
     for (const [p, q] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-      const px = x + (ux * p * T.ridge - uz * q * T.wide) / 2, pz = z + (uz * p * T.ridge + ux * q * T.wide) / 2, e = elevation(px, pz, seed, 0);
+      const px = x + ux * p * half[0] - uz * q * half[1], pz = z + uz * p * half[0] + ux * q * half[1], e = elevation(px, pz, seed, 0);
       if (e < waterLevel(px, pz, seed) + 0.3) continue ways;
       land = Math.max(land, e); low = Math.min(low, e);
     }
@@ -493,19 +521,33 @@ function tentSite(c: Camp, seed: number): TentSite | null {
     const blocks = (r: { x: number; z: number; r: number }) => off(r.x, r.z) < r.r + reach + T.clear;
     if (trunksNear(x, z, seed, TRUNKS, false).some(blocks) || laidRocksNear(x, z, seed, LAID).some(blocks)) continue;
     if ((ruinSiteAt(x, z, seed)?.boxes ?? []).some((r) => { const [u, v] = toBoxLocal(r, x, z); return Math.abs(u) < r.hx + reach + T.clear && Math.abs(v) < r.hz + reach + T.clear; })) continue;
-    if (!held) {
-      const st = standardOf(c, seed), wg = wagonOf(c, seed), tw = towerOf(c, seed), wa = wallOf(c, seed);
-      held = [];
-      if (st) held.push([st.px, st.pz, T.standard]);
-      if (wg) held.push([wg.x, wg.z, T.wagon]);
-      if (tw) held.push([tw.x, tw.z, T.tower]);
-      if (wa) held.push([wa.x, wa.z, T.tower]);
-    }
-    if (held.some(([hx, hz, r]) => off(hx, hz) < r)) continue;
+    // (what else the camp holds last: only for a way clear of the rest)
+    if (campHeld(c, seed).some(([hx, hz, k]) => off(hx, hz) < T[k])) continue;
+    const t = T.tent !== undefined ? tentOf(c, seed) : null;
+    if (t && off(t.x, t.z) < T.tent!) continue;
     return { x, z, land, ux, uz };
   }
   return null;
 }
+
+/**
+ * A camp's quintain (docs/PHYSICS.md, "Quintains"): a post `post` m square and `tall` m tall, `far` m from the fire
+ * (campSpot: ±`reach` m about it dry and within `uneven` m of level, clear of trees, boulders and ruins by `clear` m, of
+ * the camp's ring objects by `crate` m, its wagon by `wagon`, standard by `standard`, watchtower or wall by `tower`
+ * and tent by `tent`); on its top, `gap` m over it, an arm (`arm`: long, high, thick) free to turn about it; under the
+ * arm's one end a shield (`shield`: along the arm, high, thick; stuck to the arm), from its other end, `inset` m in, a
+ * sack (`sack`, kind sack) hung by a rope `rope` m long. A stroke through the shield's middle line within `hit` m (a
+ * level one, a blade's, taken `up` m over where it runs) turns the arm `kick` rad/s more (an arrow's step: `arrow`),
+ * as square as it is to the arm, at most once in `again` s and to at most `spin` rad/s. Named (cellName(QUINTAIN, the
+ * camp's cell x), its cell z · 8, + 4 for the spawn camp's, + 0 its post, 1 its arm, 2 its shield, 3 its sack). Size
+ * 0.9: too big to break or take.
+ */
+export const QUINTAIN = {
+  from: TENT.to, to: TENT.to + 2 * CELL0, far: 8, tries: 8, reach: 1.6, uneven: 0.3, clear: 1, crate: 3, wagon: 5, standard: 3, tower: 5.5, tent: 4.5,
+  post: 0.14, tall: 1.75, gap: 0.01, arm: [2.2, 0.08, 0.08], shield: [0.5, 0.6, 0.04], sack: [0.26, 0.4, 0.26], inset: 0.05, rope: 0.5,
+  hit: 0.4, up: 0.9, kick: 3, arrow: 1, again: 0.4, spin: 8, rub: 2, size: 0.9,
+} as const;
+const SACK_KIND = ROCK_KINDS.indexOf('sack');
 
 /** Where a rocking stone stands: on the summit (x, z), the land `land` high there; its size. */
 export type LoganSite = { x: number; z: number; land: number; size: number };
@@ -726,6 +768,7 @@ export class Props {
       if (ix >= -32768 && ix < 32768 && this.towerAt(ix, cz, c.key === -1)) for (let k = 0; k < 13; k++) this.make(TOWER.from + 32768 + ix, cz * 32 + (c.key === -1 ? 16 : 0) + k, true);
       if (ix >= -CELL0 && ix < CELL0 && this.wallAt(ix, cz, c.key === -1)) for (let k = 0; k < WALL.blocks; k++) this.make(cellName(WALL, ix), cz * 128 + (c.key === -1 ? 64 : 0) + k, true);
       if (ix >= -CELL0 && ix < CELL0 && tentOf(c, this.seed)) for (let k = 0; k < 3; k++) this.make(cellName(TENT, ix), cz * 8 + (c.key === -1 ? 4 : 0) + k, true);
+      if (ix >= -CELL0 && ix < CELL0 && quintainOf(c, this.seed)) for (let k = 0; k < 4; k++) this.make(cellName(QUINTAIN, ix), cz * 8 + (c.key === -1 ? 4 : 0) + k, true);
     }
     for (const r of ruinSitesNear(x, z, PROPS.in + 16, this.seed, 4)) {
       const ix = cellName(GATE, Math.floor(r.x / RUINS.cell)), iz = Math.floor(r.z / RUINS.cell) * 2;
@@ -827,6 +870,7 @@ export class Props {
     if (ix < SAIL.to) return this.raftPart(ix, iz, out);
     if (ix < LOGAN.to) return this.loganStone(ix, iz, out);
     if (ix < TENT.to) return this.tentPart(ix, iz, out);
+    if (ix < QUINTAIN.to) return this.quintainPart(ix, iz, out);
     if (ix >= HOIST.from) return this.hoistPart(ix, iz, out);
     if (ix >= ZIP.from) return this.zipPart(ix, iz, out);
     if (ix >= ROPE.from) return this.plank(ix, iz, out);
@@ -1275,6 +1319,36 @@ export class Props {
     movedRock(b);
     // (pinned where it stands, a hinge with no play, as the standard's)
     this.pin?.(b, { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: -0.001, hi: 0.001, q0: [0, b.qy, 0, b.qw] });
+    return { b, out };
+  }
+
+  /**
+   * Part k of the quintain named (ix, iz) (see QUINTAIN), or null: its post pinned where it stands, its arm on a hinge
+   * about the post free to turn, its shield stuck under the arm's +x end, its sack tied under its −x end.
+   */
+  private quintainPart(ix: number, iz: number, out: boolean): Known | null {
+    const Q = QUINTAIN, cx = cellOf(Q, ix), cz = Math.floor(iz / 8), n = iz - 8 * cz, k = n & 3, seed = this.seed;
+    const camp = n < 4 ? campInCell(cx, cz, seed) : spawnCamp(seed);
+    if (!camp || Math.floor(camp.x / FOE.campCell) !== cx || Math.floor(camp.z / FOE.campCell) !== cz) return null;
+    const q = quintainOf(camp, seed);
+    if (!q) return null;
+    const foot = elevation(q.x, q.z, seed, 0), ay = foot + Q.tall + Q.gap + Q.arm[1] / 2, under = ay - Q.arm[1] / 2, e = Q.arm[0] / 2, yaw = Math.atan2(-q.uz, q.ux);
+    // (its middle along the arm from the post, its height and its size)
+    const [along, y, size, kind] = [
+      [0, foot + Q.tall / 2, [Q.post, Q.tall, Q.post], 8],
+      [0, ay, Q.arm, 8],
+      [e - Q.shield[0] / 2, under - Q.gap - Q.shield[1] / 2, Q.shield, 8],
+      [Q.inset - e, under - Q.rope - Q.sack[1] / 2, Q.sack, SACK_KIND],
+    ][k] as [number, number, readonly number[], number];
+    const b = looseBody(PROP_TIER, ix, iz, kind, Q.size, Math.floor(hash01(ix, iz, seed + 23002) * 2 ** 32), size[0] / Q.size, size[1] / Q.size, size[2] / Q.size);
+    b.qy = Math.sin(yaw / 2); b.qw = Math.cos(yaw / 2);
+    b.x = q.x + q.ux * along; b.y = y; b.z = q.z + q.uz * along;
+    movedRock(b);
+    const arm = k > 1 ? this.make(ix, iz - k + 1, out) : null;
+    if (k === 0) this.pin?.(b, { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: -0.001, hi: 0.001, q0: [0, b.qy, 0, b.qw] });
+    if (k === 1) this.pin?.(b, { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: -Math.PI, hi: Math.PI, q0: [0, b.qy, 0, b.qw], friction: Q.rub });
+    if (k === 2 && arm) this.stick?.(arm.b, b, Infinity, [b.x, b.y, b.z], true);
+    if (k === 3 && arm) this.tie?.({ a: arm.b, pa: [Q.inset - e, -Q.arm[1] / 2, 0], b, pb: [0, Q.sack[1] / 2, 0], len: Q.rope });
     return { b, out };
   }
 
