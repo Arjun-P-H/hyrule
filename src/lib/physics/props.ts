@@ -549,6 +549,52 @@ export const QUINTAIN = {
 } as const;
 const SACK_KIND = ROCK_KINDS.indexOf('sack');
 
+/**
+ * A ruin's hanging cage (docs/PHYSICS.md, "Hanging cages"): iron bars round a box `size` m (cage, a rock kind), its
+ * foot `low` m over the platform, hung on a chain (a rope marked chain) from the middle of a lintel's underside that
+ * is neither the gate's nor the log trap's, the back row's nearest the middle first; there only where the chain is
+ * `chain` m or more and the cage, swung `swing` rad along the lintel and across it (the way through its gap), keeps
+ * `clear` m off the ruin's other stones. A stroke within `hit` m of its upright middle line (a level one, a blade's, taken `up` m over where it runs)
+ * pushes it `push` m/s along the stroke (an arrow's step `arrow`), each cage once in `again` s. Named
+ * (cellName(CAGE, the ruin's cell x), its cell z). Size 0.9.
+ */
+export const CAGE = { from: QUINTAIN.to, to: QUINTAIN.to + 2 * CELL0, size: [0.6, 1, 0.6], low: 1, chain: 0.5, swing: [0.15, 0.5], clear: 0.2, hit: 0.4, up: 0.9, push: 2, arrow: 1, again: 0.4, prop: 0.9 } as const;
+const CAGE_KIND = ROCK_KINDS.indexOf('cage');
+/** Where a cage hangs: under (x, z), from the lintel's underside `under` high, on a chain `len` m long; the platform's top; the ruin's yaw. */
+export type CageSite = { x: number; z: number; top: number; under: number; len: number; yaw: number };
+
+/** Ruin s's hanging cage (see CAGE), or null. */
+export function cageOf(s: RuinSite): CageSite | null {
+  const C = CAGE, yaw = s.boxes[0].yaw, cs = Math.cos(yaw), sn = Math.sin(yaw), g = gateGap(s), t = trapOf(s), hx = C.size[0] / 2, hy = C.size[1] / 2, hz = C.size[2] / 2;
+  const at = (u: number, v: number): [number, number] => [s.x + cs * u + sn * v, s.z - sn * u + cs * v];
+  // (its lintels are its only boxes 0.45 m high and 0.7 m deep)
+  const lintels = s.boxes.filter((b) => b.hy === 0.45 && b.hz === 0.7).map((b) => {
+    const dx = b.x - s.x, dz = b.z - s.z;
+    return { b, u: cs * dx - sn * dz, v: sn * dx + cs * dz, under: b.y - b.hy };
+  }).filter((l) => (!g || Math.abs(l.v - g.v) > 0.01 || Math.abs(l.u - (g.ua + g.ub) / 2) > 0.01) && (!t || Math.hypot(at(l.u, l.v)[0] - t.x, at(l.u, l.v)[1] - t.z) > 0.01));
+  lintels.sort((a, b) => (a.v > 0 ? 0 : 1) - (b.v > 0 ? 0 : 1) || Math.abs(a.u) - Math.abs(b.u));
+  const clear = (x: number, y: number, z: number, not: RuinSite['boxes'][number]) => !s.boxes.some((b) => {
+    if (b === not) return false;
+    const [bu, bv] = toBoxLocal(b, x, z);
+    return Math.abs(bu) < b.hx + hx + C.clear && Math.abs(bv) < b.hz + hz + C.clear && Math.abs(y - b.y) < b.hy + hy + C.clear;
+  });
+  for (const l of lintels) {
+    const len = l.under - s.top - C.low - C.size[1], r = len + hy;
+    if (len < C.chain) continue;
+    let ok = true;
+    for (let i = 0; i <= 8 && ok; i++) {
+      const f = i / 4 - 1, a = C.swing[0] * f, b = C.swing[1] * f;
+      ok = clear(...withY(at(l.u + r * Math.sin(a), l.v), l.under - r * Math.cos(a)), l.b) && clear(...withY(at(l.u, l.v + r * Math.sin(b)), l.under - r * Math.cos(b)), l.b);
+    }
+    if (!ok) continue;
+    const [x, z] = at(l.u, l.v);
+    return { x, z, top: s.top, under: l.under, len, yaw };
+  }
+  return null;
+}
+/** (x, z) and y as (x, y, z). */
+const withY = ([x, z]: [number, number], y: number): [number, number, number] => [x, y, z];
+
 /** Where a rocking stone stands: on the summit (x, z), the land `land` high there; its size. */
 export type LoganSite = { x: number; z: number; land: number; size: number };
 const ROUND8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const, CAMPS: Camp[] = [];
@@ -780,6 +826,7 @@ export class Props {
       // (its log trap: named apart west of x = 0)
       const tx = Math.floor(r.x / RUINS.cell);
       if (tx >= -32768 && tx < 32768) this.make(TRAP.from + 32768 + tx, iz / 2, true);
+      if (tx >= -CELL0 && tx < CELL0 && cageOf(r)) this.make(cellName(CAGE, tx), iz / 2, true);
     }
     const c = WHEEL.cell, d = PROPS.in + WHEEL.r;
     for (let cx = Math.max(-CELL0, Math.floor((x - d) / c)); cx <= Math.min(CELL0 - 1, Math.floor((x + d) / c)); cx++) for (let cz = Math.floor((z - d) / c); cz <= Math.floor((z + d) / c); cz++) {
@@ -871,6 +918,7 @@ export class Props {
     if (ix < LOGAN.to) return this.loganStone(ix, iz, out);
     if (ix < TENT.to) return this.tentPart(ix, iz, out);
     if (ix < QUINTAIN.to) return this.quintainPart(ix, iz, out);
+    if (ix < CAGE.to) return this.cage(ix, iz, out);
     if (ix >= HOIST.from) return this.hoistPart(ix, iz, out);
     if (ix >= ZIP.from) return this.zipPart(ix, iz, out);
     if (ix >= ROPE.from) return this.plank(ix, iz, out);
@@ -1349,6 +1397,18 @@ export class Props {
     if (k === 1) this.pin?.(b, { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: -Math.PI, hi: Math.PI, q0: [0, b.qy, 0, b.qw], friction: Q.rub });
     if (k === 2 && arm) this.stick?.(arm.b, b, Infinity, [b.x, b.y, b.z], true);
     if (k === 3 && arm) this.tie?.({ a: arm.b, pa: [Q.inset - e, -Q.arm[1] / 2, 0], b, pb: [0, Q.sack[1] / 2, 0], len: Q.rope });
+    return { b, out };
+  }
+
+  /** The hanging cage named (ix, iz) (see CAGE), or null: plumb under its hook, turned as its ruin is, on its chain. */
+  private cage(ix: number, iz: number, out: boolean): Known | null {
+    const C = CAGE, s = siteInCell(cellOf(C, ix), iz, this.seed), c = s && cageOf(s);
+    if (!c) return null;
+    const b = looseBody(PROP_TIER, ix, iz, CAGE_KIND, C.prop, Math.floor(hash01(ix, iz, this.seed + 23002) * 2 ** 32), C.size[0] / C.prop, C.size[1] / C.prop, C.size[2] / C.prop);
+    b.qy = Math.sin(c.yaw / 2); b.qw = Math.cos(c.yaw / 2);
+    b.x = c.x; b.y = c.top + C.low + C.size[1] / 2; b.z = c.z;
+    movedRock(b);
+    this.tie?.({ a: null, pa: [c.x, c.under, c.z], b, pb: [0, C.size[1] / 2, 0], len: c.len, chain: true });
     return { b, out };
   }
 

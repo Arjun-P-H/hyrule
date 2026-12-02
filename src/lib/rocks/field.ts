@@ -739,6 +739,8 @@ export function createRockFrame(): RockFrame {
  * session each frame (Joints.strands and its own), drawn by packRocks (docs/PHYSICS.md, "Ropes drawn").
  */
 export const ropeLines: number[] = [];
+/** The chains to draw this frame, as ropeLines: drawn as ropes are, thicker and iron. */
+export const chainLines: number[] = [];
 /**
  * The banners to draw this frame: each one's points (3 numbers each, world m, row by row from the top, `nx` a row) and
  * its faces (three points each), and whether it is canvas (a tent's) rather than dyed wool; filled by the physics
@@ -758,7 +760,7 @@ const PIECE_STONE = { tier: 1, kind: ROCK_KINDS.indexOf('stone') };
 const PIECE_POT = { kind: ROCK_KINDS.indexOf('barrel'), across: 0.8 };
 const clothN = new Float64Array(CLOTH_VERT_CAP * 3);
 /** A rope drawn: `thick` m across, a barrel `barrel` m round at its unit height (models.ts buildProp), none past `far` m of the camera. */
-const ROPE_DRAWN = { thick: 0.035, barrel: 0.38, far: 160 };
+const ROPE_DRAWN = { thick: 0.035, chain: 0.05, barrel: 0.38, far: 160 };
 const ROPE_KIND = ROCK_KINDS.indexOf('barrel');
 
 /** The swell on water (m, s, rad/m): what floats rises and falls on it, a rolling wave across the water. */
@@ -800,20 +802,22 @@ export function packRocks(camX: number, camZ: number, out: RockFrame, t = 0): Ro
   for (const b of zone.list) if (!takenKeys.has(b.key)) put(b, true);
   for (const b of free) put(b, false);
   // the ropes, after the rocks (a full list drops ropes, not rocks): each piece a barrel as long as it, turned along it
-  for (let k = 0; k + 5 < ropeLines.length && m < ROCK_LIST_CAP; k += 6) {
-    const x1 = ropeLines[k], y1 = ropeLines[k + 1], z1 = ropeLines[k + 2];
-    let dx = ropeLines[k + 3] - x1, dy = ropeLines[k + 4] - y1, dz = ropeLines[k + 5] - z1;
+  // (then the chains: marked 3, iron)
+  for (let k = 0, L0 = ropeLines.length, n = L0 + chainLines.length; k + 5 < n && m < ROCK_LIST_CAP; k += 6) {
+    const lines = k < L0 ? ropeLines : chainLines, j = k < L0 ? k : k - L0;
+    const x1 = lines[j], y1 = lines[j + 1], z1 = lines[j + 2];
+    let dx = lines[j + 3] - x1, dy = lines[j + 4] - y1, dz = lines[j + 5] - z1;
     const L = Math.hypot(dx, dy, dz), mx = x1 + dx / 2, mz = z1 + dz / 2;
     if (L < 1e-3 || Math.hypot(mx - camX, mz - camZ) > ROPE_DRAWN.far) continue;
     // (the barrel is the same either way up: turned so its y goes up the piece, never the half turn down)
     const s = dy < 0 ? -1 / L : 1 / L;
     dx *= s; dy *= s; dz *= s;
     // (+y onto (dx, dy, dz): about y × d, by its angle; as a quaternion (y × d, 1 + y·d), normalised)
-    const qn = Math.hypot(dz, dx, 1 + dy), o = m * 16, r = ROPE_DRAWN.thick / (2 * ROPE_DRAWN.barrel * L);
-    f[o] = mx - ox; f[o + 1] = y1 + (ropeLines[k + 4] - y1) / 2; f[o + 2] = mz - oz; f[o + 3] = L;
+    const qn = Math.hypot(dz, dx, 1 + dy), o = m * 16, r = (k < L0 ? ROPE_DRAWN.thick : ROPE_DRAWN.chain) / (2 * ROPE_DRAWN.barrel * L);
+    f[o] = mx - ox; f[o + 1] = y1 + (lines[j + 4] - y1) / 2; f[o + 2] = mz - oz; f[o + 3] = L;
     f[o + 4] = dz / qn; f[o + 5] = 0; f[o + 6] = -dx / qn; f[o + 7] = (1 + dy) / qn;
     f[o + 8] = r; f[o + 9] = 1; f[o + 10] = r; f[o + 11] = 0;
-    u[o + 12] = PROP_TIER; u[o + 13] = ROPE_KIND; u[o + 14] = Math.imul(k + 1, 2654435761) >>> 0; u[o + 15] = 2;
+    u[o + 12] = PROP_TIER; u[o + 13] = ROPE_KIND; u[o + 14] = Math.imul(k + 1, 2654435761) >>> 0; u[o + 15] = k < L0 ? 2 : 3;
     props++;
     m++;
   }

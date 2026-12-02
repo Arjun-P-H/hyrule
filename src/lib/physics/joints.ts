@@ -39,9 +39,9 @@ type PinSpring = { a: readonly [number, number, number]; pb: readonly [number, n
  * A rope from the point `pa` of a (its own frame; a null: the world, `pa` a world point) to `pb` of b, `len` m long.
  * `strength` (N): it snaps pulled harder. `gaps`: a rope bridge's, the first and last gap it spans (gap k between
  * plank k − 1 and plank k; 0 and n at the banks): one that spans one gap is a rope that is there to be seen and cut,
- * one that spans more holds the planks' shape (docs/PHYSICS.md, "Rope bridges").
+ * one that spans more holds the planks' shape (docs/PHYSICS.md, "Rope bridges"). `chain`: iron, drawn as such.
  */
-export type Rope = { a: RockBody | null; pa: readonly [number, number, number]; b: RockBody; pb: readonly [number, number, number]; len: number; strength?: number; gaps?: readonly [number, number] };
+export type Rope = { a: RockBody | null; pa: readonly [number, number, number]; b: RockBody; pb: readonly [number, number, number]; len: number; strength?: number; gaps?: readonly [number, number]; chain?: boolean };
 
 /** A counterweight lift's rope: from pa of a (in a's own frame) up to the wheel at fa, across to the wheel at fb (both fixed in the world) and down to pb of b; `len` m in all (it goes slack, never longer). */
 export type Pulley = { a: RockBody; pa: readonly [number, number, number]; fa: readonly [number, number, number]; b: RockBody; pb: readonly [number, number, number]; fb: readonly [number, number, number]; len: number };
@@ -299,11 +299,11 @@ export class Joints {
    * Every rope there to be seen as straight pieces into `out` (6 numbers each), where its ends lie now: a bridge's ropes
    * spanning one gap (hang), each zipline's cable, each counterweight lift's rope (taut: up, across, down).
    */
-  strands(out: number[]): void {
+  strands(out: number[], chains: number[] = out): void {
     for (const { r } of this.ropes) {
       if (r.gaps && r.gaps[0] !== r.gaps[1]) continue;
       const [x1, y1, z1] = r.a ? turned(r.a, r.pa) : r.pa, [x2, y2, z2] = turned(r.b, r.pb);
-      hang(out, x1, y1, z1, x2, y2, z2, r.len);
+      hang(r.chain ? chains : out, x1, y1, z1, x2, y2, z2, r.len);
     }
     for (const { c } of this.cables) sag(out, c.x1, c.y1, c.z1, c.x2, c.y2, c.z2, c.sag, Math.hypot(c.x2 - c.x1, c.y2 - c.y1, c.z2 - c.z1));
     for (const { p } of this.pulleys) out.push(...turned(p.a, p.pa), ...p.fa, ...p.fa, ...p.fb, ...p.fb, ...turned(p.b, p.pb));

@@ -13,11 +13,11 @@
  */
 import { PLAYER } from '../constants';
 import { elevation, lastFlow, lastLava, slope, surfaceAt, waterLevel } from '../terrainMath';
-import { ROCK_MSG, addFree, dropRock, freeRocks, looseBody, movedRock, rockMeet, rockOfCell, ropeLines, takeRock, type RockBody } from '../rocks/field';
+import { ROCK_MSG, addFree, chainLines, dropRock, freeRocks, looseBody, movedRock, rockMeet, rockOfCell, ropeLines, takeRock, type RockBody } from '../rocks/field';
 import { PHYS, PhysicsWorld, groundSurface, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies, rockHull } from './rocks';
 import { Joints, pieces, segments, turned, type Cable, type Link, type Pin, type Rope } from './joints';
-import { DRAW, HOIST, LIFT, PLATE, PORT, Props, QUINTAIN, RAFT, ROPE, SAIL, STANDARD, SWING, TRAP, WHEEL, ZIP, type Raft, type TrapSite } from './props';
+import { CAGE, DRAW, HOIST, LIFT, PLATE, PORT, Props, QUINTAIN, RAFT, ROPE, SAIL, STANDARD, SWING, TRAP, WHEEL, ZIP, type Raft, type TrapSite } from './props';
 import { Rewinds, viewPick } from './rewind';
 import { Forces, WIND } from './forces';
 import { vnoise } from '../noise';
@@ -518,8 +518,8 @@ export class PhysicsSession {
    * shortcut: a lift's rope runs straight from the drum to the platform (no sheave over it), add a frame and a sheave if it should read as hoisting.
    */
   private drawRopes(dt: number): void {
-    ropeLines.length = 0;
-    this.stuck.strands(ropeLines);
+    ropeLines.length = 0; chainLines.length = 0;
+    this.stuck.strands(ropeLines, chainLines);
     const r = this.hauled, a = r && this.actors.get(r.a), w = this.world;
     if (r && a && this.tied(r, TIED)) {
       const [x, y, z] = TIED;
@@ -1338,7 +1338,8 @@ export class PhysicsSession {
   /**
    * A stroke from (x0, y0, z0) to (x1, y1, z1) through a quintain's shield (see QUINTAIN): its arm turns `kick` rad/s
    * more (an arrow's step `arrow`), as square as the stroke is to the arm, the shield with it; each shield once in
-   * `again` s (combat hands a blow on each frame of it). True if one turned.
+   * `again` s (combat hands a blow on each frame of it); or through a hanging cage (CAGE): it is pushed `push` m/s along
+   * the stroke (an arrow's step `arrow`), once in `again` s. True if one turned or was pushed.
    * shortcut: a blow sets the arm's turning, not an impulse from the blade's weight and speed; give strokes a momentum if blows should differ.
    * shortcut: the others are not told of a blow (their quintain stands still); send it if it should be seen.
    */
@@ -1359,6 +1360,17 @@ export class PhysicsSession {
       const om = Math.max(-Q.spin, Math.min(Q.spin, B[11] + (up ? Q.kick : Q.arrow) * (rz * dx - rx * dz) / (r * len)));
       w.setVelocity(ha, 0, 0, 0, 0, om, 0);
       w.setVelocity(hs, om * rz, 0, -om * rx, 0, om, 0);
+      hit = true;
+    }
+    // (a hanging cage, struck along its upright middle line: pushed along the stroke)
+    for (const b of freeRocks()) {
+      const hb = b.tier === PROP_TIER && b.ix >= CAGE.from && b.ix < CAGE.to ? this.rocks.handle(b) : undefined, e = CAGE.size[1] / 2;
+      if (hb === undefined || segments(x0, y0 + up, z0, x1, y1 + up, z1, b.x, b.y - e, b.z, b.x, b.y + e, b.z) > CAGE.hit) continue;
+      if (this.clock - (this.struckAt.get(b) ?? -Infinity) < CAGE.again) continue;
+      this.struckAt.set(b, this.clock);
+      w.read(hb, B);
+      const k = (up ? CAGE.push : CAGE.arrow) / len;
+      w.setVelocity(hb, B[7] + dx * k, B[8], B[9] + dz * k, B[10], B[11], B[12]);
       hit = true;
     }
     return hit;

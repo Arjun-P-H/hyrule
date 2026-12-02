@@ -44,7 +44,7 @@ export function rockHull(b: RockBody): Float32Array {
 }
 
 const S = new Float64Array(13), SURF: [number, number] = [0, 0], SLOPE: [number, number] = [0, 0];
-const BARREL = ROCK_KINDS.indexOf('barrel'), ASHLAR = ROCK_KINDS.indexOf('ashlar'), LOG = ROCK_KINDS.indexOf('log'), CANVAS = ROCK_KINDS.indexOf('sail'), LOGAN = ROCK_KINDS.indexOf('logan'), SACK = ROCK_KINDS.indexOf('sack');
+const BARREL = ROCK_KINDS.indexOf('barrel'), ASHLAR = ROCK_KINDS.indexOf('ashlar'), LOG = ROCK_KINDS.indexOf('log'), CANVAS = ROCK_KINDS.indexOf('sail'), LOGAN = ROCK_KINDS.indexOf('logan'), SACK = ROCK_KINDS.indexOf('sack'), CAGE_KIND = ROCK_KINDS.indexOf('cage');
 /**
  * A rocking stone (docs/PHYSICS.md, "Rocking stones"): granite (kg/m³), hung at a pin `pin` (unit mesh) over its foot's
  * bottom with its centre of mass `give` under the pin (the engine's offset centre of mass: under the pin it swings back,
@@ -59,6 +59,8 @@ const ROCKER = { density: 2600, pin: 0.15, give: 0.03, damp: 0.3, calm: 0.005, h
 const CANVAS_DENSITY = 20;
 /** A quintain's sack, sand and straw in canvas (kg/m³): 16 kg (docs/PHYSICS.md, "Quintains"). */
 const SACK_DENSITY = 600;
+/** A ruin's hanging cage, iron bars round an empty box (kg/m³ of the box): 50 kg (docs/PHYSICS.md, "Hanging cages"). */
+const CAGE_DENSITY = 140;
 /** What is remembered of each rock's body: the place and velocity last written to the rock, its age at its last thud. */
 const KEPT = 7;
 
@@ -279,7 +281,7 @@ export class RockBodies {
       ? w.addCylinder(0.5 * b.size * b.ay, (b.kind === LOG ? 0.5 : 0.4) * b.size * Math.max(b.ax, b.az), b.x, b.y, b.z, 'dynamic', b.qx, b.qy, b.qz, b.qw, ROCK_TURN_DAMPING)
       : b.kind === LOGAN
         ? w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCKER.damp, ROCKER.density, [0, (LOGAN_FOOT.y - LOGAN_FOOT.r + ROCKER.pin - ROCKER.give) * b.size, 0])
-        : w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCK_TURN_DAMPING, b.kind === CANVAS ? CANVAS_DENSITY : b.kind === SACK ? SACK_DENSITY : 1000);
+        : w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCK_TURN_DAMPING, b.kind === CANVAS ? CANVAS_DENSITY : b.kind === SACK ? SACK_DENSITY : b.kind === CAGE_KIND ? CAGE_DENSITY : 1000);
     if (b.kind === LOGAN) {
       // (hung at its pin (see ROCKER), free to turn every way about it: the engine's point joint, gone with its body; the pin is b's own (0, f, 0), turned as b is)
       const f = (LOGAN_FOOT.y - LOGAN_FOOT.r + ROCKER.pin) * b.size;

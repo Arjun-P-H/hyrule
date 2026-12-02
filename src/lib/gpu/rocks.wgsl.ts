@@ -237,10 +237,10 @@ fn rockList(@builtin(global_invocation_id) id: vec3u) {
     slope = length(gradientAt(xz, max(0.4, 0.4 * size), CAM.z));
   }
   if (!rkInFrustum(vec3f(relXZ.x, y0 + 0.2 * size - u.camPos.y, relXZ.y), size * 1.9)) { return; }
-  // (a piece of rope, m.w 2, is a stretched barrel: never its nearest mesh, whose iron hoops would show)
-  let rope = R.m.w == 2u;
+  // (a piece of rope, m.w 2, or of chain, 3, is a stretched barrel: never its nearest mesh, whose iron hoops would show)
+  let rope = R.m.w == 2u || R.m.w == 3u;
   let lod = select(select(select(2u, 1u, px > 18.0), 0u, px > 70.0), max(select(2u, 1u, px > 18.0), 1u), rope);
-  rkEmit(xz, land, y0, size, R.q, asp, min(R.m.y, ${ROCK_KINDS.length - 1}u), lod, slope, R.m.z, groundCacheAt(xz), select(0.0, 1.0, rope));
+  rkEmit(xz, land, y0, size, R.q, asp, min(R.m.y, ${ROCK_KINDS.length - 1}u), lod, slope, R.m.z, groundCacheAt(xz), select(select(0.0, 1.0, rope), 2.0, R.m.w == 3u));
 }
 
 ${shadows ? `
@@ -292,8 +292,8 @@ fn vsRock(@builtin(instance_index) ii: u32, @location(0) pos: vec3f, @location(1
   o.pos = project(wp);
   o.n = rkRot(R.q, normalize(nrm.xyz / max(R.s.xyz, vec3f(0.2))));
   o.c = R.c;
-  // (a rope's pieces are marked below every prop's material: hemp in the fragment shader)
-  o.attr = vec4f(attr.xy, R.p.w, select(attr.w, -1.0, R.s.w > 0.5));
+  // (a rope's pieces are marked below every prop's material: hemp in the fragment shader; a chain's iron)
+  o.attr = vec4f(attr.xy, R.p.w, select(select(attr.w, -1.0, R.s.w > 0.5), 128.0 / 255.0, R.s.w > 1.5));
   // (a window of the texture of its own: each rock's random number moves it over the tile)
   let rh = vec3f(f32(R.c.w & 1023u), f32((R.c.w >> 10u) & 1023u), f32((R.c.w >> 20u) & 1023u)) * (16.0 / 1024.0);
   o.loc = pos * sc + rh;

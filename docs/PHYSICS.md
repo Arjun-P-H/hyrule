@@ -1963,6 +1963,47 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
   no faster. Not tried: an arrow's turn (1 rad/s), the hero walking into it (props under size 1 are pushed, not
   climbed, so it should turn), and whether a cut rope stays cut once the quintain leaves play and comes back.
 
+## Hanging cages
+
+- Where: a ruin hangs an iron cage from the middle of a lintel's underside that is neither the gate's nor the log
+  trap's, the back row's nearest the middle first (`cageOf`, `CAGE`, props.ts), its foot 1 m over the platform, where
+  its chain is 0.5 m or more and the cage, swung 0.15 rad along the lintel and 0.5 rad across it (the way through its
+  gap), keeps 0.2 m off the ruin's other stones. 96 of the 300 ruins about the spawn have one, on chains of 4.00 to
+  6.82 m. Of the 288 lintels left free, 253 had their pillars in the way of a 0.5 rad swing along them, and many
+  have a low wall under them.
+- What: `cage`, a new rock kind: iron bars round a box 0.6 × 1 × 0.6 m (its 12 edges, two uprights between each
+  side's corners, one at the middle level of detail and none at the coarsest, and two bars across its top), 50 kg (140
+  kg/m³ of its box). A prop (size 0.9: too big to break or take), named `cellName(CAGE, the ruin's cell x)`, its cell
+  z. Its chain is a rope tie (`Joints.rope`, as the log trap's), marked `chain`: drawn as a rope is, thicker (5 cm)
+  and iron (`chainLines`, field.ts; mark 3 in the shader).
+- A blow: a stroke handed to `PhysicsSession.cut` within 0.4 m of the cage's upright middle line (a level one, a
+  blade's, taken 0.9 m over where it runs) pushes it 2 m/s along the stroke (an arrow's step 1 m/s), each cage once in
+  0.4 s (`strike`). A stroke through its chain cuts it as any rope (`ropeAt`): a blade's runs knee high, under the
+  chain, so in play an arrow cuts it; the cage drops.
+- Measured, the tests (`tests/physicsCages.test.ts`), the cage of the first ruin about the spawn with one (a 4.32 m
+  chain): at rest 5 s it moved 0.0000 m, 0.000 m off plumb, its foot 0.99 m over the platform. A blade's stroke from
+  1.2 m swung it 0.91 m away along the stroke and 0.88 m back past plumb in 4 s. A stroke handed on over 20 frames
+  swung it as one handed on once (0.914 m). An arrow's step through its chain dropped it onto the platform (its foot
+  0.02 m into it), the hardest blow 6.91 m/s. In the game (headless Chrome, the cage nearest the hero's start with
+  one, 3722 m off, on a 4.28 m chain): in play, its foot 0.96 m over the platform, plumb; the attack key once from
+  1.2 m swung it 0.87 m away across the lintel and 0.20 m back in 3 s (inferred: the hero stood where it swung back).
+  No page errors.
+- Rulings:
+  - Ruling: a cage is a prop hung by a rope tie, not a body of its own on a chain of links. It is one of the rocks, so
+    it makes impacts, strikes walkers past 2.5 m/s, and a cut drops it, as the log trap's log. Cost: its chain is
+    straight and never folds (drawn hanging); pushed up, it goes slack as a rope would.
+  - Ruling: a blow pushes it 2 m/s along the stroke, a calibration: on the chains it hangs on (4 to 7 m) a metre's
+    swing. Cost: every blade stroke pushes it alike.
+  - Ruling: it needs 0.15 rad of room along its lintel, not the 0.5 across it. Asking 0.5 both ways put a cage in 15
+    of 300 ruins: its pillars stood in the way. Pushed along the lintel it meets them (they are in the engine).
+  - Ruling: an iron chain drawn as a rope is, its mark telling the shader iron. Cost: no links seen.
+- Cost: +1 µs a frame while a cage hangs in play (103 vs 102), +19 µs while it swings (117 vs 98, struck once). Measured
+  on the tests' cage, the hero 1.2 m from it, the same session with and without it, warm medians of 6 runs each, both
+  orders. `cageOf` takes 25 µs on average and 236 µs at the worst of 300 ruins.
+- Limits: the others are not told of a blow or of a cut chain; one cage a ruin; no lantern on a chain (a light would
+  need the renderer's lanterns, the user's files); nothing in the cage, and its door does not open. Not tried: the hero
+  walking into it.
+
 ## Ice
 
 Frozen water is land to the engine, and its top (the ice) is the ground. `groundSurface` and `groundAt` (world.ts)
@@ -2352,7 +2393,7 @@ Design of the solids: `docs/superpowers/specs/2026-11-15-ragdoll-solids-design.m
 ## Names
 
 What the game and the other players share of an object is its name (tier, ix, iz). A feature built one to a cell (a
-ruin's gate, portcullis, drawbridge and plate, a camp's standard, wall, tent or quintain, a river's raft, a lake's sail raft, a tree's rope swing, a hilltop's rocking stone, a water wheel, lift, rope bridge, zipline or hoist in
+ruin's gate, portcullis, drawbridge and plate, a camp's standard, wall, tent or quintain, a ruin's hanging cage, a river's raft, a lake's sail raft, a tree's rope swing, a hilltop's rocking stone, a water wheel, lift, rope bridge, zipline or hoist in
 its 256 m cell) takes ix = its range's start + `CELL0` + the cell's x (`cellName`, props.ts; `CELL0` = 4096), so a cell
 west of x = 0 is named inside its range as one east of it is. Until 2026-11-30 it was the range's start + the cell's x:
 a cell west of 0 fell into the range before it, and none of these were put there. Watchtowers and log traps had their
