@@ -1187,7 +1187,7 @@ tried (off it, a torn part would fall through the land).
 2048 points and 8192 face corners (42 banners): past that the last are left out whole. `gpu/rocks.ts` draws them with
 one indexed draw after the rocks (`vsCloth`, rocks.wgsl.ts) and into the trees' shadow map (`vsClothShadow`). The
 shader dyes them red wool, with a gold band along the foot and a weave up close. Anything else put into `clothDrawn`
-(a tent, a sail, a cape) is drawn the same way.
+(a tent, a sail, a cape) is drawn the same way; one marked `canvas` (a tent's) is drawn as undyed linen.
 
 Measured (tests/physicsCloth.test.ts, tests/physicsBanners.test.ts, tests/rocksCloth.test.ts), the spawn camp's
 banner: awake, its foot hung 0.30 m downwind on average and swayed over 1.21 m in 4 s. The hero's gust from 3 m
@@ -1227,7 +1227,7 @@ Not built:
 - combat hearing that a cut tore (an arrow flies on, no sound), and telling a dead-level arrow step from a blade;
 - banners moving beyond 48 m or past the 4 nearest; banners fading in and out at 96 and 128 m; more than 42 drawn;
 - a banner hanging from its bar: it hangs from where the bar was put;
-- another dye; tents, sails and capes (cloth held other than by its top row);
+- another dye; sails and capes (tents are built: see Tents);
 - banners moving in fly mode (no physics runs there).
 
 shortcuts in the code: the others are not told of a tear; a banner taken down comes back whole; the wind's clock; a
@@ -1872,6 +1872,49 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
   others are not told of its rocking, and their heroes' weight does not tip it. It cannot topple or be knocked off its
   hill: its pin holds.
 
+## Tents
+
+- Where: most camps have a tent 5.5 m from their fire (`tentOf`, `TENT`, props.ts): its ridge 2.4 m long, its foot
+  2.4 m wide, its ridge 1.72 m over its highest corner (sides 2.1 m from ridge to peg). Its yaw and the first of the
+  8 ways round the fire it tries are hashed. A way is taken where its four corners are dry (0.3 m over any water) and
+  within 0.3 m of each other in height, and it is clear of the camp's ring crates, standard (2.5 m), wagon (4.5 m),
+  watchtower and wall (5 m), and by 1 m of trees, the seed's boulders and ruins. 14 of the 25 camps within 1.5 km of
+  the spawn camp have one.
+- What: two poles at the ridge's ends and a ridge pole across their tops (kind 8, props: too big to break or take),
+  each pinned where it stands by a hinge with no play, as the standard's. Named `cellName(TENT, cell x)`, iz = the
+  cell's z × 8 (+ 4 for the spawn camp) + 0 and 1 for the poles, 2 for the ridge pole.
+- Its cloth: one of the engine's soft bodies, as a banner's, 9 × 15 points 0.3 m apart (224 faces, 27 g a point),
+  laid over the ridge and down both sides to pegs 3 cm over the land (`tentCloth`, banners.ts). Its ridge row and both
+  bottom rows are held (`addCloth` takes a shape and which points are held). `Banners` hangs it, blows it, cuts it and
+  draws it as a banner, and it counts among the 4 nearest that are awake. It is drawn as undyed canvas (`clothDrawn`'s
+  `canvas`, rocks.wgsl.ts).
+- Measured, the tests (`tests/physicsTents.test.ts`): a sheet of 5 × 9 points laid flat and held along two edges kept
+  them 0.0000 m from where they were held, its middle sagging 0.10 m in 3 s. The tent nearest the spawn camp, 5 s in
+  play: its poles moved 0.0000 m, its ridge 1.72 m over its highest corner, each side's middle 0.01 and 0.09 m off the
+  line from ridge to peg. A tent whose side faces the wind: a side's middle moved through 0.058 m in 3 s. A blade's
+  stroke along a side, chest high, cut 39 of its 224 faces, and 2 s on its ridge was still 1.72 m up. In the game
+  (headless Chrome, the tent nearest the spawn camp, 326 m from it): 3 of 3 poles in play, its cloth hung and awake,
+  224 faces, its ridge 1.72 m over its highest corner. Three blade strokes at its side cut 32 and 39 faces (two runs);
+  it still stood, ridge 1.72 m, 3 poles in play. No page errors.
+- Rulings:
+  - Ruling: its yaw is hashed, not along the wind. Laid along the wind its sides were edge-on to it and the wind test's
+    side moved under its 0.01 m bar. Cost: a tent whose hashed yaw falls along the wind barely stirs (how many do: not counted).
+  - Ruling: its ridge and pegged rows are held where they were hung; it is not laid loose over the ridge pole. The cloth
+    does not stretch (the test's sheet sagged 0.10 m), so laid taut from ridge to peg it keeps its pitch. Cost: knocking
+    the poles cannot drop it (they are pinned anyway), and a slit side hangs from the ridge rather than sliding off it.
+  - Ruling: it shares the banners' wake budget (the 4 nearest within 48 m). Cost: at a camp its banner and its tent
+    are 2 of the 4.
+  - Ruling: 135 points, 0.3 m apart. Cost: +54 µs a frame awake (138 vs 84) and +89 µs slit (172 vs 83). Fewer points
+    were not tried.
+  - Ruling: a way round the fire is checked against the camp's other features last, and they are worked out once (its
+    tower and wall take milliseconds): a tent is found in 7.70 ms on average and 16.4 ms at the worst of 60 camps, once
+    a camp (9.83 and 21.0 ms checked first on each try).
+- Cost: +54 µs a frame while a tent is awake, +89 µs once slit (the tent nearest the spawn camp, the hero 5 m from it,
+  the same session with and without tents, warm medians of 6 runs each, both orders).
+- Limits: the others are not told of a slit; a tent taken down (beyond 128 m) comes back whole; its cloth meets no land
+  between its held rows and no ridge pole (it is held over it); the hero walking under its ridge pole (1.68 m up) was
+  not tried; no way in, and nothing inside.
+
 ## Ice
 
 Frozen water is land to the engine, and its top (the ice) is the ground. `groundSurface` and `groundAt` (world.ts)
@@ -2261,7 +2304,7 @@ Design of the solids: `docs/superpowers/specs/2026-11-15-ragdoll-solids-design.m
 ## Names
 
 What the game and the other players share of an object is its name (tier, ix, iz). A feature built one to a cell (a
-ruin's gate, portcullis, drawbridge and plate, a camp's standard or wall, a river's raft, a lake's sail raft, a tree's rope swing, a hilltop's rocking stone, a water wheel, lift, rope bridge, zipline or hoist in
+ruin's gate, portcullis, drawbridge and plate, a camp's standard, wall or tent, a river's raft, a lake's sail raft, a tree's rope swing, a hilltop's rocking stone, a water wheel, lift, rope bridge, zipline or hoist in
 its 256 m cell) takes ix = its range's start + `CELL0` + the cell's x (`cellName`, props.ts; `CELL0` = 4096), so a cell
 west of x = 0 is named inside its range as one east of it is. Until 2026-11-30 it was the range's start + the cell's x:
 a cell west of 0 fell into the range before it, and none of these were put there. Watchtowers and log traps had their

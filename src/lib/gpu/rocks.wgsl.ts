@@ -303,7 +303,8 @@ fn vsRock(@builtin(instance_index) ii: u32, @location(0) pos: vec3f, @location(1
 }
 
 // A banner's points (rocks.ts drawCloth: rocks/field.ts packRocks, chunk-local x and z), no instance: a prop of
-// fsRock's marked cloth (attr.w -2), lit on whichever face looks at the eye, (u, v) across and down it in loc.
+// fsRock's marked cloth (attr.w -2), lit on whichever face looks at the eye, (u, v) across and down it in loc, and in
+// loc.z 1 for canvas (a tent's), 0 for dyed wool.
 @vertex
 fn vsCloth(@location(0) pos: vec3f, @location(1) nrm: vec4f, @location(2) uv: vec4f) -> RkOut {
   var o: RkOut;
@@ -314,7 +315,7 @@ fn vsCloth(@location(0) pos: vec3f, @location(1) nrm: vec4f, @location(2) uv: ve
   o.n = select(vec3f(0.0, 1.0, 0.0), nrm.xyz, dot(nrm.xyz, nrm.xyz) > 1e-4);
   o.c = vec4u(0u);
   o.attr = vec4f(1.0, 1.0, 1.0, -2.0);
-  o.loc = vec3f(uv.xy, 0.0);
+  o.loc = vec3f(uv.xy, uv.z);
   o.nl = o.n;
   o.q = vec4f(0.0, 0.0, 0.0, 1.0);
   return o;
@@ -385,12 +386,12 @@ fn fsRock(i: RkOut) -> @location(0) vec4f {
       let weave = 1.0 + 0.06 * sin(i.loc.x * 140.0) * sin(i.loc.y * 140.0) * (1.0 - smoothstep(1.5, 6.0, dist));
       albedo = vec3f(0.36, 0.32, 0.23) * (0.9 + 0.2 * tv) * weave;
     } else if (i.attr.w < -1.5) {
-      // cloth: dyed wool, a gold band along its foot, its weave across (u) and down (v) it (gone with distance)
-      // shortcut: every cloth is the banners' red; carry a dye in the vertex's two free attr bytes when tents or sails need their own
+      // cloth: dyed wool, a gold band along its foot, its weave across (u) and down (v) it (gone with distance); or a
+      // tent's canvas (loc.z 1), the sail's undyed linen, unhemmed
       let v = i.loc.y;
       let hem = smoothstep(0.84, 0.86, v) - smoothstep(0.93, 0.95, v);
       let weave = 1.0 + 0.07 * sin(i.loc.x * 160.0) * sin(v * 300.0) * (1.0 - smoothstep(1.5, 6.0, dist));
-      albedo = mix(vec3f(0.33, 0.035, 0.03), vec3f(0.55, 0.38, 0.09), hem) * weave;
+      albedo = select(mix(vec3f(0.33, 0.035, 0.03), vec3f(0.55, 0.38, 0.09), hem), vec3f(0.36, 0.32, 0.23) * (0.9 + 0.2 * tv), i.loc.z > 0.5) * weave;
     } else if (i.attr.w < -0.5) {
       // hemp: straw brown, its strands' twist a helix round its own y (gone where it is a thread across the screen)
       let tw = sin(3.0 * atan2(i.nl.z, i.nl.x + 1e-4) + i.loc.y * 250.0);

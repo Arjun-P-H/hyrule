@@ -95,6 +95,8 @@ type Cloth = {
   nx: number; ny: number; s: number; ax: number; ay: number; az: number; ux: number; uz: number;
   tri: Int32Array; live: Uint8Array; faces: number[]; hang: ClothPart | null; loose: ClothPart | null;
   prev: Float64Array; cur: Float64Array;
+  /** Each point's place about the anchor as hung (x, y, z), and whether it is held there (1). */
+  rest: Float32Array; pin: Uint8Array;
 };
 /** A soft ball (addBall): its body, its points' base in the engine's heap and how many, where it was made (its body's
  *  frame), its faces, its points at the last two steps (world m). */
@@ -1341,24 +1343,29 @@ export class PhysicsWorld {
 
   /**
    * Hangs a banner of nx × ny points s apart (m) by its top row, which runs from (x, y, z) along the unit vector
-   * (ux, 0, uz) and is held there; the rest hangs straight down from it. Returns its handle.
+   * (ux, 0, uz) and is held there; the rest hangs straight down from it. Or in a shape of its own: `shape` each point's
+   * place about (x, y, z) (3 numbers a point, row by row), `held` 1 for each point held there (a tent's ridge and
+   * pegs). Returns its handle.
    * shortcut: a hanging banner goes through the land, a ruin's pillar and other banners (actors and moving bodies hold
    * it back); meeting the land costs about four times the step (≈55 µs a banner, measured), add a CLOTH–STATIC pair if
    * banners must drape on it.
    */
-  addCloth(nx: number, ny: number, s: number, x: number, y: number, z: number, ux: number, uz: number): number {
+  addCloth(nx: number, ny: number, s: number, x: number, y: number, z: number, ux: number, uz: number, shape?: Float32Array, held?: Uint8Array): number {
     const tri = new Int32Array((nx - 1) * (ny - 1) * 6), cur = new Float64Array(nx * ny * 3);
+    const rest = shape ?? new Float32Array(nx * ny * 3), pin = held ?? new Uint8Array(nx * ny);
     for (let j = 0, t = 0; j + 1 < ny; j++) for (let k = 0; k + 1 < nx; k++, t += 6) {
       const a = j * nx + k, b = a + 1, c = a + nx, d = c + 1;
       tri[t] = a; tri[t + 1] = c; tri[t + 2] = b; tri[t + 3] = b; tri[t + 4] = c; tri[t + 5] = d;
     }
     for (let j = 0; j < ny; j++) for (let k = 0; k < nx; k++) {
       const o = 3 * (j * nx + k);
-      cur[o] = x + k * s * ux; cur[o + 1] = y - j * s; cur[o + 2] = z + k * s * uz;
+      if (!shape) { rest[o] = k * s * ux; rest[o + 1] = -j * s; rest[o + 2] = k * s * uz; }
+      if (!held) pin[j * nx + k] = j === 0 ? 1 : 0;
+      cur[o] = x + rest[o]; cur[o + 1] = y + rest[o + 1]; cur[o + 2] = z + rest[o + 2];
     }
     const n = tri.length / 3, cl: Cloth = {
       nx, ny, s, ax: x, ay: y, az: z, ux, uz, tri, live: new Uint8Array(n).fill(1), faces: Array.from(tri),
-      hang: null, loose: null, prev: cur.slice(), cur,
+      hang: null, loose: null, prev: cur.slice(), cur, rest, pin,
     };
     cl.hang = this.clothPart(cl, Array.from({ length: n }, (_, f) => f), false, null, true);
     const c = this.clothSpare.pop() ?? this.cloths.length;
@@ -1386,7 +1393,7 @@ export class PhysicsWorld {
   clothWind(c: number, wx: number, wy: number, wz: number): void {
     const cl = this.cloths[c], part = cl?.hang;
     if (!cl || !part || !part.body.IsActive()) return;
-    const F = this.J.HEAPF32, { tri, pts, base } = part, top = cl.nx;
+    const F = this.J.HEAPF32, { tri, pts, base } = part, pin = cl.pin;
     // a face's drag, drag · area · (n̂·rel) · |rel| along n̂, a third to each of its points, each of weight density · s²
     // (shortcut: the rim's points weigh as much as the middle's, and are blown a little harder for it)
     const k = CLOTH.drag * PHYS.dt / (6 * CLOTH.density * cl.s * cl.s);
@@ -1400,10 +1407,10 @@ export class PhysicsWorld {
       const rx = wx - (F[a + V] + F[b + V] + F[d + V]) / 3, ry = wy - (F[a + V + 1] + F[b + V + 1] + F[d + V + 1]) / 3;
       const rz = wz - (F[a + V + 2] + F[b + V + 2] + F[d + V + 2]) / 3;
       const g = k * (nx * rx + ny * ry + nz * rz) * Math.hypot(rx, ry, rz) / n;
-      // (never the top row's: a held point moves by its velocity)
-      if (pts[tri[f]] >= top) { F[a + V] += g * nx; F[a + V + 1] += g * ny; F[a + V + 2] += g * nz; }
-      if (pts[tri[f + 1]] >= top) { F[b + V] += g * nx; F[b + V + 1] += g * ny; F[b + V + 2] += g * nz; }
-      if (pts[tri[f + 2]] >= top) { F[d + V] += g * nx; F[d + V + 1] += g * ny; F[d + V + 2] += g * nz; }
+      // (never a held point's: a held point moves by its velocity)
+      if (!pin[pts[tri[f]]]) { F[a + V] += g * nx; F[a + V + 1] += g * ny; F[a + V + 2] += g * nz; }
+      if (!pin[pts[tri[f + 1]]]) { F[b + V] += g * nx; F[b + V + 1] += g * ny; F[b + V + 2] += g * nz; }
+      if (!pin[pts[tri[f + 2]]]) { F[d + V] += g * nx; F[d + V + 1] += g * ny; F[d + V + 2] += g * nz; }
     }
   }
 
@@ -1484,7 +1491,7 @@ export class PhysicsWorld {
       for (let e = 1; e < 3; e++) { const b = find(tri[3 * f + e]); if (b !== a) root[b] = a; }
     }
     const held = new Uint8Array(np);
-    for (let k = 0; k < cl.nx; k++) held[find(k)] = 1;
+    for (let p = 0; p < np; p++) if (cl.pin[p]) held[find(p)] = 1;
     const hang: number[] = [], loose: number[] = [];
     cl.faces = [];
     for (let f = 0; f < nf; f++) if (live[f]) {
@@ -1498,7 +1505,7 @@ export class PhysicsWorld {
     // shortcut: a new part's bounds are its points at rest until its first step, so it may miss a body for that step
     const state = new Float64Array(np * 6);
     this.clothSave(oldHang, state); this.clothSave(oldLoose, state);
-    for (let p = cl.nx; p < np; p++) if (torn[p]) { state[6 * p + 3] += tx; state[6 * p + 4] += ty; state[6 * p + 5] += tz; }
+    for (let p = 0; p < np; p++) if (torn[p] && !cl.pin[p]) { state[6 * p + 3] += tx; state[6 * p + 4] += ty; state[6 * p + 5] += tz; }
     if (!same(oldHang, hang)) { cl.hang = this.clothPart(cl, hang, false, state, oldHang ? oldHang.body.IsActive() : true); this.dropClothPart(oldHang); }
     if (!same(oldLoose, loose)) { cl.loose = this.clothPart(cl, loose, true, state, true); this.dropClothPart(oldLoose); }
   }
@@ -1779,9 +1786,8 @@ export class PhysicsWorld {
     // (the shared settings are counted references, freed with the body: never destroyed here)
     const ss = new J.SoftBodySharedSettings(), v = new J.SoftBodySharedSettingsVertex();
     for (const p of pts) {
-      const k = p % nx, j = (p - k) / nx;
-      v.mPosition.x = k * s * cl.ux; v.mPosition.y = -j * s; v.mPosition.z = k * s * cl.uz;
-      v.mInvMass = j === 0 ? 0 : 1 / (CLOTH.density * s * s);
+      v.mPosition.x = cl.rest[3 * p]; v.mPosition.y = cl.rest[3 * p + 1]; v.mPosition.z = cl.rest[3 * p + 2];
+      v.mInvMass = cl.pin[p] ? 0 : 1 / (CLOTH.density * s * s);
       ss.mVertices.push_back(v);
     }
     J.destroy(v);

@@ -447,6 +447,66 @@ const SAIL_SPREAD = [-Math.PI / 4, 0, Math.PI / 4] as const;
  * Its foot hangs `lift` m over the summit, held by its pin (RockBodies), clear of the height field's point there.
  */
 export const LOGAN = { from: SAIL.to, to: SAIL.to + 2 * CELL0, cell: 256, grid: 4, climb: 120, ring: 15, rise: 1.5, top: 0.3, dry: 0.3, clear: 3, camp: 40, size: [1.5, 1.8], lift: 0.02 } as const;
+/**
+ * A camp's tent (docs/PHYSICS.md, "Tents"): an A-frame `ridge` m long over ground `wide` m across, its cloth `nx`
+ * points along the ridge by `ny` across it, `side` rows `s` m apart down each slope (so `high` m tall), its ridge a
+ * hashed way, its middle `far` m from the fire: the first of `tries` ways round (from a hashed one)
+ * where its four corners are dry and within `uneven` m of each other in height, and its middle is clear by `clear` m
+ * (past its corners) of trees, the seed's boulders and ruins, `crate` m of its ring objects, `wagon` m of its wagon,
+ * `standard` m of its standard's pole and `tower` m of its watchtower or wall. A pole `pole` m thick at each end and a
+ * ridge pole across their tops, each pinned where it stands; its cloth (Banners) laid over the ridge pole and pegged
+ * along its two bottom edges. Named (cellName(TENT, the camp's cell x), its cell z · 8, + 4 for the spawn camp's, + 0
+ * and 1 its poles, 2 its ridge pole). Size 0.9: too big to break or take.
+ */
+export const TENT = {
+  from: LOGAN.to, to: LOGAN.to + 2 * CELL0, far: 5.5, tries: 8, nx: 9, ny: 15, side: 7, s: 0.3, ridge: 2.4, wide: 2.4, high: Math.sqrt(2.1 ** 2 - 1.2 ** 2),
+  pole: 0.08, uneven: 0.3, clear: 1, crate: 3, wagon: 4.5, standard: 2.5, tower: 5, size: 0.9,
+} as const;
+/** Where a tent stands: its middle (x, z) on the land, its highest corner's land, the way its ridge runs (ux, uz, a unit vector). */
+export type TentSite = { x: number; z: number; land: number; ux: number; uz: number };
+const TENTS_SEEN = new Map<string, TentSite | null>();
+
+/** Camp c's tent (see TENT), or null; worked out once a camp. */
+export function tentOf(c: Camp, seed: number): TentSite | null {
+  const key = `${seed},${Math.floor(c.x / FOE.campCell)},${Math.floor(c.z / FOE.campCell)},${c.key === -1}`;
+  let t = TENTS_SEEN.get(key);
+  if (t === undefined) TENTS_SEEN.set(key, t = tentSite(c, seed));
+  return t;
+}
+
+function tentSite(c: Camp, seed: number): TentSite | null {
+  const T = TENT, cx = Math.floor(c.x / FOE.campCell), cz = Math.floor(c.z / FOE.campCell) * 2 + (c.key === -1 ? 1 : 0), reach = Math.hypot(T.ridge, T.wide) / 2;
+  const a0 = 2 * Math.PI * hash01(cx, cz, seed + 23110), yaw = 2 * Math.PI * hash01(cx, cz, seed + 23111), ux = Math.cos(yaw), uz = Math.sin(yaw);
+  // (what else the camp holds, worked out once and only for a way clear of the rest: its tower and wall cost milliseconds)
+  let held: Array<[number, number, number]> | null = null;
+  ways: for (let k = 0; k < T.tries; k++) {
+    const a = a0 + (k * 2 * Math.PI) / T.tries, x = c.x + Math.cos(a) * T.far, z = c.z + Math.sin(a) * T.far;
+    let land = -Infinity, low = Infinity;
+    for (const [p, q] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const px = x + (ux * p * T.ridge - uz * q * T.wide) / 2, pz = z + (uz * p * T.ridge + ux * q * T.wide) / 2, e = elevation(px, pz, seed, 0);
+      if (e < waterLevel(px, pz, seed) + 0.3) continue ways;
+      land = Math.max(land, e); low = Math.min(low, e);
+    }
+    if (land - low > T.uneven) continue;
+    const off = (px: number, pz: number) => Math.hypot(px - x, pz - z);
+    for (let m = 0; m < 4; m++) { const [rx, rz] = ringAt(c, m, seed); if (off(rx, rz) < T.crate) continue ways; }
+    const blocks = (r: { x: number; z: number; r: number }) => off(r.x, r.z) < r.r + reach + T.clear;
+    if (trunksNear(x, z, seed, TRUNKS, false).some(blocks) || laidRocksNear(x, z, seed, LAID).some(blocks)) continue;
+    if ((ruinSiteAt(x, z, seed)?.boxes ?? []).some((r) => { const [u, v] = toBoxLocal(r, x, z); return Math.abs(u) < r.hx + reach + T.clear && Math.abs(v) < r.hz + reach + T.clear; })) continue;
+    if (!held) {
+      const st = standardOf(c, seed), wg = wagonOf(c, seed), tw = towerOf(c, seed), wa = wallOf(c, seed);
+      held = [];
+      if (st) held.push([st.px, st.pz, T.standard]);
+      if (wg) held.push([wg.x, wg.z, T.wagon]);
+      if (tw) held.push([tw.x, tw.z, T.tower]);
+      if (wa) held.push([wa.x, wa.z, T.tower]);
+    }
+    if (held.some(([hx, hz, r]) => off(hx, hz) < r)) continue;
+    return { x, z, land, ux, uz };
+  }
+  return null;
+}
+
 /** Where a rocking stone stands: on the summit (x, z), the land `land` high there; its size. */
 export type LoganSite = { x: number; z: number; land: number; size: number };
 const ROUND8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const, CAMPS: Camp[] = [];
@@ -665,6 +725,7 @@ export class Props {
       // (its watchtower: the spawn camp's key is −1, a camp's west of x = 0 is below 0 too)
       if (ix >= -32768 && ix < 32768 && this.towerAt(ix, cz, c.key === -1)) for (let k = 0; k < 13; k++) this.make(TOWER.from + 32768 + ix, cz * 32 + (c.key === -1 ? 16 : 0) + k, true);
       if (ix >= -CELL0 && ix < CELL0 && this.wallAt(ix, cz, c.key === -1)) for (let k = 0; k < WALL.blocks; k++) this.make(cellName(WALL, ix), cz * 128 + (c.key === -1 ? 64 : 0) + k, true);
+      if (ix >= -CELL0 && ix < CELL0 && tentOf(c, this.seed)) for (let k = 0; k < 3; k++) this.make(cellName(TENT, ix), cz * 8 + (c.key === -1 ? 4 : 0) + k, true);
     }
     for (const r of ruinSitesNear(x, z, PROPS.in + 16, this.seed, 4)) {
       const ix = cellName(GATE, Math.floor(r.x / RUINS.cell)), iz = Math.floor(r.z / RUINS.cell) * 2;
@@ -765,6 +826,7 @@ export class Props {
     if (ix < SWING.to) return this.swingPart(ix, iz, out);
     if (ix < SAIL.to) return this.raftPart(ix, iz, out);
     if (ix < LOGAN.to) return this.loganStone(ix, iz, out);
+    if (ix < TENT.to) return this.tentPart(ix, iz, out);
     if (ix >= HOIST.from) return this.hoistPart(ix, iz, out);
     if (ix >= ZIP.from) return this.zipPart(ix, iz, out);
     if (ix >= ROPE.from) return this.plank(ix, iz, out);
@@ -1194,6 +1256,26 @@ export class Props {
     this.swings.set(b, r);
     this.tie?.(r);
     return { b, out, at: [s.x, s.z] };
+  }
+
+  /** Part k of the tent named (ix, iz) (see TENT), or null: 0 and 1 its poles (at its ridge's start and end), 2 its ridge pole, each pinned where it stands. */
+  private tentPart(ix: number, iz: number, out: boolean): Known | null {
+    const T = TENT, cx = cellOf(T, ix), cz = Math.floor(iz / 8), n = iz - 8 * cz, k = n & 3, seed = this.seed;
+    const camp = n < 4 ? campInCell(cx, cz, seed) : spawnCamp(seed);
+    if (k > 2 || !camp || Math.floor(camp.x / FOE.campCell) !== cx || Math.floor(camp.z / FOE.campCell) !== cz) return null;
+    const t = tentOf(camp, seed);
+    if (!t) return null;
+    // (the ridge pole's top just under the cloth's ridge, which lies `high` over the highest corner: its points are 3 cm round, world.ts CLOTH)
+    const top = t.land + T.high - 0.04, yaw = Math.atan2(-t.uz, t.ux), e = k === 0 ? -T.ridge / 2 : T.ridge / 2;
+    const x = k === 2 ? t.x : t.x + t.ux * e, z = k === 2 ? t.z : t.z + t.uz * e, foot = elevation(x, z, seed, 0), tall = top - T.pole - foot;
+    const [w, h] = k === 2 ? [T.ridge + 0.2, T.pole] : [T.pole, tall];
+    const b = looseBody(PROP_TIER, ix, iz, 8, T.size, Math.floor(hash01(ix, iz, seed + 23002) * 2 ** 32), w / T.size, h / T.size, T.pole / T.size);
+    b.qy = Math.sin(yaw / 2); b.qw = Math.cos(yaw / 2);
+    b.x = x; b.z = z; b.y = k === 2 ? top - T.pole / 2 : foot + tall / 2;
+    movedRock(b);
+    // (pinned where it stands, a hinge with no play, as the standard's)
+    this.pin?.(b, { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: -0.001, hi: 0.001, q0: [0, b.qy, 0, b.qw] });
+    return { b, out };
   }
 
   /** The rocking stone named (ix, iz) (see LOGAN), or null: upright over its summit, its foot's bottom `lift` over the land. */
