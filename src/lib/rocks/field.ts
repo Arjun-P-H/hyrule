@@ -360,7 +360,26 @@ function buildShape(b: RockBody): Shape {
       }
     }
   }
+  if (b.kind === MINECART) fillTub(h, gn, gm);
   return { x0, z0, cell, n: gn, m: gm, h, lo, top, base };
+}
+
+const MINECART = ROCK_KINDS.indexOf('minecart');
+/** An open tub's field raised inside to its rim (each node to the least of the highest along its row and column either
+ *  side of it): walked into, it is a wall, not a step down into it. */
+function fillTub(h: Float32Array, n: number, m: number): void {
+  const f = new Float32Array(h.length).fill(Infinity);
+  for (let j = 0; j < m; j++) {
+    let a = -Infinity, b = -Infinity;
+    for (let i = 0; i < n; i++) { a = Math.max(a, h[i + j * n]); f[i + j * n] = Math.min(f[i + j * n], a); }
+    for (let i = n - 1; i >= 0; i--) { b = Math.max(b, h[i + j * n]); f[i + j * n] = Math.min(f[i + j * n], b); }
+  }
+  for (let i = 0; i < n; i++) {
+    let a = -Infinity, b = -Infinity;
+    for (let j = 0; j < m; j++) { a = Math.max(a, h[i + j * n]); f[i + j * n] = Math.min(f[i + j * n], a); }
+    for (let j = m - 1; j >= 0; j--) { b = Math.max(b, h[i + j * n]); f[i + j * n] = Math.min(f[i + j * n], b); }
+  }
+  for (let k = 0; k < h.length; k++) h[k] = Math.max(h[k], f[k]);
 }
 
 function shapeOf(b: RockBody): Shape {

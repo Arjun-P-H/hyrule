@@ -20,6 +20,10 @@
 import type Jolt from 'jolt-physics/wasm-compat';
 import { lastIce, surfaceAt } from '../terrainMath';
 import { EARTH, GROUND } from './ground';
+import { railAt, railNear } from './rails';
+
+/** railAt()'s out for a track's path joint. */
+const RAIL_AT = new Float64Array(6);
 
 export type JoltModule = typeof Jolt;
 
@@ -1168,6 +1172,34 @@ export class PhysicsWorld {
     st.mPath = path;
     st.mPathFraction = near(p.GetX() - (x1 - this.ox), p.GetY() - (y1 - this.oy), p.GetZ() - (z1 - this.oz));
     // (where it starts on its post: the path is in the post's frame)
+    this.v.Set(x1 - this.ox - q.GetX(), y1 - this.oy - q.GetY(), z1 - this.oz - q.GetZ()); st.mPathPosition = this.v;
+    st.mRotationConstraintType = J.EPathRotationConstraintType_ConstrainToPath;
+    st.mMaxFrictionForce = friction;
+    return this.constrain(st, -1, b, undefined, post);
+  }
+
+  /**
+   * A body held to a track (docs/PHYSICS.md, "Mine carts"): the engine's path joint on the curve through `pts`
+   * (rails.ts), the body's own x along it, its z level across it, its y up from it, its point there the curve's where
+   * the body's middle is nearest it; rubbing along it at `friction` N; it stops at the curve's ends. Returns its handle.
+   */
+  joinRail(b: number, pts: ArrayLike<number>, friction = 0): number {
+    const J = this.J, n = pts.length / 3, x1 = pts[0], y1 = pts[1], z1 = pts[2], R = RAIL_AT;
+    const path = new J.PathConstraintPathJS(), at = (p: number) => J.wrapPointer(p, J.Vec3);
+    path.GetPathMaxFraction = () => n - 1;
+    // (the path is from its first point, in the post's frame: the post is moved with the origin)
+    path.GetClosestPoint = (p: number, hint: number) => { const v = at(p); return railNear(pts, v.GetX() + x1, v.GetY() + y1, v.GetZ() + z1, hint); };
+    path.GetPointOnPath = (t: number, pos: number, tan: number, nrm: number, bin: number) => {
+      railAt(pts, t, R);
+      const tx = R[3], ty = R[4], tz = R[5], h = Math.hypot(tx, tz), ux = -tz / h, uz = tx / h;
+      at(pos).Set(R[0] - x1, R[1] - y1, R[2] - z1);
+      at(tan).Set(tx, ty, tz);
+      at(nrm).Set(-uz * ty, uz * tx - ux * tz, ux * ty);
+      at(bin).Set(ux, 0, uz);
+    };
+    const st = new J.PathConstraintSettings(), p = this.bodies[b]!.GetPosition(), post = this.post(b), q = this.bodies[post]!.GetPosition();
+    st.mPath = path;
+    st.mPathFraction = railNear(pts, p.GetX() + this.ox, p.GetY() + this.oy, p.GetZ() + this.oz);
     this.v.Set(x1 - this.ox - q.GetX(), y1 - this.oy - q.GetY(), z1 - this.oz - q.GetZ()); st.mPathPosition = this.v;
     st.mRotationConstraintType = J.EPathRotationConstraintType_ConstrainToPath;
     st.mMaxFrictionForce = friction;

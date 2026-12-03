@@ -5,11 +5,11 @@ import { dropRock, freeRocks, resetRocks, type RockBody } from '../src/lib/rocks
 import { PROP_TIER } from '../src/lib/rocks/tiers';
 import { elevation, surfaceAt } from '../src/lib/terrainMath';
 import { worldOf, worldSeed } from '../src/lib/world';
-import { DRAW, MILL, PROPS, Props, STANDARD, TOWER } from '../src/lib/physics/props';
+import { DRAW, PROPS, Props, RAIL, STANDARD, TOWER } from '../src/lib/physics/props';
 
 const camp = spawnCamp(SEED)!;
-/** The crates and barrels in play (not a camp standard's pole and bar: physicsBanners.test.ts has those; nor the parts of the features named in the ranges from TOWER's to MILL's, a watchtower's to a mill's: the spawn camp has a rockslide). */
-const props = () => freeRocks().filter((b) => b.tier === PROP_TIER && (b.ix < STANDARD.from || b.ix >= DRAW.from) && (b.ix < TOWER.from || b.ix >= MILL.to));
+/** The crates and barrels in play (not a camp standard's pole and bar: physicsBanners.test.ts has those; nor the parts of the features named in the ranges from TOWER's to RAIL's, a watchtower's to a mine cart's: the spawn camp has a rockslide). */
+const props = () => freeRocks().filter((b) => b.tier === PROP_TIER && (b.ix < STANDARD.from || b.ix >= DRAW.from) && (b.ix < TOWER.from || b.ix >= RAIL.to));
 beforeEach(() => resetRocks());
 
 test('the spawn has a camp (the tests below stand on it)', () => { expect(camp).not.toBeNull(); });

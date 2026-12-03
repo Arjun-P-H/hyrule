@@ -920,6 +920,105 @@ Not built: other players told of a shut gate (each player's own sluice: two woul
 millstone grinding anything; the gate holding back floaters; a drawn axle between the posts and the wheel (the
 wheel's iron hub reaches its faces, the posts stand 0.05 m off them).
 
+## Mine carts
+
+The engine's path joint on a curve (`PhysicsWorld`):
+
+- `joinRail(b, pts, friction = 0)`: body b held to the curve through `pts` (x, y, z, flat), a Catmull-Rom spline
+  through every point (rails.ts: `railAt(pts, t, out)` its point and unit way at t, 0 at the first point to n − 1 at
+  the last; `railNear(pts, x, y, z, hint)` the nearest t, about the hint's pieces, every piece if that is over a metre
+  off). Its own x along the curve, its z level across it, its y up from it (`EPathRotationConstraintType_ConstrainToPath`;
+  `railTurn` that turn); its point on the curve the curve's where its middle is nearest it; rubbing along it at
+  `friction` N; it stops at either end (the path is not looped).
+
+- Where: in 15 % of 256 m cells (`RAIL.share`), one at most, a track where a walk climbs from a place of a 4 × 4 look
+  (dry, no steeper than 0.35, no gentler than 0.03), the first that goes far enough (`trackAt`, `RAIL`, props.ts):
+  2 m (level) at a time, each step's way within 10° of the last's (the first: as far off the land's way up as makes it
+  0.05 steep, either side), of five ways (straight on, ±5°, ±10°) the one whose middle rises nearest 0.05 whose rails'
+  tops rise 0.03 to 0.08; on land dry by 0.3 m across it (±0.6 m), rising across it no more than 0.15 m over its
+  middle, clear by 1 m of trees, the seed's boulders and ruins' stones, 8 m inside its cell; 12 to 20 steps (24 to 40
+  m), rising 1 m or more; its every point 6 m outside a ruin's footprint, 25 m from a camp's fire and 15 m from the
+  cell's water wheel, rocking stone, rope swing, zipline, counterweight lift, ferry cable, rope bridge and raft stake.
+  41 tracks in the 25 × 25 cells east of x = 0 about z = 0. Its rails' tops 0.15 m over the land across it at its
+  highest, 0.61 m apart (the cart's wheels').
+- What: its cart (kind `minecart`: an open wooden tub 1.1 × 0.77 m in its own measure banded in iron at its rim, on
+  two iron axle blocks and four iron wheels; size 0.95, so 1.05 × 0.73 m; 247 kg at 500 kg/m³ of its hull) runs its
+  middle 0.42 m over the rails' tops (its wheels' foot) along the curve through them (`joinRail`, rubbing at 20 N),
+  starting at its low end. Walked into it is pushed (as a crate: "The hero and loose objects"), let go it rolls down
+  to its low end and stops against it. The cart key within 1.3 m of either of its ends takes a rope to that end, half way up
+  (`PhysicsSession.haul`, before a wagon's pole), never shorter than 2 m (`HAUL.mine`). Drawn within 80 m of the
+  track's middle (and half its length): two iron rails (a piece a step, `chainLines`, the end pieces run on 0.6 m past
+  the ends), a sleeper (0.15 × 0.12 × 0.9 m) every 1.2 m and a stop across each end 0.55 m past it (wooden beams,
+  `piecesDrawn`). `Props` tells the session of each cart (its 9th callback); `Joints.rail(b, r)` keeps it joined while
+  it is in play, made again with it (set back on the track where it is nearest, turned along it). Named (`PROP_TIER`,
+  `cellName(RAIL, cell x)`, cell z). Too big to lift (its reach 0.64 m, past `STONE.liftMax`): pushed with the action
+  key as a camp's big crate is (`stoneClass` 3), and walked into it is pushed, not climbed (under size 1).
+- Sleep: the engine may put the cart to sleep only within 0.05 m of its low end (`PhysicsWorld.allowSleep`, each frame).
+- Measured, the tests (`tests/physicsRails.test.ts`, the track of cell (2, −2): 26 m, rising 1.60 m): left 5 s it
+  moved 0.0000 m; walked into 2.5 s at 1.5 m/s, 3.45 m up the track, and let go back to 0.000 m (3.24 m/s at most, at
+  most 0.0022 m off its curve); the walk's top at its middle 0.334 m over it (its rim 0.366; −0.168, its floor, before
+  `fillTub`); the game's hero (the combat world, frames of 0.5 to 3 engine steps) walked into it 2.5 s: 3.49 m up, its
+  feet never over the land; hauled 7.7 s from 0.9 m beside the track, 9.70 m along it, let go back to 0.000 m; a
+  hauler drifting off its line at 0.6 m/s let the rope go as it came taut (0.92 s; the cart flung to 5.30 m/s before
+  `HAUL.across`, 2.58 at 60°); put 25 m up, down to 0.000 m at 7.18 m/s at most, 0.0202 m off its curve at most; sent
+  up 1.5 m/s from every metre of the track of cell (73, 82), rolling back down 3 s on from each (before: left asleep
+  where it turned, 11.96 m up); near, 26 rail pieces and 24 sleepers drawn, far none. 41 tracks in the 25 × 25 cells.
+- Measured, the game (dev server, headless Chrome, solo; the track of cell (73, 82), 265 m from the hero's start, 40 m
+  long, rising 2.65 m): the cart in play at its low end; W held 2.5 s into it from 1.6 m below it, 3.42 m up the
+  track, the hero on the land 1.0 m from its middle; let go, back at its low end; the cart key beside its up end took
+  the rope and W held up the track: the cart followed to 7.75 m in 3.5 s, the rope slipping as the hero walked 1.70 m
+  off the track's line (the cart 3.57 m/s at most), and it coasted on to 12.71 m, turned and rolled back down; the
+  cart drawn (the rails in the tall grass); no page errors. Before the rulings below: the hero stepped down into its
+  tub, then (the tub filled) climbed onto it and over it, the cart unmoved; hauled, the cart flung to 8.7 m/s; left
+  asleep 12.9 m up the track.
+- Rulings:
+  - Ruling: a mine cart's haul rope is judged by its pull along the rails only (`keepHaul`); the rails take the part
+    across them, as a wall would. Hauled from beside the cart, the engine's rope met it going taut as ~20 times its
+    mass (the cart can only go along), 100 kN for a step, and let go at once (`HAUL.most`, 6 kN eased). Cost: a cart
+    pulled straight across its rails holds the rope however hard.
+  - Ruling: the rope slips from the hand once taut and pulling over 45° off the rails (`HAUL.across`: under 0.7 of it
+    along them). Held its length by a hauler who walks on regardless (the hero is moved by the game, not by the rope),
+    it takes the cart along the rails at the hauler's pace along the rope over the part of the rope along them, which
+    grows without end as the rope comes square to them: a hauler walking straight on beside a bend flung the cart to
+    8.7 m/s in the game, a test's drifting off at 0.6 m/s to 5.3 m/s (2.58 slipping at 60°). Cost: a hauler must keep
+    within about 1.4 m of the track's line ahead of the cart (its 2 m rope).
+  - Ruling: to the walk (rocks/field.ts, the hero's and foes' collision with rocks) its tub is solid to its rim
+    (`fillTub`: each node of its height field raised to the least of the highest either side along its row and
+    column): drawn open, its floor 0.4 m over the land was a step (under the walk's 0.5), its thin walls fell between
+    the field's nodes, and in the game the hero walked into the tub and stood in it. Cost: nothing stands in it
+    (nor would a dropped stone rest in it to the walk).
+  - Ruling: its rope is never shorter than 2 m (`HAUL.mine`; others' 0.6). Taken from beside the rails (0.9 m off,
+    0.4 m over its end), a rope the length of the reach pulls almost straight across them and the cart barely
+    follows (stuck at 7.9 m, 200 kN across). Cost: the cart trails 2 m behind.
+  - Ruling: the cart is built 1.1 times its own measure and drawn at size 0.95 (1.05 m long). At the props' 0.9 and
+    a 1 m model its reach (0.55 m) is under `STONE.liftMax` (0.62) and the hero would lift it in both hands; at 1.05
+    the hero's walk climbs it (hero/locomotion.ts pushes only props under size 1 on the ground): in the game the hero
+    walked into it, climbed onto it and over it, and the session never pushed it (the tests' hero, the same code,
+    pushed it 3.5 m: why the game's did not start to push is not known). Cost: its model's measure is not a metre, as
+    every other prop's is; a cart a little bigger than a crate.
+  - Ruling: the cart may sleep only at its low end. Turning on a gentle grade (a coast up the track spent), it stays so
+    near one place for half a second that the engine put it to sleep there, and asleep on the slope it stayed (in the
+    game 12.9 m up the track of cell (73, 82)). Cost: a cart anywhere else on its track is stepped every frame while
+    in play.
+  - Ruling: a cart joined to its track is set back on it where it is nearest, turned along it, first (`Joints.bind`),
+    as a pin is hung back on its hinge ("Gates"): made before a frame's steps it falls through them first, and the
+    engine's path joint keeps the offset it is made with.
+- Cost: +12 µs a frame with the cart at rest at its low end (57 vs 45 µs), +40 µs while it rolls the track down (74
+  vs 34), the same session at the tests' track with and without tracks (`RAIL.share` 0; warm medians of 6 runs each,
+  both orders). A cell's track is looked for once (`Props.track`, kept): 0.77 ms on average, 20.6 ms at worst, 5.2 at
+  the 95th of the 625 cells with the cell's other things found first (the other kinds' own looks, made all the same
+  by the game, `trackAt`'s `keep` asks first); from nothing 4.55 ms on average, 90 ms at worst. Its steps' dear
+  questions (dry, trees, boulders, ruins) are asked only of a way whose grade will do, and a walk is given up at its
+  first point too near the cell's other things rather than at its end: before, 7.2 ms on average and 235 ms at worst
+  from nothing, the same 41 tracks. shortcut: a cell finding none still walks every look's way (20 ms worst on top of
+  its other things); spread it over frames if a hitch shows.
+
+Not built: other players told it moved (sent as any moving prop: positions only, so theirs follow it but each
+player's own joint holds its own copy); riding it (the walk finds its tub solid: one standing on its rim was not
+checked); points or junctions; a cart's load; the cart's wheels turning (drawn fixed);
+a thud at the end stop (the engine's limit is not a contact); tracks crossing cells or meeting the next cell's things
+(each looks at its own cell's only).
+
 ## Snapping and cutting
 
 `PhysicsWorld.force(j)`: the force a joint held over the last step, in N (the engine's position lambda of the step ÷
@@ -2563,7 +2662,7 @@ Design of the solids: `docs/superpowers/specs/2026-11-15-ragdoll-solids-design.m
 ## Names
 
 What the game and the other players share of an object is its name (tier, ix, iz). A feature built one to a cell (a
-ruin's gate, portcullis, drawbridge and plate, a camp's standard, wall, tent, quintain or rockslide, a ruin's hanging cage, a river's raft or cable ferry, a lake's sail raft, a tree's rope swing, a hilltop's rocking stone, a water wheel, lift, mill, rope bridge, zipline or hoist in
+ruin's gate, portcullis, drawbridge and plate, a camp's standard, wall, tent, quintain or rockslide, a ruin's hanging cage, a river's raft or cable ferry, a lake's sail raft, a tree's rope swing, a hilltop's rocking stone, a hillside's mine cart, a water wheel, lift, mill, rope bridge, zipline or hoist in
 its 256 m cell) takes ix = its range's start + `CELL0` + the cell's x (`cellName`, props.ts; `CELL0` = 4096), so a cell
 west of x = 0 is named inside its range as one east of it is. Until 2026-11-30 it was the range's start + the cell's x:
 a cell west of 0 fell into the range before it, and none of these were put there. Watchtowers and log traps had their

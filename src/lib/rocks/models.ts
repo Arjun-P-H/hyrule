@@ -22,9 +22,10 @@
  *   cage     iron bars round a box, two to a side between its corners (made by hand: a ruin's, docs/PHYSICS.md "Hanging cages")
  *   waterwheel  paddles between two spoked rims on an iron hub (made by hand: a water wheel's, docs/PHYSICS.md "Mills")
  *   millstone   a stone drum, its top dressed in furrows round an eye (made by hand: a mill's, docs/PHYSICS.md "Mills")
+ *   minecart    an open wooden tub banded in iron on four iron wheels (made by hand: a track's, docs/PHYSICS.md "Mine carts")
  */
 
-export const ROCK_KINDS = ['boulder', 'crag', 'slab', 'tall', 'block', 'shard', 'stone', 'cluster', 'crate', 'barrel', 'ashlar', 'log', 'sail', 'logan', 'sack', 'cage', 'waterwheel', 'millstone'] as const;
+export const ROCK_KINDS = ['boulder', 'crag', 'slab', 'tall', 'block', 'shard', 'stone', 'cluster', 'crate', 'barrel', 'ashlar', 'log', 'sail', 'logan', 'sack', 'cage', 'waterwheel', 'millstone', 'minecart'] as const;
 export type RockKind = (typeof ROCK_KINDS)[number];
 export const ROCK_LODS = 3;
 /** Bytes a vertex takes: position (3 × f32), normal (4 × snorm8), attributes (4 × unorm8: occlusion, height, hollow, material: 255 stone, 0 wood, 64 canvas, 128 iron). */
@@ -119,7 +120,7 @@ type Shape = {
  */
 export const LOGAN_FOOT = { r: 0.7, y: -0.15, cap: (25 * Math.PI) / 180, smooth: 0.5 } as const;
 
-type StoneKind = Exclude<RockKind, 'cluster' | 'crate' | 'barrel' | 'ashlar' | 'log' | 'sail' | 'sack' | 'cage' | 'waterwheel' | 'millstone'>;
+type StoneKind = Exclude<RockKind, 'cluster' | 'crate' | 'barrel' | 'ashlar' | 'log' | 'sail' | 'sack' | 'cage' | 'waterwheel' | 'millstone' | 'minecart'>;
 
 const SHAPES: Record<StoneKind, Shape> = {
   boulder: { r: [1.0, 0.84, 0.95], cuts: 4, lo: 0.62, hi: 0.8, soft: 0.2, noise: [[0.9, 0.15], [2.3, 0.07]], base: 0.55, taper: 0, side: 0.2 },
@@ -270,7 +271,7 @@ function buildCluster(sub: number, seed: number): Mesh {
 }
 
 /** A crate, a barrel or a dressed stone, made by hand: every face three vertices of its own with the face's normal, no noise. */
-function buildProp(kind: 'crate' | 'barrel' | 'ashlar' | 'log' | 'sail' | 'sack' | 'cage' | 'waterwheel' | 'millstone', lod: number): Mesh {
+function buildProp(kind: 'crate' | 'barrel' | 'ashlar' | 'log' | 'sail' | 'sack' | 'cage' | 'waterwheel' | 'millstone' | 'minecart', lod: number): Mesh {
   const pos: number[] = [], nrm: number[] = [], attr: number[] = [];
   /** A triangle, wound to face `hint`, shaded by its own plane. */
   const tri = (a: V3, b: V3, c: V3, hint: V3, ao: number, mat: number) => {
@@ -287,15 +288,17 @@ function buildProp(kind: 'crate' | 'barrel' | 'ashlar' | 'log' | 'sail' | 'sack'
     }
   };
   const quad = (a: V3, b: V3, c: V3, d: V3, hint: V3, ao: number, mat: number) => { tri(a, b, c, hint, ao, mat); tri(a, c, d, hint, ao, mat); };
+  /** A box from lo to hi, iron (128), its sides a little shaded. */
+  const bar = (lo: V3, hi: V3) => {
+    const p = (i: number, j: number, k: number): V3 => [i ? hi[0] : lo[0], j ? hi[1] : lo[1], k ? hi[2] : lo[2]];
+    quad(p(0, 0, 0), p(0, 1, 0), p(0, 1, 1), p(0, 0, 1), [-1, 0, 0], 220, 128); quad(p(1, 0, 0), p(1, 1, 0), p(1, 1, 1), p(1, 0, 1), [1, 0, 0], 220, 128);
+    quad(p(0, 0, 0), p(1, 0, 0), p(1, 0, 1), p(0, 0, 1), [0, -1, 0], 200, 128); quad(p(0, 1, 0), p(1, 1, 0), p(1, 1, 1), p(0, 1, 1), [0, 1, 0], 255, 128);
+    quad(p(0, 0, 0), p(1, 0, 0), p(1, 1, 0), p(0, 1, 0), [0, 0, -1], 235, 128); quad(p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1), [0, 0, 1], 235, 128);
+  };
   if (kind === 'cage') {
-    // a unit cube's bars, iron (128), `t` thick: its 12 edges, two uprights between the corners of each side (one, then
+    // a unit cube's bars, iron, `t` thick: its 12 edges, two uprights between the corners of each side (one, then
     // none, coarser), and two bars across its top through its middle, where the chain is hooked
-    const h = 0.5, t = 0.04, bar = (lo: V3, hi: V3) => {
-      const p = (i: number, j: number, k: number): V3 => [i ? hi[0] : lo[0], j ? hi[1] : lo[1], k ? hi[2] : lo[2]];
-      quad(p(0, 0, 0), p(0, 1, 0), p(0, 1, 1), p(0, 0, 1), [-1, 0, 0], 220, 128); quad(p(1, 0, 0), p(1, 1, 0), p(1, 1, 1), p(1, 0, 1), [1, 0, 0], 220, 128);
-      quad(p(0, 0, 0), p(1, 0, 0), p(1, 0, 1), p(0, 0, 1), [0, -1, 0], 200, 128); quad(p(0, 1, 0), p(1, 1, 0), p(1, 1, 1), p(0, 1, 1), [0, 1, 0], 255, 128);
-      quad(p(0, 0, 0), p(1, 0, 0), p(1, 1, 0), p(0, 1, 0), [0, 0, -1], 235, 128); quad(p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1), [0, 0, 1], 235, 128);
-    };
+    const h = 0.5, t = 0.04;
     for (const s of [-1, 1]) for (const r of [-1, 1]) {
       bar([s * h - (s > 0 ? t : 0), -h, r * h - (r > 0 ? t : 0)], [s * h + (s < 0 ? t : 0), h, r * h + (r < 0 ? t : 0)]);
       for (const y of [-h, h - t]) { bar([-h, y, r * h - (r > 0 ? t : 0)], [h, y + t, r * h + (r < 0 ? t : 0)]); bar([r * h - (r > 0 ? t : 0), y, -h], [r * h + (r < 0 ? t : 0), y + t, h]); }
@@ -303,6 +306,40 @@ function buildProp(kind: 'crate' | 'barrel' | 'ashlar' | 'log' | 'sail' | 'sack'
     }
     bar([-h, h - t, -t / 2], [h, h, t / 2]); bar([-t / 2, h - t, -h], [t / 2, h, h]);
     return { pos: new Float32Array(pos), nrm: new Int8Array(nrm), attr: new Uint8Array(attr), count: pos.length / 3 };
+  }
+  if (kind === 'minecart') {
+    // an open tub, wood (0), its sides `t` thick flaring from its floor (y `yb`) to its rim (`yt`), banded `band` deep in
+    // iron round its rim (standing `p` proud, its outside 1 × 0.7); under it an iron axle block across at each end and
+    // four iron wheels of radius `r` (`w` wide), their foot at -0.4, within the band's width; all of it then 1.1 times
+    // as big (drawn at size 0.95: under 1, the hero's walk pushes it rather than climbing it, docs/PHYSICS.md "Mine carts")
+    const yb = -0.2, yt = 0.35, t = 0.04, p = 0.012, band = 0.06, r = 0.1, w = 0.05, ax = 0.28, az = 0.29, sides = [10, 8, 6][lod];
+    /** Corner (sx, sz)'s point at height y, `inset` m in from the band's outside (the tub 0.84 × 0.56 at its floor). */
+    const at = (sx: number, sz: number, y: number, inset: number): V3 => { const f = (y - yb) / (yt - yb); return [sx * (0.42 + 0.08 * f - inset), y, sz * (0.28 + 0.07 * f - inset)]; };
+    const C = [[1, 1], [-1, 1], [-1, -1], [1, -1]] as const;
+    for (let k = 0; k < 4; k++) {
+      const [sx, sz] = C[k], [ux, uz] = C[(k + 1) % 4], out: V3 = [sx === ux ? sx : 0, 0, sz === uz ? sz : 0], inn: V3 = [-out[0], 0, -out[2]];
+      quad(at(sx, sz, yb, p), at(ux, uz, yb, p), at(ux, uz, yt - band, p), at(sx, sz, yt - band, p), out, 240, 0);
+      quad(at(sx, sz, yb + t, p + t), at(ux, uz, yb + t, p + t), at(ux, uz, yt, p + t), at(sx, sz, yt, p + t), inn, 170, 0);
+      // (the band: its face, its foot to the wall, its top to the inner wall over the wood's top)
+      quad(at(sx, sz, yt - band, 0), at(ux, uz, yt - band, 0), at(ux, uz, yt, 0), at(sx, sz, yt, 0), out, 230, 128);
+      quad(at(sx, sz, yt - band, 0), at(ux, uz, yt - band, 0), at(ux, uz, yt - band, p), at(sx, sz, yt - band, p), [0, -1, 0], 180, 128);
+      quad(at(sx, sz, yt, 0), at(ux, uz, yt, 0), at(ux, uz, yt, p + t), at(sx, sz, yt, p + t), [0, 1, 0], 255, 128);
+    }
+    quad(at(1, 1, yb, p), at(-1, 1, yb, p), at(-1, -1, yb, p), at(1, -1, yb, p), [0, -1, 0], 160, 0);
+    quad(at(1, 1, yb + t, p + t), at(-1, 1, yb + t, p + t), at(-1, -1, yb + t, p + t), at(1, -1, yb + t, p + t), [0, 1, 0], 150, 0);
+    for (const sx of [-1, 1]) {
+      bar([sx * ax - 0.03, -0.32, -az], [sx * ax + 0.03, yb, az]);
+      for (const sz of [-1, 1]) {
+        // (a wheel about z, a point at its foot: angle 0 is straight down)
+        const z0 = sz * az - w / 2, z1 = sz * az + w / 2, rim = (k: number, z: number): V3 => { const a = (k / sides) * Math.PI * 2 - Math.PI / 2; return [sx * ax + Math.cos(a) * r, -0.3 + Math.sin(a) * r, z]; };
+        for (let k = 0; k < sides; k++) {
+          const m = ((k + 0.5) / sides) * Math.PI * 2 - Math.PI / 2;
+          quad(rim(k, z0), rim(k + 1, z0), rim(k + 1, z1), rim(k, z1), [Math.cos(m), Math.sin(m), 0], 220, 128);
+          for (const z of [z0, z1]) tri([sx * ax, -0.3, z], rim(k, z), rim(k + 1, z), [0, 0, z === z1 ? 1 : -1], 235, 128);
+        }
+      }
+    }
+    return { pos: new Float32Array(pos.map((c) => c * 1.1)), nrm: new Int8Array(nrm), attr: new Uint8Array(attr), count: pos.length / 3 };
   }
   /** A ring's point k of n at height y, r out from the axis (y). */
   const ringAt = (y: number, r: number, k: number, n: number): V3 => { const a = (k / n) * Math.PI * 2; return [Math.cos(a) * r, y, Math.sin(a) * r]; };
@@ -464,7 +501,7 @@ export function buildRockModels(): RockModels {
   const extent: RockModels['extent'] = [];
   ROCK_KINDS.forEach((kind, ki) => {
     SUBS.forEach((sub, lod) => {
-      meshes.push(kind === 'crate' || kind === 'barrel' || kind === 'ashlar' || kind === 'log' || kind === 'sail' || kind === 'sack' || kind === 'cage' || kind === 'waterwheel' || kind === 'millstone' ? buildProp(kind, lod) : kind === 'cluster' ? buildCluster(sub + (lod === 2 ? 0 : 1), ki + 1) : buildMesh(kind, sub, ki + 1));
+      meshes.push(kind === 'crate' || kind === 'barrel' || kind === 'ashlar' || kind === 'log' || kind === 'sail' || kind === 'sack' || kind === 'cage' || kind === 'waterwheel' || kind === 'millstone' || kind === 'minecart' ? buildProp(kind, lod) : kind === 'cluster' ? buildCluster(sub + (lod === 2 ? 0 : 1), ki + 1) : buildMesh(kind, sub, ki + 1));
       if (lod === 0) {
         const m = meshes[meshes.length - 1];
         let rxz = 0, ry = 0, top = -Infinity, bottom = Infinity;

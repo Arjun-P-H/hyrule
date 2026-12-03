@@ -13,7 +13,8 @@ import { addFree, dropRock, freeRocks, laidRocksNear, looseBody, movedRock, type
 import { PROP_TIER, ROCK_EXTENT } from '../rocks/tiers';
 import { LOGAN_FOOT, ROCK_KINDS } from '../rocks/models';
 import { ruinSitesNear, siteInCell, type RuinSite } from '../ruins';
-import { turned, type Cable, type Pin, type Pulley, type Rope } from './joints';
+import { turned, type Cable, type Pin, type Pulley, type Rail, type Rope } from './joints';
+import { railAt, railTurn } from './rails';
 import { WIND } from './forces';
 import { elevation, lastFlow, lastIce, lastLava, slope, surfaceAt, waterLevel } from '../terrainMath';
 import { trunkSection, trunksNear, type Trunk } from '../forest/collision';
@@ -709,6 +710,86 @@ export const MILL = {
 /** Where a wheel's mill is: its millstone's middle (sx, sy, sz), its gate's middle raised (gx, gy, gz), the gate's height (its travel). */
 export type MillSite = { sx: number; sy: number; sz: number; gx: number; gy: number; gz: number; h: number };
 
+/**
+ * A mine cart's track (docs/PHYSICS.md, "Mine carts"): `share` of the 256 m cells have one where a walk climbs from a
+ * place of a `grid` × `grid` look (dry, no steeper than `steep`), the first that goes far enough: `step` m (level) at a
+ * time, each step's way within `turn` of the last's (the first: as far off the land's way up as makes it `aim` steep),
+ * of five ways (straight on, ±`turn`/2, ±`turn`) the one whose middle rises nearest `aim` whose rails' tops rise within
+ * `grade`, on land dry by `dry` m across it (±`gauge`/2 m), rising across it no more than `raise` m over its middle,
+ * clear by `clear` m of trees, the seed's boulders and ruins' stones, `inset` m inside its cell; `steps` steps long (the
+ * least to the most), rising `rise` m or more, its every point `ruin` m outside a ruin's footprint, `camp` m from a camp's
+ * fire and `away` m from the cell's water wheel, rocking stone, rope swing, zipline, counterweight lift, ferry, rope bridge
+ * and raft's stake. Its rails' tops `bed` m over the land across it at its highest, `rails` m apart (its cart's wheels'); its cart's middle runs
+ * `ride` m over them (its wheels' foot: 0.44 of its size) along the curve through its points (rails.ts: the engine's path
+ * joint, rubbing at `rub` N, stopping at its ends); a sleeper every `every` m, drawn within `drawn` m. Named
+ * (cellName(RAIL, cell x), cell z): the cart, at its low end. Size `size` (its model 1.1 m long: 1.05 m): under 1, walked
+ * into it is pushed, not climbed (hero/locomotion.ts); too big to take (its reach 0.64 m, past STONE.liftMax).
+ */
+export const RAIL = {
+  from: MILL.to, to: MILL.to + 2 * CELL0, cell: 256, share: 0.15, grid: 4, steep: 0.35, step: 2, steps: [12, 20], turn: (10 * Math.PI) / 180, aim: 0.05,
+  grade: [0.03, 0.08], dry: 0.3, gauge: 1.2, raise: 0.15, clear: 1, inset: 8, rise: 1, ruin: 6, camp: 25, away: 15,
+  bed: 0.15, rails: 2 * 0.29 * 1.1 * 0.95, ride: 0.4 * 1.1 * 0.95, rub: 20, every: 1.2, drawn: 80, size: 0.95,
+} as const;
+const MINECART = ROCK_KINDS.indexOf('minecart'), TURNS = [0, -0.5, 0.5, -1, 1] as const, RA = new Float64Array(6);
+
+/** The track of cell (cx, cz) (see RAIL), or null; `keep(x, z)`: whether a track may pass (x, z), clear of the cell's other things. */
+// shortcut: a cell finding none walks every look's way in one frame (20.6 ms worst, its other things found), spread it over frames if a hitch shows
+function trackAt(cx: number, cz: number, seed: number, keep: (x: number, z: number) => boolean): Rail | null {
+  const R = RAIL, C = R.cell, g = R.gauge / 2, E = (x: number, z: number) => elevation(x, z, seed, 0);
+  if (hash01(cx, cz, seed + 23150) >= R.share) return null;
+  const blocks = (x: number, z: number) => (q: { x: number; z: number; r: number }) => Math.hypot(q.x - x, q.z - z) < q.r + R.clear;
+  // (the rails' top at (x, z), the land `land` there, going (fx, fz): over the land across it at its highest; NaN where a step may not be)
+  const topAt = (x: number, z: number, fx: number, fz: number, land: number): number => {
+    if (x < cx * C + R.inset || x > (cx + 1) * C - R.inset || z < cz * C + R.inset || z > (cz + 1) * C - R.inset) return NaN;
+    const hi = Math.max(land, E(x - fz * g, z + fx * g), E(x + fz * g, z - fx * g));
+    return hi - land > R.raise ? NaN : hi + R.bed;
+  };
+  // (whether (x, z) is `ruin` m outside a ruin's footprint, `camp` m from a camp's fire and `away` m from the cell's other things)
+  const away = (x: number, z: number) => keep(x, z) && !campsNear(x, z, R.camp, seed, CAMPS).length && !ruinSitesNear(x, z, 48, seed, 4).some((r) => Math.hypot(r.x - x, r.z - z) < r.radius + R.ruin);
+  // (and whether it is dry across it and clear of trees, boulders and ruins' stones: asked only of a step whose grade will
+  // do, the dear part: asked of every way first, a cell finding none took up to 235 ms)
+  const clearAt = (x: number, z: number, fx: number, fz: number, land: number): boolean => {
+    if (Math.min(land, E(x - fz * g, z + fx * g), E(x + fz * g, z - fx * g)) < waterLevel(x, z, seed) + R.dry) return false;
+    if (trunksNear(x, z, seed, TRUNKS, false).some(blocks(x, z)) || laidRocksNear(x, z, seed, LAID).some(blocks(x, z))) return false;
+    return !(ruinSiteAt(x, z, seed)?.boxes ?? []).some((q) => { const [u, v] = toBoxLocal(q, x, z); return Math.abs(u) < q.hx + R.clear && Math.abs(v) < q.hz + R.clear; });
+  };
+  for (let i = 0; i < R.grid * R.grid; i++) {
+    const x0 = (cx + ((i % R.grid) + 0.5) / R.grid) * C, z0 = (cz + (Math.floor(i / R.grid) + 0.5) / R.grid) * C, l0 = E(x0, z0);
+    // (the land's way up over a metre either side; set off as far off it as climbs `aim`, either side, or straight up it)
+    const gx = (E(x0 + 1, z0) - E(x0 - 1, z0)) / 2, gz = (E(x0, z0 + 1) - E(x0, z0 - 1)) / 2, sl = Math.hypot(gx, gz);
+    if (sl > R.steep || sl < R.grade[0]) continue;
+    const off = sl > R.aim ? Math.acos(R.aim / sl) : 0;
+    for (const side of off ? [1, -1] : [0]) {
+      let hx = Math.cos(side * off) * gx / sl - Math.sin(side * off) * gz / sl, hz = Math.sin(side * off) * gx / sl + Math.cos(side * off) * gz / sl;
+      let x = x0, z = z0, y = topAt(x, z, hx, hz, l0);
+      if (Number.isNaN(y) || !clearAt(x, z, hx, hz, l0) || !away(x, z)) continue;
+      const top = [x, y, z];
+      let gone = false;
+      for (let k = 0; k < R.steps[1] && !gone; k++) {
+        const ways = TURNS.map((t) => {
+          const c = Math.cos(t * R.turn), n = Math.sin(t * R.turn), dx = hx * c - hz * n, dz = hx * n + hz * c, nx = x + dx * R.step, nz = z + dz * R.step, l = E(nx, nz);
+          return { dx, dz, nx, nz, l, d: Math.abs((l + R.bed - y) / R.step - R.aim) };
+        }).sort((a, b) => a.d - b.d);
+        let went = false;
+        for (const w of ways) {
+          const ty = topAt(w.nx, w.nz, w.dx, w.dz, w.l), gr = (ty - y) / R.step;
+          if (!(gr >= R.grade[0] && gr <= R.grade[1]) || !clearAt(w.nx, w.nz, w.dx, w.dz, w.l)) continue;
+          x = w.nx; z = w.nz; y = ty; hx = w.dx; hz = w.dz; went = true;
+          top.push(x, y, z);
+          // (a point too near a ruin, a camp or the cell's other things loses the whole walk: given up there, not at its end)
+          gone = !away(x, z);
+          break;
+        }
+        if (!went) break;
+      }
+      const n = top.length / 3;
+      if (gone || n < R.steps[0] + 1 || top[3 * n - 2] - top[1] < R.rise) continue;
+      return { top, pts: top.map((v, j) => (j % 3 === 1 ? v + R.ride : v)), friction: R.rub };
+    }
+  }
+  return null;
+}
+
 /** The mill of the wheel at `w` (see MILL), or null: none where it has no lift, or no dry land beside the lift's drum. */
 function millAt(w: { x: number; z: number; water: number; fx: number; fz: number }, seed: number): MillSite | null {
   const M = MILL, lift = liftAt(w, seed);
@@ -958,9 +1039,10 @@ export class Props {
    * times as far, the same way for k < 0), and its drum's to its platform's slider (`rack`: k m for each rad);
    * `cable`: of each zipline's trolley, to run it along its cable; `hoist`: of each counterweight lift's rope; `stick`:
    * of each watchtower's lashing, a and b held at the world point `at` till held past `strength` N; `trap`: of each log
-   * trap's log, its catch rope (told to `tie` too, as its two hanging ropes are) and its place.
+   * trap's log, its catch rope (told to `tie` too, as its two hanging ropes are) and its place; `rail`: of each mine
+   * cart, to run it along its track.
    */
-  constructor(private seed: number, private pin?: (b: RockBody, p: Pin) => void, private tie?: (r: Rope) => void, private gear?: (a: RockBody, b: RockBody, k: number, rack: boolean) => void, private cable?: (b: RockBody, c: Cable) => void, private hoist?: (r: Pulley) => void, private stick?: (a: RockBody, b: RockBody, strength: number, at: readonly [number, number, number], fixed?: boolean) => void, private trap?: (b: RockBody, r: Rope, t: TrapSite) => void) {}
+  constructor(private seed: number, private pin?: (b: RockBody, p: Pin) => void, private tie?: (r: Rope) => void, private gear?: (a: RockBody, b: RockBody, k: number, rack: boolean) => void, private cable?: (b: RockBody, c: Cable) => void, private hoist?: (r: Pulley) => void, private stick?: (a: RockBody, b: RockBody, strength: number, at: readonly [number, number, number], fixed?: boolean) => void, private trap?: (b: RockBody, r: Rope, t: TrapSite) => void, private rail?: (b: RockBody, r: Rail) => void) {}
 
   /** Where watchtower part b's tower stands, wall block b's wall while b lies where it was laid, or raft log b's raft is, and its reach (RockBodies.anchor's); null if none. */
   standsAt(b: RockBody): readonly number[] | null {
@@ -1006,6 +1088,8 @@ export class Props {
       this.make(cellName(WHEEL, cx), cz, true); this.make(cellName(LIFT, cx), 2 * cz, true); this.make(cellName(LIFT, cx), 2 * cz + 1, true);
       for (let k = 0; k < 4; k++) this.make(cellName(MILL, cx), 4 * cz + k, true);
     }
+    const tc = RAIL.cell, td = PROPS.in + RAIL.step * RAIL.steps[1];
+    for (let cx = Math.max(-CELL0, Math.floor((x - td) / tc)); cx <= Math.min(CELL0 - 1, Math.floor((x + td) / tc)); cx++) for (let cz = Math.floor((z - td) / tc); cz <= Math.floor((z + td) / tc); cz++) this.make(cellName(RAIL, cx), cz, true);
     const rc = RAFT.cell, rd = PROPS.in + RAFT.shore;
     for (let cx = Math.max(-CELL0, Math.floor((x - rd) / rc)); cx <= Math.min(CELL0 - 1, Math.floor((x + rd) / rc)); cx++) for (let cz = Math.floor((z - rd) / rc); cz <= Math.floor((z + rd) / rc); cz++) {
       if (this.raftSite(cx, cz)) for (let k = 0; k <= RAFT.logs; k++) this.make(cellName(RAFT, cx), cz * 8 + k, true);
@@ -1100,6 +1184,7 @@ export class Props {
     if (ix < SLIDE.to) return this.slidePart(ix, iz, out);
     if (ix < FERRY.to) return this.ferryPart(ix, iz, out);
     if (ix < MILL.to) return this.millPart(ix, iz, out);
+    if (ix < RAIL.to) return this.railCart(ix, iz, out);
     if (ix >= HOIST.from) return this.hoistPart(ix, iz, out);
     if (ix >= ZIP.from) return this.zipPart(ix, iz, out);
     if (ix >= ROPE.from) return this.plank(ix, iz, out);
@@ -1327,6 +1412,46 @@ export class Props {
     let s = this.millSites.get(key);
     if (s === undefined) this.millSites.set(key, s = millAt(w, this.seed));
     return s;
+  }
+
+  private tracks = new Map<string, Rail | null>();
+  /** The mine cart's track of cell (cx, cz) (see RAIL), cached; null if none. */
+  track(cx: number, cz: number): Rail | null {
+    const key = cx + ',' + cz, had = this.tracks.get(key);
+    if (had !== undefined) return had;
+    // (the cell's other things, looked at once a walk sets off: the game's other kinds find them all the same)
+    let near: Array<readonly [number, number, number, number]> | null = null;
+    const keep = (x: number, z: number) => {
+      if (!near) {
+        near = [];
+        const w = wheelAt(cx, cz, this.seed), l = this.loganSite(cx, cz), s = this.swingSite(cx, cz), c = this.zip(cx, cz), h = this.hoistAt(cx, cz), f = this.ferrySite(cx, cz), b = this.span(cx, cz), r = this.raftSite(cx, cz);
+        if (w) near.push([w.x, w.z, w.x, w.z]);
+        if (l) near.push([l.x, l.z, l.x, l.z]);
+        if (s) near.push([s.x, s.z, s.tx, s.tz]);
+        if (c) near.push([c.x1, c.z1, c.x2, c.z2]);
+        if (h) near.push([h.fx, h.fz, h.fx + h.ux * h.d, h.fz + h.uz * h.d], [h.gx, h.gz, h.gx, h.gz]);
+        if (f) near.push([f.c.x1, f.c.z1, f.c.x2, f.c.z2]);
+        if (b) near.push([b.ax, b.az, b.bx, b.bz]);
+        if (r) near.push([r.stake[0], r.stake[2], r.stake[0], r.stake[2]]);
+      }
+      return near.every(([ax, az, bx, bz]) => segDist(x, z, ax, az, bx, bz) >= RAIL.away);
+    };
+    const t = trackAt(cx, cz, this.seed, keep);
+    this.tracks.set(key, t);
+    return t;
+  }
+
+  /** The mine cart of the track of cell (cellOf(RAIL, ix), iz), at its low end along it; or null. */
+  private railCart(ix: number, iz: number, out: boolean): Known | null {
+    const R = RAIL, r = this.track(cellOf(R, ix), iz);
+    if (!r) return null;
+    railAt(r.pts, 0, RA);
+    const b = looseBody(PROP_TIER, ix, iz, MINECART, R.size, Math.floor(hash01(ix, iz, this.seed + 23002) * 2 ** 32));
+    b.x = RA[0]; b.y = RA[1]; b.z = RA[2];
+    [b.qx, b.qy, b.qz, b.qw] = railTurn(RA[3], RA[4], RA[5]);
+    movedRock(b);
+    this.rail?.(b, r);
+    return { b, out };
   }
 
   /** The rope bridge of cell (cx, cz): at the first place of its look across a river of the span, or null. */

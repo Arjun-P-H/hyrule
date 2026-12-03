@@ -120,10 +120,33 @@ describe('rock tiers', () => {
     expect(round).toBeGreaterThanOrEqual(8 * 2 * 2);
   });
 
-  it('the material byte: stone 255 on every rock and dressed stone vertex, wood 0 or iron 128 on every crate, barrel, log, cage and water wheel vertex, canvas 64 on every sail and sack vertex', () => {
+  it("the mine cart is an open wooden tub 1.1 m long and 0.77 m across in its own measure (drawn at 0.95: 1.05 m), from its iron wheels' foot (-0.44) to its rim (0.385): wood and iron, nothing facing up over its floor inside the rim", () => {
+    const i = ROCK_KINDS.indexOf('minecart'), e = models.extent[i], m = models.meshes[i * ROCK_LODS], dv = new DataView(models.vertices);
+    expect(i).toBeGreaterThan(9);
+    expect(e.top).toBeCloseTo(0.385, 3);
+    expect(e.bottom).toBeCloseTo(-0.44, 3);
+    let x = 0, z = 0, iron = 0, lid = 0;
+    for (let v = m.first; v < m.first + m.count; v++) {
+      const o = v * ROCK_VERTEX_BYTES, mat = dv.getUint8(o + 19);
+      x = Math.max(x, Math.abs(dv.getFloat32(o, true))); z = Math.max(z, Math.abs(dv.getFloat32(o + 8, true)));
+      expect(mat === 0 || mat === 128).toBe(true);
+      if (mat === 128) iron++;
+    }
+    for (let v = m.first; v + 2 < m.first + m.count; v += 3) {
+      let cx = 0, cy = 0, cz = 0;
+      for (let j = 0; j < 3; j++) { const o = (v + j) * ROCK_VERTEX_BYTES; cx += dv.getFloat32(o, true) / 3; cy += dv.getFloat32(o + 4, true) / 3; cz += dv.getFloat32(o + 8, true) / 3; }
+      if (Math.abs(cx) < 0.44 && Math.abs(cz) < 0.275 && cy > -0.11 && dv.getInt8(v * ROCK_VERTEX_BYTES + 13) / 127 > 0.9) lid++;
+    }
+    expect(x).toBeCloseTo(0.55, 3);
+    expect(z).toBeCloseTo(0.385, 3);
+    expect(iron).toBeGreaterThan(0);
+    expect(lid).toBe(0);
+  });
+
+  it('the material byte: stone 255 on every rock and dressed stone vertex, wood 0 or iron 128 on every crate, barrel, log, cage, water wheel and mine cart vertex, canvas 64 on every sail and sack vertex', () => {
     const a = new Uint8Array(models.vertices);
     models.meshes.forEach((m, i) => {
-      const kind = ROCK_KINDS[Math.floor(i / ROCK_LODS)], prop = kind === 'crate' || kind === 'barrel' || kind === 'log' || kind === 'cage' || kind === 'waterwheel';
+      const kind = ROCK_KINDS[Math.floor(i / ROCK_LODS)], prop = kind === 'crate' || kind === 'barrel' || kind === 'log' || kind === 'cage' || kind === 'waterwheel' || kind === 'minecart';
       for (let v = m.first; v < m.first + m.count; v++) {
         const mat = a[v * ROCK_VERTEX_BYTES + 19];
         if (kind === 'sail' || kind === 'sack') expect(mat).toBe(64); else if (prop) expect(mat === 0 || mat === 128).toBe(true); else expect(mat).toBe(255);

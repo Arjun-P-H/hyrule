@@ -7,6 +7,7 @@ import { movedRock, type RockBody } from '../rocks/field';
 import type { RockBodies } from './rocks';
 import { WHEEL, type PhysicsWorld } from './world';
 import { GROUND } from './ground';
+import { railAt, railNear, railTurn } from './rails';
 
 /** A wheel on the engine's wheels of the object it is on (PhysicsWorld.addWheels): where its spring hangs from in that object's frame, its radius and width. */
 type WheelAt = Parameters<PhysicsWorld['addWheels']>[1][number];
@@ -15,7 +16,7 @@ type WheelAt = Parameters<PhysicsWorld['addWheels']>[1][number];
  * a's frame), or b a wheel on a's wheels (`wheel`: no joint; see Joints.ride).
  */
 type Pair = { a: RockBody; b: RockBody; kind: 'fixed' | 'wheel'; j: number; ha: number; hb: number; f: number; s?: number; at?: readonly [number, number, number] };
-const WP = new Float64Array(7), PS = new Float64Array(16);
+const WP = new Float64Array(7), PS = new Float64Array(16), RA = new Float64Array(6);
 /**
  * How fast (m/s) an object on wheels must go for its wheels' friction to be let off while they are locked. The engine's
  * brake locks a wheel turning too slowly for it to stop in a step (here under 40 N·m × 0.3 m / (0.9 kg·m² × 60/s) =
@@ -47,6 +48,8 @@ export type Rope = { a: RockBody | null; pa: readonly [number, number, number]; 
 export type Pulley = { a: RockBody; pa: readonly [number, number, number]; fa: readonly [number, number, number]; b: RockBody; pb: readonly [number, number, number]; fb: readonly [number, number, number]; len: number };
 /** A zipline's cable: from (x1, y1, z1) to (x2, y2, z2), sagging `sag` m at its middle under the straight line (a parabola). */
 export type Cable = { x1: number; y1: number; z1: number; x2: number; y2: number; z2: number; sag: number; friction?: number };
+/** A mine cart's track: the curve its cart's middle runs on (`pts`, rails.ts), the rails' tops' (`top`, under it), rubbing at `friction` N. */
+export type Rail = { pts: readonly number[]; top: readonly number[]; friction?: number };
 
 /**
  * A link between two pinned objects' joints to the world: b's hinge turning k times as far as a's (the other way; the
@@ -87,6 +90,7 @@ export class Joints {
   private ropes: Array<{ r: Rope; j: number; ha: number; hb: number; f: number }> = [];
   private links: Link[] = [];
   private cables: Array<{ b: RockBody; c: Cable; j: number; hb: number }> = [];
+  private rails: Array<{ b: RockBody; r: Rail; j: number; hb: number }> = [];
   private pulleys: Array<{ p: Pulley; j: number; ha: number; hb: number }> = [];
   /** The ropes that snapped in the last sweep (gone for good). */
   readonly snapped: Rope[] = [];
@@ -138,6 +142,11 @@ export class Joints {
   /** b runs along cable c from now on (a zipline's trolley): joined while it has a body. */
   cable(b: RockBody, c: Cable): void {
     this.cables.push({ b, c, j: -1, hb: -1 });
+  }
+
+  /** b runs along track r from now on (a mine cart): joined while it has a body. */
+  rail(b: RockBody, r: Rail): void {
+    this.rails.push({ b, r, j: -1, hb: -1 });
   }
 
   /** b's joint on its cable this frame (angle(): how far along it is), or −1. */
@@ -484,6 +493,24 @@ export class Joints {
       if (hb < 0) continue;
       const { c } = n;
       n.j = this.world.joinCable(hb, c.x1, c.y1, c.z1, c.x2, c.y2, c.z2, c.sag, c.friction ?? 0);
+      n.hb = hb;
+    }
+    for (const n of this.rails) {
+      const hb = this.rocks.handle(n.b) ?? -1;
+      if (n.j >= 0 && this.world.joined(n.j) && hb === n.hb) continue;
+      if (n.j >= 0) this.world.unjoin(n.j);
+      n.j = -1;
+      if (hb < 0) continue;
+      // (its body was made before this frame's steps and fell through them: set back on the track where it is nearest,
+      // turned along it, its speed along it kept, or it runs that far off it for good)
+      const { b, r } = n;
+      this.world.read(hb, PS);
+      railAt(r.pts, railNear(r.pts, PS[0], PS[1], PS[2]), RA);
+      const v = PS[7] * RA[3] + PS[8] * RA[4] + PS[9] * RA[5];
+      [b.qx, b.qy, b.qz, b.qw] = railTurn(RA[3], RA[4], RA[5]);
+      b.x = RA[0]; b.y = RA[1]; b.z = RA[2]; b.vx = v * RA[3]; b.vy = v * RA[4]; b.vz = v * RA[5]; b.wx = 0; b.wy = 0; b.wz = 0;
+      this.rocks.put(b);
+      n.j = this.world.joinRail(hb, r.pts, r.friction ?? 0);
       n.hb = hb;
     }
     for (const n of this.pulleys) {
