@@ -44,6 +44,7 @@ export function rockHull(b: RockBody): Float32Array {
 }
 
 const S = new Float64Array(13), SURF: [number, number] = [0, 0], SLOPE: [number, number] = [0, 0];
+const WATERWHEEL = ROCK_KINDS.indexOf('waterwheel'), MILLSTONE = ROCK_KINDS.indexOf('millstone');
 const BARREL = ROCK_KINDS.indexOf('barrel'), ASHLAR = ROCK_KINDS.indexOf('ashlar'), LOG = ROCK_KINDS.indexOf('log'), CANVAS = ROCK_KINDS.indexOf('sail'), LOGAN = ROCK_KINDS.indexOf('logan'), SACK = ROCK_KINDS.indexOf('sack'), CAGE_KIND = ROCK_KINDS.indexOf('cage');
 /**
  * A rocking stone (docs/PHYSICS.md, "Rocking stones"): granite (kg/m³), hung at a pin `pin` (unit mesh) over its foot's
@@ -278,12 +279,12 @@ export class RockBodies {
 
   private make(b: RockBody): void {
     const w = this.world;
-    // (a wheel, a barrel scaled thin, is a true cylinder: the mesh's ten-sided hull thumps along and stops in a metre, measured; a log is one too)
+    // (a wheel, a barrel scaled thin, is a true cylinder: the mesh's ten-sided hull thumps along and stops in a metre, measured; a log, a water wheel and a millstone are too)
     const ball = this.ball?.(b);
     const h = ball
       ? w.addCompound([{ ball: ball.r, at: [0, ball.at, 0] }], b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCK_TURN_DAMPING)
-      : (b.kind === BARREL && b.ay < 0.5) || b.kind === LOG
-      ? w.addCylinder(0.5 * b.size * b.ay, (b.kind === LOG ? 0.5 : 0.4) * b.size * Math.max(b.ax, b.az), b.x, b.y, b.z, 'dynamic', b.qx, b.qy, b.qz, b.qw, ROCK_TURN_DAMPING)
+      : (b.kind === BARREL && b.ay < 0.5) || b.kind === LOG || b.kind === WATERWHEEL || b.kind === MILLSTONE
+      ? w.addCylinder(0.5 * b.size * b.ay, (b.kind === BARREL ? 0.4 : 0.5) * b.size * Math.max(b.ax, b.az), b.x, b.y, b.z, 'dynamic', b.qx, b.qy, b.qz, b.qw, ROCK_TURN_DAMPING)
       : b.kind === LOGAN
         ? w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCKER.damp, ROCKER.density, [0, (LOGAN_FOOT.y - LOGAN_FOOT.r + ROCKER.pin - ROCKER.give) * b.size, 0])
         : w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCK_TURN_DAMPING, b.kind === CANVAS ? CANVAS_DENSITY : b.kind === SACK ? SACK_DENSITY : b.kind === CAGE_KIND ? CAGE_DENSITY : 1000);

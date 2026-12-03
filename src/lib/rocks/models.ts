@@ -20,9 +20,11 @@
  *   logan    a squat boulder perched on a rounded foot (a rocking stone's, docs/PHYSICS.md "Rocking stones")
  *   sack     a box of canvas, filled (made by hand as a sail is: a quintain's, docs/PHYSICS.md "Quintains")
  *   cage     iron bars round a box, two to a side between its corners (made by hand: a ruin's, docs/PHYSICS.md "Hanging cages")
+ *   waterwheel  paddles between two spoked rims on an iron hub (made by hand: a water wheel's, docs/PHYSICS.md "Mills")
+ *   millstone   a stone drum, its top dressed in furrows round an eye (made by hand: a mill's, docs/PHYSICS.md "Mills")
  */
 
-export const ROCK_KINDS = ['boulder', 'crag', 'slab', 'tall', 'block', 'shard', 'stone', 'cluster', 'crate', 'barrel', 'ashlar', 'log', 'sail', 'logan', 'sack', 'cage'] as const;
+export const ROCK_KINDS = ['boulder', 'crag', 'slab', 'tall', 'block', 'shard', 'stone', 'cluster', 'crate', 'barrel', 'ashlar', 'log', 'sail', 'logan', 'sack', 'cage', 'waterwheel', 'millstone'] as const;
 export type RockKind = (typeof ROCK_KINDS)[number];
 export const ROCK_LODS = 3;
 /** Bytes a vertex takes: position (3 × f32), normal (4 × snorm8), attributes (4 × unorm8: occlusion, height, hollow, material: 255 stone, 0 wood, 64 canvas, 128 iron). */
@@ -117,7 +119,7 @@ type Shape = {
  */
 export const LOGAN_FOOT = { r: 0.7, y: -0.15, cap: (25 * Math.PI) / 180, smooth: 0.5 } as const;
 
-type StoneKind = Exclude<RockKind, 'cluster' | 'crate' | 'barrel' | 'ashlar' | 'log' | 'sail' | 'sack' | 'cage'>;
+type StoneKind = Exclude<RockKind, 'cluster' | 'crate' | 'barrel' | 'ashlar' | 'log' | 'sail' | 'sack' | 'cage' | 'waterwheel' | 'millstone'>;
 
 const SHAPES: Record<StoneKind, Shape> = {
   boulder: { r: [1.0, 0.84, 0.95], cuts: 4, lo: 0.62, hi: 0.8, soft: 0.2, noise: [[0.9, 0.15], [2.3, 0.07]], base: 0.55, taper: 0, side: 0.2 },
@@ -268,7 +270,7 @@ function buildCluster(sub: number, seed: number): Mesh {
 }
 
 /** A crate, a barrel or a dressed stone, made by hand: every face three vertices of its own with the face's normal, no noise. */
-function buildProp(kind: 'crate' | 'barrel' | 'ashlar' | 'log' | 'sail' | 'sack' | 'cage', lod: number): Mesh {
+function buildProp(kind: 'crate' | 'barrel' | 'ashlar' | 'log' | 'sail' | 'sack' | 'cage' | 'waterwheel' | 'millstone', lod: number): Mesh {
   const pos: number[] = [], nrm: number[] = [], attr: number[] = [];
   /** A triangle, wound to face `hint`, shaded by its own plane. */
   const tri = (a: V3, b: V3, c: V3, hint: V3, ao: number, mat: number) => {
@@ -300,6 +302,56 @@ function buildProp(kind: 'crate' | 'barrel' | 'ashlar' | 'log' | 'sail' | 'sack'
       for (const f of lod === 0 ? [-1 / 6, 1 / 6] : lod === 1 ? [0] : []) { bar([f - t / 2, -h, r * h - (r > 0 ? t : 0)], [f + t / 2, h, r * h + (r < 0 ? t : 0)]); bar([r * h - (r > 0 ? t : 0), -h, f - t / 2], [r * h + (r < 0 ? t : 0), h, f + t / 2]); }
     }
     bar([-h, h - t, -t / 2], [h, h, t / 2]); bar([-t / 2, h - t, -h], [t / 2, h, h]);
+    return { pos: new Float32Array(pos), nrm: new Int8Array(nrm), attr: new Uint8Array(attr), count: pos.length / 3 };
+  }
+  /** A ring's point k of n at height y, r out from the axis (y). */
+  const ringAt = (y: number, r: number, k: number, n: number): V3 => { const a = (k / n) * Math.PI * 2; return [Math.cos(a) * r, y, Math.sin(a) * r]; };
+  /** A box about y, its sides from r0 to r1 out along angle a and ±t round it, from y0 to y1. */
+  const spoke = (a: number, r0: number, r1: number, t: number, y0: number, y1: number, ao: number, mat: number) => {
+    const u: V3 = [Math.cos(a), 0, Math.sin(a)], v: V3 = [-Math.sin(a), 0, Math.cos(a)];
+    const p = (r: number, s: number, y: number): V3 => [u[0] * r + v[0] * s, y, u[2] * r + v[2] * s];
+    const neg = (n: V3): V3 => [-n[0], -n[1], -n[2]];
+    quad(p(r0, t, y0), p(r1, t, y0), p(r1, t, y1), p(r0, t, y1), v, ao, mat); quad(p(r0, -t, y0), p(r1, -t, y0), p(r1, -t, y1), p(r0, -t, y1), neg(v), ao, mat);
+    quad(p(r1, -t, y0), p(r1, t, y0), p(r1, t, y1), p(r1, -t, y1), u, ao, mat); quad(p(r0, -t, y0), p(r0, t, y0), p(r0, t, y1), p(r0, -t, y1), neg(u), ao, mat);
+    quad(p(r0, -t, y1), p(r1, -t, y1), p(r1, t, y1), p(r0, t, y1), [0, 1, 0], ao, mat); quad(p(r0, -t, y0), p(r1, -t, y0), p(r1, t, y0), p(r0, t, y0), [0, -1, 0], ao, mat);
+  };
+  if (kind === 'waterwheel') {
+    // a drum of radius 0.5 about y (its body the engine's cylinder), wood (0): two rims 0.08 deep at its faces, paddles
+    // between them from 0.28 out to 0.49, spokes in the rims' planes to an iron (128) hub through its middle
+    const sides = [24, 16, 12][lod], paddles = [12, 8, 6][lod], spokes = [6, 4, 0][lod], rim = 0.42, hub = 0.08;
+    for (const sg of [-1, 1]) {
+      const ya = sg * 0.42, yb = sg * 0.5;
+      for (let k = 0; k < sides; k++) {
+        const m = ((k + 0.5) / sides) * Math.PI * 2, out: V3 = [Math.cos(m), 0, Math.sin(m)];
+        quad(ringAt(ya, 0.5, k, sides), ringAt(ya, 0.5, k + 1, sides), ringAt(yb, 0.5, k + 1, sides), ringAt(yb, 0.5, k, sides), out, 235, 0);
+        quad(ringAt(ya, rim, k, sides), ringAt(ya, rim, k + 1, sides), ringAt(yb, rim, k + 1, sides), ringAt(yb, rim, k, sides), [-out[0], 0, -out[2]], 200, 0);
+        for (const y of [ya, yb]) quad(ringAt(y, rim, k, sides), ringAt(y, 0.5, k, sides), ringAt(y, 0.5, k + 1, sides), ringAt(y, rim, k + 1, sides), [0, y === yb ? sg : -sg, 0], 255, 0);
+      }
+      for (let k = 0; k < spokes; k++) spoke(((k + 0.25) / spokes) * Math.PI * 2, hub, rim, 0.02, Math.min(ya, yb), Math.max(ya, yb), 225, 0);
+    }
+    for (let k = 0; k < paddles; k++) spoke((k / paddles) * Math.PI * 2, 0.28, 0.49, 0.025, -0.42, 0.42, lod === 0 && k & 1 ? 215 : 240, 0);
+    const hs = [8, 6, 6][lod];
+    for (let k = 0; k < hs; k++) {
+      const m = ((k + 0.5) / hs) * Math.PI * 2;
+      quad(ringAt(-0.5, hub, k, hs), ringAt(-0.5, hub, k + 1, hs), ringAt(0.5, hub, k + 1, hs), ringAt(0.5, hub, k, hs), [Math.cos(m), 0, Math.sin(m)], 230, 128);
+      for (const y of [-0.5, 0.5]) tri([0, y, 0], ringAt(y, hub, k, hs), ringAt(y, hub, k + 1, hs), [0, y, 0], 255, 128);
+    }
+    return { pos: new Float32Array(pos), nrm: new Int8Array(nrm), attr: new Uint8Array(attr), count: pos.length / 3 };
+  }
+  if (kind === 'millstone') {
+    // a stone (255) drum of radius 0.5 about y (its body the engine's cylinder): its top dressed in furrows (every other
+    // sector a little shaded, finest only) round an eye 0.12 across sunk 0.3 (none at the coarsest)
+    const sides = [24, 16, 12][lod], eye = lod < 2 ? 0.12 : 0, sink = 0.3;
+    for (let k = 0; k < sides; k++) {
+      const m = ((k + 0.5) / sides) * Math.PI * 2, out: V3 = [Math.cos(m), 0, Math.sin(m)];
+      quad(ringAt(-0.5, 0.5, k, sides), ringAt(-0.5, 0.5, k + 1, sides), ringAt(0.5, 0.5, k + 1, sides), ringAt(0.5, 0.5, k, sides), out, 240, 255);
+      tri([0, -0.5, 0], ringAt(-0.5, 0.5, k, sides), ringAt(-0.5, 0.5, k + 1, sides), [0, -1, 0], 200, 255);
+      const ao = lod === 0 && Math.floor((k * 8) / sides) & 1 ? 225 : 255;
+      if (!eye) { tri([0, 0.5, 0], ringAt(0.5, 0.5, k, sides), ringAt(0.5, 0.5, k + 1, sides), [0, 1, 0], ao, 255); continue; }
+      quad(ringAt(0.5, eye, k, sides), ringAt(0.5, 0.5, k, sides), ringAt(0.5, 0.5, k + 1, sides), ringAt(0.5, eye, k + 1, sides), [0, 1, 0], ao, 255);
+      quad(ringAt(0.5, eye, k, sides), ringAt(0.5, eye, k + 1, sides), ringAt(0.5 - sink, eye, k + 1, sides), ringAt(0.5 - sink, eye, k, sides), [-out[0], 0, -out[2]], 150, 255);
+      tri([0, 0.5 - sink, 0], ringAt(0.5 - sink, eye, k, sides), ringAt(0.5 - sink, eye, k + 1, sides), [0, 1, 0], 110, 255);
+    }
     return { pos: new Float32Array(pos), nrm: new Int8Array(nrm), attr: new Uint8Array(attr), count: pos.length / 3 };
   }
   if (kind === 'sail' || kind === 'sack') {
@@ -412,7 +464,7 @@ export function buildRockModels(): RockModels {
   const extent: RockModels['extent'] = [];
   ROCK_KINDS.forEach((kind, ki) => {
     SUBS.forEach((sub, lod) => {
-      meshes.push(kind === 'crate' || kind === 'barrel' || kind === 'ashlar' || kind === 'log' || kind === 'sail' || kind === 'sack' || kind === 'cage' ? buildProp(kind, lod) : kind === 'cluster' ? buildCluster(sub + (lod === 2 ? 0 : 1), ki + 1) : buildMesh(kind, sub, ki + 1));
+      meshes.push(kind === 'crate' || kind === 'barrel' || kind === 'ashlar' || kind === 'log' || kind === 'sail' || kind === 'sack' || kind === 'cage' || kind === 'waterwheel' || kind === 'millstone' ? buildProp(kind, lod) : kind === 'cluster' ? buildCluster(sub + (lod === 2 ? 0 : 1), ki + 1) : buildMesh(kind, sub, ki + 1));
       if (lod === 0) {
         const m = meshes[meshes.length - 1];
         let rxz = 0, ry = 0, top = -Infinity, bottom = Infinity;

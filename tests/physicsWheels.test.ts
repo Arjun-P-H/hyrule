@@ -8,6 +8,7 @@ import { DEFAULT_SEED as SEED } from '../src/lib/constants';
 import { spawnCamp } from '../src/lib/combat/foes';
 import { stoneClass } from '../src/lib/combat/stones';
 import { PROP_TIER } from '../src/lib/rocks/tiers';
+import { ROCK_KINDS } from '../src/lib/rocks/models';
 import { freeRocks, resetRocks, type RockBody } from '../src/lib/rocks/field';
 import { PHYS, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
@@ -37,15 +38,18 @@ const axle = (b: RockBody): [number, number, number] => {
 };
 const OUT: [number, number] = [0, 0];
 
-async function at(): Promise<{ ses: PhysicsSession; w: RockBody; run(n: number, each?: () => void): Promise<void> }> {
+/** A session at the wheel; `jitter`: frames of any length, 0.5 to 3 engine steps each (the game's), else one step each. */
+async function at(jitter = false): Promise<{ ses: PhysicsSession; w: RockBody; run(n: number, each?: () => void): Promise<void> }> {
   resetRocks();
   const w0 = new Props(SEED).ofCell(...CELL)!, x = w0.x, z = w0.z, y = surfaceAt(x, z, SEED, OUT)[1];
   resetRocks();
   const ses = new PhysicsSession(J, SEED, async (x0, z0, n, s, oy) => sampleWindow(E, x0, z0, n, s, oy), x, y, z);
+  let r0 = 7;
   const run = async (n: number, each?: () => void) => {
     for (let i = 0; i < n; i++) {
-      ses.frame(DT, x, y, z);
-      for (const r of freeRocks()) if (r.state === 'flying' || r.state === 'rolling') ses.stepRock(r, DT);
+      const dt = jitter ? DT * (0.5 + 2.5 * ((r0 = (r0 * 16807) % 2147483647) / 2147483647)) : DT;
+      ses.frame(dt, x, y, z);
+      for (const r of freeRocks()) if (r.state === 'flying' || r.state === 'rolling') ses.stepRock(r, dt);
       each?.();
       await Promise.resolve();
     }
@@ -65,7 +69,9 @@ test('a river has a wheel standing in it: its axle level and across the flow, it
   expect(speed).toBeGreaterThanOrEqual(WHEEL.flow);
   expect(Math.abs(a[1])).toBeLessThan(1e-6);
   expect(Math.abs(a[0] * fx + a[2] * fz)).toBeLessThan(1e-6);
-  expect(0.4 * w.size * Math.max(w.ax, w.az)).toBeCloseTo(WHEEL.r, 3);
+  // (drawn as a paddle wheel, a drum of radius 0.5 at unit scale: its body the engine's cylinder of that radius)
+  expect(ROCK_KINDS[w.kind]).toBe('waterwheel');
+  expect(0.5 * w.size * Math.max(w.ax, w.az)).toBeCloseTo(WHEEL.r, 3);
   expect(w.size * w.ay).toBeCloseTo(WHEEL.wide, 3);
   // (its foot `dip` under the water, and over the bed)
   expect(w.y - WHEEL.r).toBeCloseTo(water - WHEEL.dip, 3);
@@ -92,6 +98,19 @@ test('the current turns the wheel: its foot goes downstream, its axle stays put'
   expect(footV).toBeGreaterThan(0.2);
   expect(drift).toBeLessThan(0.05);
   expect(w.state).not.toBe('loose');
+  ses.dispose();
+});
+
+test("frames of any length (0.5 to 3 engine steps each, as the game's): the wheel turns about its middle, hung on its axle where it was made", async () => {
+  resetRocks();
+  const w0 = new Props(SEED).ofCell(...CELL)!;
+  const { ses, w, run } = await at(true);
+  let off = 0;
+  await run(600, () => { off = Math.max(off, Math.hypot(w.x - w0.x, w.y - w0.y, w.z - w0.z)); });
+  console.log(`irregular frames, 10 s: the wheel's middle at most ${(off * 1000).toFixed(1)} mm from its axle`);
+  // (pinned only after the steps of the frame its body was made in, it fell first: hung 18 mm off its middle, it
+  // swung faster and slower each turn, measured; a mill's millstone kept it turning with the sluice shut)
+  expect(off).toBeLessThan(0.002);
   ses.dispose();
 });
 

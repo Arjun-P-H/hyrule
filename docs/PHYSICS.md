@@ -642,6 +642,12 @@ N·m); walking into one swings it open, as the hero pushes a crate (`session.ts`
   `Joints.pin(b, p)` keeps it, as it keeps pairs: a leaf that gets a new engine body (back in play) is pinned again, with
   its limits taken from how far it has already swung (its twist about the axis since it was made). Pins are not pairs:
   not in `count`, `group` or `forget`.
+- A body is made before the frame's engine steps and pinned after them (`Joints.sweep`), so it falls through that
+  frame's steps unpinned: a pin keeps its point in the body's own frame as the body was when pinned, and the body is
+  hung back on it, as it is turned, each time the hinge is joined. Joined where it had fallen, a water wheel under the
+  game's frames (0.5 to 3 steps each) hung 18.4 mm off its axle and swung faster and slower each turn; geared to a
+  millstone it turned 2.4 to 3.3 rad/s on a river that eases it toward 1.47, and its sluice shut did not stop it.
+  Now within 1.2 mm. A slider's body is not hung back (it may slide along its axis; across it, it falls too little).
 
 Measured, the tests (`tests/physicsGates.test.ts`, the ruin 416 m from the spawn, front pillars at u = −10.1 (broken),
 −3.4, 3.4, 10.1): two leaves 2.68 m wide; after 4 s untouched they rest 0.006 m under where they were made, upright
@@ -752,7 +758,8 @@ and the engine's contacts strike the hero as a lowered deck does); the portculli
 
 A cell of 256 m whose river flows 0.4 m/s or more somewhere has a water wheel there: the first point of an 8 × 8 look
 over the cell where the water is 0.6 m deep (not ice, not lava) and as deep 1.2 m up and down the river. A wheel 1.2 m
-in radius and 0.4 m wide (a barrel stretched thin, which the engine makes a true cylinder), hinged to the world at its
+in radius and 0.4 m wide (kind `waterwheel`: drawn with two rims, spokes, 12 paddles and an iron hub; the engine's
+body a true cylinder; it turns between two posts, see "Mills"), hinged to the world at its
 axle, level and across the flow, with no limits (`Joints.pin` with a full turn or more joins it with none); its foot
 0.45 m under the water. Each engine step its turning is eased (0.5 /s) toward the river's speed at the middle of its
 foot (`PhysicsSession.turnWheels`): it spins up as a floater is carried, and a hero or a crate in its way is pushed by it.
@@ -764,13 +771,13 @@ foot (`PhysicsSession.turnWheels`): it spins up as a floater is carried, and a h
 - Not sent: each game turns its own wheel by the same river, as it would be turned there.
 
 Measured, the tests (`tests/physicsWheels.test.ts`, the wheel 717 m from the spawn camp, river 1.79 m deep at 1.44 m/s):
-it turned 9.82 rad in 10 s, 1.175 rad/s at the end (rim 1.41 m/s; it is still short of the 1.48 rad/s it is eased to:
-the hinge's 40 N·m friction holds it back), its axle moved 0.012 m, never sent in 120 frames. A cell is looked over
-in 0.8 ms (once, when first met). Not run in the real game (no bench).
+it turned 11.00 rad in 10 s, 1.301 rad/s at the end (rim 1.56 m/s; it is still short of the 1.48 rad/s it is eased
+to: the hinge's 40 N·m friction holds it back), its axle moved 0.000 m, never sent in 120 frames (before pins were hung
+back on their point, see "Gates": 9.82 rad, 1.175 rad/s, its axle 0.012 m off). Under frames of 0.5 to 3 engine steps
+each (the game's), its middle stayed within 1.2 mm of its axle (18.4 mm before). A cell is looked over in 0.8 ms
+(once, when first met). Run in the real game with its mill (see "Mills").
 
-Not built: a mill or posts (the axle is hinged to thin air); the wheel drawn as a wheel (a flat barrel, kind 9);
-anything it drives;
-other players seeing the same turn (each turns its own, so the angle differs between games).
+Not built: other players seeing the same turn (each turns its own, so the angle differs between games).
 
 ## Rope bridges
 
@@ -859,6 +866,59 @@ Not built: the drum and shafts drawn as such (the drum is a barrel, the platform
 from the drum's top to the platform's near edge, with no sheave over it: see "Ropes drawn"); other players told (each
 player's own clutch: two would see a lift apart); a link made again while only one of its joints was (an object
 coming back into play) snaps up to half a turn.
+
+## Mills
+
+- Where: every water wheel turns between two timber posts standing in the river either side of it along its axle
+  (0.3 m thick, 0.05 m off its faces, from 0.3 m in the bed to 0.15 m over the axle). A wheel with a lift ("Lifts")
+  also drives a millstone and has a sluice gate (`millAt`, `MILL`, props.ts): 4 of the 17 wheels in the 25 × 25 cells
+  east of x = 0 about z = 0. The millstone (0.6 m in radius, 0.3 m thick, kind `millstone`: stone, its top furrowed,
+  an eye in its middle) stands upright on the bank 3.5 m from the lift's drum along the flow (downstream, else
+  upstream), on land 0.3 m over the water and no steeper than 0.5, clear by 0.5 m of trees, the seed's boulders and
+  ruins, its foot 0.02 m over the highest land under its rim. The gate (a plank 0.08 m thick along the flow, 0.7 m
+  wide) stands across the flow 0.15 m upstream of the wheel's rim, on a slider straight up: shut, its foot 0.1 m
+  below the wheel's (or just over the bed), its top 0.3 m over the water; it starts raised (open) by its height.
+- What: the millstone is hinged to the world about its upright, rubbing at 2 N·m (`Pin.friction`), and geared to the
+  wheel (`Joints.link`, always in) to turn 3 times as fast, the same way. How far the gate is open (0 shut, 1 raised)
+  scales the river's push on the wheel (`turnWheels`) and, with a lift's clutch in, the wheel's motor
+  (`driveLifts`). The action key within 1.6 m of the millstone (`PhysicsSession.pull`, before the lifts') shuts the
+  gate or opens it, its slider's motor driving it at 0.5 m/s (3 × its weight). Neither posts, gate nor millstone is
+  floated (`unbuoyed`). Named (`PROP_TIER`, `cellName(MILL, the wheel's cell x)`, cell z × 4 + k): k 0 the post on
+  the axle's − side, 1 on its + side, 2 the gate, 3 the millstone; size 0.9. `stoneClass` is 0.
+- Measured, the tests (`tests/physicsMills.test.ts`, the mill of wheel cell (7, −13), a 0.53 m/s river, its
+  millstone 3.50 m from the drum, 4.6 m from the wheel): left 10 s the wheel turned 4.11 rad (0.449 rad/s at the end,
+  eased toward 0.547) and the millstone 12.33 rad (3.00 times); the posts and the millstone moved 0.0000 m. Shut,
+  the gate went 0.85 m down and 10 s on the wheel turned −0.000 rad/s, the millstone −0.000; opened, it went 0.85 m up
+  and 10 s on the wheel turned 0.449 rad/s. Under frames of 0.5 to 3 engine steps each (the game's): at most 0.448
+  rad/s open, 0.000 10 s after shutting. With the clutch in and the gate shut the platform rose 0.01 m in 5 s;
+  opened, 1.99 m 7 s on. From 2.5 m beyond the millstone the key does nothing. In the game (headless Chrome, solo,
+  the mill of wheel cell (72, 84), 674 m from the hero's start, a 1.44 m/s river): 5 parts in play; open, the wheel
+  turned 1.255 rad/s and the millstone 3.00 times as fast; the key beside the millstone shut the gate (0.85 m down)
+  and 8 s on (8.08 s of the session's clock) the wheel turned −0.000 rad/s; again, the gate went 0.85 m up and 8 s on
+  the wheel turned 1.296 rad/s; drawn: the paddle wheel between its posts, the gate, the millstone; no page errors.
+- Rulings:
+  - Ruling: the posts are timber (kind `log`), not stone: `RockBodies.step` lets go of any stone body whose middle
+    is under water, and stone posts sank through the bed. Cost: they are drawn as wood.
+  - Ruling: the millstone rubs at 2 N·m on its spindle, not a hinge's usual 40. Measured from 10 to 20 s at the
+    tests' mill: with no mill the wheel turned 0.440 rad/s, with the millstone at 2 N·m 0.449, at 40 N·m 0.503: faster
+    than with none, which no load should make it (the engine's gear and the two hinges' friction solved together).
+    Cost: the millstone puts no load on the wheel that shows (a real one would slow it).
+  - Ruling: how far the gate is open scales the river's push and a lift's motor (0 to 1), rather than the gate
+    meeting the water: the wheel is turned by `turnWheels`'s easing, not by the engine's water (see "Water wheels"),
+    so nothing in the water could be blocked. Cost: the gate holds back nothing else (a floater passes under or
+    through it as the river runs).
+  - Ruling: the gate starts open. Cost: a mill met for the first time turns, as every wheel did before it.
+  - Ruling: pinned bodies are hung back on their pin when joined (see "Gates"). Found here: in the game the wheel
+    turned 2.3 to 2.6 rad/s on a river that eases it toward 1.47 and shut kept turning 0.6 to 1.3 rad/s; the game's
+    frames, 0.5 to 3 engine steps each, let the wheel and the millstone fall a frame's steps before they were
+    pinned, so each hung off its axle, and the millstone, sunk to the land under its rim, was turned by it.
+- Cost: +21 µs a frame with the millstone and gate in play, the wheel turning (1150 vs 1129 µs, the same session at
+  the tests' mill with and without them, the posts in both; warm medians of 6 runs each, both orders). A wheel's
+  mill is looked for in 1.56 ms on average, 5.90 ms at worst of the 17 wheels (its lift's place worked out again).
+
+Not built: other players told of a shut gate (each player's own sluice: two would see the wheel turn apart); the
+millstone grinding anything; the gate holding back floaters; a drawn axle between the posts and the wheel (the
+wheel's iron hub reaches its faces, the posts stand 0.05 m off them).
 
 ## Snapping and cutting
 
@@ -2503,7 +2563,7 @@ Design of the solids: `docs/superpowers/specs/2026-11-15-ragdoll-solids-design.m
 ## Names
 
 What the game and the other players share of an object is its name (tier, ix, iz). A feature built one to a cell (a
-ruin's gate, portcullis, drawbridge and plate, a camp's standard, wall, tent, quintain or rockslide, a ruin's hanging cage, a river's raft or cable ferry, a lake's sail raft, a tree's rope swing, a hilltop's rocking stone, a water wheel, lift, rope bridge, zipline or hoist in
+ruin's gate, portcullis, drawbridge and plate, a camp's standard, wall, tent, quintain or rockslide, a ruin's hanging cage, a river's raft or cable ferry, a lake's sail raft, a tree's rope swing, a hilltop's rocking stone, a water wheel, lift, mill, rope bridge, zipline or hoist in
 its 256 m cell) takes ix = its range's start + `CELL0` + the cell's x (`cellName`, props.ts; `CELL0` = 4096), so a cell
 west of x = 0 is named inside its range as one east of it is. Until 2026-11-30 it was the range's start + the cell's x:
 a cell west of 0 fell into the range before it, and none of these were put there. Watchtowers and log traps had their

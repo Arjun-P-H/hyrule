@@ -15,7 +15,7 @@ type WheelAt = Parameters<PhysicsWorld['addWheels']>[1][number];
  * a's frame), or b a wheel on a's wheels (`wheel`: no joint; see Joints.ride).
  */
 type Pair = { a: RockBody; b: RockBody; kind: 'fixed' | 'wheel'; j: number; ha: number; hb: number; f: number; s?: number; at?: readonly [number, number, number] };
-const WP = new Float64Array(7);
+const WP = new Float64Array(7), PS = new Float64Array(16);
 /**
  * How fast (m/s) an object on wheels must go for its wheels' friction to be let off while they are locked. The engine's
  * brake locks a wheel turning too slowly for it to stop in a step (here under 40 N·m × 0.3 m / (0.9 kg·m² × 60/s) =
@@ -82,7 +82,8 @@ export class Joints {
   /** Per object with wheels on it: the handle its wheels were set on (−1: none), the wheels in order and where each is, each one's pose on it when last put (onDeck), and whether they changed since. */
   private decks = new Map<RockBody, { h: number; on: RockBody[]; at: WheelAt[]; rel: number[][]; changed: boolean }>();
   private lifted: RockBody[] = [];
-  private pins: Array<{ b: RockBody; p: Pin; j: number; hb: number; at: number; s: number[] }> = [];
+  /** `l`: the pin's point in b's own frame, as b was when pinned. */
+  private pins: Array<{ b: RockBody; p: Pin; j: number; hb: number; at: number; s: number[]; l: [number, number, number] }> = [];
   private ropes: Array<{ r: Rope; j: number; ha: number; hb: number; f: number }> = [];
   private links: Link[] = [];
   private cables: Array<{ b: RockBody; c: Cable; j: number; hb: number }> = [];
@@ -121,7 +122,7 @@ export class Joints {
 
   /** b turns on the world from now on (a gate's leaf on its post): not a pair, so not in `count`, `group` or `forget`. */
   pin(b: RockBody, p: Pin): void {
-    this.pins.push({ b, p, j: -1, hb: -1, at: 0, s: [] });
+    this.pins.push({ b, p, j: -1, hb: -1, at: 0, s: [], l: turned({ x: 0, y: 0, z: 0, qx: -b.qx, qy: -b.qy, qz: -b.qz, qw: b.qw }, [p.x - b.x, p.y - b.y, p.z - b.z]) });
   }
 
   /** Whether b is stuck to anything. */
@@ -444,6 +445,14 @@ export class Joints {
         n.hb = hb; n.at = now;
         continue;
       }
+      // (its body was made before this frame's steps and fell through them: hung back on its pin as it is turned, or it
+      // swings off its middle, a wheel faster and slower each turn; measured 18 mm off)
+      this.world.read(hb, PS);
+      b.x = PS[0]; b.y = PS[1]; b.z = PS[2]; b.qx = PS[3]; b.qy = PS[4]; b.qz = PS[5]; b.qw = PS[6];
+      const [ex, ey, ez] = turned(b, n.l);
+      b.x += p.x - ex; b.y += p.y - ey; b.z += p.z - ez;
+      b.vx = 0; b.vy = 0; b.vz = 0; b.wx = PS[10]; b.wy = PS[11]; b.wz = PS[12];
+      this.rocks.put(b);
       // (r = q·q0⁻¹, its turn since pinned in world axes; its twist about the axis is how far it has swung)
       const rx = w0 * b.qx - x0 * b.qw - b.qy * z0 + b.qz * y0, ry = w0 * b.qy - y0 * b.qw - b.qz * x0 + b.qx * z0;
       const rz = w0 * b.qz - z0 * b.qw - b.qx * y0 + b.qy * x0, rw = w0 * b.qw + x0 * b.qx + y0 * b.qy + z0 * b.qz;

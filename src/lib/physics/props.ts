@@ -402,6 +402,7 @@ export type RaftSite = { x: number; z: number; water: number; fx: number; fz: nu
 /** A raft in a game: its logs (log 2 the middle), and its rope to the stake while moored; (sx, sz) toward its bank; a sail raft's mast and sail. */
 export type Raft = { logs: RockBody[]; mooring: Rope | null; sx: number; sz: number; mast: RockBody | null; sail: RockBody | null };
 const LOG = ROCK_KINDS.indexOf('log'), CANVAS = ROCK_KINDS.indexOf('sail'), LOGAN_KIND = ROCK_KINDS.indexOf('logan');
+const WATERWHEEL = ROCK_KINDS.indexOf('waterwheel'), MILLSTONE = ROCK_KINDS.indexOf('millstone');
 /** b lying level along (fx, fz) (a unit way): its own y turned to x, then x to that way; its own −x is up. */
 function lying(b: RockBody, fx: number, fz: number): void {
   const yaw = Math.atan2(-fz, fx), ya = Math.sin(yaw / 2), yc = Math.cos(yaw / 2), r = Math.SQRT1_2;
@@ -687,6 +688,54 @@ export function ferryAt(cx: number, cz: number, seed: number, span: Span | null 
   return null;
 }
 
+/**
+ * A water wheel's mill (docs/PHYSICS.md, "Mills"). Every wheel turns between two timber posts (`pier` m thick) standing
+ * in the river either side of it along its axle, `gap` m off its faces, from `sunk` m in the bed to `over` m over its
+ * axle. A wheel with a lift (LIFT) also has a millstone (`stone`: radius, thickness), upright, on the bank `away` m from
+ * the lift's drum along the flow (downstream, else upstream), on land `dry` m over the water and no steeper than
+ * `steep`, clear by `clear` m of trees, the seed's boulders and ruins, its foot `lift` m over the highest land under it;
+ * geared to the wheel, turning `ratio` times as fast on its spindle (rubbing at `rub` N·m); and a sluice gate (`gate`: thick along the flow, wide along the
+ * axle) across the flow `off` m upstream of the wheel's rim, on a slider straight up: shut, its foot `under` m below the
+ * wheel's (or just over the bed) and its top `top` m over the water; raised (open) by its height. The action key within
+ * `reach` m of the millstone shuts it or opens it (at `speed` m/s); how far it is open is how far the river turns the
+ * wheel. Named (cellName(MILL, the wheel's cell x), its cell z × 4 + k): k 0 the post on the axle's −side, 1 on its
+ * +side, 2 the gate, 3 the millstone. Size 0.9.
+ */
+export const MILL = {
+  from: FERRY.to, to: FERRY.to + 2 * CELL0, pier: 0.3, gap: 0.05, sunk: 0.3, over: 0.15,
+  stone: [0.6, 0.3], away: 3.5, dry: 0.3, steep: 0.5, clear: 0.5, lift: 0.02, ratio: 3, rub: 2,
+  gate: [0.08, 0.7], off: 0.15, under: 0.1, top: 0.3, reach: 1.6, speed: 0.5, size: 0.9,
+} as const;
+/** Where a wheel's mill is: its millstone's middle (sx, sy, sz), its gate's middle raised (gx, gy, gz), the gate's height (its travel). */
+export type MillSite = { sx: number; sy: number; sz: number; gx: number; gy: number; gz: number; h: number };
+
+/** The mill of the wheel at `w` (see MILL), or null: none where it has no lift, or no dry land beside the lift's drum. */
+function millAt(w: { x: number; z: number; water: number; fx: number; fz: number }, seed: number): MillSite | null {
+  const M = MILL, lift = liftAt(w, seed);
+  if (!lift) return null;
+  const [r, t] = M.stone, ax = -w.fz, az = w.fx;
+  for (const side of [1, -1]) {
+    const sx = lift.dx + w.fx * side * M.away, sz = lift.dz + w.fz * side * M.away;
+    let hi = elevation(sx, sz, seed, 0), ok = slope(sx, sz, seed) <= M.steep;
+    for (let k = 0; k < 8 && ok; k++) {
+      const a = (k / 8) * 2 * Math.PI, x = sx + Math.cos(a) * r, z = sz + Math.sin(a) * r, l = elevation(x, z, seed, 0);
+      ok = l >= Math.max(w.water, waterLevel(x, z, seed)) + M.dry;
+      hi = Math.max(hi, l);
+    }
+    if (!ok || hi < Math.max(w.water, waterLevel(sx, sz, seed)) + M.dry) continue;
+    const blocks = (q: { x: number; z: number; r: number }) => Math.hypot(q.x - sx, q.z - sz) < q.r + r + M.clear;
+    if (trunksNear(sx, sz, seed, TRUNKS, false).some(blocks) || laidRocksNear(sx, sz, seed, LAID).some(blocks)) continue;
+    if ((ruinSiteAt(sx, sz, seed)?.boxes ?? []).some((q) => { const [u, v] = toBoxLocal(q, sx, sz); return Math.abs(u) < q.hx + r + M.clear && Math.abs(v) < q.hz + r + M.clear; })) continue;
+    // (the gate: upstream of the rim, its foot shut under the wheel's or just over the bed under it)
+    const [gt, gw] = M.gate, back = WHEEL.r + M.off + gt / 2, gx = w.x - w.fx * back, gz = w.z - w.fz * back;
+    let bed = -Infinity;
+    for (const [p, q] of [[1, 1], [1, -1], [-1, 1], [-1, -1], [0, 0]]) bed = Math.max(bed, elevation(gx + w.fx * p * gt / 2 + ax * q * gw / 2, gz + w.fz * p * gt / 2 + az * q * gw / 2, seed, 0));
+    const foot = Math.max(w.water - WHEEL.dip - M.under, bed + 0.02), h = w.water + M.top - foot;
+    return { sx, sy: hi + M.lift + t / 2, sz, gx, gy: w.water + M.top + h / 2, gz, h };
+  }
+  return null;
+}
+
 /** Camp c's rockslide (see SLIDE), or null; worked out once a camp. */
 export const slideOf = (c: Camp, seed: number): SlideSite | null => once(SLIDES_SEEN, c, seed, () => slideSite(c, seed));
 
@@ -955,6 +1004,7 @@ export class Props {
     const c = WHEEL.cell, d = PROPS.in + WHEEL.r;
     for (let cx = Math.max(-CELL0, Math.floor((x - d) / c)); cx <= Math.min(CELL0 - 1, Math.floor((x + d) / c)); cx++) for (let cz = Math.floor((z - d) / c); cz <= Math.floor((z + d) / c); cz++) {
       this.make(cellName(WHEEL, cx), cz, true); this.make(cellName(LIFT, cx), 2 * cz, true); this.make(cellName(LIFT, cx), 2 * cz + 1, true);
+      for (let k = 0; k < 4; k++) this.make(cellName(MILL, cx), 4 * cz + k, true);
     }
     const rc = RAFT.cell, rd = PROPS.in + RAFT.shore;
     for (let cx = Math.max(-CELL0, Math.floor((x - rd) / rc)); cx <= Math.min(CELL0 - 1, Math.floor((x + rd) / rc)); cx++) for (let cz = Math.floor((z - rd) / rc); cz <= Math.floor((z + rd) / rc); cz++) {
@@ -1049,6 +1099,7 @@ export class Props {
     if (ix < CAGE.to) return this.cage(ix, iz, out);
     if (ix < SLIDE.to) return this.slidePart(ix, iz, out);
     if (ix < FERRY.to) return this.ferryPart(ix, iz, out);
+    if (ix < MILL.to) return this.millPart(ix, iz, out);
     if (ix >= HOIST.from) return this.hoistPart(ix, iz, out);
     if (ix >= ZIP.from) return this.zipPart(ix, iz, out);
     if (ix >= ROPE.from) return this.plank(ix, iz, out);
@@ -1193,7 +1244,7 @@ export class Props {
     const { x, z, water, fx, fz } = at;
     // (the cylinder's axis is its own y: turned a quarter about y × axle, where the axle (−fz, 0, fx) is across the flow)
     const ax = -fz, az = fx, s = Math.SQRT1_2;
-    const b = looseBody(PROP_TIER, ix, iz, 9, 1, Math.floor(hash01(ix, iz, seed + 23002) * 2 ** 32), W.r / 0.4, W.wide, W.r / 0.4);
+    const b = looseBody(PROP_TIER, ix, iz, WATERWHEEL, 1, Math.floor(hash01(ix, iz, seed + 23002) * 2 ** 32), W.r / 0.5, W.wide, W.r / 0.5);
     b.qx = s * az; b.qy = 0; b.qz = -s * ax; b.qw = s;
     b.x = x; b.z = z; b.y = water - W.dip + W.r;
     movedRock(b);
@@ -1227,6 +1278,55 @@ export class Props {
     else this.pin?.(b, { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: 0, hi: L.rise, q0: [0, b.qy, 0, b.qw], slide: true });
     this.gear?.(prev.b, b, n === 0 ? -L.ratio : L.r, n === 1);
     return { b, out };
+  }
+
+  /**
+   * Part k (iz − 4·cz) of the mill of the wheel of cell (ix − MILL.from − CELL0, cz): its posts (0, 1), always with the
+   * wheel; its sluice gate (2) and millstone (3, made after the wheel and geared to it), where it has a mill; or null.
+   */
+  private millPart(ix: number, iz: number, out: boolean): Known | null {
+    const M = MILL, cx = cellOf(M, ix), cz = Math.floor(iz / 4), k = iz - 4 * cz, w = wheelAt(cx, cz, this.seed);
+    if (!w) return null;
+    const ax = -w.fz, az = w.fx, yaw = Math.atan2(-az, ax), seed = Math.floor(hash01(ix, iz, this.seed + 23002) * 2 ** 32), axle = w.water - WHEEL.dip + WHEEL.r, at = [w.x, w.z] as const;
+    let b: RockBody;
+    if (k < 2) {
+      // (an upright log, pinned where it stands: a hinge with no play; timber, not stone: stone under water is let sink)
+      const u = (k === 0 ? -1 : 1) * (WHEEL.wide / 2 + M.gap + M.pier / 2), x = w.x + ax * u, z = w.z + az * u, top = axle + M.over, foot = elevation(x, z, this.seed, 0) - M.sunk;
+      b = looseBody(PROP_TIER, ix, iz, LOG, M.size, seed, M.pier / M.size, (top - foot) / M.size, M.pier / M.size);
+      b.x = x; b.y = (top + foot) / 2; b.z = z; b.qy = Math.sin(yaw / 2); b.qw = Math.cos(yaw / 2);
+      movedRock(b);
+      this.pin?.(b, { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: -0.001, hi: 0.001, q0: [0, b.qy, 0, b.qw] });
+      return { b, out, at };
+    }
+    const s = this.millSite(cx, cz, w);
+    if (!s) return null;
+    if (k === 2) {
+      // (raised, on a slider straight down by its height: its own x along the axle, z along the flow)
+      const [gt, gw] = M.gate;
+      b = looseBody(PROP_TIER, ix, iz, 8, M.size, seed, gw / M.size, s.h / M.size, gt / M.size);
+      b.x = s.gx; b.y = s.gy; b.z = s.gz; b.qy = Math.sin(yaw / 2); b.qw = Math.cos(yaw / 2);
+      movedRock(b);
+      this.pin?.(b, { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: -s.h, hi: 0, q0: [0, b.qy, 0, b.qw], slide: true });
+      return { b, out, at };
+    }
+    if (k !== 3) return null;
+    const wheel = this.make(cellName(WHEEL, cx), cz, out);
+    if (!wheel) return null;
+    const [r, t] = M.stone;
+    b = looseBody(PROP_TIER, ix, iz, MILLSTONE, M.size, seed, r / (0.5 * M.size), t / M.size, r / (0.5 * M.size));
+    b.x = s.sx; b.y = s.sy; b.z = s.sz;
+    movedRock(b);
+    this.pin?.(b, { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: -Math.PI, hi: Math.PI, q0: [0, 0, 0, 1], friction: M.rub });
+    this.gear?.(wheel.b, b, -M.ratio, false);
+    return { b, out, at };
+  }
+  private millSites = new Map<string, MillSite | null>();
+  /** The mill of the wheel `w` of cell (cx, cz), cached. */
+  private millSite(cx: number, cz: number, w: { x: number; z: number; water: number; fx: number; fz: number }): MillSite | null {
+    const key = cx + ',' + cz;
+    let s = this.millSites.get(key);
+    if (s === undefined) this.millSites.set(key, s = millAt(w, this.seed));
+    return s;
   }
 
   /** The rope bridge of cell (cx, cz): at the first place of its look across a river of the span, or null. */

@@ -17,7 +17,7 @@ import { ROCK_MSG, addFree, chainLines, dropRock, freeRocks, looseBody, movedRoc
 import { PHYS, PhysicsWorld, groundSurface, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies, rockHull } from './rocks';
 import { Joints, pieces, segments, turned, type Cable, type Link, type Pin, type Rope } from './joints';
-import { CAGE, DRAW, FERRY, HOIST, LIFT, PLATE, PORT, Props, QUINTAIN, SLIDE, SLIDE_BALL, RAFT, ROPE, SAIL, STANDARD, SWING, TRAP, WHEEL, ZIP, type Ferry, type Raft, type TrapSite } from './props';
+import { CAGE, DRAW, FERRY, HOIST, LIFT, MILL, PLATE, PORT, Props, QUINTAIN, SLIDE, SLIDE_BALL, RAFT, ROPE, SAIL, STANDARD, SWING, TRAP, WHEEL, ZIP, type Ferry, type Raft, type TrapSite } from './props';
 import { Rewinds, viewPick } from './rewind';
 import { Forces, WIND } from './forces';
 import { vnoise } from '../noise';
@@ -94,6 +94,7 @@ const LIMP_MAX = 4;
 const CART_SURF: [number, number] = [0, 0], SURF2: [number, number] = [0, 0];
 const isHoistDeck = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= HOIST.from && b.ix < HOIST.to && (b.iz & 7) === 0;
 const isWheel = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= WHEEL.from && b.ix < WHEEL.to;
+const isMill = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= MILL.from && b.ix < MILL.to;
 const isPlank = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= ROPE.from && b.ix < ROPE.to;
 const B = new Float64Array(13), POSE = new Float64Array(13);
 /** An armed object at rest sticks to the crates and barrels whose middles are within `reach` × the mean of the two sizes, at most `most`. */
@@ -208,6 +209,8 @@ export class PhysicsSession {
   // (nor a rope plank: hung 0.1–0.2 m over a river, within its reach of the water, the current's easing would drag it)
   // shortcut: a plank never floats, even one fallen in; give it a true submerged test when bridges can break
   private beingRewound = (b: RockBody): boolean => b === this.rewinds.now || isWheel(b) || isPlank(b);
+  /** Not floated: as beingRewound, and a mill's parts (its gate slides on its slider, its posts are pinned, its millstone is on land). */
+  private unbuoyed = (b: RockBody): boolean => this.beingRewound(b) || isMill(b);
   /** The crates and barrels in play this frame, for the engine step's callback. */
   private propsNow: RockBody[] = [];
   /** This frame's blows (docs/PHYSICS.md, "Impacts"): a crate, barrel or rock of this game meeting the land, a tree,
@@ -240,7 +243,12 @@ export class PhysicsSession {
   private hoists = new Map<RockBody, { rise: number; up: boolean; go: boolean; j: number }>();
   /** The hero hung from a trolley, or null. */
   private ride: { hero: HeroBody; b: RockBody } | null = null;
-  private lifts = new Map<string, { wheel: RockBody; drum: RockBody; deck?: RockBody; clutch: Link; j: number; low: boolean; top: boolean }>();
+  private lifts = new Map<string, { wheel: RockBody; drum: RockBody; deck?: RockBody; clutch: Link; j: number; low: boolean; top: boolean; open?: number }>();
+  /**
+   * The sluices in play, by their wheel's cell (its x from WHEEL.from, its z): the gate, its height (travel), the
+   * millstone it is worked beside, whether it is open, the motor's joint.
+   */
+  private sluices = new Map<string, { gate?: RockBody; h: number; stone?: RockBody; open: boolean; j: number }>();
   /** The wheels whose lift's clutch is in: their motors turn them, not the river. */
   private geared = new Set<RockBody>();
   /** Joints made and broken, for the other players: sent once. */
@@ -270,7 +278,7 @@ export class PhysicsSession {
     // (the banners first: the gust's step counts its time down)
     this.banners.blow(PHYS.dt, this.forces);
     this.forces.step(PHYS.dt, this.propsNow, this.skipForce);
-    this.rocks.buoy(PHYS.dt, this.propsNow, this.beingRewound, this.clock);
+    this.rocks.buoy(PHYS.dt, this.propsNow, this.unbuoyed, this.clock);
     this.rocks.rockers(this.clock);
     // (a raft lying still sleeps whole, before the wind or the hero's weight can wake it this step: after them, it would undo their push)
     for (const g of this.props.rafts.values()) this.rocks.rest([...g.logs, g.mast, g.sail, g.mooring?.a ?? null]);
@@ -342,12 +350,20 @@ export class PhysicsSession {
         this.ports.set(key, g);
         return;
       }
+      if (isMill(b) && (b.iz & 3) >= 2) {
+        const key = b.ix - MILL.from + ',' + (b.iz >> 2), g = this.sluices.get(key) ?? { h: 0, open: true, j: -1 };
+        if ((b.iz & 3) === 2) { g.gate = b; g.h = -p.lo; } else g.stone = b;
+        this.sluices.set(key, g);
+        return;
+      }
       if (b.ix < DRAW.from || b.ix >= WHEEL.from) return;
       const plate = b.ix >= PLATE.from;
       const key = plate ? b.ix - PLATE.from + DRAW.from + ',' + b.iz : b.ix + ',' + (b.iz >> 1), g = this.bridges.get(key) ?? { parts: [], down: false, at: -Infinity };
       if (plate) g.plate = { b, s: -1, on: -1, felt: false }; else g.parts.push({ b, p, j: -1, go: false });
       this.bridges.set(key, g);
     }, (r) => this.stuck.rope(r), (a, b, k, rack) => {
+      // (a millstone's gear is always in)
+      if (isMill(b)) { this.stuck.link(a, b, k, false, true); return; }
       // (the rope wound on the drum always holds; the clutch is out until the action key throws it)
       const l = this.stuck.link(a, b, k, rack, rack), key = (rack ? a : b).ix - LIFT.from + ',' + ((rack ? a : b).iz >> 1);
       if (!rack) this.lifts.set(key, { wheel: a, drum: b, clutch: l, j: -1, low: true, top: false });
@@ -497,6 +513,7 @@ export class PhysicsSession {
     this.driveBridges();
     this.liftPorts();
     this.driveLifts();
+    this.driveSluices();
     this.driveZips();
     this.driveSwings();
     this.driveHoists();
@@ -893,6 +910,13 @@ export class PhysicsSession {
       for (const k of g.parts) { k.go = true; k.j = -1; }
       return true;
     }
+    // (a mill's sluice: from beside its millstone)
+    for (const g of this.sluices.values()) {
+      const m = g.stone;
+      if (!m || !g.gate || !freeRocks().includes(m) || Math.hypot(m.x - hero.x, m.z - hero.z) > MILL.reach || Math.abs(m.y - hero.y) > 1.5) continue;
+      g.open = !g.open; g.j = -1;
+      return true;
+    }
     // (a lift's clutch: from beside its drum, or on its platform)
     for (const g of this.lifts.values()) {
       const { drum: d, deck: p } = g, live = freeRocks();
@@ -1121,6 +1145,26 @@ export class PhysicsSession {
   }
 
   /**
+   * Each frame: a sluice gate's slider motor drives it up (open) or down (shut) at MILL.speed, against its slider's
+   * limit, with three times its weight.
+   * shortcut: the others are not told (each player's own sluice); send the throw if two players see a wheel apart.
+   */
+  private driveSluices(): void {
+    for (const g of this.sluices.values()) {
+      const dp = g.gate && this.stuck.pinned(g.gate), h = g.gate && this.rocks.handle(g.gate);
+      if (!dp || h === undefined) { g.j = -1; continue; }
+      if (dp.j === g.j) continue;
+      this.world.motor(dp.j, g.open ? MILL.speed : -MILL.speed, 3 * this.world.mass(h) * Math.abs(PLAYER.gravity));
+      g.j = dp.j;
+    }
+  }
+  /** How far the sluice of wheel w is open, 0 to 1 (1: none, or not in play). */
+  private openOf(w: RockBody): number {
+    const g = this.sluices.get(w.ix - WHEEL.from + ',' + w.iz), dp = g?.gate && this.stuck.pinned(g.gate);
+    return g && dp && g.h > 0 ? Math.min(1, Math.max(0, 1 + (this.world.angle(dp.j) + dp.at) / g.h)) : 1;
+  }
+
+  /**
    * Each frame: a lift's clutch in, its wheel's motor turns it at the river's speed (strong enough to wind up its
    * platform and LIFT.load kg), and stops it at the top, holding it there; out, the wheel is the river's again and the
    * platform's slider motor lets it down at LIFT.down m/s, off at the bottom.
@@ -1135,11 +1179,12 @@ export class PhysicsSession {
       if (g.clutch.on) {
         // (stopped short of the slider's limit, as a lift's stop does: a geared chain driven onto a hard limit
         // fights it and is thrown through it, measured 8.8 m up)
-        const top = w.angle(dp.j) + dp.at >= LIFT.rise - 0.02;
-        if (wp.j === g.j && top === g.top) continue;
+        // (and made again as its sluice moves: turned as far as it is open)
+        const top = w.angle(dp.j) + dp.at >= LIFT.rise - 0.02, open = this.openOf(g.wheel);
+        if (wp.j === g.j && top === g.top && Math.abs(open - (g.open ?? 1)) < 0.02) continue;
         surfaceAt(g.wheel.x, g.wheel.z, this.seed, SURF2);
-        w.motor(wp.j, top ? 0 : lastFlow()[2] / (WHEEL.r - WHEEL.dip / 2), lift * LIFT.r * LIFT.ratio * 1.5);
-        g.top = top;
+        w.motor(wp.j, top ? 0 : (lastFlow()[2] * open) / (WHEEL.r - WHEEL.dip / 2), lift * LIFT.r * LIFT.ratio * 1.5);
+        g.top = top; g.open = open;
         w.motor(dp.j, 0, 0);
         g.j = wp.j;
         continue;
@@ -1264,7 +1309,7 @@ export class PhysicsSession {
       const [fx, fz, speed] = lastFlow(), S = this.wheelState;
       this.world.read(h, S);
       // (the axle is across the flow, (−fz, 0, fx): turning that way at s rad/s, its foot goes downstream at s·r)
-      const s = speed / (WHEEL.r - WHEEL.dip / 2);
+      const s = (speed * this.openOf(b)) / (WHEEL.r - WHEEL.dip / 2);
       this.world.setVelocity(h, 0, 0, 0, S[10] + (-fz * s - S[10]) * k, S[11] * (1 - k), S[12] + (fx * s - S[12]) * k);
     }
   }
