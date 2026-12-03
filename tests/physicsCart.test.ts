@@ -9,7 +9,7 @@ import { createHeroState, heroPushes, placeHero } from '../src/lib/hero/locomoti
 import { createHeroRig, updateHeroRig } from '../src/lib/hero/rig';
 import { spawnCamp } from '../src/lib/combat/foes';
 import { PROP_TIER } from '../src/lib/rocks/tiers';
-import { ROCK_MSG, collideRocks, freeRocks, resetRocks, ropeLines, type RockBody } from '../src/lib/rocks/field';
+import { ROCK_MSG, collideRocks, freeRocks, piecesDrawn, resetRocks, ropeLines, type RockBody } from '../src/lib/rocks/field';
 import { trunksNear } from '../src/lib/forest/collision';
 import { PHYS, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
@@ -367,19 +367,19 @@ test('the hero who walks the cart from its board is never struck by it', async (
 
 // ---- hauling (docs/PHYSICS.md, "Hauling") ----
 /** A walker the session sees (not the game's hero): moved by hand, on the land. */
-type Walker = { x: number; y: number; z: number; vx: number; vz: number; yaw: number; riding?: boolean };
+type Walker = { x: number; y: number; z: number; vx: number; vz: number; yaw: number; riding?: boolean; lift?: number };
 /** A walker `d` m along the way from F, facing back along it (away from the cart ahead). */
 const walker = (d: number): Walker => ({ ...hero(d), vx: 0, vz: 0, yaw: YAW + Math.PI });
 /** The way the deck faces (its own z). */
 const heading = (b: RockBody) => Math.atan2(2 * (b.qx * b.qz + b.qw * b.qy), 1 - 2 * (b.qx * b.qx + b.qy * b.qy));
 const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 /** n frames of the walker going at (vx, vz) m/s; its most distance from the board's middle (its capsule's middle, 0.9 m over its feet). */
-function walk(ses: PhysicsSession, h: Walker, board: RockBody, n: number, vx = 0, vz = 0): number {
+function walk(ses: PhysicsSession, h: Walker, board: RockBody, n: number, vx = 0, vz = 0, face = true): number {
   let most = 0;
   for (let i = 0; i < n; i++) {
     h.x += vx * DT; h.z += vz * DT; h.vx = vx; h.vz = vz;
-    if (vx || vz) h.yaw = Math.atan2(vx, vz);
-    h.y = E(h.x, h.z) + PLAYER.groundBias;
+    if (face && (vx || vz)) h.yaw = Math.atan2(vx, vz);
+    h.y = E(h.x, h.z) + PLAYER.groundBias + (h.lift ?? 0);
     ses.frame(DT, h.x, h.y, h.z, h);
     for (const b of freeRocks()) if (b.state === 'flying' || b.state === 'rolling') ses.stepRock(b, DT);
     most = Math.max(most, Math.hypot(h.x - board.x, h.y + 0.9 - board.y, h.z - board.z));
@@ -398,7 +398,7 @@ test('the cart key by the board takes it in hand: walked away from, the cart fol
   // (2.5 s straight back along the way at 2.5 m/s)
   const most = walk(ses, h, board, 150, -SX * 2.5, -CZ * 2.5);
   const went = from - along(deck), speed = -(deck.vx * SX + deck.vz * CZ);
-  console.log(`hauled: ${went.toFixed(2)} m in 2.5 s, ${speed.toFixed(2)} m/s, the hand at most ${most.toFixed(2)} m from the board, heading off ${wrap(heading(deck) - YAW).toFixed(3)} rad, upright ${up(deck).toFixed(3)}, the rope's pull ${ses.haulForce.toFixed(0)} N`);
+  console.log(`hauled: ${went.toFixed(2)} m in 2.5 s, ${speed.toFixed(2)} m/s, the hand at most ${most.toFixed(2)} m from the board, heading off ${wrap(heading(deck) - YAW).toFixed(3)} rad, upright ${up(deck).toFixed(3)}, the pull ${ses.haulForce.toFixed(0)} N`);
   expect(went).toBeGreaterThan(5);
   expect(speed).toBeGreaterThan(2);
   expect(most).toBeLessThan(1.6);
@@ -435,9 +435,9 @@ test('hauled round a bend the cart turns after the walker', async () => {
   ses.dispose();
 }, 30000);
 
-test('the rope in hand is drawn from the hands to the board as a rope that hangs: slack, and the walker stepping across it and standing, it swings on', async () => {
+test('the rope in hand (from the saddle) is drawn from the hands to the board as a rope that hangs: slack, and the rider stepping across it and standing, it swings on', async () => {
   const { ses, board } = await carted();
-  const h = walker(0.9);
+  const h: Walker = { ...walker(-0.6), riding: true, lift: 1.6 };
   walk(ses, h, board, 10);
   expect(ses.haul(h)).toBe(true);
   // (0.5 m toward the board at 2 m/s, slow enough to pass by the cart and not shove it: the rope falls slack; a second
@@ -622,9 +622,9 @@ test('in the game the cart key by the board takes it in hand: the hero walks it 
   ses.dispose();
 }, 30000);
 
-test('the haul rope is drawn from the hauler to the board while hauling, and not once let go or the session is gone', async () => {
+test('the haul rope (from the saddle) is drawn from the hauler to the board while hauling, and not once let go or the session is gone', async () => {
   const { ses, board } = await carted();
-  const h = walker(0.9);
+  const h: Walker = { ...walker(-0.6), riding: true, lift: 1.6 };
   // (the rope's pieces: from the hauler's capsule middle, 0.9 m over its feet, to the board's middle)
   const rope = () => {
     const at = ropeLines.findIndex((_, k) => k % 6 === 0 && Math.hypot(ropeLines[k] - h.x, ropeLines[k + 1] - h.y - 0.9, ropeLines[k + 2] - h.z) < 0.05);
@@ -647,4 +647,189 @@ test('the haul rope is drawn from the hauler to the board while hauling, and not
   walk(ses, h, board, 2);
   ses.dispose();
   expect(ropeLines.length).toBe(0);
+}, 30000);
+
+// ---- the hand brake and the shafts (docs/PHYSICS.md, "Carts") ----
+/** A steady slope of 0.15 (within 0.05 of it from 6 m up to 14 m down its fall line), dry, no trunk within 12 m; (fx, fz) the way down it. */
+const SL = (() => {
+  const g = (x: number, z: number) => Math.hypot((E(x + 1, z) - E(x - 1, z)) / 2, (E(x, z + 1) - E(x, z - 1)) / 2);
+  for (let r = 30; r <= 900; r += 10) for (let k = 0; k < 24; k++) {
+    const a = k * Math.PI / 12, x = camp.x + Math.sin(a) * r, z = camp.z + Math.cos(a) * r;
+    const gx = (E(x + 1, z) - E(x - 1, z)) / 2, gz = (E(x, z + 1) - E(x, z - 1)) / 2, n = Math.hypot(gx, gz);
+    if (Math.abs(n - 0.15) > 0.02 || E(x, z) < waterLevel(x, z, SEED) + 1) continue;
+    const fx = -gx / n, fz = -gz / n;
+    let ok = true;
+    for (let d = -6; d <= 14 && ok; d++) ok = Math.abs(g(x + fx * d, z + fz * d) - 0.15) <= 0.05;
+    if (ok && trunksNear(x, z, SEED, [], false).every((t) => Math.hypot(t.x - x, t.z - z) > 12)) return { x, z, fx, fz };
+  }
+  throw new Error('no steady slope of 0.15 within 900 m of the camp');
+})();
+/** A session on SL. */
+async function sloped(): Promise<PhysicsSession> {
+  resetRocks();
+  const ses = new PhysicsSession(J, SEED, async (x0, z0, n, s, oy) => sampleWindow(E, x0, z0, n, s, oy), SL.x, E(SL.x, SL.z), SL.z);
+  for (let i = 0; i < 60; i++) { ses.frame(DT, SL.x, E(SL.x, SL.z), SL.z); await Promise.resolve(); }
+  return ses;
+}
+/** n frames with the play's middle on b (a cart that runs away stays in play). */
+async function stepOn(ses: PhysicsSession, b: RockBody, n: number): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    ses.frame(DT, b.x, E(b.x, b.z), b.z);
+    for (const r of freeRocks()) if (r.state === 'flying' || r.state === 'rolling') ses.stepRock(r, DT);
+    await Promise.resolve();
+  }
+}
+/** Someone `d` m down SL from its middle (+ up it), on the land, facing `yaw`. */
+const onSL = (d: number, yaw: number): Walker => ({ x: SL.x + SL.fx * d, y: E(SL.x + SL.fx * d, SL.z + SL.fz * d) + PLAYER.groundBias, z: SL.z + SL.fz * d, vx: 0, vz: 0, yaw });
+/** From the hands to the board's middle on the level (the shafts hold it across; up and down it is free). */
+const reach = (h: Walker, board: RockBody) => Math.hypot(h.x - board.x, h.z - board.z);
+
+test('made on a slope of 0.15 facing down it, its hand brake is on and it stays; let off (the action key by its board) it runs away; on again it stays', async () => {
+  const ses = await sloped();
+  const down = Math.atan2(SL.fx, SL.fz);
+  // (made 2.4 m before the hero, at SL's middle, facing down it)
+  expect(ses.cart(onSL(-2.4, down))).toBe(true);
+  const deck = ses.carted[0], board = ses.carted[5];
+  /** Someone at (x, z) on the land, facing up SL. */
+  const at = (x: number, z: number): Walker => ({ x, y: E(x, z) + PLAYER.groundBias, z, vx: 0, vz: 0, yaw: down + Math.PI });
+  const by = (d: number) => at(board.x - SL.fx * d, board.z - SL.fz * d);
+  expect(ses.braked).toBe(true);
+  let x0 = deck.x, z0 = deck.z;
+  // (a second for it to settle on its wheels where it was put down, then 10 s)
+  await stepOn(ses, deck, 60);
+  const settled = Math.hypot(deck.x - x0, deck.z - z0);
+  x0 = deck.x; z0 = deck.z;
+  await stepOn(ses, deck, 600);
+  const held = Math.hypot(deck.x - x0, deck.z - z0);
+  // (from 2.5 m behind its board the key does nothing to it)
+  expect(ses.pull(by(2.5))).toBe(false);
+  expect(ses.braked).toBe(true);
+  expect(ses.pull(by(0.9))).toBe(true);
+  expect(ses.braked).toBe(false);
+  x0 = deck.x; z0 = deck.z;
+  await stepOn(ses, deck, 300);
+  const ran = Math.hypot(deck.x - x0, deck.z - z0);
+  // (rolling: put on again from beside its board, it stops and stays)
+  const v = Math.hypot(deck.vx, deck.vz);
+  expect(ses.pull(at(board.x - deck.vx / v * 0.9, board.z - deck.vz / v * 0.9))).toBe(true);
+  expect(ses.braked).toBe(true);
+  // (it skids to a stop and settles: 11 mm from 2 s to 4 s on, then nothing)
+  await stepOn(ses, deck, 240);
+  x0 = deck.x; z0 = deck.z;
+  await stepOn(ses, deck, 300);
+  const after = Math.hypot(deck.x - x0, deck.z - z0);
+  console.log(`made on a slope of 0.15 facing down it: braked, ${settled.toFixed(4)} m settling in 1 s, then ${held.toFixed(4)} m in 10 s; let off, ${ran.toFixed(2)} m in 5 s (${v.toFixed(2)} m/s); braked again, ${after.toFixed(4)} m in 5 s from 4 s on`);
+  expect(held).toBeLessThan(0.01);
+  expect(ran).toBeGreaterThan(10);
+  expect(after).toBeLessThan(0.01);
+  ses.dispose();
+}, 60000);
+
+test('held by its shafts down a slope of 0.15, it comes on at the walker\'s pace and stops when they stop, never nearer the hands', async () => {
+  const ses = await sloped();
+  const up = Math.atan2(-SL.fx, -SL.fz);
+  // (facing up the slope, its board at its low end; the walker 0.9 m below the board, facing down)
+  expect(ses.cart(onSL(2.4, up))).toBe(true);
+  const deck = ses.carted[0], board = ses.carted[5];
+  const h = onSL(0.76 + 0.9, up + Math.PI);
+  walk(ses, h, board, 1);
+  expect(ses.haul(h)).toBe(true);
+  const r0 = reach(h, board);
+  let lo = r0, hi = r0;
+  for (let i = 0; i < 120; i++) { walk(ses, h, board, 1, SL.fx * 1.25, SL.fz * 1.25); lo = Math.min(lo, reach(h, board)); hi = Math.max(hi, reach(h, board)); }
+  const pace = Math.hypot(deck.vx, deck.vz);
+  for (let i = 0; i < 120; i++) { walk(ses, h, board, 1); lo = Math.min(lo, reach(h, board)); hi = Math.max(hi, reach(h, board)); }
+  const after = Math.hypot(deck.vx, deck.vz);
+  console.log(`held by its shafts down a slope of 0.15: ${pace.toFixed(2)} m/s with the walker at 1.25, 2 s after they stop ${after.toFixed(3)} m/s; the hands ${lo.toFixed(3)} to ${hi.toFixed(3)} m from the board (${r0.toFixed(3)} taken); in hand ${ses.hauling}`);
+  expect(ses.hauling).toBe(true);
+  expect(Math.abs(pace - 1.25)).toBeLessThan(0.2);
+  expect(after).toBeLessThan(0.1);
+  expect(r0 - lo).toBeLessThan(0.15);
+  expect(hi - r0).toBeLessThan(0.15);
+  ses.dispose();
+}, 60000);
+
+test('held by its shafts, walked back toward it the cart goes back before the walker, in line, the hands never nearer its board', async () => {
+  const { ses, deck, board } = await carted();
+  // (made on level land its hand brake is off)
+  expect(ses.braked).toBe(false);
+  const h = walker(0.9);
+  walk(ses, h, board, 10);
+  expect(ses.haul(h)).toBe(true);
+  // (1 s away from it, then 2 s back toward it, at the hauler's pace)
+  walk(ses, h, board, 60, -SX * 1.25, -CZ * 1.25);
+  const r0 = reach(h, board), from = along(deck);
+  let lo = r0, hi = r0;
+  for (let i = 0; i < 120; i++) { walk(ses, h, board, 1, SX * 1.25, CZ * 1.25); lo = Math.min(lo, reach(h, board)); hi = Math.max(hi, reach(h, board)); }
+  const went = along(deck) - from;
+  const off0 = wrap(heading(deck) - YAW);
+  // (jostled 0.3 m to the side in 0.25 s as it is pushed, facing on, then on straight 5 s: it turns back under the hands
+  // and square again, never away)
+  walk(ses, h, board, 15, SX * 1.25 + CZ * 1.2, CZ * 1.25 - SX * 1.2, false);
+  let worst = 0;
+  for (let i = 0; i < 300; i++) { walk(ses, h, board, 1, SX * 1.25, CZ * 1.25); worst = Math.max(worst, Math.abs(wrap(heading(deck) - YAW))); }
+  const end = Math.abs(wrap(heading(deck) - YAW)), aside = (board.x - h.x) * CZ - (board.z - h.z) * SX;
+  console.log(`held by its shafts, walked back toward it 2 s at 1.25 m/s: it went back ${went.toFixed(2)} m, heading off ${off0.toFixed(3)} rad, the hands ${lo.toFixed(3)} to ${hi.toFixed(3)} m from the board (${r0.toFixed(3)} at the turn); jostled 0.3 m aside and pushed on 5 s: heading off at most ${worst.toFixed(3)} rad, ${end.toFixed(3)} at the end, the board ${aside.toFixed(3)} m across the walker's way`);
+  expect(went).toBeGreaterThan(2.2);
+  expect(Math.abs(off0)).toBeLessThan(0.02);
+  expect(r0 - lo).toBeLessThan(0.15);
+  expect(hi - r0).toBeLessThan(0.15);
+  expect(worst).toBeLessThan(0.35);
+  expect(end).toBeLessThan(0.02);
+  expect(Math.abs(aside)).toBeLessThan(0.05);
+  expect(ses.hauling).toBe(true);
+  ses.dispose();
+}, 30000);
+
+test('held by its shafts and pushed round a bend of 4 m, it turns with the walker and stays on its wheels', async () => {
+  const { ses, deck, board } = await carted();
+  const h = walker(0.9);
+  walk(ses, h, board, 10);
+  expect(ses.haul(h)).toBe(true);
+  // (1 s away from it, 1 s back toward it, then a quarter circle of 4 m to the right pushing it, at 1.25 m/s)
+  walk(ses, h, board, 60, -SX * 1.25, -CZ * 1.25);
+  walk(ses, h, board, 60, SX * 1.25, CZ * 1.25);
+  let low = 1;
+  for (let i = 0; i < 300; i++) {
+    const a = YAW + (Math.PI / 2) * (i / 300);
+    walk(ses, h, board, 1, Math.sin(a) * 1.25, Math.cos(a) * 1.25);
+    low = Math.min(low, up(deck));
+  }
+  walk(ses, h, board, 30, Math.sin(YAW + Math.PI / 2) * 1.25, Math.cos(YAW + Math.PI / 2) * 1.25);
+  const turned = wrap(heading(deck) - YAW);
+  console.log(`pushed round a bend: the cart turned ${(turned * 180 / Math.PI).toFixed(1)}°, upright at least ${low.toFixed(3)}, still in hand ${ses.hauling}`);
+  expect(Math.abs(Math.abs(turned) - Math.PI / 2)).toBeLessThan(0.3);
+  expect(low).toBeGreaterThan(0.9);
+  expect(ses.hauling).toBe(true);
+  ses.dispose();
+}, 30000);
+
+test('held on foot, two shafts are drawn from its board to the hands, and no rope; let go, none', async () => {
+  const { ses, board } = await carted();
+  const h = walker(0.9);
+  walk(ses, h, board, 10);
+  expect(ses.haul(h)).toBe(true);
+  walk(ses, h, board, 30, -SX * 1.25, -CZ * 1.25);
+  // (a drawn piece's two ends: its middle ± half its length along its own y)
+  const ends = (k: number) => {
+    const P = piecesDrawn, [qx, qy, qz, qw] = [P[k + 3], P[k + 4], P[k + 5], P[k + 6]], L = P[k + 8] / 2;
+    const ux = 2 * (qx * qy - qw * qz), uy = 1 - 2 * (qx * qx + qz * qz), uz = 2 * (qy * qz + qw * qx);
+    return [[P[k] + ux * L, P[k + 1] + uy * L, P[k + 2] + uz * L], [P[k] - ux * L, P[k + 1] - uy * L, P[k + 2] - uz * L]];
+  };
+  const hands = [h.x, h.y + 0.9, h.z], near = (p: number[], q: number[], r: number) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < r;
+  const shafts = () => {
+    let n = 0;
+    for (let k = 0; k + 10 < piecesDrawn.length; k += 11) {
+      const [a, b] = ends(k);
+      if ((near(a, hands, 0.45) && near(b, [board.x, board.y, board.z], 0.7)) || (near(b, hands, 0.45) && near(a, [board.x, board.y, board.z], 0.7))) n++;
+    }
+    return n;
+  };
+  const fromHands = () => ropeLines.some((_, k) => k % 6 === 0 && near([ropeLines[k], ropeLines[k + 1], ropeLines[k + 2]], hands, 0.05));
+  expect(shafts()).toBe(2);
+  expect(fromHands()).toBe(false);
+  expect(ses.haul(h)).toBe(true);
+  walk(ses, h, board, 2);
+  expect(shafts()).toBe(0);
+  ses.dispose();
 }, 30000);

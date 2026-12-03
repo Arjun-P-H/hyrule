@@ -7,8 +7,12 @@ import { ROCK_KINDS } from '../rocks/models';
 const CRATE = ROCK_KINDS.indexOf('crate'), BARREL = ROCK_KINDS.indexOf('barrel');
 const R = Math.SQRT1_2;
 
-/** How far before the hero it appears (m), how near a crate or barrel may be, the steepest land, each wheel's friction on its axle (N·m). */
-export const CART = { ahead: 2.4, clear: 1.8, slope: 0.3, friction: 40 } as const;
+/**
+ * How far before the hero it appears (m), how near a crate or barrel may be, the steepest land, each wheel's friction on
+ * its axle (N·m), and the land steeper than which it is made with its hand brake on (`hold`: left facing down a slope of
+ * 0.08 it crept 1.5 m and stopped; of 0.1 it ran 104 m in 30 s).
+ */
+export const CART = { ahead: 2.4, clear: 1.8, slope: 0.3, friction: 40, hold: 0.08 } as const;
 
 /** A part: its name's iz, its kind and size with the scale of its axes, its middle in the cart's frame and its turn there. */
 type CartPart = { iz: number; kind: number; size: number; ax: number; ay: number; az: number; x: number; y: number; z: number; q: readonly [number, number, number, number] };

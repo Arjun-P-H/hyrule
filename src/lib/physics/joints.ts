@@ -88,6 +88,8 @@ export class Joints {
   /** Per object with wheels on it: the handle its wheels were set on (−1: none), the wheels in order and where each is, each one's pose on it when last put (onDeck), and whether they changed since. */
   private decks = new Map<RockBody, { h: number; on: RockBody[]; at: WheelAt[]; rel: number[][]; changed: boolean }>();
   private lifted: RockBody[] = [];
+  /** The objects with wheels on them whose hand brake is on (brake). */
+  private hands = new Set<RockBody>();
   /** `l`: the pin's point in b's own frame, as b was when pinned. */
   private pins: Array<{ b: RockBody; p: Pin; j: number; hb: number; at: number; s: number[]; l: [number, number, number] }> = [];
   private ropes: Array<{ r: Rope; j: number; ha: number; hb: number; f: number }> = [];
@@ -258,6 +260,14 @@ export class Joints {
     this.bind();
   }
 
+  /** The hand brake of the wheels under a (a cart's deck) on or off: on, they are held by the engine's hand brake (WHEEL.hand) and do not turn. */
+  brake(a: RockBody, on: boolean): void {
+    if (on) this.hands.add(a); else this.hands.delete(a);
+    const d = this.decks.get(a);
+    if (d && d.h >= 0 && this.world.wheeled(d.h)) this.world.drive(d.h, 0, this.axle(a), on ? 1 : 0);
+  }
+  braked(a: RockBody): boolean { return this.hands.has(a); }
+
   /** b is pinned no more: its joint to the world (and its springs) go, and are not made again. */
   unpin(b: RockBody): void {
     const i = this.pins.findIndex((n) => n.b === b);
@@ -421,7 +431,7 @@ export class Joints {
       if (d.changed || h !== d.h || (h >= 0 && !this.world.wheeled(h))) {
         d.h = h; d.changed = false;
         if (!d.on.length) { if (h >= 0) this.world.unwheel(h); this.decks.delete(a); continue; }
-        if (h >= 0) { this.world.addWheels(h, d.at); this.world.drive(h, 0, this.axle(a), 0); }
+        if (h >= 0) { this.world.addWheels(h, d.at); this.world.drive(h, 0, this.axle(a), this.hands.has(a) ? 1 : 0); }
       }
       // (no body, beyond play: another player's word moves the deck alone, and its wheels go with it as they last lay on it)
       // shortcut: they do not turn as it goes, upgrade if a cart rolling beyond play is ever seen close enough to tell
@@ -439,7 +449,7 @@ export class Joints {
       if (!this.world.isActive(h)) continue;
       let locked = true;
       for (let i = 0; i < d.on.length && locked; i++) locked = this.world.spin(h, i) === 0;
-      this.world.drive(h, 0, locked && Math.hypot(a.vx, a.vz) > ROLLS ? 0 : this.axle(a), 0);
+      this.world.drive(h, 0, locked && Math.hypot(a.vx, a.vz) > ROLLS ? 0 : this.axle(a), this.hands.has(a) ? 1 : 0);
       for (let i = 0; i < d.on.length; i++) {
         const w = d.on[i], P = this.world.wheel(h, i, WP);
         w.x = P[0]; w.y = P[1]; w.z = P[2]; w.qx = P[3]; w.qy = P[4]; w.qz = P[5]; w.qw = P[6];

@@ -471,6 +471,17 @@ object, the board's joint as st 4 and each wheel on the deck's wheels as st 6 (a
 sets its copy's deck on wheels too); a peer may name 16
 players' crates and carts at most (112 objects), the ones heard of longest ago making way.
 
+The hand brake: the action key within 1.3 m of the board (level, from the hands, and 1.5 m up or down) puts it on or
+lets it off, after everything else the key works there (`session.pull`, `Joints.brake`, `session.braked`): the
+engine's hand brake on its four wheels (`WHEEL.hand`, 4000 N·m). The cart is made with it on where the land is dry and
+steeper than 0.08 (`CART.hold`), and taking it in hand lets it off. With no brake, left facing down a slope it crept
+1.5 m and stopped on 0.08, ran 104 m in 30 s (15.4 m/s and on) on 0.1 and 78 m in 18.8 s on 0.15; facing across one it
+held on 0.2 (0.35 m) and went 2.66 m in 30 s on 0.25 (measured). The tests: made on a slope of 0.15 facing down it,
+braked, it settled 0.036 m in 1 s, then went 0.0003 m in 10 s; the key 2.5 m off does nothing; let off, 21.02 m in 5 s
+(8.44 m/s); braked again rolling, 0.0000 m in 5 s from 4 s on. In the game (headless Chrome, a steady slope of 0.15 210
+m from the hero's start): made facing down it, braked, 0.0000 m in 3 s; the action key by its board let it off and it
+rolled 7.94 m in 3 s (4.49 m/s); no page errors.
+
 Rulings (2026-11-30, the cart moved onto the engine's wheels):
 - The four wheel objects stay (named, drawn, sent, lifted) and ride on the deck's engine wheels with no bodies. Cost: a
   wheel is not solid in the engine (a crate or stone passes through it; the deck and board still meet them, and the
@@ -503,37 +514,81 @@ camp, the other player at the spawn, 3 runs): 6 parts on both screens, the deck 
 player's parts 0.057 m at most from this one's; walked into for 3 s the deck went 4.23–4.34 m, its parts 0.000 m against
 it, the other player's parts 0.060–0.061 m from this one's. (Hinged, one run: 4.54 m, 0.000 m and 0.000 m.)
 
-Not built: a seat, shafts and a harness (a horse draws it by a rope, "Hauling"), parts to build one's own from. On a
-slope under 0.3 it rolls off by itself (the camp stands on such a slope). Design:
-`docs/superpowers/specs/2026-11-15-carts-design.md`.
+Not built: a seat and a harness (a horse draws it by a rope, "Hauling"), parts to build one's own from, the hand brake's
+lever drawn. Design: `docs/superpowers/specs/2026-11-15-carts-design.md`.
 
 ### Hauling
 
 Carts are drawn by people and beasts, never driven by themselves. Within 1.3 m of the board (from the hands, the
 capsule's middle), the cart key takes it in hand, and pressed again lets go (`session.haul(hero)`, `session.hauling`,
 `HAUL` in `physics/session.ts`); farther off it brings the cart as before. From the saddle (`hero.riding`) 3 m is
-near enough, a horse's length, so the rider hitches it to the horse. In hand, it is the engine's distance joint as a
-rope (`joinRope`, 0 to its length) from the hauler's capsule to the board's middle, as long as it was when taken (at
-least 0.6 m): walked away from, the cart follows behind and turns after the hauler; walked into, it is pushed as
-before. The hauler walks at half the run's pace and does not sprint (`HAUL_PACE` in `combat/world.ts`, with the key's
+near enough, a horse's length, so the rider hitches it to the horse. Taken, its hand brake is let off.
+
+On foot it is held by its shafts (`PhysicsWorld.joinHold`): the engine's six-axis joint at the hands' place, the board
+its first body so its axes turn with the cart. Along the cart the hands' distance is held, so the hauler pulls it,
+pushes it back, holds it back down a slope and stops it dead; up and down it is free; across it the hauler's body may
+stand 0.3 m to either side of the shafts as the arms give (`SHAFT.aside`); and the cart is free to turn every way about
+the hands but about the upright, where the engine's motor on the joint (`steerHold`: a spring of 2 MN·m/rad and 50
+kN·m·s/rad, at most 1800 N·m, `SHAFT.grip`) turns it each frame toward the way the hauler faces, either end first, aimed
+to come back under the hands 2 m ahead of them (`SHAFT.look`). Two shafts are drawn from the board's back to either
+side of the hands (`drawShafts`), and no rope. From the saddle it is a rope: the engine's distance joint (`joinRope`, 0
+to its length) from the hauler's capsule to the board's middle, as long as it was when taken (at least 0.6 m): walked
+away from, the cart follows behind and turns after the hauler; walked into, it is pushed as before. The hauler walks at half the run's pace and does not sprint (`HAUL_PACE` in `combat/world.ts`, with the key's
 few lines, uncommitted with the owner's work).
 
 It lets go by itself when the hauler or the board is gone (the limp body, a remade cart), a part is in the hands, the
-hands are 1.5 m past the rope's length from the board (put elsewhere), they go from it faster than 20 m/s (before the
-engine's step: the rope holds its length, and would pass a yank on whole), or the rope pulls past 6000 N on foot, 40000 N
-hitched to a horse, judged over about 0.3 s (`session.haulForce`). The judging is why: setting off jerks the cart to
+hands are 1.5 m past the rope's length from the board (put elsewhere), they go from it (by the shafts, to or from it)
+faster than 20 m/s (before the engine's step: the rope holds its length, and would pass a yank on whole), the hauler
+mounts with the shafts in hand, or the pull passes 6000 N on foot, 40000 N hitched to a horse, judged over about 0.3 s
+(`session.haulForce`). The judging is why: setting off jerks the cart to
 walking pace in one step, 35790 N for that step (measured), and the game's horse setting off into a canter pulls 15–16
 kN for a second; past the limit it is wedged, or yanked faster than anyone walks.
 
-Measured, the tests (`tests/physicsCart.test.ts`), on the engine's wheels: hauled 2.5 s at 2.5 m/s, 6.25 m, 2.50 m/s,
-the hands at most 0.71 m from the board, heading 0.003 rad off, upright 0.999, the rope's pull 538 N; let go, it rolls
-to a stop and stays. Round a quarter circle at 2 m/s it turned 79.3°, upright 0.998. Hitched from the saddle, the horse
+Measured, the tests (`tests/physicsCart.test.ts`), on the engine's wheels, by the shafts: hauled 2.5 s at 2.5 m/s,
+6.24 m, 2.50 m/s, the hands at most 0.77 m from the board, heading 0.001 rad off, upright 0.998, the pull 535 N; let go,
+it rolls to a stop and stays. Round a quarter circle at 2 m/s it turned 74.9°, upright 0.998 (by the rope, 79.3°). Down
+a slope of 0.15 at 1.25 m/s, the cart at 1.25 m/s; 2 s after the hauler stops 0.000 m/s, the hands 0.887 to 0.917 m from
+the board (0.900 taken). Walked back toward it 2 s on level land, it went 2.48 m back before them, heading 0.001 rad off,
+the hands 0.700 to 0.705 m from the board (0.703); then jostled 0.3 m aside in 0.25 s and pushed on 5 s, at most 0.113
+rad off as it turned back under the hands, 0.004 at the end, the board 0.008 m across the hauler's way. Pushed round a
+bend of 4 m at 1.25 m/s it turned 94.2°, upright at least 0.998. Hitched from the saddle, the horse
 easing into a canter for 1.5 s: the cart at 8.43 m/s with it, upright 0.999, the pull at most 6195 N. Yanked at 40 m/s:
 let go before the step, the deck at 0.01 m/s (hinged, let go after it: 11.95 m/s). In the game (the key, then forward
-with sprint held for 2 s): the hero at 2.58 m/s, the cart 5.15 m along.
+with sprint held for 2 s): the hero at 2.58 m/s, the cart 5.15 m along. By the shafts (headless Chrome, the slope of
+0.15 above): made facing up it, braked; the cart key by its board took it in hand with the brake off, the hands 0.901 m
+from the board; W 2 s down the slope, the cart 5.19 m (4.31 m/s at most); stood 2 s, 0.000 m/s and 0.250 m on; S 2 s
+back up it, the cart 4.77 m and the hero 4.78 m, its heading -0.01 to 0.02 rad off with the hero 0.39 m off its line
+after turning to push (free to turn about the hands, before the steering: 0.74 rad in those 2 s); the hands 0.896 to
+0.955 m from the board; no page errors.
 
-Not built: other players told of the rope (they see the cart move, as they see it pushed; nor do they see the rope,
-which is drawn only in the hauler's game: see "Ropes drawn"); the horse's pace slowed by the load.
+Measured, the cost (`frame()` and the game's step of its rocks, medians of frames, the median of 6 runs alternating): at
+rest 26 µs, braked 26, hauled at 1.25 m/s by the rope 96, by the shafts 97.
+
+Rulings (2026-12-04, the hand brake and the shafts):
+- On foot by shafts, from the saddle by a rope. A rope only pulls: walked back toward the cart down a slope, it rolled
+  on into the hauler. Cost: a rider's cart still runs into the horse down a slope; by the shafts a rush toward the cart
+  lets go as a yank from it does (20 m/s).
+- The hold is free across the cart by 0.3 m, and its turn about the upright is steered by the joint's motor toward the
+  hauler's facing and back under the hands, at most 1800 N·m. Free to turn about the hands, a pushed cart turns away, as
+  a trailer backed does: jostled 0.3 m aside it ended 0.61 rad off and turning, and in the game 0.74 rad in 2 s of S.
+  Holding its heading with the hands pinned across needed more than 5 kN·m (9 held) and rolled the cart pushed round a
+  bend of 4 m: a step aside pushes the board sideways at the hands' height, and the cart tips (about 1.7 kN there) before
+  its tyres slide (about 3 kN; both estimated from its mass, track and tyres). Not held across at all, the twist alone
+  could not swing four fixed wheels round that bend (14°, then let go). 300 N·m held every test on level land, not the
+  game's push up a slope of 0.15 from 0.38 m aside (the engine puts the hold's push where the body stands, not on the
+  shafts: 0.11 rad in 1.2 s and on); without aiming it back under the hands, 1800 N·m still let it go 0.06 rad in 0.9 s.
+  Cost: the hauler may stand 0.3 m off the shafts' line; jostled aside it swings up to 0.11 rad to come back under the
+  hands; pulled round a bend it turns 74.9° where the rope's cart turned 79.3°; the cart turns to the hauler's facing
+  even as they stand and turn, dragged round on its tyres, and turned square to it its nearer end swaps (both inferred
+  from the rule, not measured).
+- Made braked on dry land steeper than 0.08: there it ran off before the hero reached its board (above). Cost: a cart
+  made across a slope of 0.08 to 0.2, where it would hold, is braked too.
+- The brake is the action key by the board, after every other thing the key works there. Cost: by a lever, a millstone
+  or a raft, the key works those first.
+
+Not built: other players told of the rope, the shafts or the hand brake (they see the cart move, as they see it pushed;
+nor do they see the rope or the shafts, drawn only in the hauler's game: see "Ropes drawn"); the horse's pace slowed by
+the load.
 
 ## Wagons
 

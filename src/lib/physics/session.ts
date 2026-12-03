@@ -61,8 +61,20 @@ const PUSH = { force: 9000, speed: 1.6, ease: 0.4, onTop: 0.2 };
  * walker goes; hitched to a horse, `hitch` N: setting off into a canter pulls 15–16 kN) or `slip` m
  * beyond its length (put somewhere else). A mine cart's rope is never shorter than `mine` m: taken from beside its
  * rails (0.9 m off, its end 0.4 m under the hands) a rope as long as the reach pulled straight across them.
+ * This player's cart taken on foot is held by its shafts, not a rope (PhysicsWorld.joinHold: the hands' place on it kept
+ * along it, free up and down and SHAFT.aside either way across it, its heading steered toward the way the hauler faces
+ * and back under the hands by steerHold): it is pulled, pushed back and held as the hauler walks, pushes and stands (docs/PHYSICS.md, "Hauling").
  */
 const HAUL = { reach: 1.3, ride: 3, least: 0.6, most: 6000, hitch: 40000, slip: 1.5, ease: 0.3, snap: 20, mine: 2, across: 0.7 };
+/**
+ * A cart's shafts: as drawn (m), either side of its board's middle (`apart`), from its back face (`back`), to either side
+ * of the hands (`hands`), `thick` square; how far the hauler's body may stand to either side of them (`aside`, m: the arms
+ * give); how far ahead of the hauler the cart is aimed to come back under the hands (`look`, m); and the most the hands
+ * twist them (`grip`, N·m: the engine puts the hold's push where the body stands, not on the shafts, so a push from aside
+ * turns the cart too; 300 held every test on level land, but in the game, pushed up a slope of 0.15 from 0.38 m aside, it
+ * turned 0.11 rad in 1.2 s and on).
+ */
+const SHAFT = { apart: 0.45, back: 0.04, hands: 0.32, thick: 0.05, aside: 0.3, look: 2, grip: 1800 };
 /** Where the rope in hand is tied this frame (session.tied). */
 const TIED = [0, 0, 0];
 /** railAt()'s out for drawing a track. */
@@ -202,8 +214,8 @@ export class PhysicsSession {
   private cartAt = -Infinity;
   /** The hero on this player's cart's deck last frame. */
   private onDeck = false;
-  /** The rope in hand: its joint, its hauler, the body it is tied to (the cart's board, or a wagon's bed: `wagon`, else −1), its length, its pull, and how far apart its ends were last frame. */
-  private hauled: { j: number; a: HeroBody; hb: number; len: number; f: number; d: number; wagon: number; mine?: { b: RockBody; p: readonly [number, number, number] } } | null = null;
+  /** The rope in hand: its joint, its hauler, the body it is tied to (the cart's board, or a wagon's bed: `wagon`, else −1), its length, its pull, and how far apart its ends were last frame; `shafts`: the cart held by its shafts, no rope. */
+  private hauled: { j: number; a: HeroBody; hb: number; len: number; f: number; d: number; wagon: number; mine?: { b: RockBody; p: readonly [number, number, number] }; shafts?: boolean } | null = null;
   /** Each mine cart made, and its track (docs/PHYSICS.md, "Mine carts"). */
   private mines = new Map<RockBody, Rail>();
   /** The rope in hand as it is seen: the engine's rope (world.addRope) while it is held, else −1. */
@@ -622,6 +634,7 @@ export class PhysicsSession {
     this.pots.draw();
     this.wagons.draw();
     this.drawTracks(x, z);
+    this.drawShafts();
   }
 
   /**
@@ -630,6 +643,24 @@ export class PhysicsSession {
    * rails' tops, the end pieces run on `run` m past the ends, under the cart's wheels there); its sleepers (RAIL.every m
    * apart along it, turned along it) and a stop across each end, `stop` m past it, into piecesDrawn (wooden beams).
    */
+  /** Each frame, held on foot: the cart's two shafts into piecesDrawn, from its board's back face, 0.45 m either side of its middle, to the hands either side of the hauler. */
+  private drawShafts(): void {
+    const r = this.hauled, a = r?.shafts ? this.actors.get(r.a) : undefined, b = this.myCart[5];
+    if (!a || !b) return;
+    // (the board's right, its own x: the shafts run either side along it)
+    const rx = 1 - 2 * (b.qy * b.qy + b.qz * b.qz), ry = 2 * (b.qx * b.qy + b.qw * b.qz), rz = 2 * (b.qx * b.qz - b.qw * b.qy);
+    for (const s of [-1, 1]) {
+      const p = turned(b, [s * SHAFT.apart, 0, -SHAFT.back]), x = a.x + rx * s * SHAFT.hands, y = a.y + ry * s * SHAFT.hands, z = a.z + rz * s * SHAFT.hands;
+      let dx = x - p[0], dy = y - p[1], dz = z - p[2];
+      const L = Math.hypot(dx, dy, dz), k = dy < 0 ? -1 / L : 1 / L;
+      if (L < 1e-3) continue;
+      dx *= k; dy *= k; dz *= k;
+      // (its own y along it: +y onto (dx, dy, dz), as a rope's piece is turned)
+      const qn = Math.hypot(dz, dx, 1 + dy);
+      piecesDrawn.push((p[0] + x) / 2, (p[1] + y) / 2, (p[2] + z) / 2, dz / qn, 0, -dx / qn, (1 + dy) / qn, SHAFT.thick, L, SHAFT.thick, 0);
+    }
+  }
+
   private drawTracks(x: number, z: number): void {
     const R = RAIL, half = R.rails / 2, run = 0.6, stop = 0.55, rod = 0.025, [sl, sh, sw] = [0.15, 0.12, 0.9], T = TRACK_AT;
     for (const r of this.mines.values()) {
@@ -668,7 +699,7 @@ export class PhysicsSession {
     ropeLines.length = 0; chainLines.length = 0;
     this.stuck.strands(ropeLines, chainLines);
     const r = this.hauled, a = r && this.actors.get(r.a), w = this.world;
-    if (r && a && this.tied(r, TIED)) {
+    if (r && a && !r.shafts && this.tied(r, TIED)) {
       const [x, y, z] = TIED;
       if (this.heldRope < 0) this.heldRope = w.addRope(r.len, pieces(r.len), a.x, a.y, a.z, x, y, z);
       const p = w.readRope(this.heldRope, HELD), n = w.ropePoints(this.heldRope);
@@ -909,6 +940,8 @@ export class PhysicsSession {
     for (const o of freeRocks()) if (o.tier === PROP_TIER && !parts.includes(o) && Math.hypot(o.x - cx, o.z - cz) < CART.clear && Math.abs(o.y - base) < 3) return false;
     this.letHaul();
     this.myCart = parts;
+    // (on land it would roll off, its hand brake on: else it runs off before the hero reaches its board)
+    this.stuck.brake(parts[0], !wet && slope(cx, cz, this.seed) > CART.hold);
     const hy = Math.sin(hero.yaw / 2), hw = Math.cos(hero.yaw / 2);
     for (let i = 0; i < CART_PARTS.length; i++) {
       const b = this.myCart[i], p = CART_PARTS[i], [qx, qy, qz, qw] = p.q;
@@ -946,8 +979,11 @@ export class PhysicsSession {
     if (!a) return false;
     const hb = board && !this.myCart.some((b) => b.state === 'carried') ? this.rocks.handle(board) : undefined;
     if (board && hb !== undefined && Math.hypot(a.x - board.x, a.y - board.y, a.z - board.z) <= reach) {
-      const d = Math.hypot(a.x - board.x, a.y - board.y, a.z - board.z), len = Math.max(HAUL.least, d);
-      this.hauled = { j: this.world.joinRope(a.h, hb, a.x, a.y, a.z, board.x, board.y, board.z, len), a: hero, hb, len, f: 0, d, wagon: -1 };
+      const d = Math.hypot(a.x - board.x, a.y - board.y, a.z - board.z), len = Math.max(HAUL.least, d), shafts = !hero.riding;
+      // (on foot by its shafts, held where the hands are; from the saddle by a rope; taken, its hand brake is let off)
+      const j = shafts ? this.world.joinHold(a.h, hb, a.x, a.y, a.z, SHAFT.aside) : this.world.joinRope(a.h, hb, a.x, a.y, a.z, board.x, board.y, board.z, len);
+      this.hauled = { j, a: hero, hb, len, f: 0, d, wagon: -1, shafts };
+      this.stuck.brake(this.myCart[0], false);
       return true;
     }
     // (else a mine cart by its end nearer the hands, half way up: its model's 0.55 along)
@@ -969,6 +1005,8 @@ export class PhysicsSession {
     return true;
   }
   get hauling(): boolean { return this.hauled !== null; }
+  /** This player's cart's hand brake is on (the action key by its board: pull). */
+  get braked(): boolean { return !!this.myCart[0] && this.stuck.braked(this.myCart[0]); }
   /** The springy thing the hero stands on, their weight joined to it (docs/PHYSICS.md, "Springy things"); null if none. */
   get bouncing(): RockBody | null { return this.footing?.b ?? null; }
   /** The rope's pull (N, over about HAUL.ease s), 0 if not hauling. */
@@ -998,7 +1036,21 @@ export class PhysicsSession {
     // walks on regardless, it takes the cart along them at the hauler's pace along it over the part along them, which
     // grows without end as the rope comes square to them: 5.3 m/s for a hauler's 1.6 in a test, 8.7 in the game)
     const across = !!r.mine && d > r.len - 0.1 && along < HAUL.across;
-    if (gone || across || r.f > (r.a.riding ? HAUL.hitch : HAUL.most) || d > r.len + HAUL.slip || opens > HAUL.snap * dt) this.letHaul();
+    // (the shafts are let go in the saddle, and on a rush toward the cart as on a yank from it: held, they push as they pull)
+    const rush = r.shafts ? Math.abs(opens) : opens;
+    if (gone || across || (r.shafts && r.a.riding) || r.f > (r.a.riding ? HAUL.hitch : HAUL.most) || d > r.len + HAUL.slip || rush > HAUL.snap * dt) { this.letHaul(); return; }
+    // (the shafts keep the cart's length along the way the hauler faces, either end first, twisted at most SHAFT.grip:
+    // free to turn about the hands, a cart pushed from behind its wheels turns away from the push and on round, as a
+    // trailer backed does; jostled 0.3 m aside it ended 0.61 rad off and turning; held to it with the hands pinned, a
+    // grip under 9 kN·m lost and one that held rolled the cart pushed round a bend of 4 m, measured)
+    // (and aimed back under the hands: pushed from the hold's stop SHAFT.aside across, the nose turned away, opening it
+    // further; in the game 0.38 m aside after turning to push, 0.06 rad in 0.9 s and on, measured)
+    const deck = this.myCart[0], board = this.myCart[5];
+    if (!r.shafts || !deck || !board || !a) return;
+    // (the board across the way the hauler faces, + to their right)
+    const { qx, qy, qz, qw } = deck, e = (board.x - a.x) * Math.cos(r.a.yaw) - (board.z - a.z) * Math.sin(r.a.yaw);
+    const off = r.a.yaw - Math.atan(e / SHAFT.look) - Math.atan2(2 * (qx * qz + qw * qy), 1 - 2 * (qx * qx + qy * qy));
+    this.world.steerHold(r.j, off - Math.PI * Math.round(off / Math.PI), SHAFT.grip);
   }
   /** Where the rope in hand is tied now (the cart's board's middle or a wagon's pole's end), into out; false if that is gone (the board's body, or a part in the hands). */
   private tied(r: NonNullable<PhysicsSession['hauled']>, out: number[]): boolean {
@@ -1110,7 +1162,13 @@ export class PhysicsSession {
     for (const g of this.props.rafts.values()) if (this.pole(g, hero)) return true;
     // (a trebuchet, from beside its foot: let go, or wound back)
     // shortcut: the others are not told (their trebuchet stands cocked); send it if shots should be seen
-    return this.trebs.pull(hero);
+    if (this.trebs.pull(hero)) return true;
+    // (this player's cart's hand brake, from beside its board, held or not)
+    // shortcut: the others are not told (their copy is the owner's puppet while it moves; at rest it lies as sent); send it if a peer's engine should hold it
+    const deck = this.myCart[0], board = this.myCart[5];
+    if (!deck || !board || Math.hypot(board.x - hero.x, board.z - hero.z) > HAUL.reach || Math.abs(board.y - hero.y) > 1.5) return false;
+    this.stuck.brake(deck, !this.stuck.braked(deck));
+    return true;
   }
 
   /**

@@ -1115,6 +1115,53 @@ export class PhysicsWorld {
   }
 
   /**
+   * A hold: the world point (x, y, z), as it is now on a and on b, kept together along b's length (its own z, level),
+   * free up and down and up to `aside` m either way across it, b free to turn every way about it but steered about the
+   * upright by steerHold (the engine's six-axis joint, b its first body, so its axes turn with b): a cart's shafts in the
+   * hands, the hauler's body free to stand to either side of them as the arms give.
+   */
+  joinHold(a: number, b: number, x: number, y: number, z: number, aside: number): number {
+    const J = this.J, st = new J.SixDOFConstraintSettings(), r = this.bodies[b]!.GetRotation();
+    st.mSpace = J.EConstraintSpace_WorldSpace;
+    this.rv.Set(x - this.ox, y - this.oy, z - this.oz); st.mPosition1 = this.rv; st.mPosition2 = this.rv;
+    // (b's right, level: b's x turned by its rotation, its upright part dropped)
+    const qx = r.GetX(), qy = r.GetY(), qz = r.GetZ(), qw = r.GetW(), rx = 1 - 2 * (qy * qy + qz * qz), rz = 2 * (qx * qz - qw * qy), n = Math.hypot(rx, rz) || 1;
+    this.v.Set(rx / n, 0, rz / n); st.mAxisX1 = this.v; st.mAxisX2 = this.v;
+    this.v.Set(0, 1, 0); st.mAxisY1 = this.v; st.mAxisY2 = this.v;
+    st.SetLimitedAxis(J.SixDOFConstraintSettings_EAxis_TranslationX, -aside, aside);
+    st.MakeFreeAxis(J.SixDOFConstraintSettings_EAxis_TranslationY);
+    st.MakeFixedAxis(J.SixDOFConstraintSettings_EAxis_TranslationZ);
+    for (const e of [J.SixDOFConstraintSettings_EAxis_RotationX, J.SixDOFConstraintSettings_EAxis_RotationY, J.SixDOFConstraintSettings_EAxis_RotationZ]) st.MakeFreeAxis(e);
+    return this.constrain(st, b, a);
+  }
+
+  /**
+   * Hold j's (joinHold's) turn about the upright: its b turned `by` rad more about it than it is now (+ as a heading
+   * grows) and held there by the engine's motor on the hold's yaw, with at most `torque` N·m: the arms on the shafts.
+   * Nothing if j is gone or not a hold.
+   */
+  steerHold(j: number, by: number, torque: number): void {
+    const o = this.joints.get(j), J = this.J;
+    if (!o || o.c.GetSubType() !== J.EConstraintSubType_SixDOF) return;
+    const c = J.castObject(o.c, J.SixDOFConstraint), ax = J.SixDOFConstraintSettings_EAxis_RotationY, m = c.GetMotorSettings(ax);
+    m.mMaxTorqueLimit = torque; m.mMinTorqueLimit = -torque;
+    // (a spring of 2 MN·m/rad and 50 kN·m·s/rad, stiff to its cap: set as a frequency it is the held body's own, a light
+    // board's, and at 10 Hz gave 7 kN·m at 0.3 rad, measured)
+    m.mSpringSettings.mMode = J.ESpringMode_StiffnessAndDamping; m.mSpringSettings.mStiffness = 2e6; m.mSpringSettings.mDamping = 5e4;
+    // (the target is the turn about the world's upright by `by` after the hold's turn now: never more than half a turn
+    // from it, however far the cart has turned since it was taken)
+    // (the hold's turn is the hand's in its b's frame, its first body's: that turned +by turns it -by)
+    const q = c.GetRotationInConstraintSpace(), s = Math.sin(-by / 2), w = Math.cos(by / 2), qx = q.GetX(), qy = q.GetY(), qz = q.GetZ(), qw = q.GetW();
+    this.q.Set(w * qx + s * qz, w * qy + s * qw, w * qz - s * qx, w * qw - s * qy);
+    c.SetTargetOrientationCS(this.q);
+    if (c.GetMotorState(ax) !== J.EMotorState_Position) c.SetMotorState(ax, J.EMotorState_Position);
+    // (turned standing, the hauler wakes it)
+    const body = this.bodies[o.a];
+    if (body && Math.abs(by) > 0.05) this.bi.ActivateBody(body.GetID());
+  }
+
+
+  /**
    * A ball and socket: the world point (x, y, z), as it is now on a and on b, held together, b free to turn every way
    * about it (the engine's point joint). Returns its handle.
    */
