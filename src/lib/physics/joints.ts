@@ -32,8 +32,11 @@ const EASE = 0.25;
 /**
  * A hinge to the world: about the axis (ax, ay, az) through (x, y, z), from `lo` to `hi` rad of the turn `q0` (the
  * object's when pinned). `slide`: a slider instead, along the axis from `lo` to `hi` m of (x, y, z), its middle's then.
+ * `sprung` [stiffness N/m or N·m/rad, damping N·s/m or N·m·s/rad]: pushed back to where it was pinned by a spring each
+ * step (Joints.spring; a trampoline's bed, a springboard), `lo` to `hi` its end stops. `friction`: its hinge's or
+ * slider's own, else the carts'.
  */
-export type Pin = { x: number; y: number; z: number; ax: number; ay: number; az: number; lo: number; hi: number; q0: readonly [number, number, number, number]; slide?: boolean; springs?: readonly PinSpring[]; friction?: number };
+export type Pin = { x: number; y: number; z: number; ax: number; ay: number; az: number; lo: number; hi: number; q0: readonly [number, number, number, number]; slide?: boolean; springs?: readonly PinSpring[]; friction?: number; sprung?: readonly [number, number] };
 /** A spring from the world point `a` to the point `pb` of a pinned object (its own frame), `len` m at rest, of `stiffness` N/m and `damping` N·s/m (a gate's closer). */
 type PinSpring = { a: readonly [number, number, number]; pb: readonly [number, number, number]; len: number; stiffness: number; damping: number };
 /**
@@ -127,6 +130,32 @@ export class Joints {
   /** b turns on the world from now on (a gate's leaf on its post): not a pair, so not in `count`, `group` or `forget`. */
   pin(b: RockBody, p: Pin): void {
     this.pins.push({ b, p, j: -1, hb: -1, at: 0, s: [], l: turned({ x: 0, y: 0, z: 0, qx: -b.qx, qy: -b.qy, qz: -b.qz, qw: b.qw }, [p.x - b.x, p.y - b.y, p.z - b.z]) });
+  }
+
+  /** Whether b is pinned with no play (a post, a springboard's block): a wall to the walker, not a thing to push. */
+  fixed(b: RockBody): boolean {
+    return this.pins.some((n) => n.b === b && n.p.hi - n.p.lo <= 0.002 && !n.p.sprung);
+  }
+
+  /**
+   * Each step: a sprung pin (Pin.sprung) pushed back toward where it was pinned, −k·x − c·v along its slider (a torque
+   * about its hinge), its own weight carried there (it rests where it was put; only what bears on it moves it). A force,
+   * as Hooke's: the engine's own soft limits (Catto's soft constraints, implicit) ate a quarter of each swing at 400 kg
+   * on 40 kN/m, half at the hero's 86 kg, and a trampoline threw nobody up.
+   */
+  spring(): void {
+    for (const n of this.pins) {
+      const p = n.p, k = p.sprung;
+      if (!k || n.j < 0 || !this.world.joined(n.j)) continue;
+      const x = this.world.angle(n.j) + n.at;
+      this.world.read(n.hb, PS);
+      // (its weight's pull along the slider, or its turn about the hinge: (r × (0, −mg, 0))·a, r from the hinge to its middle)
+      const mg = this.world.mass(n.hb) * this.world.gravity, own = p.slide ? -mg * p.ay : mg * ((PS[2] - p.z) * p.ax - (PS[0] - p.x) * p.az);
+      const f = -k[0] * x - k[1] * (p.slide ? PS[7] * p.ax + PS[8] * p.ay + PS[9] * p.az : PS[10] * p.ax + PS[11] * p.ay + PS[12] * p.az) - own;
+      // (not waking it: at rest it sleeps, its weight carried; what bears on it wakes it)
+      if (p.slide) this.world.addForceAt(n.hb, f * p.ax, f * p.ay, f * p.az, PS[0], PS[1], PS[2], false);
+      else this.world.addTorque(n.hb, f * p.ax, f * p.ay, f * p.az, false);
+    }
   }
 
   /** Whether b is stuck to anything. */
@@ -449,8 +478,10 @@ export class Joints {
       // (its limits are from where it is now: back in play swung open, it is that far through them already)
       const { p, b } = n, [x0, y0, z0, w0] = p.q0;
       if (p.slide) {
-        const now = (b.x - p.x) * p.ax + (b.y - p.y) * p.ay + (b.z - p.z) * p.az;
-        n.j = this.world.joinSliderAt(-1, hb, p.ax, p.ay, p.az, p.lo - now, p.hi - now, this.friction);
+        // (from where its body is: made before this frame's steps, it fell through them, 37 mm in 3)
+        this.world.read(hb, PS);
+        const now = (PS[0] - p.x) * p.ax + (PS[1] - p.y) * p.ay + (PS[2] - p.z) * p.az;
+        n.j = this.world.joinSliderAt(-1, hb, p.ax, p.ay, p.az, p.lo - now, p.hi - now, p.friction ?? this.friction);
         n.hb = hb; n.at = now;
         continue;
       }

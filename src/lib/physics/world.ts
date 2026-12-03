@@ -52,8 +52,8 @@ export const PHYS = {
 /** Object layers. STATIC: the land, trunks, rocks that never moved. MOVING: dynamic bodies. ACTOR: the kinematic
  *  stand-ins of the hero, foes and beasts, which push MOVING bodies and banners and touch nothing else. CLOTH:
  *  hanging banners, which actors and MOVING bodies hold back (a gust lays one against its pole, a crate): the land
- *  and rays go through them. */
-export const LAYER = { STATIC: 0, MOVING: 1, ACTOR: 2, SENSOR: 3, CLOTH: 4, ROPE: 5 } as const;
+ *  and rays go through them. GHOST: what meets nothing (the hero's weight, PhysicsWorld.addWeight). */
+export const LAYER = { STATIC: 0, MOVING: 1, ACTOR: 2, SENSOR: 3, CLOTH: 4, ROPE: 5, GHOST: 6 } as const;
 const LAYERS = Object.keys(LAYER).length;
 /**
  * Wheels (addWheels): each sprung down from its place by `low` to `high` m (a spring of `hz` Hz, damped `damp` of
@@ -240,6 +240,7 @@ export class PhysicsWorld {
     bp.MapObjectToBroadPhaseLayer(LAYER.SENSOR, bpMove);
     bp.MapObjectToBroadPhaseLayer(LAYER.CLOTH, bpMove);
     bp.MapObjectToBroadPhaseLayer(LAYER.ROPE, bpMove);
+    bp.MapObjectToBroadPhaseLayer(LAYER.GHOST, bpMove);
     J.destroy(bpStill); J.destroy(bpMove);
     s.mObjectLayerPairFilter = pair;
     s.mBroadPhaseLayerInterface = bp;
@@ -378,12 +379,12 @@ export class PhysicsWorld {
   }
 
   // ---- bodies -----------------------------------------------------------------------------------------------
-  private add(shape: Jolt.Shape, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number, kind: BodyKind, turnDamping = 0.05, group?: Jolt.CollisionGroup): number {
+  private add(shape: Jolt.Shape, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number, kind: BodyKind, turnDamping = 0.05, group?: Jolt.CollisionGroup, ghost = false): number {
     const J = this.J;
     this.rv.Set(x - this.ox, y - this.oy, z - this.oz);
     this.q.Set(qx, qy, qz, qw);
     const type = kind === 'dynamic' ? J.EMotionType_Dynamic : kind === 'actor' || kind === 'sensor' ? J.EMotionType_Kinematic : J.EMotionType_Static;
-    const layer = kind === 'dynamic' ? LAYER.MOVING : kind === 'actor' ? LAYER.ACTOR : kind === 'sensor' ? LAYER.SENSOR : LAYER.STATIC;
+    const layer = ghost ? LAYER.GHOST : kind === 'dynamic' ? LAYER.MOVING : kind === 'actor' ? LAYER.ACTOR : kind === 'sensor' ? LAYER.SENSOR : LAYER.STATIC;
     const cs = new J.BodyCreationSettings(shape, this.rv, this.q, type, layer);
     if (kind === 'sensor') {
       // (kinematic and never asleep: a sensor that sleeps, or is static, feels only bodies awake; this one feels a crate at rest, and the actors)
@@ -441,6 +442,17 @@ export class PhysicsWorld {
 
   addSphere(r: number, x: number, y: number, z: number, kind: BodyKind = 'dynamic'): number {
     return this.add(new this.J.SphereShape(r, undefined), x, y, z, 0, 0, 0, 1, kind);
+  }
+
+  /**
+   * A weight of `kg` at (x, y, z) that meets nothing (a ball of 1000 kg/m³ on the GHOST layer): it falls, and pulls on
+   * what it is joined to (the hero's weight on what gives under them). Never asleep, its speed not eased.
+   */
+  addWeight(kg: number, x: number, y: number, z: number): number {
+    const h = this.add(new this.J.SphereShape(Math.cbrt((3 * kg) / (4 * Math.PI * 1000)), undefined), x, y, z, 0, 0, 0, 1, 'dynamic', 0, undefined, true);
+    this.setDamping(h, 0, 0);
+    this.allowSleep(h, false);
+    return h;
   }
 
   /** A cylinder about its own y axis (upright: a trunk; turned: a wheel): (x, y, z) its middle. */
@@ -950,10 +962,10 @@ export class PhysicsWorld {
     this.bi.AddForce(this.bodies[h]!.GetID(), this.v, this.rv, wake ? this.J.EActivation_Activate : this.J.EActivation_DontActivate);
   }
 
-  /** A torque (N·m) on a body for the next step: it turns it without moving it. Call it every step it acts. */
-  addTorque(h: number, tx: number, ty: number, tz: number): void {
+  /** A torque (N·m) on a body for the next step: it turns it without moving it. Call it every step it acts. Not `wake`: only if it is awake. */
+  addTorque(h: number, tx: number, ty: number, tz: number, wake = true): void {
     this.v.Set(tx, ty, tz);
-    this.bi.AddTorque(this.bodies[h]!.GetID(), this.v, this.J.EActivation_Activate);
+    this.bi.AddTorque(this.bodies[h]!.GetID(), this.v, wake ? this.J.EActivation_Activate : this.J.EActivation_DontActivate);
   }
 
   /** Puts a body elsewhere at once, its velocity and turning kept (through a portal). */
@@ -1086,6 +1098,7 @@ export class PhysicsWorld {
     st.mMotorSettings.mSpringSettings.mFrequency = 15;
     return this.constrain(st, a, b, [ax, ay, az]);
   }
+
 
   /**
    * A rope from the world point (x1, y1, z1) on a to (x2, y2, z2) on b, both moving with their bodies: never longer
@@ -1569,7 +1582,8 @@ export class PhysicsWorld {
   }
 
   private balls: (Ball | null)[] = [];
-  private gravity = 0;
+  /** The world's gravity (m/s², down): setGravity. */
+  gravity = 0;
   private ballSpare: number[] = [];
 
   /**

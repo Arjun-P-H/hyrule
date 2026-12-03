@@ -514,8 +514,9 @@ export function collideRocks(s: Body, feetY: number, seed: number, radius: numbe
       met.floor = b; met.top = top;
       const e = 0.25;
       const lo = top - 0.6;
-      const xp = Math.max(lo, rockTopAt(b, s.x + e, s.z)), xm = Math.max(lo, rockTopAt(b, s.x - e, s.z));
-      const zp = Math.max(lo, rockTopAt(b, s.x, s.z + e)), zm = Math.max(lo, rockTopAt(b, s.x, s.z - e));
+      // (a look past its edge is no slope: a level top is stood on to its edge, as a sky island's floor is)
+      const at = (x: number, z: number) => { const y = rockTopAt(b, x, z); return y === -Infinity ? top : Math.max(lo, y); };
+      const xp = at(s.x + e, s.z), xm = at(s.x - e, s.z), zp = at(s.x, s.z + e), zm = at(s.x, s.z - e);
       rockFloorSlope.gx = (xp - xm) / (2 * e);
       rockFloorSlope.gz = (zp - zm) / (2 * e);
     }

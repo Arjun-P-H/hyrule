@@ -76,6 +76,12 @@ const LAND = 1;
 /** The hero moving this far (m) on what they stand on wakes it again under their weight. */
 const WAKE = 0.25;
 /**
+ * The hero on a springy thing (docs/PHYSICS.md, "Springy things"): their weight joined again where they are once they
+ * have walked `move` m from where it was; it leaves (they are thrown up) in a step that pulls it down by more than
+ * `pull` of gravity's step (it is falling slower than it would alone).
+ */
+const SPRUNG = { move: 0.05, pull: 1.05 };
+/**
  * The hero's body in the engine: an upright kinematic capsule (half its straight part, its radius, its middle over
  * the feet, m), following the hero on their feet. It meets only what comes at it faster than `min` m/s (a crate
  * walked into, or pushed, passes into it and is pushed by force, as before); farther than `jump` m in a frame it is
@@ -100,7 +106,7 @@ const isHoistDeck = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= HO
 const isWheel = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= WHEEL.from && b.ix < WHEEL.to;
 const isMill = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= MILL.from && b.ix < MILL.to;
 const isPlank = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= ROPE.from && b.ix < ROPE.to;
-const B = new Float64Array(13), POSE = new Float64Array(13);
+const B = new Float64Array(13), POSE = new Float64Array(13), W = new Float64Array(13);
 /** An armed object at rest sticks to the crates and barrels whose middles are within `reach` × the mean of the two sizes, at most `most`. */
 /** strength (N, eased: see Joints): ~2 × the most a stuck pair held across the physics tests (147 kN, a thrown pair landing). */
 const STICK = { reach: 1.25, most: 3, strength: 300000 };
@@ -216,7 +222,7 @@ export class PhysicsSession {
   // shortcut: a plank never floats, even one fallen in; give it a true submerged test when bridges can break
   private beingRewound = (b: RockBody): boolean => b === this.rewinds.now || isWheel(b) || isPlank(b);
   /** Not floated: as beingRewound, and a mill's parts (its gate slides on its slider, its posts are pinned, its millstone is on land). */
-  private unbuoyed = (b: RockBody): boolean => this.beingRewound(b) || isMill(b);
+  private unbuoyed = (b: RockBody): boolean => this.beingRewound(b) || isMill(b) || this.props.springy.has(b);
   /** The crates and barrels in play this frame, for the engine step's callback. */
   private propsNow: RockBody[] = [];
   /** This frame's blows (docs/PHYSICS.md, "Impacts"): a crate, barrel or rock of this game meeting the land, a tree,
@@ -270,6 +276,11 @@ export class PhysicsSession {
   get pushing(): boolean { return this.clock - this.heroPush.at < 0.25; }
   /** The loose object the hero stands on this frame (its handle), and where their feet are. */
   private weighed: number | undefined = undefined;
+  /**
+   * The hero on a springy thing: their weight (`g`, a 70 kg body that meets nothing) joined (`j`; −1 once a step let it
+   * go) at their feet on it (`b`, its body `hb`); `vy` the weight's speed up after the last step.
+   */
+  private footing: { b: RockBody; hb: number; g: number; j: number; vy: number } | null = null;
   private wx = 0; private wy = 0; private wz = 0;
   /** What the hero stood on last frame, how fast they were coming down then (m/s, up +), and their landing's blow (N, for one step) on what they now stand on. */
   private stoodOn: RockBody | null = null;
@@ -290,13 +301,77 @@ export class PhysicsSession {
     for (const g of this.props.rafts.values()) this.rocks.rest([...g.logs, g.mast, g.sail, g.mooring?.a ?? null]);
     this.sailWind();
     this.turnWheels();
+    this.stuck.spring();
     // (the hero standing on it, where they stand: it sinks lower and tips toward them; landing on it, a blow there)
     if (this.weighed !== undefined) { this.world.addForceAt(this.weighed, 0, -HERO_MASS * PLAYER.gravity - this.landing, 0, this.wx, this.wy, this.wz, this.weighWake); this.landing = 0; }
+    // (on a springy thing: pulled down faster than it falls, their weight leaves it, thrown up as it was moving)
+    const sp = this.footing;
+    if (sp && sp.j >= 0) {
+      this.world.read(sp.g, W);
+      if (W[8] - sp.vy < -SPRUNG.pull * PLAYER.gravity * PHYS.dt) { this.world.unjoin(sp.j); sp.j = -1; } else sp.vy = W[8];
+    }
     this.shove(this.heroPush);
     for (const p of this.foePush.values()) this.shove(p);
     for (const a of this.actors.values()) this.world.moveKinematic(a.h, a.x, a.y, a.z);
     for (const a of this.steeds.values()) this.world.moveKinematic(a.h, a.x, a.y, a.z, a.qx, a.qy, a.qz, a.qw);
   };
+  /**
+   * Before the steps: the hero standing on a springy thing (Props.springy) bears on it as a body would, their 70 kg a
+   * body joined at their feet (PhysicsWorld.addWeight): coming onto it, moving as they came (falling, as they fell the
+   * frame before), so it gives as under them, landing or standing; walked on it, joined again where they are. A jump
+   * from it adds its speed up there to theirs. Whether their weight is on it this frame.
+   */
+  private bounceOn(hero: HeroBody | undefined, floor: RockBody | null, m: { top: number } | undefined): boolean {
+    const w = this.world, s = this.footing, rising = !!hero && hero.move === 'air' && (hero.vy ?? 0) > 0;
+    const on = !!hero && !this.limping && !hero.riding && floor !== null && this.props.springy.has(floor) && !this.puppets.has(floor) && hero.y - m!.top <= PUSH.onTop;
+    const hb = on ? this.rocks.handle(floor!) : undefined;
+    if (s) {
+      if (rising) { w.read(s.g, W); hero!.vy = (hero!.vy ?? 0) + Math.max(0, W[8]); this.unbounce(); return false; }
+      if (!on || floor !== s.b || hb !== s.hb || !w.joined(s.j)) this.unbounce();
+      else {
+        w.read(s.g, W);
+        if (Math.hypot(hero!.x - W[0], hero!.z - W[2]) > SPRUNG.move) this.joinWeight(s, hero!, m!.top);
+        return true;
+      }
+    }
+    if (!on || rising || hb === undefined) return false;
+    this.footing = { b: floor!, hb, g: w.addWeight(HERO_MASS, hero!.x, m!.top, hero!.z), j: -1, vy: 0 };
+    this.joinWeight(this.footing, hero!, m!.top, this.heroVy);
+    return true;
+  }
+
+  /** The hero's weight joined at (their x, top, their z) on what gives under them, moving as its point there (or falling at `fall` m/s, if faster). */
+  private joinWeight(s: { hb: number; g: number; j: number; vy: number }, hero: HeroBody, top: number, fall = Infinity): void {
+    const w = this.world;
+    if (s.j >= 0) w.unjoin(s.j);
+    w.read(s.hb, B);
+    const rx = hero.x - B[0], ry = top - B[1], rz = hero.z - B[2];
+    const px = B[7] + B[11] * rz - B[12] * ry, py = B[8] + B[12] * rx - B[10] * rz, pz = B[9] + B[10] * ry - B[11] * rx;
+    w.teleport(s.g, hero.x, top, hero.z, 0, 0, 0, 1);
+    s.vy = Math.min(py, fall);
+    w.setVelocity(s.g, px, s.vy, pz, 0, 0, 0);
+    s.j = w.joinPoint(s.hb, s.g, hero.x, top, hero.z);
+  }
+
+  /** After the steps: the hero on a springy thing held at their weight's height; let go by a step, thrown up with its speed. */
+  private bounce(hero: HeroBody | undefined): void {
+    const s = this.footing;
+    if (!s || !hero) return;
+    this.world.read(s.g, W);
+    hero.y = W[1] + PLAYER.groundBias;
+    if (s.j >= 0) return;
+    hero.vy = W[8]; hero.move = 'air';
+    this.unbounce();
+  }
+
+  private unbounce(): void {
+    const s = this.footing;
+    if (!s) return;
+    if (s.j >= 0 && this.world.joined(s.j)) this.world.unjoin(s.j);
+    this.world.remove(s.g);
+    this.footing = null;
+  }
+
   /** The hero `body`'s capsule this frame, made the first time; `ride` the rock it stands on. */
   private stand(body: HeroBody, ride: RockBody | null): void {
     const y = body.y + BODY.mid;
@@ -327,8 +402,9 @@ export class PhysicsSession {
     // holds for 0.1 s after the last touch, or half the force would not shift a crate)
     // Only a crate or barrel with a body, and only one the walker faces (a boulder brushed in a sprint, a rolling stone, a
     // crate backed into with the shield up are no push).
-    // A standing watchtower's part (anchored) is a wall: its lashings, not the walker, decide whether it goes.
-    if (wall && m!.into > 0 && wall.tier === PROP_TIER && this.rocks.handle(wall) !== undefined && !this.puppets.has(wall) && !this.rocks.anchor?.(wall)
+    // A standing watchtower's part (anchored) is a wall: its lashings, not the walker, decide whether it goes; so is
+    // what is pinned with no play (Joints.fixed).
+    if (wall && m!.into > 0 && wall.tier === PROP_TIER && this.rocks.handle(wall) !== undefined && !this.puppets.has(wall) && !this.rocks.anchor?.(wall) && !this.stuck.fixed(wall)
       && -(Math.sin(body!.yaw) * m!.nx + Math.cos(body!.yaw) * m!.nz) > 0.5) { p.b = wall; p.at = this.clock; }
     // (touching it and no longer walking into it: the push ends at once)
     else if (wall && wall === p.b) p.b = null;
@@ -458,7 +534,9 @@ export class PhysicsSession {
     for (const [k, a] of this.steeds) if (a.seen !== this.clock) { w.remove(a.h); this.steeds.delete(k); }
     // (whatever loose object of this game's the hero stands on bears their weight, as the engine's character presses on
     // what it stands on; coming onto it at more than LAND m/s, the step before, their landing is a blow on it)
-    this.weighed = floor && !this.puppets.has(floor) && hero!.y - m!.top <= PUSH.onTop ? this.rocks.handle(floor) : undefined;
+    // (on a springy thing their weight is a body joined at their feet instead: bounceOn)
+    const sprung = this.bounceOn(hero, floor, m);
+    this.weighed = !sprung && floor && !this.puppets.has(floor) && hero!.y - m!.top <= PUSH.onTop ? this.rocks.handle(floor) : undefined;
     if (this.weighed !== undefined) {
       const came = floor !== this.stoodOn, kept = floor!.afloat || isPlank(floor!) || isHoistDeck(floor!);
       if (came && this.heroVy < -LAND) this.landing = -HERO_MASS * this.heroVy / PHYS.dt;
@@ -510,6 +588,7 @@ export class PhysicsSession {
     }
     const free = freeRocks();
     this.rocks.sweep(free);
+    this.bounce(hero);
     this.rewinds.sweep(this.isPuppet);
     this.forces.sweep(this.skipForce);
     if (this.forces.now && !free.includes(this.forces.now)) this.forces.drop();
@@ -890,6 +969,8 @@ export class PhysicsSession {
     return true;
   }
   get hauling(): boolean { return this.hauled !== null; }
+  /** The springy thing the hero stands on, their weight joined to it (docs/PHYSICS.md, "Springy things"); null if none. */
+  get bouncing(): RockBody | null { return this.footing?.b ?? null; }
   /** The rope's pull (N, over about HAUL.ease s), 0 if not hauling. */
   get haulForce(): number { return this.hauled?.f ?? 0; }
   private letHaul(): void {

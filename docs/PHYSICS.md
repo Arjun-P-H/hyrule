@@ -1019,6 +1019,110 @@ checked); points or junctions; a cart's load; the cart's wheels turning (drawn f
 a thud at the end stop (the engine's limit is not a contact); tracks crossing cells or meeting the next cell's things
 (each looks at its own cell's only).
 
+## Springy things
+
+What gives under the hero and throws them back up: a slider or hinge pushed back to where it was pinned by a spring,
+and the hero's weight a body joined at their feet.
+
+- The spring (`Pin.sprung` [k, c], joints.ts): `Joints.spring()`, each engine step (`PhysicsSession.push`), pushes a
+  sprung pin's body back toward where it was pinned, −k·x − c·v along its slider (a torque −k·θ − c·ω about its
+  hinge; x and θ from the engine's own reading of the joint, `PhysicsWorld.angle`, and where it was when joined), and
+  carries its own weight there (m·g along the slider; about a hinge its weight's turn, (r × (0, −m·g, 0))·a, r from
+  the hinge to its middle): it rests where it was put and only what bears on it moves it. Its `lo` to `hi` are end
+  stops (the engine's limits). The force does not wake it (`addForceAt` / `addTorque` with `wake` false): at rest it
+  sleeps; what bears on it wakes it. A body pinned with no play (`hi − lo` ≤ 0.002 and not sprung: a post, a
+  springboard's block) is a wall to the walker, not a thing to push (`Joints.fixed`; before, walking into a post
+  started a push that moved nothing and left it 'rolling', and a rolling rock has no top to climb).
+- The hero's weight (`PhysicsWorld.addWeight`: a sphere of their 70 kg at 1000 kg/m³ on the `GHOST` layer, which meets
+  nothing, never asleep, its speed not eased): standing on a springy thing (`Props.springy`) they bear on it as a
+  body, not as a force (`PhysicsSession.bounceOn`): the weight joined at their feet (the engine's point joint), moving
+  as that point of it (falling onto it: at their fall speed, if faster); joined again where they are once they move
+  0.05 m (`SPRUNG.move`). A step in which it is pulled down faster than it falls (its speed down more than 1.05 g·dt on
+  the last: `SPRUNG.pull`) lets the weight go; after the steps the hero is thrown up with the weight's speed. While
+  joined the hero's height is the weight's (`PhysicsSession.bounce`). A jump from it adds its upward speed there to the
+  jump. `PhysicsSession.bouncing`: what they stand on, or null.
+- A camp's trampoline (`trampOf`, `TRAMP`, props.ts): a hide (2 × 0.06 × 2 m, canvas), its top 0.7 m over the land at
+  its highest corner, on the engine's slider straight up, sprung at 25 kN/m and 150 N·s/m, stops 0.55 m down and 0.3 m
+  up; four posts (0.12 m square, pinned) at its corners, 0.03 m off its edges, from the land to 0.15 m over its top.
+  Where: as a camp's tent is placed (`campSpot`), 11 m from its fire, clear of its crates by 3 m, wagon by 5, standard
+  by 3, watchtower by 5.5, tent by 5 and quintain by 4.5. 13 at the 25 camps within 1.5 km of the spawn camp. Size 1:
+  the walk climbs onto it (props under size 1 are pushed).
+- A springboard (`boardAt`, `BOARD`, props.ts; `Props.board`): a plank (2.8 × 0.1 × 0.8 m, 224 kg) hinged across its
+  root end on a bank, level out over deep water, sprung at 69 kN·m/rad and 640 N·m·s/rad, stops ±0.5 rad; behind its
+  root end, 0.03 m off it, a block 0.6 m along it and as wide, from the land to its top, pinned (the step up onto it).
+  Where: in a 256 m cell, the first place of an 8 × 8 look on water 1.5 m deep whose shore, along the first of 8 ways
+  from a hashed start, is within 32 m (looked for in 4 m strides, then the last stride in 0.5 m steps; a place whose
+  8 neighbours in the look are all deep is passed over: no shore near it); its root 0.6 m inland, the land there 0.15 to 4 m over the water, dry, no steeper
+  than 0.5; its top 0.4 m over the land at its root and 0.5 to 0.8 m over the land 0.8 m behind it (where the hero
+  climbs onto the block); under the board all the way out lower than its underside, clear by 1 m of trees, the seed's
+  boulders and ruins' stones (and where the hero stands behind it); 1.5 m deep water under its end and 1 m past it;
+  15 m from the cell's other things. 20 in the 25 × 25 cells east of x = 0 about z = 0 (16 of them 15 m from their
+  cell's other things, kept by `Props.board`). Built level, its own weight carried by its spring (below).
+- The walk on a level top's edge (rocks/field.ts, `collideRocks`): a look for the floor's slope past a rock's edge is
+  no slope (before: 0.6 m down, so every level prop's edge was a 1.2 slope, steeper than walkable, and the hero slid
+  off a 0.45 m board; at 0.15 m in from a crate's edge, −1.200, 1.200 before, 0.000 after).
+- Measured, the tests (`tests/physicsSpringy.test.ts`, `tests/rockMeet.test.ts`): the nearest trampoline (the camp
+  326 m from the spawn camp's) stood 5 s, its parts moved 0.0000 m, its bed's top 0.0000 m off where it was put (in
+  frames of 3 engine steps as well: 0.0000; 0.0366 before sliders were measured from the body, below); the game's hero (the combat world, frames of 0.5 to 3 engine
+  steps) walked onto it: it sank 0.0583 m (70 kg over its stiffness: 0.0616), their feet 0.000 m over its top, 0.03 m
+  from its middle; dropped onto it from 2 m, thrown back up 0.85 m, then 0.25, then standing on it; 10 s jumping each
+  time it rose, tops 1.7, 1.8, 1.9, 0.3, 7.2, 2.6 m over its top (a jump from the ground: 1.18). The first springboard
+  (cell (3, −2), a bank 0.27 m over the water): at rest its end 0.000 m off its root's top; walked out 2.58 m along it,
+  its end 0.166 m lower, their feet 0.009 m over its top; dropped onto its end from 1.2 m, jumping twice as it came
+  back up through where it rests: tops 1.89 and 2.41 m over its top (before the jump's timing: pressed as it began to
+  rise, at the bottom, 0.77 m: the board had given nothing yet). The weight let go over a box falls through it as
+  anything falls (2.842 m in 30 steps, the steps' sum).
+- In the game (headless Chrome, the dev server): the trampoline of the camp 327 m from the hero's start, its bed's top
+  0.0000 m off where it was put; W held onto it 2.5 s: on it, 0.17 m from its middle, their feet 0.000 m over its top,
+  it sank 0.0608 m; dropped onto it from 2 m: thrown back up 1.05, 0.48, 0.16 m, then standing on it; 8 s jumping each
+  time it rose (3 jumps): tops 0.2, 5.6, 1.2 m over its top. The springboard of cell (73, 81), 466 m from the hero's
+  start: its end 0.0000 m off its root's top; W held out along it 2.5 s: 2.73 m out, their feet 0.014 m over its top,
+  its end 0.184 m lower; dropped onto its end from 1.2 m, jumping twice as it came back up: tops 2.22, 2.45 m over its
+  root's top, then on the ground. Both drawn; no page errors. (The first run, before sliders were measured from the
+  body: the bed 0.0366 m under where it was put.)
+- Cost (frame medians, 6 runs each, alternating): by the trampoline 220 µs, standing on it 209, bouncing 189 (the
+  camp's other things dominate; no cost that shows); by the springboard 26 µs, standing on it 47 (+21: the weight and
+  its joint). A cell's springboard looked for once: 1.20 ms on average, 15.69 ms at worst over 625 cells (1.21 and
+  14.20 with the cell's other things found first); a camp's trampoline (`trampOf`) 6.19 ms on average, 18.64 ms at worst
+  of 100 camps.
+- Rulings:
+  - Ruling: the springs are forces each step (`Joints.spring`), not the engine's soft limits (a joint's limit springs,
+    `mLimitsSpringSettings`). Jolt's are Catto's soft constraints, implicit, and lose what they hold: a 400 kg box on
+    40 kN/m let go 0.24 m off its rest swung back 0.180, 0.139, 0.107 m with no damping at all; as a force, 0.239,
+    0.238, 0.237. With the hero on it (86 kg, ω·dt 0.36) half went each swing: dropped from 2 m onto the trampoline
+    they came back up 0.02 m over its top. Cost: one force or torque a step for each sprung body in play and awake;
+    stiff springs on light bodies near ω·dt = 2 would blow up (the bed alone: 0.66).
+  - Ruling: a spring carries its own body's weight where it was pinned (a preload): the board, made raised by its own
+    sag, swung 0.1 rad about level for seconds on its light damping (the soft limits had damped it), and the bed rested
+    under where it was put. Cost: nothing sags under its own weight; only what bears on it does.
+  - Ruling: the hero's weight is a body joined to what they stand on, not a force (as on a raft): a force at their
+    feet makes no jump from it and no throwing up. Cost: a body and a joint while they stand on it; joined again each
+    0.05 m they move.
+  - Ruling: a jump from it is no blow on it (no reaction: the jump only adds its upward speed there). Cost: jumping at
+    the bottom of a bounce gains nothing; the timing that pays is as it rises fastest.
+  - Ruling: both are size 1, so the hero's walk climbs onto them (the walk pushes props under size 1); the
+    springboard's block is a pinned step 0.5 to 0.8 m over the land behind it (the walk vaults a face 0.4 m high or
+    more and walls a lower one), 0.6 m deep (its vault looks for a level top 0.35 m in, ±0.2 m: in a 0.3 m block that
+    fell in the gap to the board) and the board 0.8 m wide (the walk's floor slope looks 0.25 m either side). Cost: a
+    wider plank than a diving board's, and a block behind it.
+  - Ruling: a level top's edge is no slope to the walk (above). Cost: the hero stands on any prop's edge until their
+    middle is off it (as the walk's own note says it should), where before they slid off.
+  - Ruling: a slider is joined from where its engine body is, not where it was put (`Joints.bind`): a body made before
+    a frame's engine steps falls through them before it is pinned (37 mm in 3 steps), and the slider's stops and a
+    spring's rest were measured from where it fell to. Cost: none seen; every slider (a portcullis, a lift, a hoist, a
+    mill's gate, a trampoline's bed) now rests at the height it was put, where before it could rest up to 37 mm low.
+  - Ruling: the springboard's shore is looked for in 4 m strides and a place whose 8 neighbours are all deep is passed
+    over: in 0.5 m steps a cell of open water took 245 ms; now 15.69 ms at worst, the same 20 sites. Cost: a shore
+    narrower than a stride between two deep places could be missed (none of the 20 was); shortcut: a cell still looks
+    once on the frame it is first met (16 ms worst), spread it over frames if a hitch shows.
+  - Ruling: a pinned body with no play is a wall to the walker (`Joints.fixed`). Cost: a post or block is climbed or
+    walked round, never pushed (it never moved anyway).
+  - Ruling: only the hero bounces; foes and other players stand on them as on any prop. The others are not told of a
+    bounce (each player's own springs move it).
+
+Not built: other players told of a bounce or a board's give (each player's own springs move it); foes bouncing; a
+springboard's splash or a dive.
+
 ## Snapping and cutting
 
 `PhysicsWorld.force(j)`: the force a joint held over the last step, in N (the engine's position lambda of the step ÷
@@ -2662,7 +2766,7 @@ Design of the solids: `docs/superpowers/specs/2026-11-15-ragdoll-solids-design.m
 ## Names
 
 What the game and the other players share of an object is its name (tier, ix, iz). A feature built one to a cell (a
-ruin's gate, portcullis, drawbridge and plate, a camp's standard, wall, tent, quintain or rockslide, a ruin's hanging cage, a river's raft or cable ferry, a lake's sail raft, a tree's rope swing, a hilltop's rocking stone, a hillside's mine cart, a water wheel, lift, mill, rope bridge, zipline or hoist in
+ruin's gate, portcullis, drawbridge and plate, a camp's standard, wall, tent, quintain, rockslide or trampoline, a ruin's hanging cage, a river's raft or cable ferry, a lake's sail raft, a tree's rope swing, a hilltop's rocking stone, a hillside's mine cart, a water wheel, lift, mill, rope bridge, zipline, hoist or springboard in
 its 256 m cell) takes ix = its range's start + `CELL0` + the cell's x (`cellName`, props.ts; `CELL0` = 4096), so a cell
 west of x = 0 is named inside its range as one east of it is. Until 2026-11-30 it was the range's start + the cell's x:
 a cell west of 0 fell into the range before it, and none of these were put there. Watchtowers and log traps had their

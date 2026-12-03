@@ -4,7 +4,7 @@
 import { beforeEach, expect, test } from 'bun:test';
 import { DEFAULT_SEED as SEED, HERO } from '../src/lib/constants';
 import { spawnCamp } from '../src/lib/combat/foes';
-import { addFree, collideRocks, looseBody, resetRocks, rockMeet, type RockBody } from '../src/lib/rocks/field';
+import { addFree, collideRocks, looseBody, resetRocks, rockFloorSlope, rockMeet, type RockBody } from '../src/lib/rocks/field';
 import { PROP_TIER, ROCK_PROP_KIND } from '../src/lib/rocks/tiers';
 import { elevation } from '../src/lib/terrainMath';
 
@@ -66,6 +66,14 @@ test('standing on a crate: the record names the floor and its top', () => {
   expect(m.floor).toBe(b);
   expect(Math.abs(m.top - (b.y + 0.4))).toBeLessThan(0.05);
   expect(m.wall).toBeNull();
+});
+
+test('standing near a level top\'s edge, the floor is level there: no slope across the edge (it would slide them off)', () => {
+  const b = crate(), s = { x: CX + 0.25, z: CZ - 0.2, vx: 0, vz: 0 };
+  meet(s, b.y + 0.4);
+  expect(rockMeet(s)!.floor).toBe(b);
+  console.log(`0.25 m from its middle (its edge ${(0.4 - 0.25).toFixed(2)} m on): the floor's slope ${rockFloorSlope.gx.toFixed(3)}, ${rockFloorSlope.gz.toFixed(3)}`);
+  expect(Math.hypot(rockFloorSlope.gx, rockFloorSlope.gz)).toBeLessThan(0.2);
 });
 
 test('a crate on the move keeps its faces and its top', () => {

@@ -497,13 +497,13 @@ export const tentOf = (c: Camp, seed: number): TentSite | null => once(TENTS_SEE
 export const quintainOf = (c: Camp, seed: number): TentSite | null => once(QUINTAINS_SEEN, c, seed, () => campSpot(c, seed, QUINTAIN, [QUINTAIN.reach, QUINTAIN.reach], 23120));
 
 /** What a feature by a camp's fire needs of its spot (see campSpot). */
-type SpotNeeds = { far: number; tries: number; uneven: number; clear: number; crate: number; wagon: number; standard: number; tower: number; tent?: number };
+type SpotNeeds = { far: number; tries: number; uneven: number; clear: number; crate: number; wagon: number; standard: number; tower: number; tent?: number; quintain?: number };
 
 /**
  * A spot `far` m from camp c's fire for a feature ±half[0] along its long way and ±half[1] across it: the first of
  * `tries` ways round the fire from a hashed start (salt) where its four corners are dry and within `uneven` m of each
  * other, and it is clear by `clear` m (past its corners) of trees, the seed's boulders and ruins, by `crate` m of the
- * camp's ring objects and by `standard`, `wagon`, `tower` (and `tent`) m of those. Its long way is hashed (salt + 1);
+ * camp's ring objects and by `standard`, `wagon`, `tower` (and `tent`, `quintain`) m of those. Its long way is hashed (salt + 1);
  * its land is its highest corner's.
  */
 function campSpot(c: Camp, seed: number, T: SpotNeeds, half: readonly [number, number], salt: number): TentSite | null {
@@ -527,6 +527,8 @@ function campSpot(c: Camp, seed: number, T: SpotNeeds, half: readonly [number, n
     if (campHeld(c, seed).some(([hx, hz, k]) => off(hx, hz) < T[k])) continue;
     const t = T.tent !== undefined ? tentOf(c, seed) : null;
     if (t && off(t.x, t.z) < T.tent!) continue;
+    const q = T.quintain !== undefined ? quintainOf(c, seed) : null;
+    if (q && off(q.x, q.z) < T.quintain!) continue;
     return { x, z, land, ux, uz };
   }
   return null;
@@ -731,6 +733,84 @@ export const RAIL = {
   bed: 0.15, rails: 2 * 0.29 * 1.1 * 0.95, ride: 0.4 * 1.1 * 0.95, rub: 20, every: 1.2, drawn: 80, size: 0.95,
 } as const;
 const MINECART = ROCK_KINDS.indexOf('minecart'), TURNS = [0, -0.5, 0.5, -1, 1] as const, RA = new Float64Array(6);
+
+/**
+ * A camp's trampoline (docs/PHYSICS.md, "Springy things"): a hide (`bed`: m along, thick, across; canvas, as a sail's
+ * cloth: 4.8 kg), its top `high` m over the land at its highest corner, on the engine's slider straight up, pushed back to
+ * where it was put by a spring (`spring` N/m, `damp` N·s/m: Pin.sprung), `stops` m its end stops; four posts (`post` m square) at its corners, `gap`
+ * m off its edges, from the land to `over` m over its top. Its spot as a tent's (campSpot), `far` m from the fire, clear
+ * of the tent by `tent` m and of the quintain by `quintain` m besides. Named (cellName(TRAMP, the camp's cell x), its
+ * cell z · 16, + 8 for the spawn camp's, + 0 its bed, 1 to 4 its posts). Size 1: walked into, it is climbed onto (the
+ * hero's walk climbs props of size 1 or more, a step's height walked up; under 1 they are pushed), and too big to take.
+ */
+export const TRAMP = {
+  from: RAIL.to, to: RAIL.to + 2 * CELL0, far: 11, tries: 8, uneven: 0.2, clear: 1, crate: 3, wagon: 5, standard: 3, tower: 5.5, tent: 5, quintain: 4.5,
+  bed: [2, 0.06, 2], high: 0.7, post: 0.12, gap: 0.03, over: 0.15, spring: 25000, damp: 150, stops: [-0.55, 0.3], size: 1,
+} as const;
+const TRAMPS_SEEN = new Map<string, TentSite | null>();
+/** Camp c's trampoline (see TRAMP): its bed's middle, its highest corner's land, the way its sides run; or null. Worked out once a camp. */
+export const trampOf = (c: Camp, seed: number): TentSite | null => once(TRAMPS_SEEN, c, seed, () => campSpot(c, seed, TRAMP, [TRAMP.bed[0] / 2 + TRAMP.gap + TRAMP.post, TRAMP.bed[2] / 2 + TRAMP.gap + TRAMP.post], 23130));
+
+/**
+ * A springboard (docs/PHYSICS.md, "Springy things"): a split bough (`board`: m long, thick, wide; wood) laid from a bank
+ * out over deep water, its root end on the bank `back` m in from the shore, its top there `top` m over the land and
+ * `step` m over the land `behind` m behind its root (where the hero climbs onto its block: the walk climbs a prop's
+ * face 0.4 m high or more, lower ones are walls, hero/locomotion.ts vaultLedge); hinged
+ * across it at that end, pushed back to where it was put by a spring (`spring` N·m/rad, `damp` N·m·s/rad: Pin.sprung; `stops` rad its end stops),
+ * its own weight carried there, so it lies level; behind its root end, `gap` m off it, a block (`block` m along it, as
+ * wide) from the land up to its top, pinned (a step up onto it: `step` to `vault` m over the land `behind` m behind the root,
+ * where the walker stands; the block deep enough that the walk's vault finds its top level 0.35 m in from its face). Where: the first place of a cell's `grid`² look on water `deep` m deep
+ * whose shore, along the first of `ways` ways from a hashed start, is within `shore` m, the land at the root `bank` to
+ * `cliff` m over the water and no steeper than `steep`, under the board all the way out, the water `deep` m deep under
+ * its end and `beyond` m past it, clear by `clear` m of trees, the seed's boulders and ruins' stones, `away` m from the
+ * cell's other things. Named (cellName(BOARD, cell x), cell z · 2, + 0 the board, 1 the block). Size 1, as TRAMP's.
+ */
+export const BOARD = {
+  from: TRAMP.to, to: TRAMP.to + 2 * CELL0, cell: 256, grid: 8, ways: 8, deep: 1.5, shore: 32, back: 0.6, top: 0.4, board: [2.8, 0.1, 0.8],
+  bank: 0.15, cliff: 4, steep: 0.5, beyond: 1, clear: 1, away: 15, spring: 69000, damp: 640, stops: [-0.5, 0.5], block: 0.6, gap: 0.03, step: 0.5, vault: 0.8, behind: 0.8, size: 1,
+} as const;
+/** Where a springboard lies: its root's hinge over (x, z) on the bank, its top there `top` high, out along (fx, fz) (a unit way) over water `water` high. */
+export type BoardSite = { x: number; z: number; top: number; water: number; fx: number; fz: number };
+
+/** The springboard of cell (cx, cz) (see BOARD), or null; `keep(x, z)`: whether its root may be at (x, z), clear of the cell's other things. */
+export function boardAt(cx: number, cz: number, seed: number, keep: (x: number, z: number) => boolean): BoardSite | null {
+  const B = BOARD, [L, T] = B.board, a0 = 2 * Math.PI * hash01(cx, cz, seed + 23140);
+  const clear = (x: number, z: number) => {
+    const off = (r: { x: number; z: number; r: number }) => Math.hypot(r.x - x, r.z - z) >= r.r + B.clear;
+    return trunksNear(x, z, seed, TRUNKS, false).every(off) && laidRocksNear(x, z, seed, LAID).every(off)
+      && (ruinSiteAt(x, z, seed)?.boxes ?? []).every((r) => { const [u, v] = toBoxLocal(r, x, z); return Math.abs(u) >= r.hx + B.clear || Math.abs(v) >= r.hz + B.clear; });
+  };
+  const G = B.grid, at = (i: number) => [(cx + ((i % G) + 0.5) / G) * B.cell, (cz + (Math.floor(i / G) + 0.5) / G) * B.cell];
+  const deep = Array.from({ length: G * G }, (_, i) => deepAt(at(i)[0], at(i)[1], B.deep, seed));
+  // (a place whose 8 neighbours of the look, 32 m off, are deep too is out in the water: no shore near; one at the
+  // look's edge is tried. Every deep place tried, a lake's cell took 27 ms)
+  const inner = (i: number) => { const u = i % G, v = Math.floor(i / G); for (let du = -1; du <= 1; du++) for (let dv = -1; dv <= 1; dv++) { const a = u + du, b = v + dv; if (a < 0 || b < 0 || a >= G || b >= G || !deep[b * G + a]) return false; } return true; };
+  for (let i = 0; i < G * G; i++) {
+    const [x, z] = at(i);
+    if (!deep[i] || inner(i)) continue;
+    const water = surfaceAt(x, z, seed, SURF)[1];
+    ways: for (let k = 0; k < B.ways; k++) {
+      const a = a0 + (k * 2 * Math.PI) / B.ways, sx = Math.cos(a), sz = Math.sin(a);
+      // (4 m strides, then the last stride in 0.5 m steps: in 0.5 m steps a lake's cell took 245 ms, 2 m strides 51)
+      let shore = -1;
+      for (let d = 4; d <= B.shore && shore < 0; d += 4) { const [l, t] = surfaceAt(x + sx * d, z + sz * d, seed, SURF); if (l >= t) shore = d; }
+      if (shore < 0) continue;
+      for (let d = shore - 3.5; d < shore; d += 0.5) { const [l, t] = surfaceAt(x + sx * d, z + sz * d, seed, SURF); if (l >= t) { shore = d; break; } }
+      const rx = x + sx * (shore + B.back), rz = z + sz * (shore + B.back), land = elevation(rx, rz, seed, 0), fx = -sx, fz = -sz;
+      if (land < water + B.bank || land > water + B.cliff || land <= waterLevel(rx, rz, seed) || slope(rx, rz, seed) > B.steep) continue;
+      if (!deepAt(rx + fx * L, rz + fz * L, B.deep, seed) || !deepAt(rx + fx * (L + B.beyond), rz + fz * (L + B.beyond), B.deep, seed)) continue;
+      const back = elevation(rx - fx * B.behind, rz - fz * B.behind, seed, 0), top = Math.max(land + B.top, back + B.step);
+      if (top - back > B.vault || !clear(rx - fx * B.behind, rz - fz * B.behind)) continue;
+      for (let d = 0; d <= L; d += 0.5) {
+        const px = rx + fx * d, pz = rz + fz * d;
+        if (elevation(px, pz, seed, 0) >= top - T || !clear(px, pz)) continue ways;
+      }
+      if (!keep(rx, rz)) continue;
+      return { x: rx, z: rz, top, water, fx, fz };
+    }
+  }
+  return null;
+}
 
 /** The track of cell (cx, cz) (see RAIL), or null; `keep(x, z)`: whether a track may pass (x, z), clear of the cell's other things. */
 // shortcut: a cell finding none walks every look's way in one frame (20.6 ms worst, its other things found), spread it over frames if a hitch shows
@@ -1032,6 +1112,9 @@ export class Props {
   private stands = new Map<RockBody, readonly number[]>();
   /** Each wall block made: where it was laid. */
   private laid = new Map<RockBody, readonly [number, number, number]>();
+  /** What gives under the hero on its springs (docs/PHYSICS.md, "Springy things"): each trampoline's bed and springboard made. */
+  readonly springy = new Set<RockBody>();
+  private boards = new Map<string, BoardSite | null>();
 
   /**
    * `pin`: told of each gate leaf, portcullis, plate, deck, lever, wheel, drum and platform made, to join it to the
@@ -1070,6 +1153,7 @@ export class Props {
       if (ix >= -CELL0 && ix < CELL0 && tentOf(c, this.seed)) for (let k = 0; k < 3; k++) this.make(cellName(TENT, ix), cz * 8 + (c.key === -1 ? 4 : 0) + k, true);
       if (ix >= -CELL0 && ix < CELL0 && quintainOf(c, this.seed)) for (let k = 0; k < 4; k++) this.make(cellName(QUINTAIN, ix), cz * 8 + (c.key === -1 ? 4 : 0) + k, true);
       if (ix >= -CELL0 && ix < CELL0 && slideOf(c, this.seed)) for (let k = 0; k <= SLIDE.stones; k++) this.make(cellName(SLIDE, ix), cz * 8 + (c.key === -1 ? 4 : 0) + k, true);
+      if (ix >= -CELL0 && ix < CELL0 && trampOf(c, this.seed)) for (let k = 0; k < 5; k++) this.make(cellName(TRAMP, ix), cz * 16 + (c.key === -1 ? 8 : 0) + k, true);
     }
     for (const r of ruinSitesNear(x, z, PROPS.in + 16, this.seed, 4)) {
       const ix = cellName(GATE, Math.floor(r.x / RUINS.cell)), iz = Math.floor(r.z / RUINS.cell) * 2;
@@ -1090,6 +1174,10 @@ export class Props {
     }
     const tc = RAIL.cell, td = PROPS.in + RAIL.step * RAIL.steps[1];
     for (let cx = Math.max(-CELL0, Math.floor((x - td) / tc)); cx <= Math.min(CELL0 - 1, Math.floor((x + td) / tc)); cx++) for (let cz = Math.floor((z - td) / tc); cz <= Math.floor((z + td) / tc); cz++) this.make(cellName(RAIL, cx), cz, true);
+    const bc = BOARD.cell, bd = PROPS.in + BOARD.board[0];
+    for (let cx = Math.max(-CELL0, Math.floor((x - bd) / bc)); cx <= Math.min(CELL0 - 1, Math.floor((x + bd) / bc)); cx++) for (let cz = Math.floor((z - bd) / bc); cz <= Math.floor((z + bd) / bc); cz++) {
+      if (this.board(cx, cz)) { this.make(cellName(BOARD, cx), 2 * cz, true); this.make(cellName(BOARD, cx), 2 * cz + 1, true); }
+    }
     const rc = RAFT.cell, rd = PROPS.in + RAFT.shore;
     for (let cx = Math.max(-CELL0, Math.floor((x - rd) / rc)); cx <= Math.min(CELL0 - 1, Math.floor((x + rd) / rc)); cx++) for (let cz = Math.floor((z - rd) / rc); cz <= Math.floor((z + rd) / rc); cz++) {
       if (this.raftSite(cx, cz)) for (let k = 0; k <= RAFT.logs; k++) this.make(cellName(RAFT, cx), cz * 8 + k, true);
@@ -1185,6 +1273,8 @@ export class Props {
     if (ix < FERRY.to) return this.ferryPart(ix, iz, out);
     if (ix < MILL.to) return this.millPart(ix, iz, out);
     if (ix < RAIL.to) return this.railCart(ix, iz, out);
+    if (ix < TRAMP.to) return this.trampPart(ix, iz, out);
+    if (ix < BOARD.to) return this.boardPart(ix, iz, out);
     if (ix >= HOIST.from) return this.hoistPart(ix, iz, out);
     if (ix >= ZIP.from) return this.zipPart(ix, iz, out);
     if (ix >= ROPE.from) return this.plank(ix, iz, out);
@@ -1421,24 +1511,94 @@ export class Props {
     if (had !== undefined) return had;
     // (the cell's other things, looked at once a walk sets off: the game's other kinds find them all the same)
     let near: Array<readonly [number, number, number, number]> | null = null;
-    const keep = (x: number, z: number) => {
-      if (!near) {
-        near = [];
-        const w = wheelAt(cx, cz, this.seed), l = this.loganSite(cx, cz), s = this.swingSite(cx, cz), c = this.zip(cx, cz), h = this.hoistAt(cx, cz), f = this.ferrySite(cx, cz), b = this.span(cx, cz), r = this.raftSite(cx, cz);
-        if (w) near.push([w.x, w.z, w.x, w.z]);
-        if (l) near.push([l.x, l.z, l.x, l.z]);
-        if (s) near.push([s.x, s.z, s.tx, s.tz]);
-        if (c) near.push([c.x1, c.z1, c.x2, c.z2]);
-        if (h) near.push([h.fx, h.fz, h.fx + h.ux * h.d, h.fz + h.uz * h.d], [h.gx, h.gz, h.gx, h.gz]);
-        if (f) near.push([f.c.x1, f.c.z1, f.c.x2, f.c.z2]);
-        if (b) near.push([b.ax, b.az, b.bx, b.bz]);
-        if (r) near.push([r.stake[0], r.stake[2], r.stake[0], r.stake[2]]);
-      }
-      return near.every(([ax, az, bx, bz]) => segDist(x, z, ax, az, bx, bz) >= RAIL.away);
-    };
+    const keep = (x: number, z: number) => (near ??= this.cellThings(cx, cz)).every(([ax, az, bx, bz]) => segDist(x, z, ax, az, bx, bz) >= RAIL.away);
     const t = trackAt(cx, cz, this.seed, keep);
     this.tracks.set(key, t);
     return t;
+  }
+
+  /** Cell (cx, cz)'s water wheel, rocking stone, rope swing, zipline, counterweight lift, ferry, rope bridge and raft (its stake, and where it lies), as segments. */
+  private cellThings(cx: number, cz: number): Array<readonly [number, number, number, number]> {
+    const near: Array<readonly [number, number, number, number]> = [];
+    const w = wheelAt(cx, cz, this.seed), l = this.loganSite(cx, cz), s = this.swingSite(cx, cz), c = this.zip(cx, cz), h = this.hoistAt(cx, cz), f = this.ferrySite(cx, cz), b = this.span(cx, cz), r = this.raftSite(cx, cz);
+    if (w) near.push([w.x, w.z, w.x, w.z]);
+    if (l) near.push([l.x, l.z, l.x, l.z]);
+    if (s) near.push([s.x, s.z, s.tx, s.tz]);
+    if (c) near.push([c.x1, c.z1, c.x2, c.z2]);
+    if (h) near.push([h.fx, h.fz, h.fx + h.ux * h.d, h.fz + h.uz * h.d], [h.gx, h.gz, h.gx, h.gz]);
+    if (f) near.push([f.c.x1, f.c.z1, f.c.x2, f.c.z2]);
+    if (b) near.push([b.ax, b.az, b.bx, b.bz]);
+    if (r) near.push([r.stake[0], r.stake[2], r.x, r.z]);
+    return near;
+  }
+
+  /** The springboard of cell (cx, cz) (see BOARD), or null: found once, `away` m from the cell's other things. */
+  board(cx: number, cz: number): BoardSite | null {
+    const key = cx + ',' + cz, had = this.boards.get(key);
+    if (had !== undefined) return had;
+    let near: Array<readonly [number, number, number, number]> | null = null;
+    const s = boardAt(cx, cz, this.seed, (x, z) => (near ??= this.cellThings(cx, cz)).every(([ax, az, bx, bz]) => segDist(x, z, ax, az, bx, bz) >= BOARD.away));
+    this.boards.set(key, s);
+    return s;
+  }
+
+  /**
+   * Part k of the trampoline named (ix, iz) (see TRAMP), or null: its bed on a slider straight up, sprung where it was
+   * put; its posts at its corners, pinned where they stand.
+   */
+  private trampPart(ix: number, iz: number, out: boolean): Known | null {
+    const T = TRAMP, cx = cellOf(T, ix), cz = Math.floor(iz / 16), n = iz - 16 * cz, k = n & 7, seed = this.seed;
+    if (k > 4) return null;
+    const camp = n < 8 ? campInCell(cx, cz, seed) : spawnCamp(seed);
+    if (!camp || Math.floor(camp.x / FOE.campCell) !== cx || Math.floor(camp.z / FOE.campCell) !== cz) return null;
+    const t = trampOf(camp, seed);
+    if (!t) return null;
+    const top = t.land + T.high, yaw = Math.atan2(-t.uz, t.ux), rnd = Math.floor(hash01(ix, iz, seed + 23002) * 2 ** 32);
+    let b: RockBody;
+    if (k === 0) {
+      b = looseBody(PROP_TIER, ix, iz, CANVAS, T.size, rnd, T.bed[0] / T.size, T.bed[1] / T.size, T.bed[2] / T.size);
+      b.x = t.x; b.y = top - T.bed[1] / 2; b.z = t.z;
+    } else {
+      const [p, q] = RAFT_FOOT[k], e = T.bed[0] / 2 + T.gap + T.post / 2, f = T.bed[2] / 2 + T.gap + T.post / 2;
+      const px = t.x + t.ux * p * e - t.uz * q * f, pz = t.z + t.uz * p * e + t.ux * q * f, foot = elevation(px, pz, seed, 0), tall = top + T.over - foot;
+      b = looseBody(PROP_TIER, ix, iz, 8, T.size, rnd, T.post / T.size, tall / T.size, T.post / T.size);
+      b.x = px; b.y = foot + tall / 2; b.z = pz;
+    }
+    b.qy = Math.sin(yaw / 2); b.qw = Math.cos(yaw / 2);
+    movedRock(b);
+    if (k === 0) this.springy.add(b);
+    this.pin?.(b, k === 0
+      ? { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: T.stops[0], hi: T.stops[1], q0: [0, b.qy, 0, b.qw], slide: true, sprung: [T.spring, T.damp], friction: 0 }
+      : { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: -0.001, hi: 0.001, q0: [0, b.qy, 0, b.qw] });
+    return { b, out };
+  }
+
+  /**
+   * Part k of the springboard named (ix, iz) (see BOARD), or null: the board hinged across it at its root on the bank,
+   * sprung where it was put, rising by its own weight's sag; the block behind it pinned where it stands.
+   */
+  private boardPart(ix: number, iz: number, out: boolean): Known | null {
+    const B = BOARD, s = this.board(cellOf(B, ix), Math.floor(iz / 2)), k = iz & 1;
+    if (!s) return null;
+    const [L, T, W] = B.board, hy = s.top - T / 2;
+    if (k === 1) {
+      const d = -B.gap - B.block / 2, x = s.x + s.fx * d, z = s.z + s.fz * d, foot = elevation(x, z, this.seed, 0), tall = hy + T / 2 - foot, yaw = Math.atan2(-s.fz, s.fx);
+      const b = looseBody(PROP_TIER, ix, iz, 8, B.size, Math.floor(hash01(ix, iz, this.seed + 23002) * 2 ** 32), B.block / B.size, tall / B.size, W / B.size);
+      b.qy = Math.sin(yaw / 2); b.qw = Math.cos(yaw / 2);
+      b.x = x; b.y = foot + tall / 2; b.z = z;
+      movedRock(b);
+      this.pin?.(b, { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: -0.001, hi: 0.001, q0: [0, b.qy, 0, b.qw] });
+      return { b, out };
+    }
+    // (level, its own x out along f; its spring carries its own weight there: Joints.spring)
+    const yaw = Math.atan2(-s.fz, s.fx);
+    const b = looseBody(PROP_TIER, ix, iz, 8, B.size, Math.floor(hash01(ix, iz, this.seed + 23002) * 2 ** 32), L / B.size, T / B.size, W / B.size);
+    b.qy = Math.sin(yaw / 2); b.qw = Math.cos(yaw / 2);
+    b.x = s.x + s.fx * (L / 2); b.y = hy; b.z = s.z + s.fz * (L / 2);
+    movedRock(b);
+    this.springy.add(b);
+    this.pin?.(b, { x: s.x, y: hy, z: s.z, ax: -s.fz, ay: 0, az: s.fx, lo: B.stops[0], hi: B.stops[1], q0: [b.qx, b.qy, b.qz, b.qw], sprung: [B.spring, B.damp], friction: 0 });
+    return { b, out };
   }
 
   /** The mine cart of the track of cell (cellOf(RAIL, ix), iz), at its low end along it; or null. */
