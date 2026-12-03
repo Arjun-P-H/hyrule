@@ -46,7 +46,7 @@ export type Rope = { a: RockBody | null; pa: readonly [number, number, number]; 
 /** A counterweight lift's rope: from pa of a (in a's own frame) up to the wheel at fa, across to the wheel at fb (both fixed in the world) and down to pb of b; `len` m in all (it goes slack, never longer). */
 export type Pulley = { a: RockBody; pa: readonly [number, number, number]; fa: readonly [number, number, number]; b: RockBody; pb: readonly [number, number, number]; fb: readonly [number, number, number]; len: number };
 /** A zipline's cable: from (x1, y1, z1) to (x2, y2, z2), sagging `sag` m at its middle under the straight line (a parabola). */
-export type Cable = { x1: number; y1: number; z1: number; x2: number; y2: number; z2: number; sag: number };
+export type Cable = { x1: number; y1: number; z1: number; x2: number; y2: number; z2: number; sag: number; friction?: number };
 
 /**
  * A link between two pinned objects' joints to the world: b's hinge turning k times as far as a's (the other way; the
@@ -474,7 +474,7 @@ export class Joints {
       n.j = -1;
       if (hb < 0) continue;
       const { c } = n;
-      n.j = this.world.joinCable(hb, c.x1, c.y1, c.z1, c.x2, c.y2, c.z2, c.sag);
+      n.j = this.world.joinCable(hb, c.x1, c.y1, c.z1, c.x2, c.y2, c.z2, c.sag, c.friction ?? 0);
       n.hb = hb;
     }
     for (const n of this.pulleys) {

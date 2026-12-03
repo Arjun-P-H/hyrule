@@ -619,6 +619,74 @@ export const SLIDE_BALL = (() => {
   return { r: ((X.rxz * sx + ((X.top - X.bottom) / 2) * sy) / 2) * s, at: ((X.top + X.bottom) / 2) * sy * s, roll: SLIDE.roll };
 })();
 
+/**
+ * A cable ferry (docs/PHYSICS.md, "Cable ferries"): a 256 m cell a river runs through (`flow` m/s) has one where the
+ * river is too deep to pole a raft across (RAFT.pole) and `wide` m from bank to bank across its flow, at the first
+ * place of a `grid` × `grid` look, `clear` m from the cell's raft, water wheel and rope bridge: a cable across the flow
+ * from shore to shore (each shore found in `stride` m strides, then to 0.5 m), `high` m over the water at its ends and sagging `sag` of its length, on two posts (`post`: wide,
+ * at most tall; `sunk` m in the land) `up` m up each bank on land `bank` m over the water and no steeper than `steep`,
+ * clear by `trees` m of trees, the seed's boulders and ruins. A raft (RAFT's five logs, lashed) is tied by a rope
+ * (`tie` m long) from its middle log's upstream end to a ring (`ring` m a side) running on the cable (rubbing at `rub` N), the raft
+ * downstream of it by its first bank (the first place `berth` m or more out where the water is RAFT.under deep under
+ * all of it). Aboard, the action key pulls it hand over hand `push` m/s along the cable the way the hero faces, up to
+ * `top` m/s, but not within `end` m of the cable's end, nor where the water just ahead is shallower than a log is thick. Named (cellName(FERRY, cell x), cell z × 8 + k): logs 0 to 4, 5 the post at the cable's first end, 6 at
+ * its second, 7 the ring. Size 0.9.
+ */
+export const FERRY = {
+  from: SLIDE.to, to: SLIDE.to + 2 * CELL0, cell: 256, grid: 8, flow: RAFT.flow, wide: [20, 80], clear: 15, high: 2.2, sag: 0.005,
+  post: [0.25, 4], sunk: 0.3, up: 1.5, bank: 0.3, steep: 0.6, trees: 1, stride: 4, tie: 3, slack: 0.1, ring: 0.2, rub: 300, berth: 1, push: 2.5, top: 3, end: 0.5, size: 0.9,
+} as const;
+/** Where a ferry is: its look's place on the water (`water` high), the flow's way (fx, fz), its cable (from its first end to its second along (ux, uz), level) and posts (x, y middle, z, height), and its raft's middle to begin with, its ring `at` m along the cable. */
+export type FerrySite = { x: number; z: number; water: number; fx: number; fz: number; ux: number; uz: number; c: Cable; posts: readonly (readonly [number, number, number, number])[]; raft: readonly [number, number]; at: number };
+/** A ferry in a game: its logs (log 2 the middle), its ring and cable, the cable's way. */
+export type Ferry = { logs: RockBody[]; ring: RockBody | null; c: Cable; ux: number; uz: number };
+
+/** The ferry of cell (cx, cz) (see FERRY), or null (`span`, `raft`: the cell's rope bridge and raft, if already found). */
+// shortcut: worked out once a cell, when first met (7.8 ms at worst of the 625 cells about the spawn); look from fewer places if it hitches
+export function ferryAt(cx: number, cz: number, seed: number, span: Span | null = spanAt(cx, cz, seed), raft: RaftSite | null = raftAt(cx, cz, seed, span)): FerrySite | null {
+  const F = FERRY, R = RAFT, [L, D] = R.log, w = R.logs * (D + R.gap) / 2, wheel = wheelAt(cx, cz, seed);
+  for (let i = 0; i < F.grid * F.grid; i++) {
+    const x = (cx + ((i % F.grid) + 0.5) / F.grid) * F.cell, z = (cz + (Math.floor(i / F.grid) + 0.5) / F.grid) * F.cell;
+    if (!deepAt(x, z, R.pole, seed)) continue;
+    const water = SURF[1], [fx, fz, speed] = lastFlow();
+    if (speed < F.flow[0] || speed > F.flow[1]) continue;
+    if ((wheel && Math.hypot(x - wheel.x, z - wheel.z) < F.clear) || (span && segDist(x, z, span.ax, span.az, span.bx, span.bz) < F.clear) || (raft && Math.hypot(x - raft.x, z - raft.z) < F.clear)) continue;
+    // (the shore each way across the flow, to 0.5 m, no farther than `far`: the cable's ends; its first end the −(ux, uz) one. Walked in
+    // `stride` m strides, then back over the last in 0.5 m steps: a river too wide is given up on in 20 looks, not 160; a bar narrower than a stride is passed over)
+    const ux = -fz, uz = fx, dry = (side: number, k: number) => { const [l, t] = surfaceAt(x + ux * side * k, z + uz * side * k, seed, SURF); return l >= t; };
+    const shore = (side: number, far: number) => {
+      for (let k0 = 0; k0 < far; k0 += F.stride) {
+        const k1 = Math.min(k0 + F.stride, far);
+        if (!dry(side, k1)) continue;
+        for (let k = k0 + 0.5; k < k1; k += 0.5) if (dry(side, k)) return k;
+        return k1;
+      }
+      return -1;
+    };
+    const a = shore(-1, F.wide[1] - 0.5), b = a < 0 ? -1 : shore(1, F.wide[1] - a);
+    if (b < 0 || a + b < F.wide[0] || a + b > F.wide[1]) continue;
+    const posts: [number, number, number, number][] = [], y = water + F.high;
+    for (const k of [-(a + F.up), b + F.up]) {
+      const px = x + ux * k, pz = z + uz * k, [pl, pw] = surfaceAt(px, pz, seed, SURF), top = y + F.post[0], h = top - (pl - F.sunk);
+      if (pl < pw + F.bank || slope(px, pz, seed) > F.steep || h > F.post[1]) break;
+      const blocks = (q: { x: number; z: number; r: number }) => Math.hypot(q.x - px, q.z - pz) < q.r + F.post[0] / 2 + F.trees;
+      if (trunksNear(px, pz, seed, TRUNKS, false).some(blocks) || laidRocksNear(px, pz, seed, LAID).some(blocks)) break;
+      if ((ruinSiteAt(px, pz, seed)?.boxes ?? []).some((q) => { const [u, v] = toBoxLocal(q, px, pz); return Math.abs(u) < q.hx + F.trees && Math.abs(v) < q.hz + F.trees; })) break;
+      posts.push([px, top - h / 2, pz, h]);
+    }
+    if (posts.length < 2) continue;
+    const c: Cable = { x1: x - ux * a, y1: y, z1: z - uz * a, x2: x + ux * b, y2: y, z2: z + uz * b, sag: F.sag * (a + b), friction: F.rub };
+    // (the raft by the first bank, downstream of the ring by its rope drawn taut from the ring to its upstream end)
+    for (let k = F.berth; k <= (a + b) / 2; k += 0.5) {
+      const t = k / (a + b), dy = c.y1 - 4 * c.sag * t * (1 - t) - F.ring / 2 - (water + D / 2), back = Math.sqrt(Math.max(0, F.tie * F.tie - dy * dy)) + (L / 2 - 0.15);
+      const mx = c.x1 + ux * k + fx * back, mz = c.z1 + uz * k + fz * back;
+      if (!RAFT_FOOT.every(([p, q]) => deepAt(mx + fx * p * L / 2 + ux * q * w, mz + fz * p * L / 2 + uz * q * w, R.under, seed))) continue;
+      return { x, z, water, fx, fz, ux, uz, c, posts, raft: [mx, mz], at: k };
+    }
+  }
+  return null;
+}
+
 /** Camp c's rockslide (see SLIDE), or null; worked out once a camp. */
 export const slideOf = (c: Camp, seed: number): SlideSite | null => once(SLIDES_SEEN, c, seed, () => slideSite(c, seed));
 
@@ -823,7 +891,10 @@ export class Props {
   private loganSites = new Map<string, LoganSite | null>();
   /** The rafts this game has met, by their cell (`ix,cz`). */
   readonly rafts = new Map<string, Raft>();
-  private raftOf = new Map<RockBody, Raft>();
+  private raftOf = new Map<RockBody, { logs: RockBody[] }>();
+  private ferrySites = new Map<string, FerrySite | null>();
+  /** The ferries this game has met, by their cell (`ix,cz`). */
+  readonly ferries = new Map<string, Ferry>();
   private swingSites = new Map<string, SwingSite | null>();
   /** Each rope swing's bar made, and its rope. */
   readonly swings = new Map<RockBody, Rope>();
@@ -895,6 +966,10 @@ export class Props {
     const lc = LOGAN.cell, ld = PROPS.in;
     for (let cx = Math.max(-CELL0, Math.floor((x - ld) / lc)); cx <= Math.min(CELL0 - 1, Math.floor((x + ld) / lc)); cx++) for (let cz = Math.floor((z - ld) / lc); cz <= Math.floor((z + ld) / lc); cz++) {
       if (this.loganSite(cx, cz)) this.make(cellName(LOGAN, cx), cz, true);
+    }
+    const fd = PROPS.in + FERRY.wide[1] / 2;
+    for (let cx = Math.max(-CELL0, Math.floor((x - fd) / rc)); cx <= Math.min(CELL0 - 1, Math.floor((x + fd) / rc)); cx++) for (let cz = Math.floor((z - fd) / rc); cz <= Math.floor((z + fd) / rc); cz++) {
+      if (this.ferrySite(cx, cz)) for (let k = 0; k < 8; k++) this.make(cellName(FERRY, cx), cz * 8 + k, true);
     }
     const sc = SWING.cell, sd = PROPS.in;
     for (let cx = Math.max(-CELL0, Math.floor((x - sd) / sc)); cx <= Math.min(CELL0 - 1, Math.floor((x + sd) / sc)); cx++) for (let cz = Math.floor((z - sd) / sc); cz <= Math.floor((z + sd) / sc); cz++) {
@@ -973,6 +1048,7 @@ export class Props {
     if (ix < QUINTAIN.to) return this.quintainPart(ix, iz, out);
     if (ix < CAGE.to) return this.cage(ix, iz, out);
     if (ix < SLIDE.to) return this.slidePart(ix, iz, out);
+    if (ix < FERRY.to) return this.ferryPart(ix, iz, out);
     if (ix >= HOIST.from) return this.hoistPart(ix, iz, out);
     if (ix >= ZIP.from) return this.zipPart(ix, iz, out);
     if (ix >= ROPE.from) return this.plank(ix, iz, out);
@@ -1353,6 +1429,61 @@ export class Props {
     let s = this.raftSites.get(key);
     if (s === undefined) this.raftSites.set(key, s = raftAt(cx, cz, this.seed, this.span(cx, cz)));
     return s;
+  }
+
+  /** The ferry of cell (cx, cz), cached. */
+  private ferrySite(cx: number, cz: number): FerrySite | null {
+    const key = cx + ',' + cz;
+    let s = this.ferrySites.get(key);
+    if (s === undefined) this.ferrySites.set(key, s = ferryAt(cx, cz, this.seed, this.span(cx, cz), this.raftSite(cx, cz)));
+    return s;
+  }
+
+  /**
+   * Part k of the ferry named (ix, iz) (see FERRY), or null: a log lashed to the one before it (as a raft's), a post
+   * pinned on a bank, or the ring on the cable, tied to the middle log's upstream end.
+   */
+  private ferryPart(ix: number, iz: number, out: boolean): Known | null {
+    const F = FERRY, R = RAFT, cz = Math.floor(iz / 8), k = iz - 8 * cz, [L, D] = R.log, s = this.ferrySite(cellOf(F, ix), cz);
+    if (!s) return null;
+    const c = s.c, mid = [(c.x1 + c.x2) / 2, (c.z1 + c.z2) / 2] as const, seed = Math.floor(hash01(ix, iz, this.seed + 23002) * 2 ** 32);
+    const key = ix + ',' + cz, ferry = this.ferries.get(key) ?? { logs: [], ring: null, c, ux: s.ux, uz: s.uz };
+    this.ferries.set(key, ferry);
+    if (k < R.logs) {
+      const prev = k > 0 ? this.make(ix, iz - 1, out) : null, o = (k - (R.logs - 1) / 2) * (D + R.gap);
+      const b = looseBody(PROP_TIER, ix, iz, LOG, F.size, seed, D / F.size, L / F.size, D / F.size);
+      b.x = s.raft[0] + s.ux * o; b.y = s.water; b.z = s.raft[1] + s.uz * o;
+      lying(b, s.fx, s.fz);
+      movedRock(b);
+      ferry.logs[k] = b;
+      this.raftOf.set(b, ferry);
+      if (prev) this.stick?.(prev.b, b, R.lash, [(prev.b.x + b.x) / 2, b.y, (prev.b.z + b.z) / 2], true);
+      return { b, out };
+    }
+    if (k === R.logs || k === R.logs + 1) {
+      // (pinned where it stands, a hinge with no play, as a zipline's post)
+      const [px, py, pz, h] = s.posts[k - R.logs], [wd] = F.post, yaw = Math.atan2(-s.uz, s.ux);
+      const b = looseBody(PROP_TIER, ix, iz, 8, F.size, seed, wd / F.size, h / F.size, wd / F.size);
+      b.x = px; b.y = py; b.z = pz; b.qy = Math.sin(yaw / 2); b.qw = Math.cos(yaw / 2);
+      movedRock(b);
+      this.pin?.(b, { x: b.x, y: b.y, z: b.z, ax: 0, ay: 1, az: 0, lo: -0.001, hi: 0.001, q0: [0, b.qy, 0, b.qw] });
+      return { b, out, at: mid };
+    }
+    if (k !== R.logs + 2) return null;
+    // (the ring after its posts and the middle log, as a zipline's trolley after its posts)
+    this.make(ix, cz * 8 + R.logs, out); this.make(ix, cz * 8 + R.logs + 1, out);
+    const m = this.make(ix, cz * 8 + 2, out);
+    const span = Math.hypot(c.x2 - c.x1, c.z2 - c.z1), t = s.at / span, b = looseBody(PROP_TIER, ix, iz, 8, F.size, seed, F.ring / F.size, F.ring / F.size, F.ring / F.size);
+    b.x = c.x1 + s.ux * s.at; b.y = c.y1 + (c.y2 - c.y1) * t - 4 * c.sag * t * (1 - t); b.z = c.z1 + s.uz * s.at;
+    movedRock(b);
+    ferry.ring = b;
+    this.cable?.(b, c);
+    if (m) {
+      // (from the ring's foot to the top of the middle log's upstream end: its own −x is up, −y up the river)
+      const pa = [0, -F.ring / 2, 0] as const, pb = [-D / 2, -(L / 2 - 0.15), 0] as const, [ax, ay, az] = turned(b, pa), [bx, by, bz] = turned(m.b, pb);
+      this.tie?.({ a: b, pa, b: m.b, pb, len: Math.hypot(bx - ax, by - ay, bz - az) + F.slack });
+    }
+    return { b, out, at: mid };
   }
 
   /** The sail raft of cell (cx, cz), cached. */

@@ -2057,6 +2057,63 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
   again when its camp leaves play and comes back. One a camp; its stones do not break; nothing marks the log as the
   thing to strike.
 
+## Cable ferries
+
+- Where: a 256 m cell a river runs through (0.1 to 2.5 m/s) has a cable ferry where the river is too deep to pole a
+  raft (deeper than `RAFT.pole`, 3 m) and 20 to 80 m from bank to bank across its flow, at the first place of an 8 × 8
+  look 15 m from the cell's raft, water wheel and rope bridge (`ferryAt`, `FERRY`, props.ts). Its two posts stand
+  1.5 m up each bank on land 0.3 m over the water, no steeper than 0.6, clear by 1 m of trees, the seed's boulders and
+  ruins, and no taller than 4 m. 17 of the 625 cells about the spawn camp have one, the nearest 434 m from it; their
+  cables 26 to 77 m.
+- What: a cable across the flow from shore to shore, 2.2 m over the water at its ends and sagging 0.005 of its length
+  (0.38 m on a 76.5 m cable): the engine's path constraint, as a zipline's (`Joints.cable`), its ring rubbing on it at
+  300 N (`Cable.friction`, the path's friction; a zipline's trolley keeps none). Two posts (0.25 m wide, 0.3 m in the
+  land, their tops 0.25 m over the cable's ends) pinned where they stand; a ring (a 0.2 m box) running on the cable;
+  a raft (`RAFT`'s five logs, lashed as a raft's) tied by a 3 m rope (0.1 m slack) from the ring to its middle log's
+  upstream end, so the current holds it downstream of the ring. It starts by the cable's first bank, at the first
+  place 1 m or more out where the water is 0.6 m deep under all of it. Named (`PROP_TIER`, `cellName(FERRY, cell x)`,
+  cell z × 8 + k): logs 0 to 4, 5 the post at the cable's first end, 6 at its second, 7 the ring; size 0.9. The ring
+  is not driven back as a zipline's trolley is.
+- Aboard (over its logs, on them), the action key (`PhysicsSession.pull`, before a raft's) pulls it hand over hand
+  2.5 m/s along the cable the way the hero faces (whichever end the hero faces more), up to 3 m/s along it, the ring
+  and every log alike; not within 0.5 m of the cable's end, nor where the water just ahead of the raft is shallower
+  than a log is thick (0.3 m). The river carries it as it goes, the rope holding it to the ring. An arrow through the
+  cable cuts it (`Joints.uncable`, its halves left hanging) and the raft goes down the river with its ring; a blade
+  cannot reach the cable.
+- Measured, the tests (`tests/physicsFerries.test.ts`, the ferry nearest the spawn, a 76.5 m cable over a 1.44 m/s
+  river): left 10 s, the ring 0.000 m off the cable, the raft's middle 3.78 m downstream of it and 0.02 m along it from
+  where it was. Pulled 20 times in 10 s facing the far bank: 13.65 m along the cable, the hero aboard, the raft 3.99 m
+  downstream of it; then 5 s facing back: 6.56 m back. Pulled on to the far bank: stopped in 53 s, the ring 73.57 m
+  along the cable and still 73.57 m 5 s on, the raft's middle on water 0.57 m deep, the hero aboard. Off the raft the
+  key does not pull it. Its cable cut: 10 s on the raft was 11.61 m farther downstream. In the game (headless Chrome,
+  the ferry of cell (73, 84), 392 m from the hero's start, the same 76.5 m cable): 8 parts in play, the ring 4.00 m
+  along the cable; the hero aboard, 20 presses of the action key in 10 s pulled it 14.03 m toward the far bank, the
+  hero 0.01 m from its middle; drawn: the cable, the ring on it, the rope and the raft; no page errors.
+- Rulings:
+  - Ruling: the ring rubs on the cable at 300 N. With none the current walked the raft back along the sagging cable
+    (0.57 m in 5 s); with it, 0.02 m in 10 s. Cost: each pull spends some of its push on it.
+  - Ruling: a press adds 2.5 m/s along the cable, up to 3 m/s. The logs float with the engine's quadratic drag, which
+    took a push away within 0.5 s: 1.2, 2 and 2.5 m/s a press went 10.2, 12.3 and 14.3 m in 10 s pressed twice a
+    second. Cost: a crossing is slow, 53 s for the tests' 76.5 m pressed twice a second.
+  - Ruling: it stops at the cable's end or where the water ahead is shallow. Pushed on, the raft was driven up the
+    bank (its middle 3.00 m over the water). Cost: it stops short of the bank (2.9 m short of the cable's end at the
+    tests' ferry, on water 0.57 m deep): the hero steps off into the shallows.
+  - Ruling: ferries only where a raft cannot be poled (deeper than 3 m). The rivers about the spawn are mostly 5 to
+    6 m deep (median 5.6 m), so most are; where shallower, the river's raft does the job.
+  - Ruling: each shore is found in 4 m strides, then to 0.5 m back over the last stride, and the far shore looked for
+    no farther than 80 m less the near one's. Walked in 0.5 m steps, a cell on a river too wide to cross took 66 ms
+    (its 33 deep look points each walked up to 80 m of shore: 7088 land heights) and its first coming near hitched;
+    now 7.8 ms at worst. Cost: a bar narrower than 4 m in the river is passed over (the cable spans it); the 17
+    ferries and their cables are the same as found in 0.5 m steps.
+- Cost: +158 µs a frame while a ferry is in the window (170 vs 12), the same while pulled (170 vs 11). Measured on the
+  tests' ferry, the hero by its first post, then aboard pressing twice a second, the same session with and without it,
+  warm medians of 6 runs each, both orders. As a moored raft's (+154 µs), most is the engine carrying five floating
+  logs that never sleep on a river. A cell is looked over in 1.36 ms on average and 7.7 ms at worst of the 625 about the
+  spawn (the faster of two calls; up to 22 ms on the first calls in a fresh process), once, when first met.
+- Limits: the others are not told it moved or that its cable was cut. Not checked: whether a cut ferry is set again
+  when its cell leaves play and comes back. A blade's stroke at the raft's upstream end could cut its rope (inferred
+  from the rope's height, not tested). One a cell; foes do not ride it.
+
 ## Ice
 
 Frozen water is land to the engine, and its top (the ice) is the ground. `groundSurface` and `groundAt` (world.ts)
@@ -2446,7 +2503,7 @@ Design of the solids: `docs/superpowers/specs/2026-11-15-ragdoll-solids-design.m
 ## Names
 
 What the game and the other players share of an object is its name (tier, ix, iz). A feature built one to a cell (a
-ruin's gate, portcullis, drawbridge and plate, a camp's standard, wall, tent, quintain or rockslide, a ruin's hanging cage, a river's raft, a lake's sail raft, a tree's rope swing, a hilltop's rocking stone, a water wheel, lift, rope bridge, zipline or hoist in
+ruin's gate, portcullis, drawbridge and plate, a camp's standard, wall, tent, quintain or rockslide, a ruin's hanging cage, a river's raft or cable ferry, a lake's sail raft, a tree's rope swing, a hilltop's rocking stone, a water wheel, lift, rope bridge, zipline or hoist in
 its 256 m cell) takes ix = its range's start + `CELL0` + the cell's x (`cellName`, props.ts; `CELL0` = 4096), so a cell
 west of x = 0 is named inside its range as one east of it is. Until 2026-11-30 it was the range's start + the cell's x:
 a cell west of 0 fell into the range before it, and none of these were put there. Watchtowers and log traps had their

@@ -17,7 +17,7 @@ import { ROCK_MSG, addFree, chainLines, dropRock, freeRocks, looseBody, movedRoc
 import { PHYS, PhysicsWorld, groundSurface, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
 import { Obstacles, RockBodies, rockHull } from './rocks';
 import { Joints, pieces, segments, turned, type Cable, type Link, type Pin, type Rope } from './joints';
-import { CAGE, DRAW, HOIST, LIFT, PLATE, PORT, Props, QUINTAIN, SLIDE, SLIDE_BALL, RAFT, ROPE, SAIL, STANDARD, SWING, TRAP, WHEEL, ZIP, type Raft, type TrapSite } from './props';
+import { CAGE, DRAW, FERRY, HOIST, LIFT, PLATE, PORT, Props, QUINTAIN, SLIDE, SLIDE_BALL, RAFT, ROPE, SAIL, STANDARD, SWING, TRAP, WHEEL, ZIP, type Ferry, type Raft, type TrapSite } from './props';
 import { Rewinds, viewPick } from './rewind';
 import { Forces, WIND } from './forces';
 import { vnoise } from '../noise';
@@ -142,6 +142,12 @@ export type HeroBody = { x: number; y: number; z: number; yaw: number; vx?: numb
 /** A walker's push: the crate or barrel (b), the way (px, pz), when it last walked into it (at), when last passed (seen). */
 type Push = { b: RockBody | null; px: number; pz: number; at: number; seen: number };
 const near64 = (v: number) => Math.round(v / 64) * 64;
+
+/** Whether the hero stands on the raft whose middle log is m: over its lashed logs (RAFT's), on them. */
+function onRaft(m: RockBody, hero: HeroBody): boolean {
+  const R = RAFT, [L, D] = R.log, [ex, , ez] = turned(m, [0, 1, 0]), ax = ex - m.x, az = ez - m.z, dx = hero.x - m.x, dz = hero.z - m.z;
+  return Math.abs(dx * ax + dz * az) <= L / 2 + 0.3 && Math.abs(-dx * az + dz * ax) <= R.logs * (D + R.gap) / 2 + 0.3 && hero.y >= m.y - 0.3 && hero.y <= m.y + 1.5;
+}
 
 export class PhysicsSession {
   readonly world: PhysicsWorld;
@@ -346,7 +352,7 @@ export class PhysicsSession {
       const l = this.stuck.link(a, b, k, rack, rack), key = (rack ? a : b).ix - LIFT.from + ',' + ((rack ? a : b).iz >> 1);
       if (!rack) this.lifts.set(key, { wheel: a, drum: b, clutch: l, j: -1, low: true, top: false });
       else { const g = this.lifts.get(key); if (g) g.deck = b; }
-    }, (b, c) => { this.stuck.cable(b, c); this.zips.set(b, { c, j: -1, mode: '' }); }, (r) => this.stuck.pulley(r), (a, b, s, at, fixed) => this.stuck.add(a, b, 'fixed', undefined, s, fixed ? undefined : at), (b, r, t) => this.traps.set(b, { r, t, s: -1, on: -1, sprung: false }));
+    }, (b, c) => { this.stuck.cable(b, c); if (b.ix < FERRY.from || b.ix >= FERRY.to) this.zips.set(b, { c, j: -1, mode: '' }); }, (r) => this.stuck.pulley(r), (a, b, s, at, fixed) => this.stuck.add(a, b, 'fixed', undefined, s, fixed ? undefined : at), (b, r, t) => this.traps.set(b, { r, t, s: -1, on: -1, sprung: false }));
     this.stuck = new Joints(this.world, this.rocks, CART.friction, STICK.strength);
     // (a watchtower's parts that still stand together have bodies together, as a wall's blocks that lie where they were laid)
     this.rocks.anchor = (b) => { const a = this.props.standsAt(b); return a && (this.props.isLaid(b) || this.stuck.tied(b)) ? a : null; };
@@ -926,6 +932,8 @@ export class PhysicsSession {
       this.hang();
       return true;
     }
+    // (a ferry, the hero aboard: pulled along its cable)
+    for (const g of this.props.ferries.values()) if (this.ferryPull(g, hero)) return true;
     // (a raft, the hero aboard: cast off from its stake, or poled where the bed is within reach)
     // shortcut: the others are not told (their raft stays moored, its logs puppets of this player's); send it if rafts should be shared
     for (const g of this.props.rafts.values()) if (this.pole(g, hero)) return true;
@@ -939,10 +947,8 @@ export class PhysicsSession {
    * cast off, poled the way the hero faces where the bed is within reach (RAFT.pole). True if either.
    */
   private pole(g: Raft, hero: HeroBody): boolean {
-    const R = RAFT, [L, D] = R.log, m = g.logs[2], hm = m && this.rocks.handle(m);
-    if (hm === undefined) return false;
-    const [ex, , ez] = turned(m, [0, 1, 0]), ax = ex - m.x, az = ez - m.z, dx = hero.x - m.x, dz = hero.z - m.z;
-    if (Math.abs(dx * ax + dz * az) > L / 2 + 0.3 || Math.abs(-dx * az + dz * ax) > R.logs * (D + R.gap) / 2 + 0.3 || hero.y < m.y - 0.3 || hero.y > m.y + 1.5) return false;
+    const R = RAFT, m = g.logs[2], hm = m && this.rocks.handle(m);
+    if (hm === undefined || !onRaft(m, hero)) return false;
     const raft = [m, ...this.stuck.group(m)];
     let fx = 0, fz = 0, dv: number = R.push;
     const r = g.mooring;
@@ -965,6 +971,31 @@ export class PhysicsSession {
     }
     // (a sail raft's sail set square to the hero's facing)
     if (g.sail) this.trim(g, hero.yaw);
+    return true;
+  }
+
+  /**
+   * The action key aboard ferry g (over its lashed logs, on them), its ring on its cable: pulled hand over hand along
+   * the cable the way the hero faces (the nearer of its two ways), FERRY.push m/s more, up to FERRY.top m/s; not within
+   * FERRY.end m of its cable's end that way, nor where the water just ahead of it is shallower than a log is thick (the
+   * press taken, nothing pulled: pushed on, it would be driven up the bank). True if aboard.
+   * shortcut: the others are not told (their ferry stays where it was, its logs puppets of this player's); send it if ferries should be shared
+   */
+  private ferryPull(g: Ferry, hero: HeroBody): boolean {
+    const F = FERRY, m = g.logs[2], hm = m && this.rocks.handle(m), r = g.ring;
+    if (hm === undefined || !r || this.stuck.cabled(r) < 0 || !onRaft(m, hero)) return false;
+    const s = Math.sin(hero.yaw) * g.ux + Math.cos(hero.yaw) * g.uz < 0 ? -1 : 1, fx = g.ux * s, fz = g.uz * s, R = RAFT, [, D] = R.log;
+    const at = this.world.angle(this.stuck.cabled(r)), left = (s > 0 ? 1 - at : at) * Math.hypot(g.c.x2 - g.c.x1, g.c.z2 - g.c.z1), ahead = R.logs * (D + R.gap) / 2 + 0.3;
+    const [land, water] = surfaceAt(m.x + fx * ahead, m.z + fz * ahead, this.seed, SURF2);
+    if (left < F.end || water - land < D) return true;
+    this.world.read(hm, B);
+    const dv = Math.min(F.push, Math.max(0, F.top - (B[7] * fx + B[9] * fz)));
+    for (const b of new Set([m, ...this.stuck.group(m), r])) {
+      const h = this.rocks.handle(b);
+      if (h === undefined) continue;
+      this.world.read(h, B);
+      this.world.setVelocity(h, B[7] + fx * dv, B[8], B[9] + fz * dv, B[10], B[11], B[12]);
+    }
     return true;
   }
 
