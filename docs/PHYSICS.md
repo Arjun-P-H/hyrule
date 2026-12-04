@@ -123,7 +123,26 @@ since 2026-11-18 it has a body in the engine that stops what is thrown at it. De
 - **Foes push too** (since 2026-11-18). `frame(…, hero, foes)` takes the bodies of the foes on their feet
   (`combat/world.ts` passes them; a foe dead or knocked flat is left out) and judges each foe's record as it does the
   hero's, with a push of its own per foe: the same force, the same 0.1 s hold, the same facing rule. A foe's push ends
-  when it is no longer passed in. Foes are not slowed to a walk behind the crate and do not ride.
+  when it is no longer passed in. Foes are not slowed to a walk behind the crate.
+- **Foes ride** (since 2026-12-04). A foe passed in whose feet are within 0.2 m of the top of the rock it stands on
+  (its record from `collideRocks`, as `updateHero` walks it) goes with that rock after the engine's step, as the hero
+  does (`PhysicsSession.carry`: `(v + ω × r) · dt`, level). Another player's standing body is placed by its own game and
+  never walked here, so it has no record and is not carried (their own game carries them).
+  - Measured (`tests/physicsSession.test.ts`, the spawn camp's 1.3 m crate): a stand-in foe on it, the crate shoved at
+    3 m/s, ended 0.000 m from where it stood on it (before: 0.16 m behind); one 1 m over it and another player's body
+    on it were not moved. In the combat world a foe set on it, idle, with the hero 30 m off: the crate driven at 1 m/s
+    for 2 s went 1.05 m and the foe 0.000 m off its place on it (before: 1.09 m behind, the crate gone from under it),
+    its feet within 0.007 m of where they were on the leaning top; shoved at 3 m/s, 0.000 m off and not harmed, still
+    idle (before: the crate went from under it and then bowled it over, knocked down within 10 frames).
+  - Measured, the real game (solo, headless Chrome, the dev server; the camps kept asleep, a foe put on the spawn camp's
+    1.3 m crate 51 m from the hero's start, the hero 25 m off): the crate driven at 1 m/s 2 s went 1.05 m and the foe
+    1.05 m, 0.000 m off its place on it all the while, idle and not roused; 2 s later still 0.000 m off. No page errors.
+  - Cost: 147 µs a frame with a foe riding the moving crate against 131 µs with it on the land beside it (frame
+    medians, the median of 6 runs alternating). The carry is one body read a riding foe; how much of the 16 µs is the
+    engine's contact between the foe's capsule and the crate under it was not measured apart.
+  - Limits: as the hero's ride, level only (up and down is the walk's floor) and the foe's facing does not turn with a
+    spinning rock. A foe's weight does not press on what it stands on (the hero's does: one body, `weighed`). Foes do
+    not choose to step onto moving things: their minds walk them as before.
 - **The hero's body** (since 2026-11-18). `frame(…, hero)` keeps a kinematic capsule (`addActor`, 0.55 m half its
   straight part, radius 0.35 m, its middle 0.9 m over the feet) where the hero stands and moves it there each engine
   step (`moveKinematic`; more than 1 m in a frame, a portal or a respawn, it is put there). It is removed while the hero
@@ -2432,7 +2451,7 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
   spawn (the faster of two calls; up to 22 ms on the first calls in a fresh process), once, when first met.
 - Limits: the others are not told it moved or that its cable was cut. Not checked: whether a cut ferry is set again
   when its cell leaves play and comes back. A blade's stroke at the raft's upstream end could cut its rope (inferred
-  from the rope's height, not tested). One a cell; foes do not ride it.
+  from the rope's height, not tested). One a cell; a foe aboard would ride it as on any moving object (not tested).
 
 ## Ice
 
@@ -2924,7 +2943,7 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
   first window arrives, is the old rock.
 - The hero and loose objects: the hero's capsule is
   upright and full height whatever they do (crouched, climbing, swimming, on horseback); no pushing pose; foes push
-  but are not slowed behind the crate and do not ride; other players push nothing here (their own games do) and
+  but are not slowed behind the crate; other players push nothing here (their own games do) and
   nobody rides a horse's back by the engine; a foe-pushed crate goes about 1.45 m/s, over `STONE.rollHarm` (1.4), so one that reaches the
   hero can harm; a crate another player is moving is not pushed; the
   hero's facing does not turn with a spinning crate underfoot; a small crate is climbed only by jumping at it.

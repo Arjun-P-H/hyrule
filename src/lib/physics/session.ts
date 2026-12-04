@@ -280,6 +280,8 @@ export class PhysicsSession {
   /** What the hero is pushing; what each foe is (by its body, while the game passes it). */
   private heroPush: Push = { b: null, px: 0, pz: 0, at: -Infinity, seen: 0 };
   private foePush = new Map<object, Push>();
+  /** This frame's foes on their feet on a rock, each with it: carried with it after the engine's step, as the hero is. */
+  private riders: [HeroBody, RockBody][] = [];
   /** The hero's and walking foes' capsules (BODY), by their body: where each is to be this frame, what it stands on, when last placed. */
   private actors = new Map<HeroBody, { h: number; x: number; y: number; z: number; ride: RockBody | null; seen: number }>();
   /** The horses' capsules (STEED), by the horse: where each is to be this frame, turned along its heading, when last placed. */
@@ -488,6 +490,15 @@ export class PhysicsSession {
     };
   }
 
+  /** Body s standing on rock b goes with it this step, if it moves: by its velocity there (v + ω × r, level). */
+  private carry(s: HeroBody, b: RockBody, dt: number): void {
+    const h = this.rocks.handle(b);
+    if (h === undefined || !this.world.isActive(h)) return;
+    this.world.read(h, B);
+    const rx = s.x - B[0], rz = s.z - B[2];
+    s.x += (B[7] + B[11] * rz) * dt; s.z += (B[9] - B[11] * rx) * dt;
+  }
+
   /**
    * Once a frame, ahead of the rocks' steps: (x, y, z) the hero; `foes` the foes' bodies that walked this frame (they push
    * too) and other players' standing; `horses` the horses (their hooves' height, heading), each shoving what it walks into.
@@ -530,14 +541,17 @@ export class PhysicsSession {
     // (a foe's record, like the hero's, is used once; a foe not passed this frame pushes nothing more)
     // (the hero thrown limp is a body of parts: no capsule then)
     if (hero && !this.limping) this.stand(hero, floor && hero.y - m!.top <= PUSH.onTop ? floor : null);
+    this.riders.length = 0;
     if (foes) for (const f of foes) {
-      const fm = rockMeet(f), fw = fm ? fm.wall : null;
+      // (another player's body, placed by its own game and never walked here, has no record: it is not carried)
+      const fm = rockMeet(f), fw = fm ? fm.wall : null, on = fm?.floor && f.y - fm.top <= PUSH.onTop ? fm.floor : null;
       if (fm) { fm.wall = null; fm.floor = null; }
       let p = this.foePush.get(f);
       if (!p) this.foePush.set(f, p = { b: null, px: 0, pz: 0, at: -Infinity, seen: 0 });
       p.seen = this.clock;
       this.judge(p, f, fw, fm);
-      this.stand(f, fm?.floor && f.y - fm.top <= PUSH.onTop ? fm.floor : null);
+      this.stand(f, on);
+      if (on) this.riders.push([f, on]);
     }
     for (const [f, p] of this.foePush) if (p.seen !== this.clock) this.foePush.delete(f);
     for (const [k, a] of this.actors) if (a.seen !== this.clock) { w.remove(a.h); this.actors.delete(k); }
@@ -591,13 +605,9 @@ export class PhysicsSession {
       const b = this.rocks.rock(bw[k + 1]);
       if (b) for (const [on, a] of this.actors) if (a.h === bw[k]) this.blows.push({ on, b, x: bw[k + 2], y: bw[k + 3], z: bw[k + 4], speed: bw[k + 5] });
     }
-    // the hero standing on a rock that moves goes with it (v + ω × r, level)
-    const fh = floor ? this.rocks.handle(floor) : undefined;
-    if (fh !== undefined && w.isActive(fh) && hero!.y - m!.top <= PUSH.onTop) {
-      w.read(fh, B);
-      const rx = hero!.x - B[0], rz = hero!.z - B[2];
-      hero!.x += (B[7] + B[11] * rz) * dt; hero!.z += (B[9] - B[11] * rx) * dt;
-    }
+    // the hero standing on a rock that moves goes with it, and so does a foe
+    if (floor && hero!.y - m!.top <= PUSH.onTop) this.carry(hero!, floor, dt);
+    for (const [f, b] of this.riders) this.carry(f, b, dt);
     const free = freeRocks();
     this.rocks.sweep(free);
     this.bounce(hero);

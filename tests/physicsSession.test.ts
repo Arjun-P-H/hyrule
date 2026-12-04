@@ -11,7 +11,7 @@ import { CombatWorld, createCombatInput } from '../src/lib/combat/world';
 import { STONE, stoneClass } from '../src/lib/combat/stones';
 import { spawnCamp } from '../src/lib/combat/foes';
 import { PROP_TIER } from '../src/lib/rocks/tiers';
-import { ROCK_MSG, addFree, collideRocks, rockMeet, freeRocks, resetRocks, rockBodiesNear, rockOfCell, takeRock, type RockBody } from '../src/lib/rocks/field';
+import { ROCK_MSG, addFree, collideRocks, rockMeet, rockTopAt, freeRocks, resetRocks, rockBodiesNear, rockOfCell, takeRock, type RockBody } from '../src/lib/rocks/field';
 import { PHYS, loadJolt, sampleWindow, windowOrigin, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession, startPhysics, type Sampler } from '../src/lib/physics/session';
 import type { WindowReply, WindowRequest } from '../src/lib/physics/windowWorker';
@@ -490,6 +490,63 @@ test('the hero on a crate that is shoved is carried with it; in the air over it,
     ses.dispose();
   }
 });
+
+test('a foe on a crate that is shoved is carried with it; one in the air over it, not; another player\'s body (placed by its own game, never stepped here), not', async () => {
+  for (const kind of ['foe', 'air', 'other'] as const) {
+    const { ses, b, h, at } = await atProp(1.3);
+    // (the hero stands on the land 1.2 m off; the foe on the crate, or 1 m over it)
+    const up = kind === 'air' ? 1 : 0, feet = () => (up ? b.y + 0.65 + up : undefined);
+    const f: Walker = { x: b.x + 0.2, y: b.y + 0.7 + up, z: b.z + 0.1, vx: 0, vz: 0, yaw: 0 };
+    /** One frame: the foe stepped among the rocks as combat steps it (the other player's body is not), then the session with the hero and it. */
+    const frame = () => {
+      if (kind !== 'other') { const floor = collideRocks(f, feet() ?? f.y, SEED, 0.35, 0.5, 1.7, HERO.walkSlope); f.y = feet() ?? Math.max(E(f.x, f.z), floor) + PLAYER.groundBias; }
+      ses.frame(DT, h.x, h.y, h.z, h, [f]);
+      for (const r of freeRocks()) if (r.state === 'flying' || r.state === 'rolling') ses.stepRock(r, DT);
+    };
+    for (let i = 0; i < 30; i++) frame();
+    const off = [f.x - b.x, f.z - b.z], was = [f.x, f.z];
+    b.state = 'rolling'; b.vx = 3; b.vz = 0; b.still = 0;
+    for (let i = 0; i < 60; i++) frame();
+    // (the other player's capsule, not marked as standing on it, rubs its top: 0.13 m where the others let it go 0.16)
+    expect(movedFrom(b, at)).toBeGreaterThan(0.1);
+    if (kind === 'foe') expect(Math.hypot(f.x - b.x - off[0], f.z - b.z - off[1])).toBeLessThan(0.05);
+    else expect([f.x, f.z]).toEqual(was);
+    ses.dispose();
+  }
+});
+
+test('in the combat world a foe standing on a crate that moves rides it, its feet on its top, and is not knocked down', async () => {
+  for (const how of ['driven', 'shoved'] as const) {
+    const { ses, b, at } = await atProp(1.3);
+    // (the hero 30 m off, out of the foe's sight; the foe set on the crate's top)
+    const w = new CombatWorld(createHeroState(b.x + 30, b.z, 0, SEED), SEED), inp = createCombatInput();
+    w.campsOn = false;
+    w.rockPhysics = ses;
+    const fo = w.spawnFoe(0, b.x + 0.2, b.z + 0.1, 0)!;
+    /** The crate's top under the foe; one frame, the foe idle where it stands (its stroll's goal kept under it). */
+    const top = () => rockTopAt(b, fo.body.x, fo.body.z), step = async () => { fo.goalX = fo.body.x; fo.goalZ = fo.body.z; w.step(DT, inp); await Promise.resolve(); };
+    fo.body.y = top() + PLAYER.groundBias; fo.body.vy = 0;
+    for (let i = 0; i < 30; i++) await step();
+    const off = [fo.body.x - b.x, fo.body.z - b.z], on0 = fo.body.y - PLAYER.groundBias - top(), hp = fo.hp;
+    // (driven along at 1 m/s for 2 s, as a cart hauled at a walk; or shoved once at 3 m/s, over STONE.rollHarm: before
+    // the foe rode, the crate went from under it and then bowled it over, knocked down within 10 frames)
+    let most = 0;
+    if (how === 'shoved') { b.state = 'rolling'; b.vx = 3; b.vz = 0; b.still = 0; }
+    for (let i = 0; i < 120; i++) {
+      if (how === 'driven') { b.state = 'rolling'; b.vx = 1; b.vz = 0; b.still = 0; }
+      await step();
+      most = Math.max(most, Math.abs(fo.body.y - PLAYER.groundBias - top() - on0));
+    }
+    const slid = Math.hypot(fo.body.x - b.x - off[0], fo.body.z - b.z - off[1]);
+    console.log(`a foe on a crate ${how === 'driven' ? 'driven at 1 m/s for 2 s' : 'shoved at 3 m/s'}: the crate went ${movedFrom(b, at).toFixed(2)} m, the foe ${slid.toFixed(3)} m off where it stood on it, its feet ${on0.toFixed(3)} m over its top under its middle before (the crate leans), at most ${most.toFixed(3)} m more or less while it moved, its mind ${fo.mind}, its hp ${fo.hp} of ${hp}`);
+    expect(movedFrom(b, at)).toBeGreaterThan(how === 'driven' ? 0.8 : 0.1);
+    expect(fo.mind).toBe('idle');
+    expect(fo.hp).toBe(hp);
+    expect(slid).toBeLessThan(0.1);
+    expect(most).toBeLessThan(0.1);
+    ses.dispose();
+  }
+}, 60000);
 
 test('backing into a crate (facing away from it) does not push it', async () => {
   const { ses, b, h, dx, dz, at } = await atProp(0.8);
