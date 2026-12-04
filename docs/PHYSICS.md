@@ -2857,13 +2857,13 @@ Measured, the tests (`tests/physicsLimp.test.ts`):
 - thrown on a floor at 8 m/s: the knees stayed within −4.0°..58.8° (a flipped hinge axis reads −58.7° and fails),
   no bone stretched more than 2.7 cm, the lowest point stayed 0.020 m over the floor, and the body was at rest after
   1.27 s, 4.55 m on;
-- thrown into the game's 512 kg crate from 1.2 m at 8 m/s, the crate slid 5.5 cm at most. With the Verlet body it
-  stays at 0.0, and from 2.4 m the body's tumble lifts its legs over the crate;
-- in `CombatWorld`, all 150 of 150 thrown frames were the engine's body, the hero got up (rising, then idle), and
-  the bodies were gone after.
+- thrown into the game's 512 kg crate from 1.2 m at 8 m/s, the crate slid 10.5 cm at most (5.5 before its tone,
+  below). With the Verlet body it stays at 0.0, and from 2.4 m the body's tumble lifts its legs over the crate;
+- in `CombatWorld`, all 121 of 121 thrown frames were the engine's body (150 of 150 before its tone), the hero got
+  up (rising, then idle), and the bodies were gone after.
 
 The ragdoll tests (`tests/physicsRagdoll.test.ts`) now run on the engine's body: at the pillar no point was deeper
-than 0.010 m in the stone, and the pelvis got 2.77 m at most.
+than 0.000 m in the stone, and the pelvis got 2.70 m at most (0.010 and 2.77 before its tone).
 
 Cost, measured (bun, one engine step, the first second of 18 throws, both orders): 171–191 µs a step with the body,
 2.7–3.6 µs without. Not measured in the browser.
@@ -2871,6 +2871,61 @@ Cost, measured (bun, one engine step, the first second of 18 throws, both orders
 Known: a crate is 512 kg, so a thrown hero shoves it centimetres, not metres. The bones can stretch up to 2.7 cm on
 a hard landing (the joints are solved, not exact). A throw outside the window is Verlet for all of it. The capsules
 are not drawn: the rig reads the 17 points as before.
+
+### Its muscles' tone
+
+Limp from its first tick, a thrown body folds at the hips in the air (its legs trail its middle) and a body struck
+down throws its arms and head about at once. So for a moment its muscles hold the pose it began in, then let go
+(`LimpBody.tense`, each engine step from the session's step hook, for the hero's body and each foe's alike): each
+joint's own motors (Jolt's hinge and swing-twist position motors, `PhysicsWorld.holdPose`) hold its two parts as they
+were joined, with at most 10 N·m at the neck, 20 at the shoulders, 15 at the elbows and 50 at the hips, springing at
+6 Hz, critically damped, fading by e each 0.3 s and let go below 2 % of it, after 1.17 s (`TONE`, limp.ts). The knees
+and ankles have none: a body struck down buckles at the knees at once. It lands as loose as before and lies still
+and sleeps.
+
+Measured, the tests (`tests/physicsLimp.test.ts`; on a floor, the same throw with and without):
+
+- thrown at 7 m/s along, the upper body 1.4 times as hard as the legs (so it goes head over heels), 4 m/s up: folded
+  at the hips at most 25° in its first 0.3 s (69° limp), its shape (each point from the pelvis, in the torso's frame)
+  at most 17.7 cm off its start (52.9 limp); bones within 2.6 cm, at rest after 1.22 s (1.32 limp), asleep;
+- knocked flat: its shape 18.7 cm off its start in the first 0.3 s (24.7 limp), at rest after 0.77 s (0.98);
+- struck down from the side: 27.2 cm (32.5 limp), at rest after 1.20 s (1.23).
+
+Measured, the game (solo, headless Chrome, the dev server, the camps kept asleep, level open ground near the hero's
+start; each run with the tone as built and with it switched off in the page, both orders): the hero thrown
+sideways at 9 m/s and 2 up (`throwHero`), its shape 46.3 and 49.0 cm off its start in its first 0.3 s limp (50.6
+and 53.9 without), folded at the hips at most 59° and 76° (74° and 68°: no difference that shows); a foe 1.6 m
+before the hero at 1 health struck (J), its shape 3.9 and 4.0 cm off its start (17.5 and 20.1), its pelvis over its
+lowest point at 0, 0.1, 0.2, 0.3 and 0.45 s 0.78, 0.78, 0.76, 0.73, 0.33 m (0.77, 0.77, 0.77, 0.76, 0.41; one run
+each): it falls as soon; 189 limp frames (190, 188); no page errors.
+
+Cost, measured (`bun bench/physicsTone.ts`, a thrown body's engine steps over its first 1.2 s, the median of 9 runs
+alternating, twice): 188 µs a step with its tone, 201 and 202 without. The motors cost less than the difference the
+tone makes to what the body does (a body that does not fold makes fewer contacts: inferred, not measured).
+
+Ruling: the motors of the joints the body already has, not Jolt's `Ragdoll` (`RagdollSettings`, `Skeleton`,
+`DriveToPoseUsingMotors`) — what that class adds the body has or does not need (a group filter per body; `Stabilize`
+evens out mass ratios for stretch and jitter, and the bones stretch 2.7 cm at most and rest in about 1.3 s), and
+driving to a pose takes a swing-twist at every joint where the knees, elbows and ankles are hinges that fold one way
+— cost if wrong: driving the body to an animated pose (getting up from it) would mean rebuilding it on that class.
+
+Ruling: 6 Hz critically damped, not the engine's 2 Hz — at 2 Hz a thrown body's legs still folded back and a leg
+ended standing — cost if wrong: a stiffer first moment than a person's.
+
+Ruling: no tone at the knees and ankles — with it there (40 and 20 N·m) a thrown body kept its shape no better (16.0
+against 17.1 cm, on the floor) and in one game run a slain foe held its crouch about 0.15 s longer than limp (its
+pelvis 0.74 m up at 0.3 s); the limp foe of another run also stood to 0.3 s, so that delay is not a firm measure —
+cost if wrong: a little less shape in a throw.
+
+Ruling: a person's strength, not enough to hold the game's throws whole — the game counts a throw's velocity twice
+and throws the head and hands 45 % harder and the legs 25 % softer (`KICK`, `hero/ragdoll.ts`, the owner's work), so
+`throwHero` at 9 m/s whirls the body about 12.6 m/s faster at the head than at the feet (worked out from the code,
+not measured), which folds it at the hips whatever its tone; the tone takes 8 % off its fold in the game (above), and
+tone strong enough to hold that would move it as a mannequin — cost if wrong: thrown heroes still fold in the air;
+a gentler throw is in `hero/ragdoll.ts`.
+
+Known: the others do not run it (they play back the thrower's points, below). A body begun with a joint at its limit
+is held there.
 
 ### Seen by the others
 
@@ -2905,9 +2960,10 @@ tuned with that, so a foe's is started with half the tick (a `shortcut:` in `foe
 Measured, the tests (`tests/physicsLimp.test.ts`, `CombatWorld`):
 
 - two foes slain while the hero was thrown: at most 3 engine bodies at once, the foes drawn limp 106 of 106 frames,
-  knocked on 3.63 and 3.55 m (at twice the velocity, before the halving, about 15 m);
-- a foe knocked flat: limp 43 frames on 1 engine body, knocked on 2.92 m, the drawn pelvis moved at most 14.9 cm in
-  a frame, it lay 0.7 cm from where the body lay once handed back (159.3 cm with the root put on the wrong side),
+  knocked on 2.83 and 2.91 m (3.63 and 3.55 before its tone; at twice the velocity, before the halving, about 15 m);
+- a foe knocked flat: limp 43 frames on 1 engine body, knocked on 1.99 m (2.92 before its tone), the drawn pelvis
+  moved at most 14.0 cm in a frame, it lay 0.7 cm from where the body lay once handed back (159.3 cm with the root
+  put on the wrong side),
   it got up, and its body was gone after.
 
 Cost: not measured for foes; one limp body cost the hero 171–191 µs an engine step (above), so four would be about

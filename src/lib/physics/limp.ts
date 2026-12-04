@@ -1,8 +1,9 @@
 /**
  * The limp hero as engine bodies (docs/PHYSICS.md, "The limp body"): twelve capsules along the rig's bones on joints
  * with a body's limits — knees, elbows and ankles hinges that fold one way only, hips, shoulders and neck
- * swing-twist cones — so a thrown hero bends as a body does and shoves the crates it lands among. It takes over the
- * Verlet limp body's 17 points (hero/ragdoll.ts) and gives them back each step, so the rig reads it the same way.
+ * swing-twist cones — so a thrown hero bends as a body does and shoves the crates it lands among. Its muscles hold the
+ * pose it began in for a moment and let go (tense()). It takes over the Verlet limp body's 17 points (hero/ragdoll.ts)
+ * and gives them back each step, so the rig reads it the same way.
  */
 import { J } from '../hero/rig';
 import type { PhysicsWorld } from './world';
@@ -30,6 +31,14 @@ const LINKS: (Link | null)[] = [
 const TURN_DAMPING = 0.8;
 /** The torque (N·m) a joint's own stiffness takes from its turning. */
 const JOINT_FRICTION = 1.5;
+/**
+ * Its muscles' tone: as it begins, each part's joint to its parent (index as PARTS) holds the pose it began in by its
+ * motors with at most `torque` N·m (neck 10, shoulders 20, elbows 15, hips 50; knees and ankles none, so a body struck
+ * down buckles at once), fading by e each `fade` s, let go below `off` of it (after 1.17 s). Limp from the first, a
+ * thrown body folds at the hips in the air; held so, it goes head over heels whole and still lands loose (measured:
+ * docs/PHYSICS.md "The limp body").
+ */
+const TONE = { torque: [0, 10, 20, 15, 20, 15, 50, 0, 0, 50, 0, 0], fade: 0.3, off: 0.02 };
 
 type V = [number, number, number];
 const at = (p: Float64Array, j: number): V => [p[3 * j], p[3 * j + 1], p[3 * j + 2]];
@@ -58,6 +67,10 @@ function gap(a0: V, a1: V, b0: V, b1: V): number {
 
 export class LimpBody {
   private parts: number[] = [];
+  /** Each part's joint to its parent (-1: the torso's, none). */
+  private joints: number[] = [];
+  /** How long its muscles have held (s); -1 once they let go. */
+  private age = -1;
   private table = -1;
   /** Each joint's place on the part it rides (that part's frame). */
   private local = new Float64Array(N * 3);
@@ -93,16 +106,17 @@ export class LimpBody {
     });
     // (a leg's knee and ankle fold about the hips' line, an arm's elbow about the shoulders')
     const legAxis = unit(minus(at(p, J.hipR), at(p, J.hipL))), armAxis = unit(minus(at(p, J.shoulderL), at(p, J.shoulderR)));
-    LINKS.forEach((k, i) => {
-      if (!k) return;
+    this.joints = LINKS.map((k, i) => {
+      if (!k) return -1;
       const [a, b] = PARTS[i], A = at(p, a), bone = unit(minus(at(p, b), A)), P = this.parts[k.parent], C = this.parts[i];
-      if (k.kind === 'swing') { w.joinSwing(P, C, A[0], A[1], A[2], bone[0], bone[1], bone[2], k.cone, k.twist, JOINT_FRICTION); return; }
+      if (k.kind === 'swing') return w.joinSwing(P, C, A[0], A[1], A[2], bone[0], bone[1], bone[2], k.cone, k.twist, JOINT_FRICTION);
       const [pa] = PARTS[k.parent], up = unit(minus(A, at(p, pa))), ax = square(k.kind === 'hinge' && k.side === 'arm' ? armAxis : legAxis, up);
-      if (k.kind === 'ankle') { w.joinHingeAt(P, C, A[0], A[1], A[2], ax[0], ax[1], ax[2], -0.5, 0.5, JOINT_FRICTION); return; }
+      if (k.kind === 'ankle') return w.joinHingeAt(P, C, A[0], A[1], A[2], ax[0], ax[1], ax[2], -0.5, 0.5, JOINT_FRICTION);
       // (how far it is folded now, the right-hand way about the axis: the limits are counted from here)
       const now = Math.atan2(dot(cross(up, bone), ax), dot(up, bone));
-      w.joinHingeAt(P, C, A[0], A[1], A[2], ax[0], ax[1], ax[2], Math.min(0, -now), Math.max(0, k.fold - now), JOINT_FRICTION);
+      return w.joinHingeAt(P, C, A[0], A[1], A[2], ax[0], ax[1], ax[2], Math.min(0, -now), Math.max(0, k.fold - now), JOINT_FRICTION);
     });
+    this.age = 0;
     this.read(p, v, true);
     return true;
   }
@@ -121,10 +135,20 @@ export class LimpBody {
     return true;
   }
 
+  /** Before each engine step: its muscles' tone for the step (TONE), then dt (s) more of it gone. */
+  tense(dt: number): void {
+    if (!this.parts.length || this.age < 0) return;
+    const k = Math.exp(-this.age / TONE.fade), on = k >= TONE.off;
+    this.joints.forEach((j, i) => { if (j >= 0) this.w.holdPose(j, on ? k * TONE.torque[i] : 0); });
+    this.age = on ? this.age + dt : -1;
+  }
+
   /** Removes the bodies and their joints (nothing if none). */
   dispose(): void {
     for (const h of this.parts) this.w.remove(h);
     this.parts.length = 0;
+    this.joints.length = 0;
+    this.age = -1;
     if (this.table >= 0) this.w.dropTable(this.table);
     this.table = -1;
   }

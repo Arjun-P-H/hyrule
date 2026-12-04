@@ -1436,6 +1436,25 @@ export class PhysicsWorld {
   }
 
   /**
+   * Joint j's motors hold b as it was when joined to a (a hinge at its angle then, a swing-twist at its turn then), with
+   * at most `torque` N·m, springing at 6 Hz, critically damped (a limp body's muscles: at the engine's 2 Hz a thrown
+   * body's legs still fold back); 0 lets it go. Nothing if j is gone or neither.
+   */
+  holdPose(j: number, torque: number): void {
+    const J = this.J, o = this.joints.get(j), t = o?.c.GetSubType(), on = torque > 0 ? J.EMotorState_Position : J.EMotorState_Off;
+    const set = (m: Jolt.MotorSettings) => { m.mMaxTorqueLimit = torque; m.mMinTorqueLimit = -torque; m.mSpringSettings.mFrequency = 6; m.mSpringSettings.mDamping = 1; };
+    if (t === J.EConstraintSubType_Hinge) {
+      const h = J.castObject(o!.c, J.HingeConstraint);
+      set(h.GetMotorSettings()); h.SetTargetAngle(0); h.SetMotorState(on);
+    } else if (t === J.EConstraintSubType_SwingTwist) {
+      const s = J.castObject(o!.c, J.SwingTwistConstraint);
+      set(s.GetSwingMotorSettings()); set(s.GetTwistMotorSettings());
+      this.q.Set(0, 0, 0, 1); s.SetTargetOrientationCS(this.q);
+      s.SetSwingMotorState(on); s.SetTwistMotorState(on);
+    }
+  }
+
+  /**
    * The force (N) a joint held its bodies together with over the last step: the engine's summed impulse along the
    * joint's held directions, over the step. NaN once it is gone. (Torque a joint takes is not counted.)
    */

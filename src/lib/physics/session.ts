@@ -320,6 +320,8 @@ export class PhysicsSession {
     this.sailWind();
     this.turnWheels();
     this.stuck.spring();
+    // (a limp body's muscles hold for a moment, then let go)
+    for (const l of this.limps) if (l.body.live) l.body.tense(PHYS.dt);
     // (the hero standing on it, where they stand: it sinks lower and tips toward them; landing on it, a blow there)
     if (this.weighed !== undefined) { this.world.addForceAt(this.weighed, 0, -HERO_MASS * PLAYER.gravity - this.landing, 0, this.wx, this.wy, this.wz, this.weighWake); this.landing = 0; }
     // (on a springy thing: pulled down faster than it falls, their weight leaves it, thrown up as it was moving)

@@ -80,6 +80,78 @@ test('thrown on a floor: the knees never bend the wrong way or past a fold, the 
   w.dispose();
 });
 
+/** The fold at the hips (deg): 0 with the thighs on the torso's line, more as the body folds there (the more folded leg). */
+function fold(p: Float64Array): number {
+  const u = sub(p, JOINT.chest, JOINT.pelvis);
+  return Math.max(...[[JOINT.hipL, JOINT.kneeL], [JOINT.hipR, JOINT.kneeR]].map(([h, k]) => {
+    const d = sub(p, h, k);
+    return Math.acos(Math.max(-1, Math.min(1, dot(u, d) / (len(u) * len(d))))) * 180 / Math.PI;
+  }));
+}
+/** The 17 points in the torso's frame: the pelvis the origin, up to the chest, across the hips. */
+function framed(p: Float64Array): number[] {
+  const o = [p[3 * JOINT.pelvis], p[3 * JOINT.pelvis + 1], p[3 * JOINT.pelvis + 2]], u = sub(p, JOINT.chest, JOINT.pelvis), lu = len(u);
+  for (let i = 0; i < 3; i++) u[i] /= lu;
+  const s = sub(p, JOINT.hipR, JOINT.hipL), k = dot(s, u);
+  for (let i = 0; i < 3; i++) s[i] -= u[i] * k;
+  const ls = len(s);
+  for (let i = 0; i < 3; i++) s[i] /= ls;
+  const f = [u[1] * s[2] - u[2] * s[1], u[2] * s[0] - u[0] * s[2], u[0] * s[1] - u[1] * s[0]], r: number[] = [];
+  for (let j = 0; j < RAG_N; j++) { const d = [p[3 * j] - o[0], p[3 * j + 1] - o[1], p[3 * j + 2] - o[2]]; r.push(dot(d, s), dot(d, u), dot(d, f)); }
+  return r;
+}
+/** How far (m, the root mean square of the 17 points) the body's shape is from another's. */
+const unlike = (a: number[], b: number[]) => { let q = 0; for (let i = 0; i < a.length; i++) q += (a[i] - b[i]) ** 2; return Math.sqrt(q / RAG_N); };
+type Fall = { fold: number; shape: number; stretch: number; under: number; at: number; asleep: boolean };
+/** A standing hero on a floor set moving at `vel` (from each point's height), 4 s: with its muscles' tone (tense) or not. */
+function fall(vel: (y: number) => [number, number, number], tense: boolean): Fall {
+  const w = new PhysicsWorld(J, PLAYER.gravity);
+  w.addBox(40, 0.5, 40, 0, -0.5, 0, 'static');
+  const p = new Float64Array(RAG_N * 3), v = new Float64Array(RAG_N * 3);
+  for (let j = 0; j < RAG_N; j++) { p[3 * j] = pose[3 * j]; p[3 * j + 1] = pose[3 * j + 1] + 0.02; p[3 * j + 2] = pose[3 * j + 2]; v.set(vel(p[3 * j + 1]), 3 * j); }
+  const rest = BONES.map(([a, b]) => len(sub(p, a, b))), start = framed(p), L = new LimpBody(w);
+  expect(L.begin(p, v)).toBe(true);
+  const r: Fall = { fold: 0, shape: 0, stretch: 0, under: Infinity, at: -1, asleep: false };
+  let still = 0;
+  for (let k = 1; k <= 60 * 4; k++) {
+    w.advance(DT, tense ? () => L.tense(DT) : undefined);
+    L.read(p, v);
+    if (k * DT <= 0.3) { r.fold = Math.max(r.fold, fold(p)); r.shape = Math.max(r.shape, unlike(framed(p), start)); }
+    BONES.forEach(([a, b], i) => { r.stretch = Math.max(r.stretch, Math.abs(len(sub(p, a, b)) - rest[i])); });
+    for (let j = 0; j < RAG_N; j++) r.under = Math.min(r.under, p[3 * j + 1]);
+    still = fastest(v) < 0.45 ? still + DT : 0;
+    if (still > 0.35 && r.at < 0) r.at = k * DT;
+  }
+  // (the floor is body 0, the twelve parts 1 to 12)
+  r.asleep = Array.from({ length: 12 }, (_, i) => w.isActive(i + 1)).every((a) => !a);
+  L.dispose(); w.dispose();
+  return r;
+}
+/** The upper body thrown harder than the legs, so it goes head over heels (as the game does, if far more gently). */
+const THROWN = (y: number): [number, number, number] => [0.5, 4, 7 * (y > 1 ? 1.4 : 0.8)];
+
+test('with its muscles\' tone a thrown body goes head over heels whole, not folded at the hips in the air as a limp one, then lies still and sleeps', () => {
+  const limp = fall(THROWN, false), tone = fall(THROWN, true);
+  console.log(`thrown: folded at the hips at most ${limp.fold.toFixed(0)}° limp, ${tone.fold.toFixed(0)}° with tone in the first 0.3 s; its shape ${(limp.shape * 100).toFixed(1)} and ${(tone.shape * 100).toFixed(1)} cm off its start; with tone bones within ${(tone.stretch * 100).toFixed(1)} cm, lowest point ${tone.under.toFixed(3)} m, at rest after ${tone.at.toFixed(2)} s (limp ${limp.at.toFixed(2)}), asleep ${tone.asleep} (limp ${limp.asleep})`);
+  expect(limp.fold).toBeGreaterThan(60);
+  expect(tone.fold).toBeLessThan(35);
+  expect(tone.stretch).toBeLessThan(0.03);
+  expect(tone.under).toBeGreaterThan(-0.01);
+  expect(tone.at).toBeGreaterThan(0);
+  expect(tone.at).toBeLessThan(limp.at + 0.1);
+  expect(tone.asleep).toBe(true);
+});
+
+test('with its muscles\' tone a body knocked flat, or struck down from the side, keeps its shape better as it falls', () => {
+  for (const [what, vel] of [['knocked flat', (y: number) => [0, 0.3, -3.2 * y / 1.7]], ['struck from the side', (y: number) => [2.6 * y / 1.7, 0.4, 0]]] as const) {
+    const limp = fall(vel as (y: number) => [number, number, number], false), tone = fall(vel as (y: number) => [number, number, number], true);
+    console.log(`${what}: its shape ${(limp.shape * 100).toFixed(1)} cm off its start limp, ${(tone.shape * 100).toFixed(1)} with tone in the first 0.3 s; at rest after ${limp.at.toFixed(2)} and ${tone.at.toFixed(2)} s; with tone asleep ${tone.asleep}`);
+    expect(tone.shape).toBeLessThan(limp.shape - 0.02);
+    expect(tone.at).toBeGreaterThan(0);
+    expect(tone.asleep).toBe(true);
+  }
+});
+
 test('the limp body begun again leaves no bodies or joints of the first behind', () => {
   const w = new PhysicsWorld(J, PLAYER.gravity), p = new Float64Array(RAG_N * 3), v = new Float64Array(RAG_N * 3);
   for (let j = 0; j < RAG_N * 3; j++) p[j] = pose[j] + (j % 3 === 1 ? 2 : 0);
