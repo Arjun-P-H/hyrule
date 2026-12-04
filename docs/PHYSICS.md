@@ -190,6 +190,170 @@ cart from its board is no hit.
   Another player's objects are puppets here (`struck` 0xffffffff, which harms no foe); `isPuppet` lets them hit the
   hero anyway, since each browser settles what strikes its own hero.
 
+## The hero on the engine's character
+
+Since 2026-12-04 the hero walks among the crates, barrels and the camps' other loose objects that have engine bodies as
+the engine's own character (Jolt's `CharacterVirtual`: `PhysicsWorld.addWalker`, `walk`, `placeWalker`). The land, the
+trees, the ruins, the rocks without bodies and everything else are met as before (`collideRocks`' own shapes), and the
+hero's movement (`hero/locomotion.ts`) is not changed: it calls `collideRocks`, which hands those objects to the
+session's walker.
+
+**Who it walks.** `collideRocks(s, …)` leaves a loose object the session owns (`walker.on.owns`: one of the camps'
+objects, `PROP_TIER`, with an engine body, slower than a blow) to the walker when `s` is the hero the session was given
+last frame and the walker takes it (`takes`): not thrown limp, not clinging, not riding, and on foot, on its shield, in
+the air or gliding (`WALKER.walks`, session.ts). Climbing and swimming, the hero's own movement holds it and the objects
+are met as before. It walks only in a frame with such an object within reach, and runs last in `collideRocks`, after the
+land's and the other rocks' shapes have moved the hero. An object whose fastest point goes at `BODY.min` (2.5 m/s) or
+more is a blow: the hero's body in the engine (its actor) takes it and the combat world throws or hurts the hero, as
+before; it is met the old way until it slows (`slow`, session.ts), on both sides of the walker's own filter, as the
+engine's character is pushed by what moves into it and would go with it ahead of the blow (a barrel hurled at 8 m/s hurt
+where it throws).
+
+**The walker.** Made at the hero's first such walk (`walkHero`), the hero's size: 0.35 m round, 1.7 m tall, standing on
+faces up to 45° (`HERO.walkSlope`). The engine keeps a character's shape its padding (2 cm) off what it meets and lifts
+it by as much, so the capsule is thinner by that and shorter by twice it: as it meets things it is 0.35 m round and 1.7
+m tall, its feet on what it stands on. What touches it lower than r(1 − cos 45°) (0.103 m) over its feet holds it up
+(its supporting volume): on an edge, until its middle is r sin 45° (0.247 m) out past it (0.230 m on a box, whose edges
+the engine rounds 5 cm; 0.240 on a hull). It meets only the moving bodies' layer, and of those only the session's loose
+objects (a body filter): never the land, a foe, a horse or an actor. It pushes nothing and weighs on nothing (no
+strength, no gravity): the hero's push (`judge`/`shove`), weight (`weigh`) and ride (`carry`) are the session's, as
+before. At the end of each frame it is put where the hero then stands (`placeWalker`), so whatever else moved the hero
+(the ride, a climb, a vault) it starts from there; the origin moving moves it too.
+
+**A frame's walk** (`PhysicsWorld.walk`): from where it stands to where the hero moved, over the last frame's time
+(Update, the velocity that gets it there). Sent farther (level) than the hero's own speed takes it in the longest frame
+(3 steps) and 0.1 m (`walkHero`; 1 m when not told), it is put there instead, what it stood on left behind: the page
+moved the hero after the frame's end (a respawn, a portal, a teleport), and swept there it would stop at whatever stands
+between. Then, on the ground (not in the air or gliding):
+
+- short of where it was going on the level, a step up of at most 0.2 m (`WALKER.up`: the vault's least height,
+  VAULT_MIN, so what is lower is walked up and what is higher vaulted, as before): Jolt's `WalkStairs` at a face too
+  steep to stand on, its step not taken when its test of the step ends on what is more than 0.2 m over its feet (the
+  engine rounds off a box's edges 5 cm, and its round bottom raised by the step rides up an edge as much as 0.1 m
+  higher, as up a slope it can walk). `WalkStairs` takes only a face too steep to stand on, and a hull gives each edge
+  the normal of one or the other face that meets there, down to rounding (a contact on the edge is as near both): given
+  the top's, the engine takes the edge for a slope it can walk and slides the walker up it over several frames, which
+  its being put back at the hero's feet each frame undoes. So an edge it is pressed against, under its round bottom's
+  middle and steep as it meets it, the engine taking it for a face to stand on, within 0.2 m of its feet: it goes up to
+  the edge's height at once and on until what holds it up there reaches it (0.237 m from its middle);
+- having stood on something last frame, it keeps to a floor that falls away by up to 0.5 m (`StickToFloor`: a deck going
+  down, a slope, a step down).
+
+**Its feet and where it rests.** The game puts the hero's feet on the top it is told of under its middle (a ground step
+sets `y` to it), and the walker is a capsule: on a slope its round bottom rests r(1/cos − 1) over that top (2.3 cm at
+20°, 5.4 at 30°), on an edge lower. So it keeps how high over the top it rested and where it found it, and feet given on
+that top (within 1 mm) are put and walked where it rests, along the slope from what holds it up to its middle (the
+engine's contact normal there: a face's, or from an edge; `restAt`, world.ts). Put where the feet are, it was pushed out
+of the face each frame, partly down it: a hero standing still on a 20° top slid 0.43 m in a second.
+
+**Held up by nothing**, it looks straight down from its middle through the session's loose objects (a ray, 100 m) and
+gives the top it would come down on as its floor, with its slope and the rest a ball has on that face, as `collideRocks`
+always gave a body in the air the highest top under it: the hero's movement lands on it, and decides from it when it is
+in the air. A face too steep to stand on is no floor.
+
+**What it found** goes back to `collideRocks` (`WalkerMet`): where the hero is now (x, z); what it stands on, that
+face's height under its middle and its slope (`rockFloorSlope`, which the hero's movement reads), the face as the body
+has it there, not as the engine gives it (on an edge the engine gives the slope from the edge to the walker's middle,
+which is no face): held up by an edge whose face there is steep, its top 6 cm in from the edge (a ray down); the faces
+it walked into or stands against that do not hold it up (walls: met as the old way met them, `hitWall`, so the push and
+its record are as before, and the hero's speed into them is taken off); and anything over its head (a ceiling: the
+hero's rise stops there). The hero's height is the higher of the land's and the floor's, as before.
+
+**What changes**, measured (a throwaway script: the session's own crates as boards and a slab on level land by the spawn
+camp, the hero stood in as `tests/physicsHeroWalk.test.ts` does, the walker on and off; and the game, below):
+
+- under a slab laid across two pillars a jump or a glide stops with the head at its underside (0.000 m off it, 0.002 m
+  from where it rose); before, the head went 0.291 m into it and the hero was shoved 0.722 m out from under it;
+- against a face the hero stands its radius off: 0.352 and 0.354 m from a 0.3 and a 0.4 m board's (before 0.337 and
+  0.335), and in the game 0.743 to 0.755 m middle to middle from the 0.8 m crate (before 0.757 to 0.769);
+- dropped onto the game's 0.8 m crate, which leans on the camp's slope of 0.31, its feet come to the top's height under
+  its middle, 0.416 to 0.417 m over the crate's middle (before 0.443 to 0.449);
+- as before: a 0.15 m board stepped onto at a run (its feet 0.002 m under its top; before 0.000), the 0.3 and 0.4 m
+  boards pushed as far (0.339 and 0.314 m both ways: the push is the session's), the rocking stones stood on and tipped
+  as much (the game, below).
+
+Measured, the tests (`tests/physicsWalker.test.ts`, a world with nothing else; `tests/physicsHeroWalk.test.ts`, the
+session by the spawn camp, a stand-in hero calling `collideRocks` as its movement does):
+
+- walked into a crate at 4 m/s it stops with its middle 0.3500 m off the face, the crate not moved; at a 0.4 m board
+  0.3500 m, on the land; at a 0.3 m box 0.3415 m and hull 0.3450 m (an edge lower than its middle: a box's rounded, a
+  hull's sliding it up 9.7 mm, put back each frame);
+- up boards 0.1 to 0.2 m high (boxes, and hulls 0.8 and 1 m across) at 1.5 and 4 m/s from each side: on each in all 96
+  cases, its floor's top at most 5.7 mm off the board's;
+- on a 0.8 m crate walked off its edge at 0.6 m/s it stood till its middle was 0.230 m past it, its tops 0.787 to 0.800
+  m;
+- on 20° and 30° ramps, its feet put each frame on its floor's top under its middle as the hero's are: stood 1 s 0.00 mm
+  from where it landed; walked 1 m up and down at 4 m/s it went 1.0000 m each way; its floor's top 0.0 mm off the ramp's
+  under its middle;
+- on a dome of many faces (a hull: a 0.5 m cap of a 2.5 m ball) it walked up toward its top 0.3000 m in 0.5 s at 0.6
+  m/s, stood 1 s 0.00 mm, its floor's top at most 11.2 mm off the dome's (the face it touches, under its middle; the
+  ball bends away from it);
+- held up by nothing 1.9 or 30 m over a crate its floor is the crate's top and slope, beside it or over a 50° face none;
+  on a deck going up and down at 1 m/s its floor is the deck every frame, 0.0 mm off; rising under a slab its head stops
+  at it;
+- a crate sliding into it at 3 m/s shoves it 0.748 m in 1 s and goes on at its speed (2.997 m), its middle 0.350 m
+  behind the crate's face (in the game a crate that fast is the actor's blow, met the old way);
+- moved 3 m in a frame, a crate between: put 3.0000 m on, no wall; told not to meet the crate it walks through it; the
+  origin 5 km off it stops 0.3500 m off the face, and the origin moved it is 0.000 mm from where it was;
+- the session: into a 0.15 m board at 4 m/s the hero's feet 0.0021 m under its top, the board not moved; at a 0.4 m one
+  stopped on the land; jumping or gliding under a slab its head at most 0.0004 m into its underside, 0.0015 m from where
+  it rose; climbing, the rocks met as before; put over a crate from against its side (0.75 m across, 1.8 m up) it stays
+  where it was put (0.0000 m), its floor 0.0002 m off the crate's top.
+
+Measured, a throwaway harness of the real movement (`updateHero` through the combat world, the walker on and off)
+running into a camp crate 1.2 s: in frames of 0.5 to 3 steps the crates went 1.141 and 1.194 m with the walker, 0.995
+and 1.194 m without; in frames of one step 1.128 and 1.501 m, 1.134 and 1.189 m.
+
+Measured, the game (solo, headless Chrome, the dev server, the camps kept asleep; the spawn camp's two 0.8 m crates 48
+and 49 m from the hero's start on a slope of 0.31; each run 3 s by the camp first, then the walker on for one crate and
+off (its `takes` answering no) for the other, each crate each way and in each order, four runs): run into 1.2 s, crate 0
+went 1.28 and 1.39 m with the walker and 1.12 and 0.82 m without, crate 1 1.13 and 1.12 m and 1.13 and 1.09 m; the hero
+never stepped back in a frame; dropped from 1 m over its top it came to stand still (0.0 cm over the last 60 frames),
+the crate not moved; walked off onto the land, on the ground. On the rocking stones 1301 and 1613 m from the camp,
+dropped 0.8 m from the middle and stood 3.4 s, it slid 0.2 to 0.3 and 4.0 to 4.2 cm and leant them 0.0016 to 0.0025 and
+0.034 to 0.035 toward it, the same with the walker or without; its feet 1.209 to 1.241 m over a stone's middle (1.316 to
+1.366 without: the old shape is higher than the engine's hull). No page errors. Without the 3 s by the camp, the first
+run pushed its crate 0.12 to 0.99 m whether the walker was on or off (the camp's objects still coming into the engine
+after the 48 m move: inferred, not looked into).
+
+Cost, measured (`bun bench/physicsWalker.ts`: `collideRocks` a frame, the median frame of 90, the median of 9 runs
+alternating, twice): the hero running into a 0.8 m crate 57.2 and 47.3 µs with the walker, 20.0 and 24.9 µs without;
+standing on it 6.6 and 6.7 µs, 1.1 and 1.0 µs; passing 0.3 m off it 0.8 and 0.7 µs, 0.7 and 0.6 µs.
+
+Rulings (each with what it costs if wrong):
+
+- only the session's loose objects, not the land: the hero walks the land, trees, ruins and bodiless rocks with its own
+  code, as before, which has its own steps, slopes and ledges; given the land too, the hero's movement would be
+  rewritten round the engine's character (if wrong: the land keeps the game's own rules, not Jolt's);
+- it pushes nothing and weighs nothing: the session's push, weight and ride stay as they were tuned (if wrong: Jolt's
+  own push and weight unused);
+- held up to r sin 45° (0.247 m) out past an edge, the engine's supporting volume at its steepest slope; the old way
+  held it till its middle passed the edge (if wrong: the hero stands a quarter metre out over a crate's edge before it
+  falls);
+- steps up 0.2 m, the vault's least height (VAULT_MIN), so what is lower is walked up and what is higher vaulted as
+  before; the engine's test of a step taken only when it ends within 0.2 m over its feet (else the rounding of a box's
+  edges let it ride 0.1 m higher) (if wrong: 0.2 to 0.3 m steps vaulted, not walked);
+- the edge step for a hull's edge the engine takes for a slope it can walk, and the floor from the body's own face there
+  (a ray at a steep edge), not the engine's ground normal (if wrong: hull boards climbed over several frames, their tops
+  read 4 to 13 cm low);
+- walls are whatever it touches that does not hold it up or press on its head (if wrong: a low ledge's face pushes the
+  hero as a wall where the old way stepped it);
+- the hero's feet stay on the top under its middle and the walker rests where the engine puts it, the offset carried
+  between frames (if wrong: feet 2 to 15 cm over a slope or under an edge's height, or the hero sliding down tilted
+  tops);
+- held up by nothing it gives the walkable top under its middle, as `collideRocks` did (if wrong: a ray each frame the
+  hero is in the air by an object);
+- an object at 2.5 m/s or more is the actor's blow, met the old way (if wrong: the hero is not shoved aside by a fast
+  crate's push the engine's character would give, only struck by it);
+- sent farther than its own speed takes it in the longest frame and 0.1 m, it is put there, not walked (if wrong: a hero
+  moved that far in a frame by something that is not its speed passes through what stands between);
+- walked over the last frame's time, at the end of `collideRocks`, and put back each frame where the hero stands (if
+  wrong: a frame of a different length walks it at the wrong speed for a frame).
+
+Not built: the land, trees, ruins and bodiless rocks on the engine's character; foes and other players on it; the walker
+pushing or weighing on what it meets (the session's); climbing and swimming on it; the walker in other players' games
+(each walks its own hero).
+
 ## Sticking objects together
 
 Since 2026-11-14. Design: `docs/superpowers/specs/2026-11-14-joints-design.md`.

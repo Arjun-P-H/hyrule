@@ -13,8 +13,8 @@
  */
 import { PLAYER } from '../constants';
 import { elevation, lastFlow, lastLava, slope, surfaceAt, waterLevel } from '../terrainMath';
-import { ROCK_MSG, addFree, chainLines, dropRock, freeRocks, looseBody, movedRock, piecesDrawn, rockMeet, rockOfCell, ropeLines, takeRock, type RockBody } from '../rocks/field';
-import { PHYS, PhysicsWorld, groundSurface, loadJolt, sampleWindow, windowOrigin, type JoltModule } from './world';
+import { ROCK_MSG, addFree, chainLines, dropRock, freeRocks, looseBody, movedRock, piecesDrawn, rockMeet, rockOfCell, ropeLines, takeRock, walker, type RockBody, type Walker, type WalkerMet } from '../rocks/field';
+import { PHYS, PhysicsWorld, groundSurface, loadJolt, sampleWindow, windowOrigin, type JoltModule, type Walked } from './world';
 import { Obstacles, RockBodies, rockHull } from './rocks';
 import { Joints, pieces, segments, turned, type Cable, type Link, type Pin, type Rail, type Rope } from './joints';
 import { railAt, railNear, railTurn } from './rails';
@@ -111,6 +111,15 @@ const BODY = { half: 0.55, r: 0.35, mid: 0.9, min: 2.5, jump: 1 };
  * loose (tests/physicsTower.test.ts's spawn tower), upgrade if horses should stop at it.
  */
 const STEED = { half: 0.85, r: 0.575, mid: 1.175 };
+/**
+ * The hero among the crates, barrels and whatever else of a camp's has a body: the engine's own character
+ * (PhysicsWorld.addWalker, docs/PHYSICS.md "The hero on the engine's character"), made at the hero's first walk among
+ * them, the hero's size; it steps up `up` m (the vault's least height, VAULT_MIN in hero/locomotion.ts: lower is walked
+ * up, higher vaulted) and keeps to a floor that falls away by up to `down` m between two frames (a deck going down, a
+ * slope). It walks the hero on foot, on its shield, in the air and gliding (`walks`); climbing or swimming the hero's
+ * own movement holds it, and the rocks' height fields meet it as before.
+ */
+const WALKER = { up: 0.2, down: 0.5, walks: new Set(['ground', 'surf', 'air', 'glide']) } as const;
 /** Limp bodies the engine moves at once (each ~0.18 ms a step, docs/PHYSICS.md): the hero's and slain foes'; more lie Verlet. */
 const LIMP_MAX = 4;
 /** surfaceAt()'s out for a cart's wheels. */
@@ -229,6 +238,12 @@ export class PhysicsSession {
   private theirs = new Map<number, RockBody>();
   /** Other players' crates that hang in the air (floated there): weightless here too, or they would sag between two messages. */
   private light = new Set<RockBody>();
+  /** The hero's walker (WALKER): its handle (−1 until made), what it found, what collideRocks is told, the last frame's dt. */
+  private walker = -1;
+  private walked: Walked = { x: 0, y: 0, z: 0, floor: -1, top: 0, gx: 0, gz: 0, ceiling: false, walls: [] };
+  private met: WalkerMet = { x: 0, y: 0, z: 0, floor: null, top: 0, gx: 0, gz: 0, ceiling: false, walls: [] };
+  private walkDt: number = PHYS.dt;
+  private walks: Walker;
   private weigh(b: RockBody): void {
     if (!this.light.delete(b)) return;
     const h = this.rocks.handle(b);
@@ -487,6 +502,13 @@ export class PhysicsSession {
     this.world.beyond = (x, z) => elevation(x, z, seed, 0);
     this.pots = new Pots(this.world, seed);
     this.wagons = new Wagons(this.world, seed);
+    // (the hero among the loose objects: collideRocks, which its movement calls, leaves them to the engine's character)
+    walker.on = this.walks = {
+      body: null,
+      takes: (s) => { const h = s as HeroBody; return !this.limping && !h.clinging && !h.riding && WALKER.walks.has(h.move ?? 'ground'); },
+      owns: (b) => { const h = this.rocks.handle(b); return b.tier === PROP_TIER && h !== undefined && this.slow(h, b); },
+      walk: (s, feetY, r, height, slope) => this.walkHero(s as HeroBody & { vx: number; vz: number }, feetY, r, height, slope),
+    };
     // (what the hero stands on, another player's object and a limp body pass)
     this.world.admit = (o, ah, speed) => {
       const b = this.rocks.rock(o);
@@ -498,6 +520,37 @@ export class PhysicsSession {
       for (const a of this.actors.values()) if (a.h === ah) return b !== a.ride;
       return true;
     };
+  }
+
+  /**
+   * Whether loose object b (handle h) is the walker's to meet: slower than a blow (its fastest point under BODY.min).
+   * A faster one strikes the hero's body (the actor takes it, and the combat world throws or hurts them), and is met as
+   * before; the engine's character, pushed by what moves into it, would go with it ahead of the blow (a barrel hurled at
+   * 8 m/s hurt where it threw).
+   */
+  private slow(h: number, b: RockBody): boolean {
+    this.world.read(h, B);
+    return Math.hypot(B[7], B[8], B[9]) + Math.hypot(B[10], B[11], B[12]) * b.reach < BODY.min;
+  }
+
+  /** Walks the hero (s, its feet at feetY less the ground's bias) as the engine's character, for collideRocks. */
+  private walkHero(s: HeroBody & { vx: number; vz: number }, feetY: number, r: number, height: number, slope: number): WalkerMet {
+    const w = this.world, bias = PLAYER.groundBias, move = s.move ?? 'ground';
+    if (this.walker < 0) {
+      this.walker = w.addWalker(r, height, slope, WALKER.up, WALKER.down, s.x, feetY - bias, s.z, (h) => { const b = this.rocks.rock(h); return b?.tier === PROP_TIER && this.slow(h, b); });
+    }
+    // (its own movement takes the hero at most its speed for the longest frame, 3 steps: farther, it was put there)
+    const reach = Math.hypot(s.vx, s.vz) * 3 * PHYS.dt + 0.1;
+    const o = w.walk(this.walker, s.x, feetY - bias, s.z, this.walkDt, move !== 'air' && move !== 'glide', this.walked, reach), m = this.met;
+    m.x = o.x; m.y = o.y + bias; m.z = o.z;
+    m.floor = o.floor >= 0 ? this.rocks.rock(o.floor) ?? null : null;
+    m.top = o.top; m.gx = o.gx; m.gz = o.gz; m.ceiling = o.ceiling;
+    m.walls.length = 0;
+    for (let k = 0; k < o.walls.length; k += 3) {
+      const b = this.rocks.rock(o.walls[k]);
+      if (b) m.walls.push({ b, nx: o.walls[k + 1], nz: o.walls[k + 2] });
+    }
+    return m;
   }
 
   /** Body s standing on rock b goes with it this step, if it moves: by its velocity there (v + ω × r, level). */
@@ -515,6 +568,9 @@ export class PhysicsSession {
    */
   frame(dt: number, x: number, y: number, z: number, hero?: HeroBody, foes?: Iterable<HeroBody>, horses?: Iterable<HeroBody>): void {
     const w = this.world;
+    // (the hero walks among the loose objects as the engine's character from the next frame on: collideRocks)
+    this.walks.body = hero ?? null;
+    this.walkDt = dt;
     // (the record is used once: a frame in which the hero was not stepped pushes and carries nothing)
     // (each names a rock for one step of it only)
     this.passed = null; this.broke = null;
@@ -657,6 +713,8 @@ export class PhysicsSession {
     this.wagons.draw();
     this.drawTracks(x, z);
     this.drawShafts();
+    // (its next walk is from where the hero ends this frame, whatever else moved it)
+    if (this.walker >= 0 && hero) w.placeWalker(this.walker, hero.x, hero.y - PLAYER.groundBias, hero.z);
   }
 
   /**
@@ -1793,6 +1851,7 @@ export class PhysicsSession {
   dispose(): void {
     this.live = false;
     this.stop();
+    if (walker.on === this.walks) walker.on = null;
     ropeLines.length = 0;
     for (const l of this.limps) l.body.dispose();
     this.banners.dispose();

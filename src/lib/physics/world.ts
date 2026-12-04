@@ -124,6 +124,30 @@ const BALL = { radius: 0.02, stiff: 0, bend: 0.1, passes: 5, damping: 1, frictio
 /** A rope (addRope): its body, its points' base in the engine's heap and how many, where it was made (its body's
  *  frame), where its ends are held, whether its far end is loose, its points at the last two steps (world m). */
 type Strand = { body: Jolt.Body; base: number; n: number; ax: number; ay: number; az: number; ends: Float64Array; loose: boolean; prev: Float64Array; cur: Float64Array; ground: Float64Array; still: number };
+/** What a walker found where it walked (PhysicsWorld.walk). */
+export type Walked = {
+  /** Where its feet are now (world m). */
+  x: number; y: number; z: number;
+  /** What it stands on (a body's handle, or -1), its face's height under the walker's middle, and that face's slope
+   *  (rise over run along x and along z). */
+  floor: number; top: number; gx: number; gz: number;
+  /** A face over it held it down. */
+  ceiling: boolean;
+  /** The faces too steep to stand on that it walked into or stands against, 3 numbers each: the body's handle and
+   *  (nx, nz), level and unit, from the face to the walker. */
+  walls: number[];
+};
+/** A walker (addWalker): the engine's character, the bodies it meets, how high it steps up and how far down it keeps
+ *  to a floor, the cosine of its steepest slope, how high on it what touches it holds it up (on an edge, while its
+ *  middle is within `reach` of it), its radius, whether it stood on something when it last walked, and the top it
+ *  found then (its height, NaN for none, and where: under its middle), how high over it its feet rest there (on a
+ *  slope, higher; on an edge, lower) and how that rest rises as it goes (the slope from what holds it up to its middle). */
+type Walker = { ch: Jolt.CharacterVirtual; only: Jolt.BodyFilterJS; up: number; down: number; cos: number; rise: number; reach: number; r: number; on: boolean; top: number; x: number; z: number; rest: number; gx: number; gz: number };
+/** How far under a walker held up by nothing it looks for the top it would come down on (m). */
+const WALK_UNDER = 100;
+/** How far a walker walks in a frame at most (m, level) unless told (walk's `reach`): the hero sprints 0.43 m in the
+ *  longest frame (3 steps). */
+const WALK_JUMP = 1;
 /**
  * A rope: each point `radius` m round, `kg` a metre (hemp, 3 cm thick); `passes` solver passes, so its pieces hardly
  * stretch; `damping` /s, so a swing dies in a few seconds. It meets the land and ruins only.
@@ -383,6 +407,8 @@ export class PhysicsWorld {
     for (let r = 0; r < this.strands.length; r++) this.removeRope(r);
     for (let c = 0; c < this.capes.length; c++) this.removeCape(c);
     if (this.c4) J.destroy(this.c4);
+    for (const k of this.walkers) { J.destroy(k.ch); J.destroy(k.only); }
+    if (this.walkBp) for (const o of [this.walkBp, this.walkOl!, ...this.walkV]) J.destroy(o);
     for (const k of [...this.tables.keys()]) this.dropTable(k);
     for (const o of [this.v, this.w, this.rv, this.q, this.g, this.ray, this.raySet, this.rayHit, this.bpMoving, this.olMoving, this.seen, this.anyBody, this.anyShape]) J.destroy(o);
     J.destroy(this.jolt);
@@ -845,6 +871,12 @@ export class PhysicsWorld {
       this.rv.Set(p.GetX() + dx, p.GetY() + dy, p.GetZ() + dz);
       this.q.Set(0, 0, 0, 1);
       this.bi.SetPositionAndRotation(cp.body.GetID(), this.rv, this.q, J.EActivation_DontActivate);
+    }
+    // (and a walker's feet)
+    for (const k of this.walkers) {
+      const p = k.ch.GetPosition();
+      this.rv.Set(p.GetX() + dx, p.GetY() + dy, p.GetZ() + dz);
+      k.ch.SetPosition(this.rv);
     }
     if (this.win >= 0 && this.winH) {
       const h = this.winH;
@@ -2154,6 +2186,216 @@ export class PhysicsWorld {
     if (!part) return;
     this.bi.RemoveBody(part.body.GetID());
     this.bi.DestroyBody(part.body.GetID());
+  }
+
+  // ---- walkers (the engine's character) ----
+  private walkers: Walker[] = [];
+  /** Its filters (only the moving bodies' broad phase and layer) and four vectors for its steps, made with the first. */
+  private walkBp: Jolt.SpecifiedBroadPhaseLayerFilter | null = null;
+  private walkOl: Jolt.SpecifiedObjectLayerFilter | null = null;
+  private walkV: Jolt.Vec3[] = [];
+
+  /**
+   * A walker: the engine's own character (Jolt's CharacterVirtual), a capsule `r` m round and `height` m tall with its feet
+   * at (x, y, z), that meets the moving bodies `meets` takes (by handle) and nothing else: not the land, nor anything
+   * static. It stands on a face up to `slope` (rise over run), and on an edge till its middle is out past it by its radius
+   * at that slope; it steps up `up` m, and keeps to a floor that falls away by up to `down` m (walk()). It pushes nothing
+   * and weighs on nothing (no strength, no weight): what owns it does that. Returns its handle.
+   */
+  addWalker(r: number, height: number, slope: number, up: number, down: number, x: number, y: number, z: number, meets: (h: number) => boolean): number {
+    const J = this.J, a = Math.atan(slope), cs = new J.CharacterVirtualSettings();
+    // (the engine keeps the shape its padding off what it meets and lifts it by as much, so its feet stand on a floor:
+    // a capsule thinner by that and shorter by twice it is r round and `height` tall as it meets things)
+    const pad = cs.mCharacterPadding, rr = r - pad, half = Math.max(0, height / 2 - r);
+    if (!this.walkBp) {
+      const bp = new J.BroadPhaseLayer(1);
+      this.walkBp = new J.SpecifiedBroadPhaseLayerFilter(bp);
+      J.destroy(bp);
+      this.walkOl = new J.SpecifiedObjectLayerFilter(LAYER.MOVING);
+      this.walkV = [new J.Vec3(0, 0, 0), new J.Vec3(0, 0, 0), new J.Vec3(0, 0, 0), new J.Vec3(0, 0, 0)];
+    }
+    this.v.Set(0, half + rr, 0); this.q.Set(0, 0, 0, 1);
+    const shape = new J.RotatedTranslatedShapeSettings(this.v, this.q, new J.CapsuleShapeSettings(half, rr, undefined));
+    cs.mShape = shape.Create().Get();
+    cs.mMaxSlopeAngle = a;
+    cs.mMaxStrength = 0;
+    // (what touches it lower than where a face at its steepest slope would holds it up: on an edge, till its middle is
+    // r sin a out past it)
+    this.v.Set(0, 1, 0);
+    const plane = new J.Plane(this.v, -r * (1 - Math.cos(a)));
+    cs.mSupportingVolume = plane;
+    this.rv.Set(x - this.ox, y - this.oy, z - this.oz);
+    const ch = new J.CharacterVirtual(cs, this.rv, this.q, this.sys);
+    // (the settings held the shape; the character holds its own now)
+    for (const o of [cs, plane, shape]) J.destroy(o);
+    const only = new J.BodyFilterJS();
+    only.ShouldCollide = () => true;
+    only.ShouldCollideLocked = (p: number) => meets(J.wrapPointer(p, J.Body).GetUserData() - 1);
+    return this.walkers.push({ ch, only, up, down, cos: Math.cos(a), rise: r * (1 - Math.cos(a)), reach: r * Math.sin(a) - 0.01, r, on: false, top: NaN, x: 0, z: 0, rest: 0, gx: 0, gz: 0 }) - 1;
+  }
+
+  /** Puts walker c's feet at (x, y, z), as it is (no sweep, nothing met); at the top it found (y), where it rests on it. */
+  placeWalker(c: number, x: number, y: number, z: number): void {
+    const k = this.walkers[c];
+    this.rv.Set(x - this.ox, this.restAt(k, x, y, z) - this.oy, z - this.oz);
+    k.ch.SetPosition(this.rv);
+  }
+
+  /**
+   * Where walker k's feet go for feet at (x, y, z): feet on the top it found when it last walked (y that top: the game
+   * keeps them there) are where it rests on it, higher on a slope and lower on an edge than that top under its middle,
+   * and that rest goes on along the slope it touched; put where the feet are, it would be pushed out of the face, partly
+   * down it, each frame (a hero standing still on a 20° top slid 0.43 m in a second).
+   */
+  private restAt(k: Walker, x: number, y: number, z: number): number {
+    return Math.abs(y - k.top) < 1e-3 ? y + k.rest + k.gx * (x - k.x) + k.gz * (z - k.z) : y;
+  }
+
+  /**
+   * Walks walker c from where it stands toward (x, y, z) over dt s, among the bodies it meets: stopped by what it walks
+   * into (sliding along it), lifted by what rises under it, pushed by what moves into it, held down by what is over it.
+   * `ground`: it walks on the ground, so it steps up onto what is no more than its `up` m over its feet (Jolt's
+   * WalkStairs, as its ExtendedUpdate does, though here with no floor of its own under it: the land is not its) and,
+   * having stood on something, keeps to what lies within `down` m under it (a deck going down, a slope, a step down:
+   * StickToFloor). In the air it goes where it is moved. Sent farther than `reach` m (level), more than it could walk
+   * in the frame, it is put there instead (a respawn, a portal: walked, it would be stopped by whatever lies between).
+   * What it found goes into `out`, which is returned.
+   */
+  walk(c: number, x: number, y: number, z: number, dt: number, ground: boolean, out: Walked, reach = WALK_JUMP): Walked {
+    const J = this.J, k = this.walkers[c], ch = k.ch, al = this.jolt.GetTempAllocator(), bp = this.walkBp!, ol = this.walkOl!;
+    const p0 = ch.GetPosition(), lx = x - this.ox - p0.GetX(), lz = z - this.oz - p0.GetZ();
+    if (lx * lx + lz * lz > reach * reach) {
+      // (what it stood on is behind it)
+      k.on = false; k.top = NaN;
+      this.unwalk(k, x - this.ox, y - this.oy, z - this.oz);
+    }
+    const p = ch.GetPosition(), px = p.GetX(), py = p.GetY(), pz = p.GetZ();
+    const dx = x - this.ox - px, dy = this.restAt(k, x, y, z) - this.oy - py, dz = z - this.oz - pz;
+    this.v.Set(dx / dt, dy / dt, dz / dt);
+    ch.SetLinearVelocity(this.v);
+    // (no weight: its owner weighs on what it stands on)
+    this.w.Set(0, 0, 0);
+    ch.Update(dt, this.w, bp, ol, k.only, this.anyShape, al);
+    let edge = -1, ey = 0;
+    if (ground) {
+      const [u, f, t, d] = this.walkV, want = Math.hypot(dx, dz);
+      if (want > 1e-4) {
+        const q = ch.GetPosition(), qx = q.GetX(), qy = q.GetY(), qz = q.GetZ(), fx = dx / want, fz = dz / want;
+        const got = (qx - px) * fx + (qz - pz) * fz;
+        // (short of where it went on the level: up a step, if there is one, on, and down onto it)
+        if (got + 1e-4 < want) {
+          const on = Math.max(0.02, want - got);
+          u.Set(0, k.up, 0); f.Set(fx * on, 0, fz * on); t.Set(fx * 0.15, 0, fz * 0.15); d.Set(0, 0, 0);
+          if (ch.WalkStairs(dt, u, f, t, d, bp, ol, k.only, this.anyShape, al)) {
+            // (its test of the step meets an edge the engine rounds off as a slope it can walk, so its round bottom,
+            // raised by its step, rides up an edge as much as 0.1 m higher: not taken, back where it stopped)
+            if (ch.GetGroundPosition().GetY() - py > k.up + 0.01) this.unwalk(k, qx, qy, qz);
+          } else {
+            // (its stairs take only a face too steep to stand on, and a hull gives an edge one or the other of the faces
+            // that meet there: given the top's, the engine has it slide up the edge over frames, which its being put back
+            // each frame undoes. An edge it is pressed against, under its round bottom's middle and steep as it meets
+            // it, within its step: up onto the edge's height at once, and on till what holds it up there reaches it)
+            let ex = 0, ez = 0, nx = 0, nz = 0;
+            const all = ch.GetActiveContacts();
+            for (let i = 0, n = all.size(); i < n; i++) {
+              const a = all.at(i), cn = a.mContactNormal, cy = cn.GetY(), at = a.mPosition;
+              if (!a.mHadCollision || a.mWasDiscarded || a.mIsSensorB || cy <= 0 || cy >= k.cos || a.mSurfaceNormal.GetY() < k.cos) continue;
+              if (cn.GetX() * fx + cn.GetZ() * fz >= 0 || (edge >= 0 && at.GetY() <= ey)) continue;
+              const h = this.byId.get(a.mBodyB.GetIndexAndSequenceNumber());
+              if (h === undefined) continue;
+              edge = h; ey = at.GetY(); ex = at.GetX(); ez = at.GetZ(); nx = cn.GetX(); nz = cn.GetZ();
+            }
+            if (edge >= 0 && ey - py <= k.up + 0.01) {
+              const l = Math.hypot(nx, nz), on2 = Math.max(0, Math.hypot(ex - qx, ez - qz) - k.reach) / dt;
+              this.v.Set(-nx / l * on2, (ey - qy) / dt, -nz / l * on2);
+              ch.SetLinearVelocity(this.v);
+              ch.Update(dt, this.w, bp, ol, k.only, this.anyShape, al);
+              // (something over it in the way: not taken)
+              if (ch.GetPosition().GetY() < ey - 0.005) { this.unwalk(k, qx, qy, qz); edge = -1; }
+            } else edge = -1;
+          }
+        }
+      }
+      if (edge < 0 && k.on && ch.GetGroundState() !== J.EGroundState_OnGround) { d.Set(0, -k.down, 0); ch.StickToFloor(d, bp, ol, k.only, this.anyShape, al); }
+    }
+    const q = ch.GetPosition();
+    out.x = q.GetX() + this.ox; out.y = q.GetY() + this.oy; out.z = q.GetZ() + this.oz;
+    out.floor = -1; out.top = 0; out.gx = 0; out.gz = 0; out.ceiling = false; out.walls.length = 0;
+    // (the engine's ground, where it is one of its bodies, and how its rest there rises as it goes)
+    let gb = -1, gx = 0, gy = 0, gz = 0, rgx = 0, rgz = 0;
+    if (ch.GetGroundState() === J.EGroundState_OnGround) {
+      const h = this.byId.get(ch.GetGroundBodyID().GetIndexAndSequenceNumber());
+      if (h !== undefined) { const g = ch.GetGroundPosition(); gb = h; gx = g.GetX(); gy = g.GetY(); gz = g.GetZ(); }
+    }
+    const all = ch.GetActiveContacts(), fy = out.y - this.oy;
+    for (let i = 0, n = all.size(); i < n; i++) {
+      const a = all.at(i);
+      if (!a.mHadCollision || a.mWasDiscarded || a.mIsSensorB) continue;
+      const h = this.byId.get(a.mBodyB.GetIndexAndSequenceNumber());
+      if (h === undefined) continue;
+      const at = a.mPosition, ax = at.GetX(), ay = at.GetY(), az = at.GetZ();
+      if (h === gb && out.floor < 0 && ax === gx && ay === gy && az === gz) {
+        // (the face it stands on as the body has it there, not as the engine gives it: on an edge, the slope from the
+        // edge to its middle, which is no face)
+        const sn = this.bodies[h]!.GetWorldSpaceSurfaceNormal(a.mSubShapeIDB, at), sx = sn.GetX(), sy = sn.GetY(), sz = sn.GetZ();
+        out.floor = h;
+        const cn = a.mContactNormal, cy = Math.max(0.05, cn.GetY());
+        rgx = -cn.GetX() / cy; rgz = -cn.GetZ() / cy;
+        if (sy >= k.cos) {
+          out.gx = -sx / sy; out.gz = -sz / sy;
+          // (its face's plane under the middle: on an edge, the top's height)
+          out.top = gy + this.oy + out.gx * (out.x - gx - this.ox) + out.gz * (out.z - gz - this.oz);
+        } else {
+          // (held up by an edge whose face there is steep, a hull's, or a step's its stairs stood it on: the top 6 cm in
+          // from it, past a rounding)
+          const l = Math.hypot(sx, sz) || 1;
+          this.ray.mOrigin.Set(gx - sx / l * 0.06, gy + k.up, gz - sz / l * 0.06);
+          this.ray.mDirection.Set(0, -2 * k.up, 0);
+          this.rayHit.Reset();
+          this.sys.GetNarrowPhaseQuery().CastRay(this.ray, this.raySet, this.rayHit, bp, ol, k.only, this.anyShape);
+          out.top = this.oy + gy + (this.rayHit.HadHit() ? k.up * (1 - 2 * this.rayHit.mHit.mFraction) : 0);
+        }
+        continue;
+      }
+      const cn = a.mContactNormal, nx = cn.GetX(), nz = cn.GetZ();
+      if (cn.GetY() < -0.5) { out.ceiling = true; continue; }
+      // (what holds it up: low on it, on a face it can stand on; anything else it meets is a wall, though a hull gives
+      // an edge its top's normal)
+      if (ay - fy <= k.rise && a.mSurfaceNormal.GetY() >= k.cos) continue;
+      const l = Math.hypot(nx, nz);
+      if (l > 1e-3) out.walls.push(h, nx / l, nz / l);
+    }
+    // (stepped up to an edge's height: on it, till it walks on)
+    if (out.floor < 0 && edge >= 0) { out.floor = edge; out.top = ey + this.oy; }
+    k.on = out.floor >= 0;
+    k.top = k.on ? out.top : NaN; k.x = out.x; k.z = out.z; k.rest = out.y - out.top; k.gx = rgx; k.gz = rgz;
+    if (!k.on) {
+      // (held up by nothing: the top it would come down on under its middle, as collideRocks gives a body in the air;
+      // a face too steep to stand on is none)
+      this.ray.mOrigin.Set(q.GetX(), fy + 0.01, q.GetZ());
+      this.ray.mDirection.Set(0, -WALK_UNDER, 0);
+      this.rayHit.Reset();
+      this.sys.GetNarrowPhaseQuery().CastRay(this.ray, this.raySet, this.rayHit, bp, ol, k.only, this.anyShape);
+      const r = this.rayHit.mHit, h = this.rayHit.HadHit() ? this.byId.get(r.mBodyID.GetIndexAndSequenceNumber()) : undefined;
+      if (h !== undefined) {
+        const y = fy + 0.01 - WALK_UNDER * r.mFraction;
+        this.rv.Set(q.GetX(), y, q.GetZ());
+        const sn = this.bodies[h]!.GetWorldSpaceSurfaceNormal(r.mSubShapeID2, this.rv), sy = sn.GetY();
+        if (sy >= k.cos) {
+          out.floor = h; out.top = y + this.oy; out.gx = -sn.GetX() / sy; out.gz = -sn.GetZ() / sy;
+          // (come down on it, it would rest on that face: its round bottom r (1 / cos − 1) over it under its middle)
+          k.top = out.top; k.rest = k.r * (1 / sy - 1); k.gx = out.gx; k.gz = out.gz;
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Puts walker k back at (x, y, z) (the engine's frame), with what it touches there. */
+  private unwalk(k: Walker, x: number, y: number, z: number): void {
+    this.rv.Set(x, y, z);
+    k.ch.SetPosition(this.rv);
+    k.ch.RefreshContacts(this.walkBp!, this.walkOl!, k.only, this.anyShape, this.jolt.GetTempAllocator());
   }
 
   /** Bytes of the engine's heap in use (of a fixed 128 MB): for leak tests. */

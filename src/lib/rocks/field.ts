@@ -404,7 +404,28 @@ const NEAR: RockBody[] = [];
 /** The slope (∇) of the rock top the last collideRocks stood the body on. */
 export const rockFloorSlope = { gx: 0, gz: 0 };
 
-type Body = { x: number; z: number; vx: number; vz: number };
+type Body = { x: number; z: number; vx: number; vz: number; y?: number; vy?: number };
+
+/** What a walker met where it walked its body (Walker.walk): where the body is now (y: its feet, as given), what it
+ *  stands on (its top under the body's middle, and its slope), whether a face over it held it down, and the faces too
+ *  steep to stand on that it walked into (nx, nz: level, unit, from the face to the body). */
+export type WalkerMet = { x: number; y: number; z: number; floor: RockBody | null; top: number; gx: number; gz: number; ceiling: boolean; walls: { b: RockBody; nx: number; nz: number }[] };
+/**
+ * Something else that walks one body among the rocks it owns (the physics session's hero, on the engine's own character):
+ * collideRocks leaves those rocks to it while it takes the body, and takes from it where the body ends, what it stands on
+ * and what it walked into or under.
+ */
+export type Walker = {
+  /** The body it walks (an object passed to collideRocks), or null. */
+  body: object | null;
+  /** Whether it walks the body now (not, say, while it climbs). */
+  takes(s: Body): boolean;
+  /** Whether rock b is its to meet. */
+  owns(b: RockBody): boolean;
+  walk(s: Body, feetY: number, radius: number, height: number, walkSlope: number): WalkerMet;
+};
+/** The walker (one at a time), or null. */
+export const walker: { on: Walker | null } = { on: null };
 
 /** What the last collideRocks(s, …) met. nx, nz: level, unit, from the wall rock to s. into: the speed (m/s, ≥ 0) of s
  *  into that rock, which was dropped. top: the height of the floor rock's top under s. */
@@ -433,11 +454,14 @@ export function collideRocks(s: Body, feetY: number, seed: number, radius: numbe
   let met = MET.get(s);
   if (!met) MET.set(s, met = { wall: null, nx: 0, nz: 0, into: 0, floor: null, top: 0 });
   met.wall = null; met.floor = null; met.into = 0;
+  const wk = walker.on && walker.on.body === s && walker.on.takes(s) ? walker.on : null;
+  let theirs = false;
   rockBodiesNear(s.x, s.z, seed, radius + 0.3, NEAR);
   for (const b of NEAR) {
     let dx = s.x - b.x, dz = s.z - b.z;
     const reach = b.reach + radius + 0.1;
     if (dx * dx + dz * dz > reach * reach) continue;
+    if (wk && wk.owns(b)) { theirs = true; continue; }
     if ((b.state === 'flying' || b.state === 'rolling') && b.tier !== PROP_TIER) {
       // (a rock on the move: a ball; a crate or barrel keeps its shape)
       if (feetY > b.y + b.roll || feetY + height < b.y - b.roll) continue;
@@ -520,6 +544,22 @@ export function collideRocks(s: Body, feetY: number, seed: number, radius: numbe
       rockFloorSlope.gx = (xp - xm) / (2 * e);
       rockFloorSlope.gz = (zp - zm) / (2 * e);
     }
+  }
+  if (theirs) {
+    // (last, so the body ends out of what the walker meets: the engine's bodies move most)
+    const r = wk!.walk(s, feetY, radius, height, walkSlope);
+    s.x = r.x; s.z = r.z;
+    for (const w of r.walls) {
+      const vn = s.vx * w.nx + s.vz * w.nz;
+      hitWall(met, w.b, w.nx, w.nz, vn);
+      if (vn < 0) { s.vx -= vn * w.nx; s.vz -= vn * w.nz; }
+    }
+    if (r.floor && r.top > floor) {
+      floor = r.top;
+      met.floor = r.floor; met.top = r.top;
+      rockFloorSlope.gx = r.gx; rockFloorSlope.gz = r.gz;
+    }
+    if (r.ceiling && s.y !== undefined && r.y < s.y) { s.y = r.y; if (s.vy !== undefined && s.vy > 0) s.vy = 0; }
   }
   return floor;
 }
