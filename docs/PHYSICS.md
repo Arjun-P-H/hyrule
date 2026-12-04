@@ -579,8 +579,9 @@ Rulings (2026-12-04, the hand brake and the shafts):
   shafts: 0.11 rad in 1.2 s and on); without aiming it back under the hands, 1800 N·m still let it go 0.06 rad in 0.9 s.
   Cost: the hauler may stand 0.3 m off the shafts' line; jostled aside it swings up to 0.11 rad to come back under the
   hands; pulled round a bend it turns 74.9° where the rope's cart turned 79.3°; the cart turns to the hauler's facing
-  even as they stand and turn, dragged round on its tyres, and turned square to it its nearer end swaps (both inferred
-  from the rule, not measured).
+  even as they stand and turn, dragged round on its tyres (inferred from the rule, not measured), and as they turn
+  round past square to it its nearer end swaps: in the game S turns the hero round to push, and the cart twitches 0.03
+  rad on earth and 0.18 rad on ice for 0.3 s, then settles under the hands (measured, "The ground").
 - Made braked on dry land steeper than 0.08: there it ran off before the hero reached its board (above). Cost: a cart
   made across a slope of 0.08 to 0.2, where it would hold, is braked too.
 - The brake is the action key by the board, after every other thing the key works there. Cost: by a lever, a millstone
@@ -598,9 +599,10 @@ oak, on the engine's wheels. Like the cart, it is drawn by people and beasts onl
 **Wheels.** `PhysicsWorld.addWheels(h, wheels)` sets a body on wheels: the engine's wheeled vehicle
 (`VehicleConstraint`, `WheeledVehicleController`) with its engine's torque at 0 and no differential, so nothing drives
 it. Each wheel is sprung down from its place by 0.05–0.2 m (4 Hz, damped 0.7 of critical) and meets the ground by a
-cylinder cast; its tyre grips (it rolls on, it does not slide sideways). `drive(h, steer, brake, hand)` turns the
-wheels that steer (+1 turns the front toward the body's +x), brakes (up to 1500 N·m a wheel) and holds by the hand
-brake (up to 4000 N·m). `wheel(h, i, out)` gives a wheel's middle and turn for drawing. The wheels go with the body.
+cylinder cast; its tyre grips (it rolls on, it does not slide sideways), as the ground under it does ("The ground").
+`drive(h, steer, brake, hand)` turns the wheels that steer (+1 turns the front toward the body's +x), brakes (up to 1500
+N·m a wheel) and holds by the hand brake (up to 4000 N·m). `wheel(h, i, out)` gives a wheel's middle and turn for
+drawing. The wheels go with the body.
 Tests: `tests/physicsVehicle.test.ts`.
 
 **Where.** 11 m from the fire (outside the camp's ring of crates), square across the way to it, on land gentler than
@@ -2479,17 +2481,17 @@ drawn, by the terrain shader's own rules (`groundKind`, ground.ts): snow where t
 ground: sand where the regions that build dunes hold sway (the desert), mud where the ground is drawn wet (`LOOK.wet`
 0.75 or more: the wetland), and earth the rest, rock on the steep and the beds of lakes and rivers included.
 
-| Kind | Friction | Rolling resistance | A cart's axles | Where |
-| :--- | :--- | :--- | :--- | :--- |
-| earth | 0.5 | the engine's alone | × 1 | the rest |
-| mud | 0.5 | 0.3 × g | × 4 | the wetland |
-| sand | 0.6 | 0.2 × g | × 3 | the desert |
-| snow | 0.2 | the engine's alone | × 1 | over the snow line |
-| ice | 0.05 | the engine's alone | × 1 | frozen water |
+| Kind | Friction | Rolling resistance | A cart's axles | A cart's tyres | Where |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| earth | 0.5 | the engine's alone | × 1 | × 1 | the rest |
+| mud | 0.5 | 0.3 × g | × 4 | × 1 | the wetland |
+| sand | 0.6 | 0.2 × g | × 3 | × 1.2 | the desert |
+| snow | 0.2 | the engine's alone | × 1 | × 0.4 | over the snow line |
+| ice | 0.05 | the engine's alone | × 1 | × 0.1 | frozen water |
 
 The session gives the world its hook (`PhysicsWorld.groundOf`: `groundKind` with the seed). The world asks it once per
 window sample (0.5 m apart), the first time that sample is needed, with the land's slope there from the window's own
-heights, and keeps the answer until the window moves (`PhysicsWorld.ground`). Three things read it:
+heights, and keeps the answer until the window moves (`PhysicsWorld.ground`). Four things read it:
 
 - Grip: `PhysicsWorld.slip`, from the contact listener (`OnContactAdded`, `OnContactPersisted`), sets each contact with
   the land to its kind's friction (`mCombinedFriction`). This is the engine's own way: its materials only label
@@ -2499,6 +2501,12 @@ heights, and keeps the answer until the window moves (`PhysicsWorld.ground`). Th
   spin that rolls it along the way it moves is slowed, so it still topples and turns as before.
 - A cart's wheels: `Joints.ride` brakes them with their friction on their axles (`CART.friction`, 40) times the kind's
   `axle`, read under the deck's middle.
+- A cart's tyres, and a camp wagon's: `PhysicsWorld.tyreGrip`, through the engine's own hook for a tyre's grip (its
+  vehicle's combine-friction callback, `VehicleConstraintCallbacksJS.GetCombinedFriction`, set by `addWheels` on every
+  body set on wheels). The engine asks it each step for each wheel on the ground, along and across the tyre: the
+  engine's own answer (the square root of the tyre's friction, read from its slip curve, times the body's), and on the
+  land that times the kind's friction over earth's, the kind read under that wheel's contact. Earth grips as before,
+  snow 0.4 as much, ice 0.1, sand 1.2, mud as earth.
 
 - Measured (`tests/physicsGround.test.ts`, seed 193; the tests' level fields lie 400 m (earth), 540 m (mud), 6.7 km
   (snow) and 18.6 km (sand) from the spawn camp):
@@ -2509,6 +2517,29 @@ heights, and keeps the answer until the window moves (`PhysicsWorld.ground`). Th
     sand and 29.97 m on earth, and lay at rest after.
   - Shoved at 3 m/s, a cart rolled 0.95 m on sand and 2.63 m on earth.
   - Ice is unchanged: a crate thrown at 5 m/s slides 9.85 m on it and 1.09 m on land (`tests/physicsIce.test.ts`).
+- Measured, a cart's tyres (`tests/physicsTyres.test.ts`, seed 193; a frozen lake, ice 20 m round; level snow 6.7 km
+  and level earth 400 m from the spawn camp; slopes of 0.284 on snow 8.4 km away and 0.282 on earth 40 m away). Before
+  each tyre's grip took the kind, all three slid alike (sideways 0.09, 0.09 and 0.08 m; braked 0.21, 0.24 and 0.21 m),
+  and braked on the snowy slope it held (0.0003 m in 10 s):
+  - Shoved sideways at 2 m/s: 1.21 m on ice, 0.30 m on snow, 0.08 m on earth, upright all the way.
+  - Braked and shoved along at 3 m/s: 2.69 m on ice, 0.78 m on snow, 0.21 m on earth; it slows at about 0.17 g on ice,
+    0.56 g on snow and 1.7 g on earth (from its speed each frame).
+  - Made facing down a slope, braked: 2.52 m in 10 s on snow at 0.284 (then stopped where the land eased), 0.0002 m on
+    earth at 0.282; on snow at 0.229 0.004 m.
+  - By its shafts (as "Hauling" tests it on earth): walked back toward it 2 s it went back 2.48 m on ice, 2.47 on snow,
+    2.48 on earth, heading 0.005, 0.003 and 0.018 rad off; jostled 0.3 m aside and pushed on 5 s, at most 0.113, 0.110
+    and 0.120 rad off, 0.002, 0.002 and 0.020 at the end; pulled round a bend of 4 m it turned 82.3°, 81.4° and
+    86.0°, upright at least 0.998. The pushed cart does not swing out on ice: the hold steers it at the hands.
+  - The other wheel tests (carts, the ground, ice, wagons: 42) pass as before.
+- Measured, a cart's tyres in the real game (seed 193, solo, headless Chrome, the dev server; the page's ground under
+  the deck as the tests': snow, earth, ice, earth):
+  - Conjured facing down the snowy slope of 0.284, 8.4 km from the hero's start: braked, and 6 s after it settled it
+    had slid 2.23 m. Down the earthen one of 0.282, 78 m away: 0.000 m.
+  - Braked (E by its board) on level ice 9.3 km away and on level earth 364 m away, then walked into from its far end
+    2 s (W): it went 3.38 m on ice and 1.42 m on earth, braked still.
+  - Taken by its shafts on that ice: W 2 s 5.23 m, stood 1 s 0.013 m/s, S 2 s 5.51 m back with the hero 5.48 m,
+    heading -0.041 to 0.191 rad off where it was taken: 0.18 rad for 0.3 s as S turned the hero round past square to
+    it, then within 0.024, 0.004 at the end. On level earth: -0.038 to 0.038 rad (0.03 at the turn). No page errors.
 - Measured, the real game (seed 193, solo, headless Chrome, the dev server, at the tests' mud and earth): the page's
   ground was mud and earth there. A cart made at each and walked into for 1.5 s went 1.40 m on mud and 1.65 m on earth
   while pushed, then rolled on 0.23 m on mud and 0.67 m on earth after the hero let go. No page errors. The wetland is
@@ -2534,6 +2565,22 @@ heights, and keeps the answer until the window moves (`PhysicsWorld.ground`). Th
     the other way round.
   - Ruling: the shore's thin sand (the shader's one 0.5 m texel by the camera) and the darker banks are earth. Cost: a
     beach does not drag a cart.
+  - Ruling (2026-12-04): a tyre's grip on the land is the engine's own times the kind's friction over earth's, not the
+    engine's own way of combining (a square root) with the kind's friction in the land's place. That would leave ice
+    gripping 0.32 of earth and snow 0.63, where a crate slides at 0.1 and 0.4 of earth's. Cost if wrong: a wheel slips
+    on each kind as much, against earth, as a crate does.
+  - Ruling: sand's tyres grip 1.2 times earth's and mud's as earth's: they follow the same table. Cost if wrong: a cart
+    in the desert holds a turn a little better (not measured).
+  - Ruling: each wheel's grip takes the kind under its own contact, the axles' drag still the deck's middle's. Cost: a
+    cart half on ice has two wheels gripping and two slipping, as it should, but drags on its axles by one kind.
+  - Ruling: turning round past square to the cart to push it (S) twitches it on ice (0.18 rad for 0.3 s; 0.03 on
+    earth): the shafts' steering aims at the nearer end, which swaps as the hauler passes square. Left so; holding the
+    heading while the hauler faces more than 45° off both ends would hide it, but would also stop steering in a sharp
+    turn on the spot. Cost if wrong: a visible twitch on ice.
+- Cost of the tyres' grip: +5 µs a frame for a cart at rest (25 against 30 µs) and +3 µs hauled by its shafts (96
+  against 99), frame medians, the median of 6 runs alternating, the engine's hook set against not handed to the
+  vehicle. At rest the cost is the hook's three other callbacks (each step's, empty): the engine calls them every step
+  even while the vehicle sleeps, and the bindings want all four.
 - Cost: a sample's first lookup takes about 10 µs (`surfaceAt` 10.8 µs; 48–59 µs with `slope()`). With a crate and a
   wheel thrown every second for 600 frames, the lookups took 3.9–4.2 µs a frame on earth (241 lookups) and 1.0–1.1 µs
   on mud, and the drag 1.3–2.1 µs a frame on mud. The frame's median did not move beyond the noise against a hook that
@@ -2542,10 +2589,11 @@ heights, and keeps the answer until the window moves (`PhysicsWorld.ground`). Th
 - Limits:
   - Soft bodies (the camp ball, ropes, banners) take no kind: they grip as earth everywhere (the ball keeps its own
     rolling resistance).
-  - A cart's tires grip as on earth on every kind, ice and snow included: the engine's vehicle casts its wheels against
-    the land and combines its own friction (`GetCombinedFriction`, not used), not through the contact listener. On ice
-    a cart does not skid.
   - A cart's axles brake by the kind under the deck's middle, not each wheel's.
+  - Braked on earth a shoved cart stops at about 1.7 g, as before: the engine's tyre grips up to its friction times the
+    suspension's push, and that push rises as the braked cart's nose dips (inferred). Snow and ice scale it.
+  - A braked cart is still pushed along by a walker (1.42 m on earth, 3.38 m on ice, from 2 s of W): the walk shoves
+    as a wall does, harder than its brake holds.
   - Stones (lumpy hulls) barely roll on any ground (under 2 m from 5 m/s on earth), so mud's drag hardly shows on them.
     Wheels and barrels show it.
   - The hero's and the foes' feet are walked by the game, not the engine: they keep their grip and pace on every kind.

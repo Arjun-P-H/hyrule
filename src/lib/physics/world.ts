@@ -184,8 +184,8 @@ export class PhysicsWorld {
   // scratch (made once)
   /** Each mutable compound's part numbers in the engine's order, and the number its next part gets. */
   private mutable = new Map<number, { ids: number[]; next: number }>();
-  /** Bodies set on wheels (addWheels): the engine's vehicle on each, its step listener, its controller, the last input. */
-  private vehicles = new Map<number, { c: Jolt.VehicleConstraint; l: Jolt.VehicleConstraintStepListener; ctl: Jolt.WheeledVehicleController; last: [number, number, number] }>();
+  /** Bodies set on wheels (addWheels): the engine's vehicle on each, its step listener, its tyres' grip, its controller, the last input. */
+  private vehicles = new Map<number, { c: Jolt.VehicleConstraint; l: Jolt.VehicleConstraintStepListener; grip: Jolt.VehicleConstraintCallbacksJS; ctl: Jolt.WheeledVehicleController; last: [number, number, number] }>();
   private v: Jolt.Vec3; private w: Jolt.Vec3; private rv: Jolt.RVec3; private q: Jolt.Quat;
   /** The world's gravity, as a vector. */
   private g: Jolt.Vec3;
@@ -864,8 +864,9 @@ export class PhysicsWorld {
   /**
    * Sets body h on wheels: the engine's wheeled vehicle, with no engine (nothing drives it: it rolls when pushed or
    * pulled). Each wheel `r` m round and `width` m wide, sprung down from `at` (about h's origin, in its frame: y up,
-   * z its front) by WHEEL.low to WHEEL.high m; its tyre grips the ground (it rolls on, it does not slide sideways);
-   * braked by `drive`; turned up to `steer` rad by it. In place of any it had; it wakes. Removed with h.
+   * z its front) by WHEEL.low to WHEEL.high m; its tyre grips the ground (it rolls on, it does not slide sideways),
+   * the land as the ground under that wheel does (tyreGrip); braked by `drive`; turned up to `steer` rad by it. In
+   * place of any it had; it wakes. Removed with h.
    */
   addWheels(h: number, wheels: readonly { at: readonly [number, number, number]; r: number; width: number; steer?: number }[]): void {
     this.unwheel(h);
@@ -891,14 +892,31 @@ export class PhysicsWorld {
     this.sys.AddConstraint(c);
     const l = new J.VehicleConstraintStepListener(c);
     this.sys.AddStepListener(l);
-    this.vehicles.set(h, { c, l, ctl: J.castObject(c.GetController(), J.WheeledVehicleController), last: [0, 0, 0] });
+    // (the engine's hook for a tyre's grip; the other three are its step's, unused)
+    const grip = new J.VehicleConstraintCallbacksJS();
+    grip.GetCombinedFriction = (i, _dir, tyre, p2) => this.tyreGrip(c, i, tyre, p2);
+    grip.OnPreStepCallback = grip.OnPostCollideCallback = grip.OnPostStepCallback = () => {};
+    grip.SetVehicleConstraint(c);
+    this.vehicles.set(h, { c, l, grip, ctl: J.castObject(c.GetController(), J.WheeledVehicleController), last: [0, 0, 0] });
     this.bi.ActivateBody(this.bodies[h]!.GetID());
   }
 
   /** Body h off its wheels (nothing if it has none). */
   unwheel(h: number): void {
     const car = this.vehicles.get(h);
-    if (car) { this.sys.RemoveStepListener(car.l); this.J.destroy(car.l); this.sys.RemoveConstraint(car.c); this.vehicles.delete(h); }
+    if (car) { this.sys.RemoveStepListener(car.l); this.J.destroy(car.l); this.sys.RemoveConstraint(car.c); this.J.destroy(car.grip); this.vehicles.delete(h); }
+  }
+
+  /**
+   * Wheel i of vehicle c's grip on what it stands on: the engine's own (the square root of the tyre's friction, read
+   * from its slip curve, times the body's), on the land times the ground's friction under the wheel over earth's, so
+   * earth grips as before, snow 0.4 as much and ice 0.1 (as a crate slides on each: GROUND).
+   */
+  private tyreGrip(c: Jolt.VehicleConstraint, i: number, tyre: number, p2: number): number {
+    const b = this.J.wrapPointer(p2, this.J.Body), f = Math.sqrt(tyre * b.GetFriction());
+    if (b.GetUserData() !== this.win + 1) return f;
+    const p = c.GetWheel(i).GetContactPosition();
+    return f * GROUND[this.ground(p.GetX() + this.ox, p.GetZ() + this.oz)].friction / GROUND[EARTH].friction;
   }
 
   /** Body h is set on wheels. */
