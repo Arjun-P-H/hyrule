@@ -304,7 +304,7 @@ fn vsRock(@builtin(instance_index) ii: u32, @location(0) pos: vec3f, @location(1
 
 // A banner's points (rocks.ts drawCloth: rocks/field.ts packRocks, chunk-local x and z), no instance: a prop of
 // fsRock's marked cloth (attr.w -2), lit on whichever face looks at the eye, (u, v) across and down it in loc, and in
-// loc.z 1 for canvas (a tent's), 0 for dyed wool.
+// loc.z 1 for canvas (a tent's), 0 for dyed wool, or a cape's armor's model (4 or more: physics/capes.ts).
 @vertex
 fn vsCloth(@location(0) pos: vec3f, @location(1) nrm: vec4f, @location(2) uv: vec4f) -> RkOut {
   var o: RkOut;
@@ -315,10 +315,19 @@ fn vsCloth(@location(0) pos: vec3f, @location(1) nrm: vec4f, @location(2) uv: ve
   o.n = select(vec3f(0.0, 1.0, 0.0), nrm.xyz, dot(nrm.xyz, nrm.xyz) > 1e-4);
   o.c = vec4u(0u);
   o.attr = vec4f(1.0, 1.0, 1.0, -2.0);
-  o.loc = vec3f(uv.xy, uv.z);
+  o.loc = vec3f(uv.xy, uv.z + round(uv.w * 255.0));
   o.nl = o.n;
   o.q = vec4f(0.0, 0.0, 0.0, 1.0);
   return o;
+}
+
+// A cape's colour by its armor's model, at (u, v) across and down it (hero.wgsl.ts costumeAlbedo's cape: Aether Core's
+// teal, Stormcaller's navy, Tide Strider's aqua hemmed in pale sea-green at a wave 0.015 m high, Shadowveil's violet).
+fn capeColor(m: f32, u: f32, v: f32) -> vec3f {
+  if (m < 4.5) { return vec3f(0.05, 0.3, 0.3); }
+  if (m < 5.5) { return vec3f(0.03, 0.06, 0.2); }
+  if (m < 7.5) { return select(vec3f(0.1, 0.35, 0.4), vec3f(0.6, 0.75, 0.8), v > 0.929 - 0.036 * sin(13.1 * (2.0 * u - 1.0))); }
+  return vec3f(0.08, 0.03, 0.14);
 }
 
 @fragment
@@ -387,11 +396,14 @@ fn fsRock(i: RkOut) -> @location(0) vec4f {
       albedo = vec3f(0.36, 0.32, 0.23) * (0.9 + 0.2 * tv) * weave;
     } else if (i.attr.w < -1.5) {
       // cloth: dyed wool, a gold band along its foot, its weave across (u) and down (v) it (gone with distance); or a
-      // tent's canvas (loc.z 1), the sail's undyed linen, unhemmed
+      // tent's canvas (loc.z 1), the sail's undyed linen, unhemmed; or a cape (loc.z its armor's model), as the hero
+      // shader colours it
       let v = i.loc.y;
       let hem = smoothstep(0.84, 0.86, v) - smoothstep(0.93, 0.95, v);
       let weave = 1.0 + 0.07 * sin(i.loc.x * 160.0) * sin(v * 300.0) * (1.0 - smoothstep(1.5, 6.0, dist));
-      albedo = select(mix(vec3f(0.33, 0.035, 0.03), vec3f(0.55, 0.38, 0.09), hem), vec3f(0.36, 0.32, 0.23) * (0.9 + 0.2 * tv), i.loc.z > 0.5) * weave;
+      let kind = round(i.loc.z);
+      albedo = select(mix(vec3f(0.33, 0.035, 0.03), vec3f(0.55, 0.38, 0.09), hem), vec3f(0.36, 0.32, 0.23) * (0.9 + 0.2 * tv), kind == 1.0) * weave;
+      if (kind > 1.5) { albedo = capeColor(kind, i.loc.x, v) * weave; }
     } else if (i.attr.w < -0.5) {
       // hemp: straw brown, its strands' twist a helix round its own y (gone where it is a thread across the screen)
       let tw = sin(3.0 * atan2(i.nl.z, i.nl.x + 1e-4) + i.loc.y * 250.0);

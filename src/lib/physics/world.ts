@@ -102,6 +102,15 @@ type Cloth = {
   /** Each point's place about the anchor as hung (x, y, z), and whether it is held there (1). */
   rest: Float32Array; pin: Uint8Array;
 };
+/** A cape (addCape): its soft body, its faces (3 points each), which points hang from its joint (held), where its points
+ *  start in the engine's heap (floats), its joint's matrix, and a point's weight (kg). */
+type Cape = { body: Jolt.Body; mp: Jolt.SoftBodyMotionProperties; tri: Int32Array; held: Uint8Array; base: number; joint: Jolt.ArrayMat44; mass: number };
+/** The area of the triangle of points a, b, c of `p` (3 numbers a point). */
+function triArea(p: ArrayLike<number>, a: number, b: number, c: number): number {
+  const ex = p[3 * b] - p[3 * a], ey = p[3 * b + 1] - p[3 * a + 1], ez = p[3 * b + 2] - p[3 * a + 2];
+  const fx = p[3 * c] - p[3 * a], fy = p[3 * c + 1] - p[3 * a + 1], fz = p[3 * c + 2] - p[3 * a + 2];
+  return 0.5 * Math.hypot(ey * fz - ez * fy, ez * fx - ex * fz, ex * fy - ey * fx);
+}
 /** A soft ball (addBall): its body, its points' base in the engine's heap and how many, where it was made (its body's
  *  frame), its faces, its points at the last two steps (world m). */
 type Ball = { body: Jolt.Body; base: number; n: number; ax: number; ay: number; az: number; faces: readonly number[]; prev: Float64Array; cur: Float64Array; roll: number; still: number };
@@ -372,6 +381,8 @@ export class PhysicsWorld {
     for (let c = 0; c < this.cloths.length; c++) this.removeCloth(c);
     for (let b = 0; b < this.balls.length; b++) this.removeBall(b);
     for (let r = 0; r < this.strands.length; r++) this.removeRope(r);
+    for (let c = 0; c < this.capes.length; c++) this.removeCape(c);
+    if (this.c4) J.destroy(this.c4);
     for (const k of [...this.tables.keys()]) this.dropTable(k);
     for (const o of [this.v, this.w, this.rv, this.q, this.g, this.ray, this.raySet, this.rayHit, this.bpMoving, this.olMoving, this.seen, this.anyBody, this.anyShape]) J.destroy(o);
     J.destroy(this.jolt);
@@ -748,6 +759,11 @@ export class PhysicsWorld {
     return steps;
   }
 
+  /** How far (s) the engine is behind the frames it has been given: what it has not stepped yet. */
+  get behind(): number {
+    return this.acc;
+  }
+
   /** Moves a kinematic body so that the next step lands it on the pose (it pushes what is in the way). */
   moveKinematic(h: number, x: number, y: number, z: number, qx = 0, qy = 0, qz = 0, qw = 1): void {
     this.rv.Set(x - this.ox, y - this.oy, z - this.oz);
@@ -822,6 +838,13 @@ export class PhysicsWorld {
       this.rv.Set(o.ax - ox, o.ay - oy, o.az - oz);
       this.q.Set(0, 0, 0, 1);
       this.bi.SetPositionAndRotation(o.body.GetID(), this.rv, this.q, J.EActivation_DontActivate);
+    }
+    // (and a cape's, whose frame follows it: moved by the shift)
+    for (const cp of this.capes) if (cp) {
+      const p = cp.body.GetPosition();
+      this.rv.Set(p.GetX() + dx, p.GetY() + dy, p.GetZ() + dz);
+      this.q.Set(0, 0, 0, 1);
+      this.bi.SetPositionAndRotation(cp.body.GetID(), this.rv, this.q, J.EActivation_DontActivate);
     }
     if (this.win >= 0 && this.winH) {
       const h = this.winH;
@@ -1553,10 +1576,19 @@ export class PhysicsWorld {
   clothWind(c: number, wx: number, wy: number, wz: number): void {
     const cl = this.cloths[c], part = cl?.hang;
     if (!cl || !part || !part.body.IsActive()) return;
-    const F = this.J.HEAPF32, { tri, pts, base } = part, pin = cl.pin;
-    // a face's drag, drag · area · (n̂·rel) · |rel| along n̂, a third to each of its points, each of weight density · s²
-    // (shortcut: the rim's points weigh as much as the middle's, and are blown a little harder for it)
-    const k = CLOTH.drag * PHYS.dt / (6 * CLOTH.density * cl.s * cl.s);
+    const { pts } = part, pin = cl.pin;
+    // (each point of weight density · s²; shortcut: the rim's points weigh as much as the middle's, and are blown a
+    // little harder for it)
+    this.faceDrag(part.tri, part.base, (m) => pin[pts[m]] === 1, CLOTH.drag * PHYS.dt / (6 * CLOTH.density * cl.s * cl.s), wx, wy, wz);
+  }
+
+  /**
+   * Each face of `tri` (3 vertices each, theirs from `base` in the engine's heap) pushed along its normal by the wind
+   * (wx, wy, wz) across it, less the face's own speed: drag · area · (n̂·rel) · |rel|, a third to each of its vertices
+   * not `held` (k = drag · dt over 6 times a vertex's weight).
+   */
+  private faceDrag(tri: Int32Array, base: number, held: (m: number) => boolean, k: number, wx: number, wy: number, wz: number): void {
+    const F = this.J.HEAPF32;
     for (let f = 0; f < tri.length; f += 3) {
       const a = base + VTX * tri[f] + VPOS, b = base + VTX * tri[f + 1] + VPOS, d = base + VTX * tri[f + 2] + VPOS;
       const ex = F[b] - F[a], ey = F[b + 1] - F[a + 1], ez = F[b + 2] - F[a + 2];
@@ -1568,9 +1600,9 @@ export class PhysicsWorld {
       const rz = wz - (F[a + V + 2] + F[b + V + 2] + F[d + V + 2]) / 3;
       const g = k * (nx * rx + ny * ry + nz * rz) * Math.hypot(rx, ry, rz) / n;
       // (never a held point's: a held point moves by its velocity)
-      if (!pin[pts[tri[f]]]) { F[a + V] += g * nx; F[a + V + 1] += g * ny; F[a + V + 2] += g * nz; }
-      if (!pin[pts[tri[f + 1]]]) { F[b + V] += g * nx; F[b + V + 1] += g * ny; F[b + V + 2] += g * nz; }
-      if (!pin[pts[tri[f + 2]]]) { F[d + V] += g * nx; F[d + V + 1] += g * ny; F[d + V + 2] += g * nz; }
+      if (!held(tri[f])) { F[a + V] += g * nx; F[a + V + 1] += g * ny; F[a + V + 2] += g * nz; }
+      if (!held(tri[f + 1])) { F[b + V] += g * nx; F[b + V + 1] += g * ny; F[b + V + 2] += g * nz; }
+      if (!held(tri[f + 2])) { F[d + V] += g * nx; F[d + V + 1] += g * ny; F[d + V + 2] += g * nz; }
     }
   }
 
@@ -1686,6 +1718,122 @@ export class PhysicsWorld {
     this.dropClothPart(cl.hang); this.dropClothPart(cl.loose);
     this.cloths[c] = null;
     this.clothSpare.push(c);
+  }
+
+  // ---- capes (skinned cloth) ----
+  private capes: (Cape | null)[] = [];
+  private capeSpare: number[] = [];
+  private c4: Jolt.Vec4 | null = null;
+
+  /**
+   * A cape of nx × ny points hung from a joint, as the engine's skinned cloth (its skinned constraints, made for clothes
+   * on a body), its body made at (x, y, z) world m: `shape` each point's place in the joint's frame (3 numbers a point,
+   * row by row from the top, which is held there; the bind pose); point i strays at most reach[i] m from its place and
+   * comes no nearer what it hangs on than stop[i] m in from it (a back stop: a ball of `round` m behind it along the
+   * cloth's normal there); `density` kg/m², `passes` constraint passes a step, `damping` 1/s. It meets nothing (the
+   * ghost layer) and never sleeps. Hang it (skinCape, hard) before its first step. Returns its handle.
+   */
+  addCape(shape: Float32Array, nx: number, ny: number, reach: Float32Array, stop: Float32Array, round: number, density: number, passes: number, damping: number, x: number, y: number, z: number): number {
+    const J = this.J, n = nx * ny, tri = new Int32Array((nx - 1) * (ny - 1) * 6), held = new Uint8Array(n);
+    let area = 0;
+    for (let j = 0, t = 0; j + 1 < ny; j++) for (let k = 0; k + 1 < nx; k++, t += 6) {
+      const a = j * nx + k, b = a + 1, c = a + nx, d = c + 1;
+      // (wound so that its faces look away from what it hangs on: the back stop is behind the normal they make)
+      tri[t] = a; tri[t + 1] = b; tri[t + 2] = c; tri[t + 3] = b; tri[t + 4] = d; tri[t + 5] = c;
+      area += triArea(shape, a, b, c) + triArea(shape, b, d, c);
+    }
+    // (each point's weight its share of the cloth: shortcut, the rim's weigh as much as the middle's, as a banner's)
+    const mass = density * area / n;
+    // (the shared settings are counted references, freed with the body: never destroyed here)
+    const ss = new J.SoftBodySharedSettings(), v = new J.SoftBodySharedSettingsVertex();
+    for (let i = 0; i < n; i++) {
+      held[i] = i < nx ? 1 : 0;
+      v.mPosition.x = shape[3 * i]; v.mPosition.y = shape[3 * i + 1]; v.mPosition.z = shape[3 * i + 2];
+      v.mInvMass = held[i] ? 0 : 1 / mass;
+      ss.mVertices.push_back(v);
+    }
+    J.destroy(v);
+    for (let t = 0; t < tri.length; t += 3) {
+      const f = new J.SoftBodySharedSettingsFace(tri[t], tri[t + 1], tri[t + 2], 0);
+      ss.AddFace(f);
+      J.destroy(f);
+    }
+    // (one joint, its inverse bind the identity: the shape is in its frame)
+    ss.mInvBindMatrices.resize(1);
+    ss.mSkinnedConstraints.resize(n);
+    for (let i = 0; i < n; i++) {
+      const s = ss.mSkinnedConstraints.at(i), wt = s.get_mWeights(0);
+      s.mVertex = i; wt.mInvBindIndex = 0; wt.mWeight = 1;
+      s.mMaxDistance = held[i] ? 0 : reach[i]; s.mBackStopDistance = stop[i]; s.mBackStopRadius = round;
+    }
+    const at = new J.SoftBodySharedSettingsVertexAttributes();
+    at.mCompliance = 0; at.mShearCompliance = 0; at.mBendCompliance = 0.002;
+    at.mLRAType = J.SoftBodySharedSettings_ELRAType_GeodesicDistance; at.mLRAMaxDistanceMultiplier = 1;
+    ss.CreateConstraints(at, 1, J.SoftBodySharedSettings_EBendType_Distance, 0.1);
+    J.destroy(at);
+    ss.CalculateSkinnedConstraintNormals();
+    ss.Optimize();
+    this.rv.Set(x - this.ox, y - this.oy, z - this.oz);
+    this.q.Set(0, 0, 0, 1);
+    const cs = new J.SoftBodyCreationSettings(ss, this.rv, this.q, LAYER.GHOST);
+    cs.mUpdatePosition = true; cs.mNumIterations = passes; cs.mAllowSleeping = false;
+    cs.mVertexRadius = 0; cs.mLinearDamping = damping; cs.mUserData = 0;
+    const body = this.bi.CreateSoftBody(cs);
+    J.destroy(cs);
+    this.bi.AddBody(body.GetID(), J.EActivation_Activate);
+    const mp = J.castObject(body.GetMotionProperties(), J.SoftBodyMotionProperties);
+    const joint = new J.ArrayMat44();
+    joint.resize(1);
+    const c = this.capeSpare.pop() ?? this.capes.length;
+    this.capes[c] = { body, mp, tri, held, base: J.getPointer(mp.GetVertex(0)) >> 2, joint, mass };
+    return c;
+  }
+
+  /**
+   * Hangs cape `c` for its next step from its joint as it is now: the joint's frame R (its axes as columns, 9 numbers:
+   * right, up, forward) at (x, y, z) world m. `hard` puts every point where it hangs from at once, still (a cape just
+   * made, or its wearer carried off).
+   */
+  skinCape(c: number, R: ArrayLike<number>, x: number, y: number, z: number, hard: boolean): void {
+    const cp = this.capes[c];
+    if (!cp) return;
+    const J = this.J, v = this.c4 ??= new J.Vec4(), m = cp.joint.at(0), p = cp.body.GetCenterOfMassPosition();
+    // (the joint's matrix from the body's middle, as the engine takes it)
+    const px = x - this.ox - p.GetX(), py = y - this.oy - p.GetY(), pz = z - this.oz - p.GetZ();
+    for (let k = 0; k < 3; k++) { v.Set(R[3 * k], R[3 * k + 1], R[3 * k + 2], 0); m.SetColumn4(k, v); }
+    v.Set(px, py, pz, 1);
+    m.SetColumn4(3, v);
+    cp.mp.SkinVertices(cp.body.GetCenterOfMassTransform(), cp.joint.data(), 1, hard, this.jolt.GetTempAllocator());
+  }
+
+  /** The wind (m/s) on cape `c` for the next step (before it): each face pushed as a banner's is (faceDrag). */
+  capeWind(c: number, wx: number, wy: number, wz: number): void {
+    const cp = this.capes[c];
+    if (cp) this.faceDrag(cp.tri, cp.base, (m) => cp.held[m] === 1, CLOTH.drag * PHYS.dt / (6 * cp.mass), wx, wy, wz);
+  }
+
+  /** Cape `c`'s points as it last stepped (world m, 3 numbers a point, row by row from the top) into `out`. */
+  readCape(c: number, out: Float64Array): Float64Array {
+    const cp = this.capes[c];
+    if (!cp) return out;
+    const F = this.J.HEAPF32, p = cp.body.GetCenterOfMassPosition();
+    const x = p.GetX() + this.ox, y = p.GetY() + this.oy, z = p.GetZ() + this.oz;
+    for (let i = 0; i < cp.held.length; i++) {
+      const o = cp.base + VTX * i + VPOS;
+      out[3 * i] = F[o] + x; out[3 * i + 1] = F[o + 1] + y; out[3 * i + 2] = F[o + 2] + z;
+    }
+    return out;
+  }
+
+  /** Takes cape `c` out of the engine. */
+  removeCape(c: number): void {
+    const cp = this.capes[c];
+    if (!cp) return;
+    this.bi.RemoveBody(cp.body.GetID());
+    this.bi.DestroyBody(cp.body.GetID());
+    this.J.destroy(cp.joint);
+    this.capes[c] = null;
+    this.capeSpare.push(c);
   }
 
   private balls: (Ball | null)[] = [];

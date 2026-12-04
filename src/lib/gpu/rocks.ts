@@ -11,10 +11,21 @@
  */
 
 import { ROCK_KINDS, ROCK_LODS, ROCK_VERTEX_BYTES } from '../rocks/models';
+import { packCloth } from '../rocks/field';
+import { CAPE, drawCape } from '../physics/capes';
+import { HERO_UNIFORM } from '../hero/rig';
+import { CHUNK_SIZE } from '../constants';
 import type { FrameParams } from './frame';
 import { stamped } from './profile';
 import { CLOTH_IDX_CAP, CLOTH_VERT_CAP, ROCK_BUCKETS, ROCK_CAP, ROCK_INSTANCE_BYTES, ROCK_LIST_CAP, ROCK_MESHES, ROCK_N, ROCK_PARAMS_VEC4, ROCK_PROP_KIND, ROCK_TAKEN_CAP, ROCK_TIERS } from '../rocks/tiers';
 import { rockModels } from './rocks.wgsl';
+
+/** A cape's faces (physics/capes.ts: CAPE.nx × CAPE.ny points, row by row from the top). */
+const CAPE_FACES: number[] = [];
+for (let j = 0; j + 1 < CAPE.ny; j++) for (let k = 0; k + 1 < CAPE.nx; k++) {
+  const a = j * CAPE.nx + k;
+  CAPE_FACES.push(a, a + 1, a + CAPE.nx, a + 1, a + CAPE.nx + 1, a + CAPE.nx);
+}
 
 export class Rocks {
   private device: GPUDevice;
@@ -40,6 +51,8 @@ export class Rocks {
   private clothV: GPUBuffer;
   private clothI: GPUBuffer;
   private nClothIdx = 0;
+  private capeCloth: { pts: Float64Array; faces: readonly number[]; nx: number; cape: number }[] = [];
+  private capePts: Float64Array[] = [];
   private clothPipe!: GPURenderPipeline;
   private clothShadowPipe: GPURenderPipeline | null = null;
   /** Density multiplier of every tier (1: as the biomes say). */
@@ -143,7 +156,8 @@ export class Rocks {
     });
   }
 
-  setFrame(fp: FrameParams): void {
+  /** The frame's rocks and cloth, with the capes of the hero blocks `caped` (their capes cloth this frame: physics/capes.ts wearCape). */
+  setFrame(fp: FrameParams, caped: readonly Float32Array[] = []): void {
     const f = this.pf32, i = this.pi32;
     ROCK_TIERS.forEach((tier, t) => {
       const cx = fp.x / tier.cell, cz = fp.z / tier.cell;
@@ -168,6 +182,15 @@ export class Rocks {
     this.device.queue.writeBuffer(this.params, 0, this.pdata, 0, (z + ROCK_TIERS.length * 4 + nTaken * 4) * 4);
     if (rf && this.nList) this.device.queue.writeBuffer(this.list, 0, rf.list, 0, this.nList * 64);
     this.device.queue.writeBuffer(this.args, 0, this.argsTemplate);
+    if (rf && caped.length) {
+      const cl = this.capeCloth;
+      cl.length = 0;
+      caped.forEach((b, k) => {
+        const pts = (this.capePts[k] ??= new Float64Array(CAPE.nx * CAPE.ny * 3));
+        if (drawCape(b, pts)) cl.push({ pts, faces: CAPE_FACES, nx: CAPE.nx, cape: b[HERO_UNIFORM.dress + 3] });
+      });
+      packCloth(rf, cl, Math.floor(fp.x / CHUNK_SIZE) * CHUNK_SIZE, Math.floor(fp.z / CHUNK_SIZE) * CHUNK_SIZE);
+    }
     this.nClothIdx = rf ? rf.nClothIdx : 0;
     if (rf && this.nClothIdx) {
       this.device.queue.writeBuffer(this.clothV, 0, rf.cloth, 0, rf.nCloth * ROCK_VERTEX_BYTES);

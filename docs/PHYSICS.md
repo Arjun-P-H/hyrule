@@ -1558,7 +1558,8 @@ tried (off it, a torn part would fall through the land).
 2048 points and 8192 face corners (42 banners): past that the last are left out whole. `gpu/rocks.ts` draws them with
 one indexed draw after the rocks (`vsCloth`, rocks.wgsl.ts) and into the trees' shadow map (`vsClothShadow`). The
 shader dyes them red wool, with a gold band along the foot and a weave up close. Anything else put into `clothDrawn`
-(a tent, a sail, a cape) is drawn the same way; one marked `canvas` (a tent's) is drawn as undyed linen.
+(a tent, a sail) is drawn the same way; one marked `canvas` (a tent's) is drawn as undyed linen. Capes are packed
+after them (Capes, below).
 
 Measured (tests/physicsCloth.test.ts, tests/physicsBanners.test.ts, tests/rocksCloth.test.ts), the spawn camp's
 banner: awake, its foot hung 0.30 m downwind on average and swayed over 1.21 m in 4 s. The hero's gust from 3 m
@@ -2972,6 +2973,100 @@ alone. Foes are each player's own, so the others do not see them limp.
 
 Not built: limp horses (a 44-bone skinned quadruped; it would need its own body of parts and joints).
 Design of the solids: `docs/superpowers/specs/2026-11-15-ragdoll-solids-design.md`.
+
+## Capes
+
+The capes of Aether Core Plate, Stormcaller Mail, Tide Strider Scale and Shadowveil Garb are the engine's skinned
+cloth, made for clothes on a body (`capes.ts`). Each is 5 × 8 points in the shape the hero shader drew it
+(`heroCostume`, hero.wgsl.ts): from 0.37 m over the pelvis down to its hem, as wide, as far back, and Shadowveil's
+0.05 m wider each side and further back. Its top row is held at the shoulders: the engine skins it to the wearer's
+torso through each step. Each other point strays at most 1.5 × its hang below the top row from where it hangs, and a
+back stop keeps it 2 cm off the torso and the skirt (a ball of 0.4 m radius behind it along the cloth's normal, its near
+side 2 cm short of what the cape hangs over). 0.75 kg/m², 8 solver passes, damping 0.1/s, on the ghost layer (it
+meets nothing), never asleep. The banners' wind (`breeze`, banners.ts) pushes each face as a banner's, less the face's
+own speed, so a cape streams out behind a runner.
+
+**Who wears one.** The renderer notes each hero it draws in a caped armor (`wearCape`): the hero, other players and
+the travellers. The session (`Capes`) gives a cape in its own world to the 8 such wearers nearest the hero within 40 m
+drawn in the last 3 frames, and takes it back when its wearer is gone, changes armor or is no longer among the 8. A
+wearer not drawn for 60 frames is forgotten. Others' capes are run here as the hero's is: nothing is sent.
+
+**How it follows.** The engine steps before the hero is posed and drawn, so a cape hangs from where its wearer was
+when drawn, played back on the engine's own clock 50 ms behind (3 steps, the most a frame takes): each step's skin is
+where the wearer was at that moment, between the two draws around it. A wearer moved more than 1.5 m between draws is
+hung there at once. Drawn, the cape is carried rigidly from the pose it last hung from to the wearer as drawn
+(`drawCape`), so its top row is on the shoulders exactly.
+
+**Drawing.** `gpu/rocks.ts` packs each cape after the banners (`packCloth`, rocks/field.ts), its points marked with
+its armor (the fourth byte of where on the cloth they lie), into the banners' one draw and their shadow.
+`rocks.wgsl.ts` colours it as the hero shader did (`capeColor`: Aether Core's teal, Stormcaller's navy, Tide
+Strider's aqua with its pale wave at the hem, Shadowveil's violet). The renderer sets the hero block's pelvis w for a
+cape that is cloth, and the hero shader then leaves out its own (`hero.j[0].w`). The portal's view draws no cloth, so
+it clears that and draws the shader's cape; so do WebGL2, a portal void, a frame without the rocks and a hero without
+the session. Those few lines (`rasterRenderer.ts`, `hero.wgsl.ts`, `portalView.ts`) are uncommitted with the owner's
+work.
+
+Measured, the tests (`tests/physicsCapes.test.ts`, a world with nothing else; `tests/rocksCloth.test.ts`):
+
+- stood 3 s: its top row 0.00 mm off the shoulders, its hem 0.350 m down and 0.289 m behind the pelvis (the shader's
+  0.354), 9.5° out in the breeze, 0.060 m off the back, stretched 2.0 %;
+- run straight at a frame a step: 10.9° out walking (1.6 m/s), 30.7° running (5.4), 81.1° sprinting (8.6), the
+  median over its second second; its top row 0.00 mm off, at least 0.065 m off the back, stretched at most 4.1 %;
+- frames of 0.5 to 3 steps, the torso bobbing 5 cm, twisting 0.15 rad and leaned 0.2 rad: running 12° to 36° out
+  (median 25°), sprinting 42° to 75° (56°), at least 0.070 m off the back, stretched at most 6.5 %;
+- turned about in 0.4 s: at least 0.061 m off the back; its top row 0.00 mm off throughout;
+- a frame too short for a step: drawn moved with its wearer within 0.00 mm; carried 30 m at once: 0.45 cm off its
+  shape there;
+- 8 capes for the nearest 8 of 11 caped wearers, none for another armor or one 45 m off; Shadowveil's put on in
+  Aether Core's place, its own cape; none once it is Terra Titan's;
+- the origin moved and a step taken: its points 6.8 mm off (887 mm with its body left where it was);
+- packed after a banner: chunk-local, its faces after the banner's, every point marked 9 (Shadowveil); the next
+  frame's packing holds the banner alone.
+
+Measured, the game (solo, headless Chrome, the dev server, the camps kept asleep, level open ground 310 m from the
+hero's start, one run): in Stormcaller Mail, stood 10.5° out; run away from the view at 5.47 m/s 15.0° (10.4° to
+22.2°), sprinted at 8.60 m/s 41.1° (27.7° to 54.0°); across the view 25.2° at 5.40 m/s, 47.6° at 8.60; turned about
+sprinting 21.3° to 67.2°; at least 0.051 m off the back throughout. Out less than in the tests: the game's hero leans
+into its run, which the tests' upright wearer does not (not measured apart). Aether Core 9.5°, Tide Strider 7.2°,
+Shadowveil 6.7° stood; in Terra Titan's armor, no cape; no page errors. Screenshots: the cloth hangs where the shader's
+cape did, hangs down the back running, streams out behind sprinting and swings round on the turn.
+
+Cost, measured (`bun bench/physicsCapes.ts`, a frame of one step: the capes chosen, hung, blown, stepped, read and
+drawn, their wearers running round a circle, the median of 9 runs, twice): 1.2 µs with no cape, 30.1 and 30.4 µs with
+one, 222 and 228 µs with eight. Not measured: the GPU's (40 points and 168 face corners a cape, in the banners' draw).
+
+Ruling: the engine's skinned constraints, not a banner's held top row moved by hand — they are its tool for clothes on
+a body: the top row follows the skin through each step, the most a point may stray keeps it hanging from the body, and
+the back stops keep it off the body without shapes for the body — cost if wrong: none known.
+
+Ruling: in the session's world on the ghost layer, not a world of its own — a second engine takes 20.2 MB of the
+134 MB heap (measured), and on the actors' layer the hero's capsule (0.35 m round; the cape's top hangs 0.23 m behind
+the pelvis, inside it) would push its own cape off (worked out, not tried) — cost if wrong: a cape passes through what
+its wearer backs into (a wall, a crate), and through what is slung on the back (a shield, a bow).
+
+Ruling: played back 50 ms behind on the engine's clock, not hung over each frame's steps between the last two draws —
+the first build did that, and under frames of 0.5 to 3 steps the shoulders moved from not at all to over 3 times their
+speed in a step (worked out from the code): running it swung from −147° to 118° out and sprinting from −171° to 163°,
+went 0.224 m into the back and stretched 65 % (the same kind of frames, not the test's own); in the game sprinting from
+−15.8° to 129.2°, the turn −127° to 175°, 0.104 m into the back. 50 ms is the most a frame steps, so a step never runs
+past the last draw — cost if wrong: the cape's own swing answers its wearer 50 ms late (its top row never lags: it is
+drawn on the wearer).
+
+Ruling: 0.75 kg/m² and 8 passes, not a light cape's 0.45 and 4 — with those, sprinting it streamed 82° out and
+stretched 6.3 %; 8 passes alone took it to 88°; 0.75 kg/m² with 8 passes runs at 31° and sprints at 81°, stretched at
+most 4.2 % (a sweep, fixed steps) — cost if wrong: a heavy wool cloak's swing rather than a silk cape's.
+
+Ruling: manes and tails not built — the horses are being replaced by procedural ones and their physics waits for
+them, and no foe has a tail.
+
+Not built:
+
+- a cape meeting anything: walls, crates, the land, water (a swimming hero's cape does not float), or what is slung on
+  the back;
+- a cape torn or cut; the hero's gust on its own or another's cape;
+- more than 8 capes or capes beyond 40 m: theirs are the shader's, and a wearer crossing 40 m changes from one to the
+  other at once;
+- the others told of a cape: each player's own folds.
 
 ## Names
 

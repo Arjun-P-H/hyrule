@@ -763,10 +763,11 @@ export const ropeLines: number[] = [];
 export const chainLines: number[] = [];
 /**
  * The banners to draw this frame: each one's points (3 numbers each, world m, row by row from the top, `nx` a row) and
- * its faces (three points each), and whether it is canvas (a tent's) rather than dyed wool; filled by the physics
- * session each frame (Banners.draw), drawn by packRocks (docs/PHYSICS.md, "Banners").
+ * its faces (three points each), and whether it is canvas (a tent's) rather than dyed wool, or a cape (its armor's
+ * model: physics/capes.ts, packed by gpu/rocks.ts); filled by the physics session each frame (Banners.draw), drawn by
+ * packRocks (docs/PHYSICS.md, "Banners").
  */
-export const clothDrawn: Array<{ pts: Float64Array; faces: readonly number[]; nx: number; canvas?: boolean }> = [];
+export const clothDrawn: Array<{ pts: Float64Array; faces: readonly number[]; nx: number; canvas?: boolean; cape?: number }> = [];
 /**
  * The pieces of built things to draw this frame (a trebuchet's frame and arm), 11 numbers a piece: its middle (x, y, z,
  * world m), its turn (qx, qy, qz, qw), its full size along its own axes (sx, sy, sz, m) and its kind (0 a wooden beam,
@@ -854,10 +855,20 @@ export function packRocks(camX: number, camZ: number, out: RockFrame, t = 0): Ro
   }
   out.nList = m;
   out.nProps = props;
-  // the banners, whole or not at all: each point chunk-local, its normal the sum of its faces' (each as big as the face)
+  out.nCloth = 0;
+  out.nClothIdx = 0;
+  packCloth(out, clothDrawn, ox, oz);
+  return out;
+}
+
+/**
+ * Cloth (as clothDrawn) into `out` after the cloth it holds: each whole or not at all, each point chunk-local about
+ * (ox, oz), its normal the sum of its faces' (each as big as the face).
+ */
+export function packCloth(out: RockFrame, cloth: readonly (typeof clothDrawn)[number][], ox: number, oz: number): void {
   const cf = new Float32Array(out.cloth), cn = new Int8Array(out.cloth), cu = new Uint8Array(out.cloth), N = clothN, I = out.clothIdx;
-  let nv = 0, ni = 0;
-  for (const { pts, faces, nx, canvas } of clothDrawn) {
+  let nv = out.nCloth, ni = out.nClothIdx;
+  for (const { pts, faces, nx, canvas, cape } of cloth) {
     const np = pts.length / 3, ny = np / nx, B = 3 * nv;
     if (nv + np > CLOTH_VERT_CAP || ni + faces.length > CLOTH_IDX_CAP) break;
     N.fill(0, B, B + 3 * np);
@@ -877,11 +888,10 @@ export function packRocks(camX: number, camZ: number, out: RockFrame, t = 0): Ro
       // (a point no face holds any more is not drawn: any normal)
       const k = l > 0 ? 127 / l : 0;
       cn[o + 12] = Math.round(N[q] * k); cn[o + 13] = Math.round(N[q + 1] * k); cn[o + 14] = Math.round(N[q + 2] * k); cn[o + 15] = 0;
-      cu[o + 16] = Math.round(255 * (p % nx) / (nx - 1)); cu[o + 17] = Math.round(255 * Math.floor(p / nx) / (ny - 1)); cu[o + 18] = canvas ? 255 : 0; cu[o + 19] = 0;
+      cu[o + 16] = Math.round(255 * (p % nx) / (nx - 1)); cu[o + 17] = Math.round(255 * Math.floor(p / nx) / (ny - 1)); cu[o + 18] = canvas ? 255 : 0; cu[o + 19] = cape ?? 0;
     }
     nv += np;
   }
   out.nCloth = nv;
   out.nClothIdx = ni;
-  return out;
 }

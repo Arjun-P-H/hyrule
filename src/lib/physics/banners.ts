@@ -27,6 +27,16 @@ type Hung = { site: BannerSite; c: number; awake: boolean; d: number; drawn: (ty
  * ten (sampled over 400 places × 60 s).
  */
 const BLOW = { speed: 14 };
+/**
+ * The wind over the land at (x, z) at `t` s, as the grass sways to it (WIND, BLOW): its x and z (m/s) into `out`.
+ */
+export function breeze(x: number, z: number, t: number, out: number[]): number[] {
+  const W = WIND, g = 0.5 + 0.5 * vnoise(x * W.gust - W.x * t * 0.35, z * W.gust - W.z * t * 0.35, 991);
+  const flutter = Math.sin((x * W.x + z * W.z) * 1.7 - t * 3.1 + x * 0.3) * 0.12;
+  const v = W.strength * (g * g * 1.4 + flutter) * BLOW.speed;
+  out[0] = W.x * v; out[1] = W.z * v;
+  return out;
+}
 /** A blade's swing slices `up` m over the level stroke the fight gives (chest high), within `cos` of the way it swings. */
 const BLADE = { up: 0.9, cos: Math.cos(50 * Math.PI / 180) };
 const CAMPS: Camp[] = [];
@@ -92,6 +102,7 @@ export class Banners {
   private order: Hung[] = [];
   private t = 0;
   private gust = [0, 0];
+  private wind = [0, 0];
   private seg = [0, 0, 0, 0, 0, 0];
   /** Where the hero was when the land was last looked over for banners. */
   private looked = [NaN, NaN];
@@ -103,15 +114,13 @@ export class Banners {
    * shortcut: this clock is the session's own, out of phase with the grass's; share one if a banner and the grass by it sway apart.
    */
   blow(dt: number, forces: Forces): void {
-    const t = (this.t += dt), W = WIND, G = this.gust;
+    const t = (this.t += dt), G = this.gust, B = this.wind;
     for (const h of this.order) {
       if (!h.awake) continue;
       const half = halfOf(h.site), mx = h.site.x + h.site.ux * half, mz = h.site.z + h.site.uz * half;
-      const g = 0.5 + 0.5 * vnoise(mx * W.gust - W.x * t * 0.35, mz * W.gust - W.z * t * 0.35, 991);
-      const flutter = Math.sin((mx * W.x + mz * W.z) * 1.7 - t * 3.1 + mx * 0.3) * 0.12;
-      const v = W.strength * (g * g * 1.4 + flutter) * BLOW.speed;
+      breeze(mx, mz, t, B);
       forces.gustAt(mx, mz, G);
-      this.world.clothWind(h.c, W.x * v + G[0], 0, W.z * v + G[1]);
+      this.world.clothWind(h.c, B[0] + G[0], 0, B[1] + G[1]);
     }
   }
 

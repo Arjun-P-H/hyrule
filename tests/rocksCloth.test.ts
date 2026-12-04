@@ -4,7 +4,7 @@
  */
 import { afterEach, expect, test } from 'bun:test';
 import { CHUNK_SIZE } from '../src/lib/constants';
-import { clothDrawn, createRockFrame, packRocks } from '../src/lib/rocks/field';
+import { clothDrawn, createRockFrame, packCloth, packRocks } from '../src/lib/rocks/field';
 import { ROCK_VERTEX_BYTES as V } from '../src/lib/rocks/models';
 import { CLOTH_IDX_CAP, CLOTH_VERT_CAP } from '../src/lib/rocks/tiers';
 
@@ -57,6 +57,23 @@ test("two banners: the second's faces come after the first's points; a torn face
   expect(fr.nCloth).toBe(2 * NX * NY);
   expect(fr.nClothIdx).toBe(2 * FACES - 6);
   expect(Array.from(fr.clothIdx.subarray(FACES, fr.nClothIdx))).toEqual(b.faces.map((i) => i + NX * NY));
+});
+
+test("a cape (gpu/rocks.ts) packed after the frame's banners: chunk-local, its faces after theirs, marked with its armor", () => {
+  clothDrawn.push(banner(1, 10, 1));
+  const fr = packRocks(0, 0, createRockFrame()), cape = { ...banner(2 * CHUNK_SIZE + 3, 10, -CHUNK_SIZE + 5), cape: 9 };
+  packCloth(fr, [cape], 2 * CHUNK_SIZE, -CHUNK_SIZE);
+  expect(fr.nCloth).toBe(2 * NX * NY);
+  expect(fr.nClothIdx).toBe(2 * FACES);
+  expect(Array.from(fr.clothIdx.subarray(FACES, fr.nClothIdx))).toEqual(cape.faces.map((i) => i + NX * NY));
+  const f = new Float32Array(fr.cloth), uv = new Uint8Array(fr.cloth), o = NX * NY * V;
+  expect(f[o / 4]).toBeCloseTo(3, 4);
+  expect(f[o / 4 + 2]).toBeCloseTo(5, 4);
+  for (let p = 0; p < NX * NY; p++) { expect(uv[p * V + 19]).toBe(0); expect(uv[o + p * V + 19]).toBe(9); expect(uv[o + p * V + 18]).toBe(0); }
+  // (the next frame's: its banners alone)
+  packRocks(0, 0, fr);
+  expect(fr.nCloth).toBe(NX * NY);
+  expect(fr.nClothIdx).toBe(FACES);
 });
 
 test('more banners than the buffers hold: the last are left out whole, within both caps', () => {

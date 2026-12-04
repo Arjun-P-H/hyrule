@@ -22,7 +22,7 @@ import { CAGE, DRAW, FERRY, HOIST, LIFT, MILL, PLATE, PORT, Props, QUINTAIN, RAI
 import { Rewinds, viewPick } from './rewind';
 import { Forces, WIND } from './forces';
 import { vnoise } from '../noise';
-import { Banners } from './banners';
+import { Banners, breeze } from './banners';
 import { Trebuchets } from './trebuchets';
 import { Balls } from './balls';
 import { Hanging } from './hanging';
@@ -35,6 +35,7 @@ import { CART, CART_PARTS, cartWheel, isCartWheel } from './cart';
 import { groundKind } from './ground';
 import { Wagons } from './wagons';
 import { LimpBody } from './limp';
+import { Capes } from './capes';
 import type { Solids } from '../hero/ragdoll';
 import type { WindowReply, WindowRequest } from './windowWorker';
 
@@ -195,6 +196,7 @@ export class PhysicsSession {
   private rewinds: Rewinds;
   private forces: Forces;
   private banners: Banners;
+  private capes: Capes;
   private trebs: Trebuchets;
   private balls: Balls;
   private hanging: Hanging;
@@ -312,6 +314,7 @@ export class PhysicsSession {
     this.rewinds.step(this.propsNow, this.isPuppet);
     // (the banners first: the gust's step counts its time down)
     this.banners.blow(PHYS.dt, this.forces);
+    this.capes.step(PHYS.dt);
     this.forces.step(PHYS.dt, this.propsNow, this.skipForce);
     this.rocks.buoy(PHYS.dt, this.propsNow, this.unbuoyed, this.clock);
     this.rocks.rockers(this.clock);
@@ -477,6 +480,7 @@ export class PhysicsSession {
     this.rewinds = new Rewinds(this.world, this.rocks, (b) => this.stuck.group(b));
     this.forces = new Forces(this.world, this.rocks);
     this.banners = new Banners(this.world, seed);
+    this.capes = new Capes(this.world, breeze);
     this.trebs = new Trebuchets(this.world, seed);
     this.balls = new Balls(this.world, seed);
     this.hanging = new Hanging(this.world);
@@ -591,7 +595,9 @@ export class PhysicsSession {
     const hr = this.hauled, ha = hr && hr.wagon >= 0 ? this.actors.get(hr.a) : undefined;
     this.wagons.pull(ha ? hr!.wagon : -1, ha?.x ?? 0, ha?.z ?? 0);
     this.rocks.splashes.length = 0;
+    this.capes.frame(x, z);
     w.advance(dt, this.push);
+    this.capes.after();
     this.impacts.length = 0;
     const c = w.contacts, sp = this.rocks.splashes;
     for (let k = 0; k < c.length && this.impacts.length < IMPACT.max; k += 6) {
@@ -1790,6 +1796,7 @@ export class PhysicsSession {
     ropeLines.length = 0;
     for (const l of this.limps) l.body.dispose();
     this.banners.dispose();
+    this.capes.dispose();
     this.trebs.dispose();
     this.balls.dispose();
     this.pots.dispose();
