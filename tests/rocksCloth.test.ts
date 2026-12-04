@@ -59,9 +59,9 @@ test("two banners: the second's faces come after the first's points; a torn face
   expect(Array.from(fr.clothIdx.subarray(FACES, fr.nClothIdx))).toEqual(b.faces.map((i) => i + NX * NY));
 });
 
-test("a cape (gpu/rocks.ts) packed after the frame's banners: chunk-local, its faces after theirs, marked with its armor", () => {
+test("a cape (gpu/rocks.ts) packed after the frame's banners: chunk-local, its faces after theirs, marked with its armor; a tunic's piece with its kind and dress", () => {
   clothDrawn.push(banner(1, 10, 1));
-  const fr = packRocks(0, 0, createRockFrame()), cape = { ...banner(2 * CHUNK_SIZE + 3, 10, -CHUNK_SIZE + 5), cape: 9 };
+  const fr = packRocks(0, 0, createRockFrame()), cape = { ...banner(2 * CHUNK_SIZE + 3, 10, -CHUNK_SIZE + 5), kind: 9 };
   packCloth(fr, [cape], 2 * CHUNK_SIZE, -CHUNK_SIZE);
   expect(fr.nCloth).toBe(2 * NX * NY);
   expect(fr.nClothIdx).toBe(2 * FACES);
@@ -70,6 +70,9 @@ test("a cape (gpu/rocks.ts) packed after the frame's banners: chunk-local, its f
   expect(f[o / 4]).toBeCloseTo(3, 4);
   expect(f[o / 4 + 2]).toBeCloseTo(5, 4);
   for (let p = 0; p < NX * NY; p++) { expect(uv[p * V + 19]).toBe(0); expect(uv[o + p * V + 19]).toBe(9); expect(uv[o + p * V + 18]).toBe(0); }
+  // (a tunic's piece: its kind (physics/capes.ts OUTFIT_KIND) in the same byte, its dress (a character) in the next)
+  packCloth(fr, [{ ...banner(1, 10, 1), kind: 13, dress: 3 }], 0, 0);
+  for (let p = 0; p < NX * NY; p++) { expect(uv[2 * o + p * V + 19]).toBe(13); expect(uv[2 * o + p * V + 18]).toBe(3); }
   // (the next frame's: its banners alone)
   packRocks(0, 0, fr);
   expect(fr.nCloth).toBe(NX * NY);
@@ -77,10 +80,10 @@ test("a cape (gpu/rocks.ts) packed after the frame's banners: chunk-local, its f
 });
 
 test('more banners than the buffers hold: the last are left out whole, within both caps', () => {
-  for (let i = 0; i < 64; i++) clothDrawn.push(banner(i, 10, 1));
+  for (let i = 0; i < 128; i++) clothDrawn.push(banner(i, 10, 1));
   const fr = packRocks(0, 0, createRockFrame());
   const fit = Math.min(Math.floor(CLOTH_VERT_CAP / (NX * NY)), Math.floor(CLOTH_IDX_CAP / FACES));
-  expect(fit).toBeLessThan(64);
+  expect(fit).toBeLessThan(128);
   expect(fr.nCloth).toBe(fit * NX * NY);
   expect(fr.nClothIdx).toBe(fit * FACES);
 });

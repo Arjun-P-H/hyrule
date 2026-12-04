@@ -24,12 +24,13 @@
  * Needs, from the raster shader: u (Frame), heightAt, waterAt, gradientAt, groundCacheAt, snowAt, inRuinSite,
  * landRegions + domainWarp (worldgen.wgsl.ts), sunAt, treeShadowAt, skyShadowAt, heroShadowAt, heroAOAt, the light
  * API (keyDir, keyCol, skyAmb), surfaceFog, display, underwater, project(), the ground detail (rockMix, rockFine,
- * gOne), SNOW.
+ * gOne), SNOW. Holds its own copy of the plain outfit's colours (outfit.wgsl.ts).
  */
 
 import { BIOME_COUNT } from '../biomes';
 import { ROCK_KINDS, ROCK_LODS, buildRockModels } from '../rocks/models';
 import { ROCK_CAP, ROCK_CAST_SIZE, ROCK_MESHES, ROCK_N, ROCK_SOLID_FROM, ROCK_TIERS } from '../rocks/tiers';
+import { outfitWGSL } from './outfit.wgsl';
 import { wgslF32 as f } from './worldgen.wgsl';
 
 let models: ReturnType<typeof buildRockModels> | null = null;
@@ -48,6 +49,7 @@ const RK_LODS: u32 = ${ROCK_LODS}u;
 const RK_CAP: u32 = ${ROCK_CAP}u;
 // (the solid tiers stand whatever the density: rocks/field.ts makes them on the CPU, where the hero meets them)
 const RK_SOLID: u32 = ${ROCK_SOLID_FROM}u;
+${outfitWGSL('cloth')}
 // the parameters past the tiers': the frame's (density, cells taken, rocks listed), the CPU's box a tier, the cells taken
 const RK_FRAME: u32 = ${ROCK_TIERS.length * 3}u;
 const RK_ZONE0: u32 = ${ROCK_TIERS.length * 3 + 1}u;
@@ -304,7 +306,8 @@ fn vsRock(@builtin(instance_index) ii: u32, @location(0) pos: vec3f, @location(1
 
 // A banner's points (rocks.ts drawCloth: rocks/field.ts packRocks, chunk-local x and z), no instance: a prop of
 // fsRock's marked cloth (attr.w -2), lit on whichever face looks at the eye, (u, v) across and down it in loc, and in
-// loc.z 1 for canvas (a tent's), 0 for dyed wool, or a cape's armor's model (4 or more: physics/capes.ts).
+// loc.z 1 for canvas (a tent's), 0 for dyed wool, a cape's armor's model (4 to 11), or a piece of the plain outfit
+// (12 to 15, its dress's number / 255 over: physics/capes.ts clothOf).
 @vertex
 fn vsCloth(@location(0) pos: vec3f, @location(1) nrm: vec4f, @location(2) uv: vec4f) -> RkOut {
   var o: RkOut;
@@ -328,6 +331,19 @@ fn capeColor(m: f32, u: f32, v: f32) -> vec3f {
   if (m < 5.5) { return vec3f(0.03, 0.06, 0.2); }
   if (m < 7.5) { return select(vec3f(0.1, 0.35, 0.4), vec3f(0.6, 0.75, 0.8), v > 0.929 - 0.036 * sin(13.1 * (2.0 * u - 1.0))); }
   return vec3f(0.08, 0.03, 0.14);
+}
+
+// The plain outfit's cloth (physics/capes.ts OUTFIT_KIND) at (u, v) across and down its piece, dist m off: the hair
+// (12) in strands down each lock, darker at its root; the tunic in its dress (dress number k), its skirt (13) and flaps
+// (14) to the woven band at the hem, its sleeves (15) to the band at their ends (outfit.wgsl.ts's band: round a sleeve
+// 9 leaves, so it meets itself; along the skirt's hem 0.86 m and a flap's 0.335, the band 0.064 and 0.062 m tall).
+fn outfitColor(kind: f32, k: f32, u: f32, v: f32, dist: f32) -> vec3f {
+  if (kind < 12.5) { return clothHair * (0.8 + 0.2 * sin(u * 19.0 + v * 2.0)) * (0.82 + 0.18 * v); }
+  let d = clothDress(k);
+  let v0 = select(select(0.86, 0.87, kind > 13.5), 0.6, kind > 14.5);
+  if (v < v0) { return d; }
+  let s = u * select(select(13.4, 5.37, kind > 13.5), 8.1, kind > 14.5);
+  return clothBand(d, s, (v - v0) / (1.0 - v0), smoothstep(3.0, 9.0, dist));
 }
 
 @fragment
@@ -397,13 +413,14 @@ fn fsRock(i: RkOut) -> @location(0) vec4f {
     } else if (i.attr.w < -1.5) {
       // cloth: dyed wool, a gold band along its foot, its weave across (u) and down (v) it (gone with distance); or a
       // tent's canvas (loc.z 1), the sail's undyed linen, unhemmed; or a cape (loc.z its armor's model), as the hero
-      // shader colours it
+      // shader colours it; or the plain outfit
       let v = i.loc.y;
       let hem = smoothstep(0.84, 0.86, v) - smoothstep(0.93, 0.95, v);
       let weave = 1.0 + 0.07 * sin(i.loc.x * 160.0) * sin(v * 300.0) * (1.0 - smoothstep(1.5, 6.0, dist));
       let kind = round(i.loc.z);
       albedo = select(mix(vec3f(0.33, 0.035, 0.03), vec3f(0.55, 0.38, 0.09), hem), vec3f(0.36, 0.32, 0.23) * (0.9 + 0.2 * tv), kind == 1.0) * weave;
-      if (kind > 1.5) { albedo = capeColor(kind, i.loc.x, v) * weave; }
+      if (kind > 11.5) { albedo = outfitColor(kind, round((i.loc.z - kind) * 255.0), i.loc.x, v, dist) * weave; }
+      else if (kind > 1.5) { albedo = capeColor(kind, i.loc.x, v) * weave; }
     } else if (i.attr.w < -0.5) {
       // hemp: straw brown, its strands' twist a helix round its own y (gone where it is a thread across the screen)
       let tw = sin(3.0 * atan2(i.nl.z, i.nl.x + 1e-4) + i.loc.y * 250.0);
@@ -434,6 +451,19 @@ fn fsRock(i: RkOut) -> @location(0) vec4f {
   let kc = keyCol(p.y);
   let ao = mix(1.0, i.attr.x, 0.55) * cav;
   var col = albedo * (kc * ndl * sh * mix(1.0, ao, 0.4) + skyAmb(n, 0.22 + 0.28 * max(n.y, 0.0)) * ao * heroAOAt(i.rel));
+  if (prop && i.attr.w < -1.5 && round(i.loc.z) > 1.5) {
+    // clothes (a cape, the plain outfit) lit as the hero shader lights their wearer (heroShade): the light wrapped round,
+    // its shadow from 3 cm off the cloth, the sky's light as on the body, not the darkening the hero casts round its
+    // feet (heroAOAt: within 0.18 m of its legs it halved the sky's light, the skirt near black at noon)
+    var ws = 0.0;
+    let nl = dot(n, L);
+    if (nl > 0.0) {
+      ws = sunAt(p.xz) * treeShadowAt(p) * skyShadowAt(p);
+      if (ws > 0.0) { ws = min(ws, heroShadowAt(i.rel + n * 0.03)); }
+    }
+    let lit = smoothstep(0.0, 0.25, nl) * 0.7 + max(nl, 0.0) * 0.3;
+    col = albedo * (kc * 0.85 * lit * ws + skyAmb(n, 0.38 + 0.3 * n.y) + bounceCol(vec3f(0.10, 0.085, 0.05)) * max(-n.y, 0.0));
+  }
   col = surfaceFog(col, dist, p.y, rd);
   return display(col);
 }

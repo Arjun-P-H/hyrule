@@ -3232,6 +3232,163 @@ Not built:
   other at once;
 - the others told of a cape: each player's own folds.
 
+## The plain outfit
+
+A hero with no armor on (the hero, another player or a traveller) wears the plain outfit: a knee-length tunic in its
+own dress colour (each character's; green the default) with a split front flap, a wide leather belt, short sleeves over
+a cream undershirt, the game's woven leaf band at the hem and the sleeves' ends (a cream vine and leaves between two
+gold threads), leather bracers, dark leggings, tall boots with folded cuffs, and shoulder-length hair in its old
+colour. The hero shader draws all of it (`hero.wgsl.ts`; `demoShader.ts` the same for WebGL2). Near the hero the tunic
+below the belt, its flaps and sleeves and the hair are the engine's skinned cloth instead (`outfit.ts`, stepped and
+drawn with the capes by `capes.ts`). The armors are as they were.
+
+**The cloth.** The tunic is 123 points on 63 joints: the skirt, 9 columns round the back from one side to the other
+(from 1.35 rad round from the front, clear of the thighs' swing) and 5 rows from under the belt to its hem 0.41 m below
+the pelvis, out over the hips; two front flaps of 3 × 5, each round the front over its thigh to 0.43 m below the
+pelvis, split down the middle; and a sleeve of 8 round × 3 on each upper arm. The belt rows and the sleeves' top rings
+are held; each point below strays at most 1.2 × how far below the belt it is from where it hangs. 0.3 kg/m², 12
+passes, damping 0.15/s. The hair is 20 locks of 2 × 4 points below a held root on the shader's hair shell: 7 low at the
+back to the shoulders, 5 high over the crown, 4 at the sides behind the ears and 4 short fringe locks off the brow; each
+point strays as far as it is along its lock, the fringe's a quarter of that. 0.5 kg/m², 14 passes, damping 0.4/s.
+Both are in the session's world on the ghost layer (they meet nothing), never asleep, blown by the banners' wind as a
+cape is.
+
+**Over the legs.** The engine's back stops hold the tunic off the legs, draped over them (`drape`): before each step
+each column hangs link by link from the belt as cut, and a link that would come within 2 cm of a leg (the hero shader's
+legs) is turned out from the body the least that keeps it off; a flap's three columns turn together, as a stiff panel
+does. Each point's joint is put where its drape puts it, so a thigh swung forward lifts its flap ahead of it, and the
+skirt lies over a lifted thigh, round the knee and down the shin, and hangs as cut past them.
+
+**How it follows.** As a cape: played back 50 ms behind on the engine's clock, each step skinned to where its wearer
+was then. The legs it is draped over run on from the wearer's last draw to the draw after the steps (the game steps the
+engine before it poses the hero), so it lies over the legs the draw will show. Drawn, each point is carried rigidly
+with its own joint (the torso, an arm, the head) from the pose it hung from to the wearer as drawn; the links that then
+come into a leg as drawn are draped out of it, and every point is kept 1 cm off the legs (its thickness).
+
+**Who wears it.** The 2 plain wearers nearest the hero within 30 m drawn in the last 3 frames; the others wear the
+shader's whole. A caped wearer's cape is as before.
+
+**Drawing.** `gpu/rocks.ts` packs each piece (the skirt, each flap, each sleeve closed round, each lock) as a grid of
+its own after the banners and capes (`clothOf`, `packCloth`), marked with its kind (`OUTFIT_KIND`: the hair 12, the
+skirt 13, a flap 14, a sleeve 15) and its wearer's dress (a character's number), and `rocks.wgsl.ts` colours it: the
+dress, the woven band at the hem and the sleeves' ends (`outfit.wgsl.ts`, the hero shader's own), the hair in strands,
+darker at the root. Clothes (capes too) are lit as the hero shader lights their wearer (its light wrapped round, the
+sky's light as on the body, the ground's bounce), not as a rock. The renderer sets the hero block's pelvis w to what is
+cloth (`GARB`: the cape 1, the tunic 2, the hair 4), and the hero shader then leaves those out (the tunic below the
+belt, the sleeves past their top, the hair below its shell). WebGL2, the portal's view, a portal void, a frame without
+the rocks and a hero without the session draw the shader's outfit whole. The rocks' shader holds its own copy of the
+outfit's colours (`outfitWGSL('cloth')`, the hero's `outfitWGSL('garb')`): the two share a module, and the hero's is
+also built without the rocks' (the cloud world). The shader's outfit (`hero.wgsl.ts`, `demoShader.ts`) and the
+renderer's lines (`rasterRenderer.ts`, `portalView.ts`) are uncommitted with the owner's work.
+
+Measured, the tests (`tests/physicsOutfit.test.ts`, a world with nothing else; `tests/physicsSkinned.test.ts`;
+`tests/rocksCloth.test.ts`):
+
+- draped over thighs lifted 74° and swung back 14°: at most 0.411 m off the cut, each link its cut length (0.0000 mm
+  off), none nearer a leg than it may be, the belt 0.000000 m moved; the same with a thigh at 40° and a shin at 40°
+  (0.151 m) and thighs at 57° and 17° (0.324 m);
+- stood 3 s: its held points 0.000 mm off, the hem 0.409 m below the pelvis, the hair's tips 0.190 m below the head; at
+  least 10.8 mm off the legs and arms, 17.2 mm off the skull, none over the eyes; stretched 1.5 % along its threads and
+  0.4 % on its diagonals (the hair 0.6 % and 0.1 %);
+- run at 5.40 m/s in frames of 0.5 to 3 steps: the back hem 10° to 17° behind, the back locks' tips 0.202 m behind the
+  head (median), at least 10.0 mm off the legs and arms and 16.8 mm off the skull; stretched at most 6.2 % along its
+  threads (the hair 6.3 %); sprinting at 8.60 m/s: 10° to 22°, 0.242 m, 6.8 % (the hair 6.7 %); its held points
+  0.002 mm off. On its diagonals 22.5 % running and 29.4 % sprinting (the hair 4.0 % and 4.5 %), not bounded: columns
+  turned out apart over the legs open the diagonals between them, as cloth gives on the bias;
+- a thigh swung 40° between steps: drawn, its flap's hem 0.263 m further forward, the belt rows and the hair 0.000 mm
+  moved, at least 10.2 mm off the legs;
+- the plain wearers: the hero and the nearer of three others in theirs, the other two and one 35 m off not; one that
+  puts on a caped armor has its cape instead;
+- drawn: 25 pieces (the skirt, 2 flaps, 2 sleeves, 20 locks), 289 points, 280 faces; the tunic in its wearer's dress;
+- the origin moved and a step taken: its points 7.585 mm off;
+- skinned cloth on two joints: hung, 0.0002 mm off its skin; swung 1.5 s, its top row 0.0001 mm off it and the rest
+  within their reach (by 2.42 mm at the least);
+- packed: a tunic's piece marked with its kind and its dress.
+
+Measured, the game (solo, headless Chrome, the dev server, the camps kept asleep, no armor, level open ground 310 m from
+the hero's start, one run): stood, the back hem 11.0° to 12.3° behind and the back locks' tips 0.121 to 0.132 m behind
+the head; run away from the view at 5.30 m/s 12.5° (11.2° to 13.7°), its tips 0.208 m; sprinted at 8.55 m/s 13.4° (11.0°
+to 15.0°), 0.255 m; across the view 12.6° at 5.34 m/s and 13.6° at 8.60 m/s; turned about sprinting 9.4° to 16.4°, 0.266
+m; the hero's own clothes at most 0.567 m behind it (played back 50 ms behind); a traveller 30.0 m off in its outfit as
+cloth too while the hero ran across; no page errors. It swings less than in the tests, as the cape did (the game's hero
+leans into its run; not measured apart). Screenshots: the skirt hangs from the belt to above the knees in its dress with
+the band at its hem and the split at the front; it trails behind running; the hair falls in locks to the shoulders and
+streams back. From the front the cloth skirt is as green as the shader's (57 against 57 of 255) but 24 % and 23 % less
+red and blue: it hangs straighter than the shader's flared cone, so less of the sky's light from above reaches it. Lit
+as a rock, it was near black at noon (the darkening the hero casts round its feet halves the sky's light within 0.18 m
+of its legs). WebGL2: its shader compiles and links with the outfit (57 to 92 ms; HEAD's 50 to 59 once warm), but
+headless Chrome lost its context in both runs and drew nothing, so its picture is not checked. The raster shader
+compiles in Chrome as built here and as HEAD with these files laid over it (the land with the rocks under both skies and
+in f16, the land and the clouds without them); with the rocks' copy left out, every build with the rocks fails.
+
+Cost, measured (`bun bench/physicsOutfit.ts`, a frame of one step: the clothes chosen, skinned, stepped, played back,
+read and drawn, its wearers running side by side, the median of 9 runs, twice): 1.5 and 1.6 µs with no wearer, 259 and
+270 µs with one, 512 and 521 µs with two. In a scratch test, once: the engine's step with a tunic 93 µs at 12 passes (63
+at 8), with the hair 87 µs at 14 passes (63 at 10); the drape 13.7 µs; skinning the tunic 13.6 µs. Not measured: the
+GPU's (289 points and 840 face corners a wearer, in the banners' draw).
+
+Ruling: the engine's skinned constraints, their back stops held off the legs by the drape, not the legs as engine bodies
+the cloth meets — as capsules they snagged it: its worst edge stretched 79 % running and 188 % sprinting, against 6 %
+to 9 % without them; a push of my own out of the legs between steps changed no stretch and went with them — cost if
+wrong: between two steps a leg swings into the cloth unmet (drawn, what comes into a leg is draped out of it and kept
+1 cm off).
+
+Ruling: drawn, each point carried rigidly with its own joint, and only the links that come into a leg as drawn draped
+out of it — moved by its joint's move alone, the drawn cloth's worst edge stretched 15.8 % running and 24.8 % sprinting;
+with the turn between the steps besides, 107.6 % sprinting; with every link draped again at the draw, those the breeze
+held nearer the legs than cut were turned out, and it stretched 6 % standing — cost if wrong: between steps the cloth
+moves only with its joints, and the legs' swing shows only where a link would enter a leg.
+
+Ruling: the legs it is draped over run on to the draw — the game steps the engine before it poses the hero, so the last
+pose is 0.9 to 4 steps behind the draw, and a drape over it lags the legs' swing (worked out, not measured apart) —
+cost if wrong: a leg that stops or turns between draws is draped over where it was going.
+
+Ruling: the threads' stretch bounded, the diagonals' apart — the worst edges were diagonals, opened where columns turn
+out apart over the legs — cost if wrong: a skirt that shears 29 % sprinting looks woven loose on the bias.
+
+Ruling: 12 passes for the tunic, not the capes' 8 — at 8 it stretched 3.5 % standing, at 12 1.5 % (93 µs a step
+against 63) — cost if wrong: 30 µs a wearer a step.
+
+Ruling: 14 passes for the hair and the fringe a quarter of a lock's reach — at 10 passes it stretched 9.2 %; let stray
+as far as the rest, the fringe streamed up and stretched 17 % running; 87 µs a step against 63 at 10 passes — cost if
+wrong: 24 µs a wearer a step.
+
+Ruling: the swing test asks for 5° of the back hem's swing, not 8° — held as it hangs (its reach 0) it swings 0°, so 5°
+tells cloth from none (the game's runs swing over 2.5° to 7°, less than the tests', as above) — cost if wrong: a skirt
+that barely swings passes.
+
+Ruling: 2 plain wearers within 30 m, not the capes' 8 within 40 — one costs 259 to 270 µs a frame of one step, nine
+times a cape's — cost if wrong: a third plain wearer near the hero wears the shader's outfit, and one crossing 30 m
+changes from one to the other at once.
+
+Ruling: the joints' matrices written into the engine's memory, not through its calls — skinning the tunic 13.6 µs, not
+21.6 — cost if wrong: it leans on the engine's layout of a skinned body's joints (`Skinned.at`), which a new engine may
+change.
+
+Ruling: the front flap as two flaps of three columns, each draped as one panel, so a flap lifts whole over its thigh as
+a stiff one does (not measured against its columns draped apart) — cost if wrong: a flap does not fold over a thigh's
+side.
+
+Ruling: the cloth's points and corners a frame holds doubled (4096 and 16384): the clothes are packed after the
+banners, and 42 whole banners filled the old room — cost if wrong: 72 KB more of the GPU's memory and 120 KB of the
+CPU's, unused but by a crowd of cloth.
+
+Ruling: a wearer's dress carried as a character's number (one byte), its colour looked up in the shader — cost if
+wrong: a dress not one of the characters' is drawn as the nearest character's (`shortcut:` in `capes.ts`).
+
+Ruling: clothes lit as the hero is, not as a rock — the capes too, which now look as the body they hang from does (not
+measured against their old look) — cost if wrong: none known.
+
+Not built:
+
+- the cloth meeting anything but the wearer's legs: walls, crates, the land, water, what is slung on the back, the
+  arms;
+- the tunic above the belt as cloth (it is the shader's, under the belt and the strap), and the hair above its shell;
+- more than 2 plain wearers or beyond 30 m; the others told of it (each player's own folds);
+- the outfit torn or cut; the hero's gust on it;
+- past the points or corners a frame holds (85 banners' worth near the hero), the clothes are not drawn, and their
+  wearers lack those parts.
+
 ## Names
 
 What the game and the other players share of an object is its name (tier, ix, iz). A feature built one to a cell (a
