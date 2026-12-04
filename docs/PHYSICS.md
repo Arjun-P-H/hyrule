@@ -197,9 +197,14 @@ Since 2026-11-14. Design: `docs/superpowers/specs/2026-11-14-joints-design.md`.
 - **The key.** While carrying a crate or barrel, the guard key (K / right mouse) arms it (`combat/world.ts` calls
   `session.stick(stone)` and plays `thud`). There is no other cue.
 - **Sticking.** When the armed object next lies still it is paired with each crate or barrel that has an engine body
-  and whose middle is within `1.25 × (size_a + size_b) / 2` of its own, nearest first, at most 3. Then it is armed no
-  more, whether or not anything was near. The measure is by middles and sizes (the world has no "what touches this"
-  yet), so it is loose for barrels.
+  and touches it: whose shape comes within 2 cm of its own, as the engine has them, nearest first, at most 3. While one
+  it touches still moves, it waits, armed. Then it is armed no more, whether or not anything touched it. 2 cm is the
+  engine's own reach for a contact (its speculative contact distance; resting crates lie 0.015–0.020 m into each other).
+  Not a cart's wheel (stuck fast it would not turn). Since 2026-12-04; before, it was by middles within
+  `1.25 × (size_a + size_b) / 2`, which stuck a crate put down 15 cm from another and a barrel 10 cm off a crate.
+- **What touches a body.** `PhysicsWorld.against(h, gap)`: the engine's shape query (`NarrowPhaseQuery.CollideShape`)
+  with h's own shape where it lies now (not as of the last step), every other body within `gap` m of it with the least
+  gap (negative: into it); not sensors nor actors.
 - **Unsticking.** An object that is carried, sinks, or that another player says sank loses all its pairs. What it was
   stuck to stays where it is.
 - **The joint.** `PhysicsWorld.joinFixed(a, b)` / `unjoin(j)` / `joined(j)`: the engine's six-axis joint, all six axes fixed,
@@ -209,8 +214,10 @@ Since 2026-11-14. Design: `docs/superpowers/specs/2026-11-14-joints-design.md`.
   whose two objects both have bodies and no live joint gets its joint again.
 - **Other players.** The rock message's `st` has two more values, sent once: 4, stuck to (`d[5..7]` the other object's
   tier, ix, iz, the rest 0), and 5, unstuck from everything (the rest 0). They do not move the object or make it a
-  puppet. A "stuck to" for two objects that do not lie together here (more than the reach + 0.5 m apart) is
-  dropped. No new message type, so the routing is untouched.
+  puppet. A "stuck to" for two objects that do not lie together here (middles more than
+  `1.25 × (size_a + size_b) / 2 + 0.5` m apart) is dropped: a bound on a peer's word, not the rule (a ruling: the
+  other's copy may lie a little off, and the bound needs no engine bodies). No new message type, so the routing is
+  untouched.
 
 Measured, a throwaway script (flat ground): two stuck 0.8 m crates stay 0.800 m apart over 5 s and sleep; the hero's
 walking push (9000 N) does not move the pair (it weighs as a stack); a stuck tower pushed at the top topples as one;
@@ -220,7 +227,32 @@ Measured, the real game (`bun bench/physicsSync.ts --stick`, spawn camp, two pla
 down 0.95 m from the other, then walked into for 2 s, moved 0.00 m and was still 0.95 m from it; lifted off, put down
 alone 3.2 m away and walked into, it moved 0.88 / 0.90 / 0.88 m. The other player's crates lay within 0.153 m of the
 first's. That run does not show whether the other player has the joint (nothing there pushed the pair); the tests
-cover the message. Put down 0.98 m apart instead, the stuck pair pivoted about its far end when pushed at one end.
+cover the message. Put down 0.98 m apart instead, the stuck pair pivoted about its far end when pushed at one end
+(both by middles). Rerun 2026-12-04 by real contact: put down 0.94 m from it (between middles) and walked into, 0.00 m,
+so it touched (the run does not print the gap); alone, 0.90 m; the other player's crates within 0.153 m.
+
+By real contact (2026-12-04): `tests/physicsAgainst.test.ts`, static 0.8 m boxes: one 3 cm off is against it at
+0.030 m; one 15 cm off is not within 5 cm, and is at 0.150 m within 20 cm; one pressed 2 cm into it at -0.020 m;
+itself, a sensor and an actor in it are not; the same with the origin moved 5 km. `tests/physicsJoints.test.ts`, the
+spawn camp: an armed crate let go lying as the other does, 0.95 m from its middle (0.147 m apart at rest, as the
+engine has them) or 0.84 m (0.036 m), does not stick (by middles both stuck); the camp's 0.9 m barrel stood 0.105 m
+off a crate does not (by middles it did); stood 2 cm into it, pushed back out to touching (-0.015 m), it does. In the
+game (solo, headless Chrome, the camps kept asleep, the spawn camp's crates 48 m from the hero's start): armed, let go
+beside the other by the page and brought to rest by the game's own frames, 0.144, 0.037 and 0.034 m apart (0.944,
+0.845 and 0.834 m between middles, all stuck by middles before): no pair, and walked into 2 s it went 1.50, 1.27 and
+1.44 m; 0.262 m apart (1.086 m), no pair, 1.03 m. Lifted (E), armed (K) and put down (E) by the keys, it slid against
+the other on the slope three times and lay on top of it once, 0.003 to 0.020 m into it: stuck each time, and walked
+into, 0.00 m. No page errors.
+
+Cost: the engine's query is 19 µs a call against 0.3 µs for the old loop over the 23 loose objects (median of 9 runs of
+2000 calls each, alternating, the spawn camp). It runs once when the armed object comes to rest, and again each frame
+only while something it touches still moves; nothing at all while nothing is armed.
+
+Limits: an object armed and put down 3 cm from another does not stick (the hero has to put it down against the other,
+or into it: the engine pushes it back out to touching). A peer's "stuck to" is still bounded by middles, so a pair
+stuck at the end of something long (more than about 1.5 m between middles) is dropped by the other players (not seen:
+the long props are pinned posts and planks). Not changed: what it sticks to (crates and barrels with bodies, not
+carried, not another player's moving one, not a cart's wheel), at most 3, the joint and its strength.
 
 Carts: in the same script, a crate on two barrels lying on their sides, each hinged to it about its own axis, pushed at
 9000 N for 2 s: the 0.8 m crate moved 2.59 m and the 1.3 m crate 1.94 m; both coast 0.3–0.5 m and stay level. Not

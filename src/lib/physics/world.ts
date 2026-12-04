@@ -440,6 +440,29 @@ export class PhysicsWorld {
   /** The handles of what sensor h holds now (as of the last step). */
   touching(h: number): ReadonlySet<number> { return this.sensed.get(h)!; }
 
+  /**
+   * The bodies lying against h where it is now (not as of the last step): every other one whose shape comes within
+   * `gap` m of its shape, with the least gap (negative: into it). Not sensors nor actors, which hold nothing up.
+   */
+  against(h: number, gap: number): Map<number, number> {
+    const J = this.J, b = this.bodies[h]!, out = new Map<number, number>();
+    const set = new J.CollideShapeSettings(), hits = new J.CollideShapeAllHitCollisionCollector(), only = new J.BodyFilterJS();
+    set.mMaxSeparationDistance = gap;
+    only.ShouldCollide = () => true;
+    only.ShouldCollideLocked = (p: number) => {
+      const o = J.wrapPointer(p, J.Body).GetUserData() - 1;
+      return o !== h && this.kinds[o] !== 'sensor' && this.kinds[o] !== 'actor';
+    };
+    this.v.Set(1, 1, 1); this.rv.Set(0, 0, 0);
+    this.sys.GetNarrowPhaseQuery().CollideShape(b.GetShape(), this.v, b.GetCenterOfMassTransform(), set, this.rv, hits, this.bpMoving, this.olMoving, only, this.anyShape);
+    for (let i = 0, n = hits.mHits.size(); i < n; i++) {
+      const r = hits.mHits.at(i), o = this.byId.get(r.mBodyID2.GetIndexAndSequenceNumber());
+      if (o !== undefined) out.set(o, Math.min(out.get(o) ?? Infinity, -r.mPenetrationDepth));
+    }
+    for (const o of [set, hits, only]) J.destroy(o);
+    return out;
+  }
+
   addSphere(r: number, x: number, y: number, z: number, kind: BodyKind = 'dynamic'): number {
     return this.add(new this.J.SphereShape(r, undefined), x, y, z, 0, 0, 0, 1, kind);
   }

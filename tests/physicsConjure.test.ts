@@ -135,7 +135,8 @@ test('its joints, record and float do not follow it', async () => {
   const c = s.ses.conjured!;
   await step(s.ses, 5); await rested(s, c);
   s.ses.stick(A);
-  A.x = c.x + Math.cos(h.yaw) * 0.84; A.z = c.z - Math.sin(h.yaw) * 0.84; A.y = E(A.x, A.z) + 0.45; A.qx = c.qx; A.qy = c.qy; A.qz = c.qz; A.qw = c.qw;
+  // (1 cm into it, pushed back out by the engine to touching: it sticks only to what it touches)
+  A.x = c.x + Math.cos(h.yaw) * 0.79; A.z = c.z - Math.sin(h.yaw) * 0.79; A.y = E(A.x, A.z) + 0.45; A.qx = c.qx; A.qy = c.qy; A.qz = c.qz; A.qw = c.qw;
   A.state = 'flying'; A.vx = 0; A.vy = 0; A.vz = 0; A.wx = 0; A.wy = 0; A.wz = 0; A.still = 0;
   await step(s.ses, 240);
   expect(s.ses.joints).toBe(1);

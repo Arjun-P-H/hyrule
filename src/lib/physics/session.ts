@@ -119,9 +119,13 @@ const isWheel = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= WHEEL.
 const isMill = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= MILL.from && b.ix < MILL.to;
 const isPlank = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= ROPE.from && b.ix < ROPE.to;
 const B = new Float64Array(13), POSE = new Float64Array(13), W = new Float64Array(13);
-/** An armed object at rest sticks to the crates and barrels whose middles are within `reach` × the mean of the two sizes, at most `most`. */
+/**
+ * An armed object at rest sticks to the crates and barrels within `gap` m of its shape (the engine's own reach for a
+ * contact, its speculative contact distance), at most `most`, the nearest first. Another player's word that two are stuck
+ * is taken only if their middles are within `reach` × the mean of the two sizes, + 0.5 m.
+ */
 /** strength (N, eased: see Joints): ~2 × the most a stuck pair held across the physics tests (147 kN, a thrown pair landing). */
-const STICK = { reach: 1.25, most: 3, strength: 300000 };
+const STICK = { gap: 0.02, reach: 1.25, most: 3, strength: 300000 };
 /** A stroke (a blade's, an arrow's step) cuts a rope bridge's rope `rad` m from it or nearer (one walked along, mid-plank, is ~0.7 m off its ropes). */
 const CUT = { rad: 0.4 };
 const NEAR: RockBody[] = [];
@@ -1533,23 +1537,25 @@ export class PhysicsSession {
   /** The pairs of stuck objects. */
   get joints(): number { return this.stuck.count; }
 
-  // The armed object has come to rest: it sticks to the nearest crates and barrels in reach, and is armed no more.
-  // shortcut: reach is by middles and sizes (the world has no "what touches this" yet), loose for barrels; upgrade with a contact query.
+  // The armed object has come to rest: it sticks to the crates and barrels it touches, as the engine has them, and is armed no more.
   private rest(b: RockBody): void {
     // (another player's now: its joints are theirs to make)
     if (this.puppets.has(b)) { this.armed = null; return; }
+    const h = this.rocks.handle(b);
+    if (h === undefined) return;
     NEAR.length = 0;
-    for (const o of freeRocks()) {
-      if (o === b || o.tier !== PROP_TIER || o.state === 'carried' || this.puppets.has(o) || this.rocks.handle(o) === undefined) continue;
+    const gaps = this.world.against(h, STICK.gap), gap = (o: RockBody) => gaps.get(this.rocks.handle(o)!)!;
+    for (const k of gaps.keys()) {
+      const o = this.rocks.rock(k);
+      if (!o || o.tier !== PROP_TIER || o.state === 'carried' || this.puppets.has(o)) continue;
       // (nor a cart's wheel: stuck fast it would not turn)
       if (o.ix >= CONJURE.from && isCartWheel(o.iz)) continue;
-      if (Math.hypot(o.x - b.x, o.y - b.y, o.z - b.z) > STICK.reach * 0.5 * (o.size + b.size)) continue;
-      // (only what lies still is joined: while one in reach still moves, as what it landed on does for a moment, it waits, armed)
+      // (only what lies still is joined: while one it touches still moves, as what it landed on does for a moment, it waits, armed)
       if (o.state !== 'loose') return;
       NEAR.push(o);
     }
     this.armed = null;
-    NEAR.sort((p, q) => Math.hypot(p.x - b.x, p.y - b.y, p.z - b.z) - Math.hypot(q.x - b.x, q.y - b.y, q.z - b.z));
+    NEAR.sort((p, q) => gap(p) - gap(q));
     let said = false;
     for (const o of NEAR.slice(0, STICK.most)) if (this.stuck.add(b, o)) {
       // (where it rests first: the other player's copy may still be on its way, and the joint is made as the two lie)
