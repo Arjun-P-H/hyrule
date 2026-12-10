@@ -351,17 +351,17 @@ export default function GamePage() {
         )}
 
         {/* Bottom Center Controls Banner */}
-        <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 -translate-x-1/2">
-          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-2xl border border-stone-800/80 bg-stone-950/80 px-4 py-2 font-mono text-[11px] text-stone-300 shadow-xl backdrop-blur-md sm:rounded-full">
+        <div className="pointer-events-none absolute inset-x-4 bottom-4 z-20 flex justify-center">
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-2xl border border-stone-800/80 bg-stone-950/80 px-4 py-2 font-mono text-[11px] text-stone-300 shadow-xl backdrop-blur-md xl:rounded-full">
             {CONTROLS_LEGEND.map((item, idx) => (
               <Fragment key={item.key}>
-                {idx > 0 && <span className="text-stone-600" aria-hidden="true">•</span>}
+                {idx > 0 && <span className="hidden text-stone-600 xl:inline" aria-hidden="true">•</span>}
                 <span className="whitespace-nowrap">
                   <strong className="text-emerald-400">{item.key}</strong> {item.action}
                 </span>
               </Fragment>
             ))}
-            <span className="text-stone-600" aria-hidden="true">•</span>
+            <span className="hidden text-stone-600 xl:inline" aria-hidden="true">•</span>
             <span className="whitespace-nowrap text-amber-300">
               {isPointerLocked ? 'Mouse Locked (Esc to free)' : 'Click to Lock Mouse'}
             </span>

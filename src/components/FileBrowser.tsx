@@ -156,6 +156,7 @@ export default function FileBrowser({ files }: { files: SourceFileEntry[] }) {
                 </>
               )}
               <Button
+                type="button"
                 variant="outline"
                 size="sm"
                 onClick={() => void copy()}
