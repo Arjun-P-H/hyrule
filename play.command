@@ -3,7 +3,7 @@ set -e
 
 # ==============================================================================
 #  🎮 W(x,y) Hyrule Continuous World Engine — Browser Game Launcher
-#  WebGL2 Procedural Terrain Engine · 120-240 FPS
+#  WebGL2 Procedural Terrain Engine
 # ==============================================================================
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -11,12 +11,22 @@ cd "$DIR"
 
 echo "=============================================================================="
 echo "          🎮 W(x,y) HYRULE CONTINUOUS WORLD ENGINE LAUNCHER                   "
-echo "                     WebGL2 Browser Engine · 120-240 FPS                      "
+echo "                        WebGL2 Browser Terrain Engine                         "
 echo "=============================================================================="
 echo ""
 
+# Ensure dependencies are installed before starting server
+if [ ! -d "node_modules" ]; then
+  echo "[0/2] Installing dependencies..."
+  if command -v bun > /dev/null 2>&1; then
+    bun install
+  else
+    npm install
+  fi
+fi
+
 # Check if Next.js local server is already running on port 3000
-HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3000 || true)
+HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/game || true)
 if [[ "$HTTP_CODE" =~ ^(200|304|307|308)$ ]]; then
   echo "[1/2] Local engine server already active on http://localhost:3000."
 else
