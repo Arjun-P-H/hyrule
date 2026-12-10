@@ -120,7 +120,7 @@ export default function GamePage() {
                   {preset} quality
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-x-2 gap-y-1 pt-0.5 text-[11px]">
+              <div className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 pt-0.5 text-[11px] tabular-nums">
                 <span className="text-stone-400">Mode:</span>
                 <span className="text-right font-semibold uppercase text-amber-300">
                   {stats ? `${stats.mode}${stats.mode === 'walk' ? (stats.grounded ? ' (ground)' : ' (air)') : ''}` : 'fly'}
