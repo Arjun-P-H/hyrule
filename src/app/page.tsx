@@ -264,7 +264,7 @@ export default async function Home() {
       <TerrainConsole />
 
       {/* 4 — worked example */}
-      <section className="cv-section border-b border-stone-800/60">
+      <section className="border-b border-stone-800/60">
         <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6">
           <SectionHeading
             eyebrow="§30 · instrumented march"
@@ -278,7 +278,7 @@ export default async function Home() {
       </section>
 
       {/* 5 — math */}
-      <section id="math" className="cv-section scroll-mt-20 border-b border-stone-800/60">
+      <section id="math" className="scroll-mt-20 border-b border-stone-800/60">
         <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6">
           <SectionHeading
             eyebrow="§4 – §21 · the spec, one card per subsystem"
@@ -360,7 +360,7 @@ export default async function Home() {
       </section>
 
       {/* 6 — parameter table */}
-      <section className="cv-section border-b border-stone-800/60">
+      <section className="border-b border-stone-800/60">
         <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6">
           <SectionHeading
             eyebrow="§29 · auditable constants"
@@ -429,7 +429,7 @@ export default async function Home() {
       </section>
 
       {/* 7 — parity + WebGL2 architecture */}
-      <section id="parity" className="cv-section scroll-mt-20 border-b border-stone-800/60">
+      <section id="parity" className="scroll-mt-20 border-b border-stone-800/60">
         <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6">
           <SectionHeading
             eyebrow="§27 · §31 · mathematical invariance"
@@ -540,7 +540,7 @@ export default async function Home() {
       </main>
 
       {/* 9 — footer */}
-      <footer className="cv-section mt-auto border-t border-stone-800 bg-stone-950">
+      <footer className="mt-auto border-t border-stone-800 bg-stone-950">
         <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-6 font-mono text-[10px] leading-relaxed text-stone-400 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <span>
             W(x,y) Continuous World Engine — WebGL2 Browser Engine
