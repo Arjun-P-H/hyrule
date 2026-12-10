@@ -1,6 +1,6 @@
 import { TERRAIN_FS, TERRAIN_VS } from '@/components/terrain/demoShader';
 
-export type TerrainUniforms = {
+type TerrainUniforms = {
   res: WebGLUniformLocation | null;
   time: WebGLUniformLocation | null;
   cam: WebGLUniformLocation | null;

@@ -116,7 +116,7 @@ export const CLIMATE = {
 
 /** §10/§11/§21 — biome RBF anchors in OKLab + (T, M, E, slope) space.
  *  Weight w_k = exp(−Σ ((x_j − c_j,k)/σ_j,k)²); colors blend in OKLab. */
-export type BiomeAnchor = {
+type BiomeAnchor = {
   name: string;
   oklab: [number, number, number]; // L, a, b
   t: number; m: number; e: number; slope: number; // climate centre

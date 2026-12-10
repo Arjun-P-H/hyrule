@@ -33,7 +33,7 @@ function isInteractiveUITarget(
   );
 }
 
-export type InputControllerOptions = {
+type InputControllerOptions = {
   canvas: HTMLCanvasElement;
   enablePointerLock: boolean;
   keys: Set<string>;

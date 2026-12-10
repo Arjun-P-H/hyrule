@@ -364,7 +364,7 @@ export function moisture(x: number, z: number, _e: number, seed: number): number
 /* §16 — Lipschitz-corrected raymarch + bisection refinement           */
 /* ------------------------------------------------------------------ */
 
-export type MarchRow = {
+type MarchRow = {
   i: number;
   t: number;
   px: number; py: number; pz: number;

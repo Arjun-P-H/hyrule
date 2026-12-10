@@ -14,7 +14,7 @@ import {
 import { initTerrainGL, type TerrainGLResources } from '@/lib/engine/webglProgram';
 import { bindTerrainInput } from '@/lib/engine/inputController';
 
-export type CamMode = 'walk' | 'fly';
+type CamMode = 'walk' | 'fly';
 
 export type EngineStats = {
   fps: number;
