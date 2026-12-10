@@ -48,3 +48,8 @@
     @apply bg-background text-foreground;
   }
 }
+
+.cv-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 700px;
+}

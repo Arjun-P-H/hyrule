@@ -75,46 +75,46 @@ export default function WorkedExample() {
       </div>
 
       <div className="mt-3 max-h-80 overflow-y-auto rounded-lg border border-stone-800">
-        <table className="w-full border-collapse font-mono text-[10.5px]">
+        <table className="w-full border-collapse font-mono text-[10.5px] [&_td]:px-2 [&_td]:py-1 [&_td]:text-right [&_th]:px-2 [&_th]:py-1.5 [&_th]:text-right [&_th]:font-normal">
           <thead className="sticky top-0 bg-stone-900 text-stone-400">
             <tr>
-              <th className="px-2 py-1.5 text-left font-normal">i</th>
-              <th className="px-2 py-1.5 text-right font-normal">t (m)</th>
-              <th className="px-2 py-1.5 text-right font-normal">P.y − E</th>
-              <th className="px-2 py-1.5 text-right font-normal">Δp(t)</th>
-              <th className="px-2 py-1.5 text-right font-normal">‖∇E‖</th>
-              <th className="px-2 py-1.5 text-right font-normal">Δt</th>
-              <th className="px-2 py-1.5 text-right font-normal">w₃</th>
-              <th className="px-2 py-1.5 text-right font-normal">w₆</th>
-              <th className="px-2 py-1.5 text-right font-normal">w₉</th>
-              <th className="px-2 py-1.5 text-right font-normal">wr₂</th>
-              <th className="px-2 py-1.5 text-right font-normal">wr₅</th>
+              <th className="text-left!">i</th>
+              <th>t (m)</th>
+              <th>P.y − E</th>
+              <th>Δp(t)</th>
+              <th>‖∇E‖</th>
+              <th>Δt</th>
+              <th>w₃</th>
+              <th>w₆</th>
+              <th>w₉</th>
+              <th>wr₂</th>
+              <th>wr₅</th>
             </tr>
           </thead>
-          <tbody className="text-stone-300">
+          <tbody className="text-stone-300 [&>tr]:border-t [&>tr]:border-stone-800/60">
             {DATA.rows.map((r) => (
-              <tr key={r.i} className="border-t border-stone-800/60">
-                <td className="px-2 py-1 text-stone-400">{r.i}</td>
-                <td className="px-2 py-1 text-right">{fmt(r.t)}</td>
-                <td className={`px-2 py-1 text-right ${r.gap < 50 ? 'text-amber-300' : ''}`}>
+              <tr key={r.i}>
+                <td className="text-left! text-stone-400">{r.i}</td>
+                <td>{fmt(r.t)}</td>
+                <td className={r.gap < 50 ? 'text-amber-300' : ''}>
                   {fmt(r.gap)}
                 </td>
-                <td className="px-2 py-1 text-right text-stone-400">{fmt(r.dp, 2)}</td>
-                <td className="px-2 py-1 text-right text-stone-400">{fmt(r.grad, 2)}</td>
-                <td className="px-2 py-1 text-right">{fmt(r.step)}</td>
-                <td className="px-2 py-1 text-right text-stone-400">{r.wMacro[2].toFixed(2)}</td>
-                <td className="px-2 py-1 text-right text-stone-400">{r.wMacro[5].toFixed(2)}</td>
-                <td className="px-2 py-1 text-right text-stone-400">{r.wMacro[8].toFixed(2)}</td>
-                <td className="px-2 py-1 text-right text-stone-400">{r.wRidge[1].toFixed(2)}</td>
-                <td className="px-2 py-1 text-right text-stone-400">{r.wRidge[4].toFixed(2)}</td>
+                <td className="text-stone-400">{fmt(r.dp, 2)}</td>
+                <td className="text-stone-400">{fmt(r.grad, 2)}</td>
+                <td>{fmt(r.step)}</td>
+                <td className="text-stone-400">{r.wMacro[2].toFixed(2)}</td>
+                <td className="text-stone-400">{r.wMacro[5].toFixed(2)}</td>
+                <td className="text-stone-400">{r.wMacro[8].toFixed(2)}</td>
+                <td className="text-stone-400">{r.wRidge[1].toFixed(2)}</td>
+                <td className="text-stone-400">{r.wRidge[4].toFixed(2)}</td>
               </tr>
             ))}
             {DATA.bisect.map((b) => (
-              <tr key={`b${b.i}`} className="border-t border-emerald-900/50 bg-emerald-950/20">
-                <td className="px-2 py-1 text-emerald-500">b{b.i}</td>
-                <td className="px-2 py-1 text-right text-emerald-300">{fmt(b.t, 3)}</td>
-                <td className="px-2 py-1 text-right text-emerald-300">{fmt(b.gap, 3)}</td>
-                <td colSpan={8} className="px-2 py-1 text-stone-400">bisection refinement (§16)</td>
+              <tr key={`b${b.i}`} className="border-emerald-900/50! bg-emerald-950/20">
+                <td className="text-left! text-emerald-500">b{b.i}</td>
+                <td className="text-emerald-300">{fmt(b.t, 3)}</td>
+                <td className="text-emerald-300">{fmt(b.gap, 3)}</td>
+                <td colSpan={8} className="text-left! text-stone-400">bisection refinement (§16)</td>
               </tr>
             ))}
           </tbody>

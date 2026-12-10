@@ -41,7 +41,29 @@ export default function FileBrowser({ files }: { files: SourceFileEntry[] }) {
   );
   const [selectedPath, setSelectedPath] = useState<string | null>(defaultFile?.path ?? null);
   const [copied, setCopied] = useState(false);
+  const [renderLines, setRenderLines] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
   const copyTimeoutRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      const id = requestAnimationFrame(() => setRenderLines(true));
+      return () => cancelAnimationFrame(id);
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setRenderLines(true);
+          io.disconnect();
+        }
+      },
+      { rootMargin: '300px 0px', threshold: 0.01 },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -57,9 +79,9 @@ export default function FileBrowser({ files }: { files: SourceFileEntry[] }) {
   );
 
   const lines = useMemo(() => {
-    if (!active) return [];
+    if (!active || !renderLines) return [];
     return active.content.split('\n').map((l) => splitLineComment(l, active.path));
-  }, [active]);
+  }, [active, renderLines]);
 
   const copy = async () => {
     if (!active) return;
@@ -76,7 +98,7 @@ export default function FileBrowser({ files }: { files: SourceFileEntry[] }) {
   };
 
   return (
-    <Card className="gap-0 overflow-hidden border-stone-800 bg-stone-900/30 p-0">
+    <Card ref={rootRef} className="gap-0 overflow-hidden border-stone-800 bg-stone-900/30 p-0">
       <div className="grid lg:grid-cols-[280px_1fr]">
         {/* LEFT — file tree */}
         <div className="border-b border-stone-800 lg:border-b-0 lg:border-r">
@@ -100,7 +122,10 @@ export default function FileBrowser({ files }: { files: SourceFileEntry[] }) {
                   <button
                     key={f.path}
                     type="button"
-                    onClick={() => setSelectedPath(f.path)}
+                  onClick={() => {
+                      setRenderLines(true);
+                      setSelectedPath(f.path);
+                    }}
                     aria-current={isSel ? 'true' : undefined}
                     className={`flex min-h-9 w-full items-center gap-2 border-l-2 px-3 py-2 text-left transition-colors ${
                       isSel
@@ -172,20 +197,22 @@ export default function FileBrowser({ files }: { files: SourceFileEntry[] }) {
           <div className={`max-h-[560px] overflow-auto bg-stone-950 ${THIN_SCROLL}`}>
             {!active ? (
               <p className="p-6 font-mono text-xs text-stone-400">no source selected</p>
+            ) : !renderLines ? (
+              <pre
+                className="w-max min-w-full px-4 py-3 font-mono text-[11px] leading-relaxed text-stone-300"
+                style={{ tabSize: 4 }}
+              >
+                {active.content}
+              </pre>
             ) : (
               <pre
-                className="w-max min-w-full py-3 font-mono text-[11px] leading-relaxed text-stone-300"
+                className="w-max min-w-full py-3 font-mono text-[11px] leading-relaxed text-stone-300 [&>span]:flex [&>span>span:first-child]:sticky [&>span>span:first-child]:left-0 [&>span>span:first-child]:z-10 [&>span>span:first-child]:w-12 [&>span>span:first-child]:shrink-0 [&>span>span:first-child]:select-none [&>span>span:first-child]:border-r [&>span>span:first-child]:border-stone-800/70 [&>span>span:first-child]:bg-stone-950 [&>span>span:first-child]:pr-2 [&>span>span:first-child]:text-right [&>span>span:first-child]:text-stone-400 [&>span>span:last-child]:whitespace-pre [&>span>span:last-child]:pl-3 [&>span>span:last-child]:pr-4"
                 style={{ tabSize: 4 }}
               >
                 {lines.map(([code, comment], i) => (
-                  <span key={i} className="flex">
-                    <span
-                      aria-hidden="true"
-                      className="sticky left-0 z-10 w-12 shrink-0 select-none border-r border-stone-800/70 bg-stone-950 pr-2 text-right text-stone-400"
-                    >
-                      {i + 1}
-                    </span>
-                    <span className="whitespace-pre pl-3 pr-4">
+                  <span key={i}>
+                    <span aria-hidden="true">{i + 1}</span>
+                    <span>
                       {code.length === 0 && !comment ? '\u00A0' : code}
                       {comment !== null && <span className="text-stone-400">{comment}</span>}
                     </span>

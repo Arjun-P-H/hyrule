@@ -264,7 +264,7 @@ export default async function Home() {
       <TerrainConsole />
 
       {/* 4 — worked example */}
-      <section className="border-b border-stone-800/60">
+      <section className="cv-section border-b border-stone-800/60">
         <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6">
           <SectionHeading
             eyebrow="§30 · instrumented march"
@@ -278,7 +278,7 @@ export default async function Home() {
       </section>
 
       {/* 5 — math */}
-      <section id="math" className="scroll-mt-20 border-b border-stone-800/60">
+      <section id="math" className="cv-section scroll-mt-20 border-b border-stone-800/60">
         <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6">
           <SectionHeading
             eyebrow="§4 – §21 · the spec, one card per subsystem"
@@ -316,23 +316,23 @@ export default async function Home() {
             </CardHeader>
             <CardContent className="min-w-0 px-0">
               <div className={`overflow-x-auto ${THIN_SCROLL}`}>
-                <table className="w-full min-w-[560px] border-collapse font-mono text-[11px]">
+                <table className="w-full min-w-[560px] border-collapse font-mono text-[11px] [&_td]:px-3 [&_td]:py-2 [&_th]:px-3 [&_th]:py-2 [&_th]:font-normal">
                   <thead>
-                    <tr className="border-b border-stone-800 text-left text-stone-400">
-                      <th className="px-3 py-2 font-normal">biome</th>
-                      <th className="px-3 py-2 text-right font-normal">L</th>
-                      <th className="px-3 py-2 text-right font-normal">a</th>
-                      <th className="px-3 py-2 text-right font-normal">b</th>
-                      <th className="px-3 py-2 text-right font-normal">T (°C)</th>
-                      <th className="px-3 py-2 text-right font-normal">M</th>
-                      <th className="px-3 py-2 text-right font-normal">E (m)</th>
-                      <th className="px-3 py-2 text-right font-normal">slope</th>
+                    <tr className="border-b border-stone-800 text-left text-stone-400 [&>th:not(:first-child)]:text-right">
+                      <th>biome</th>
+                      <th>L</th>
+                      <th>a</th>
+                      <th>b</th>
+                      <th>T (°C)</th>
+                      <th>M</th>
+                      <th>E (m)</th>
+                      <th>slope</th>
                     </tr>
                   </thead>
-                  <tbody className="text-stone-300">
+                  <tbody className="text-stone-300 [&>tr]:border-b [&>tr]:border-stone-800/60">
                     {biomeRows.map((b) => (
-                      <tr key={b.name} className="border-b border-stone-800/60">
-                        <td className="px-3 py-2">
+                      <tr key={b.name}>
+                        <td>
                           <span className="flex items-center gap-2">
                             <span
                               aria-hidden
@@ -342,23 +342,13 @@ export default async function Home() {
                             {b.name}
                           </span>
                         </td>
-                        <td className="px-3 py-2 text-right text-stone-400">
-                          {b.oklab[0].toFixed(2)}
-                        </td>
-                        <td className="px-3 py-2 text-right text-stone-400">
-                          {b.oklab[1].toFixed(3)}
-                        </td>
-                        <td className="px-3 py-2 text-right text-stone-400">
-                          {b.oklab[2].toFixed(3)}
-                        </td>
-                        <td className="px-3 py-2 text-right text-amber-300">{b.t}</td>
-                        <td className="px-3 py-2 text-right text-amber-300">
-                          {b.m.toFixed(2)}
-                        </td>
-                        <td className="px-3 py-2 text-right text-amber-300">{b.e}</td>
-                        <td className="px-3 py-2 text-right text-amber-300">
-                          {b.slope.toFixed(2)}
-                        </td>
+                        <td className="text-right text-stone-400">{b.oklab[0].toFixed(2)}</td>
+                        <td className="text-right text-stone-400">{b.oklab[1].toFixed(3)}</td>
+                        <td className="text-right text-stone-400">{b.oklab[2].toFixed(3)}</td>
+                        <td className="text-right text-amber-300">{b.t}</td>
+                        <td className="text-right text-amber-300">{b.m.toFixed(2)}</td>
+                        <td className="text-right text-amber-300">{b.e}</td>
+                        <td className="text-right text-amber-300">{b.slope.toFixed(2)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -370,7 +360,7 @@ export default async function Home() {
       </section>
 
       {/* 6 — parameter table */}
-      <section className="border-b border-stone-800/60">
+      <section className="cv-section border-b border-stone-800/60">
         <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6">
           <SectionHeading
             eyebrow="§29 · auditable constants"
@@ -380,15 +370,15 @@ export default async function Home() {
           <div
             className={`mt-8 max-h-[480px] overflow-auto rounded-xl border border-stone-800 bg-stone-950 ${THIN_SCROLL}`}
           >
-            <table className="w-full min-w-[760px] border-collapse text-left">
-              <thead className="sticky top-0 z-10 bg-stone-900 text-xs text-stone-400">
+            <table className="w-full min-w-[760px] border-collapse text-left [&_td]:px-3 [&_td]:py-2">
+              <thead className="sticky top-0 z-10 bg-stone-900 text-xs text-stone-400 [&_th]:px-3 [&_th]:py-2.5 [&_th]:font-normal">
                 <tr>
-                  <th className="px-3 py-2.5 font-normal">symbol</th>
-                  <th className="px-3 py-2.5 font-normal">name</th>
-                  <th className="px-3 py-2.5 font-normal">value</th>
-                  <th className="px-3 py-2.5 font-normal">cpu</th>
-                  <th className="px-3 py-2.5 font-normal">gpu</th>
-                  <th className="px-3 py-2.5 font-normal">spec</th>
+                  <th>symbol</th>
+                  <th>name</th>
+                  <th>value</th>
+                  <th>cpu</th>
+                  <th>gpu</th>
+                  <th>spec</th>
                 </tr>
               </thead>
               <tbody>
@@ -397,7 +387,7 @@ export default async function Home() {
                     <tr className="bg-stone-900/60">
                       <td
                         colSpan={6}
-                        className="border-y border-stone-800 px-3 py-1.5 font-mono text-[10px] uppercase tracking-wider text-emerald-500"
+                        className="border-y border-stone-800 py-1.5 font-mono text-[10px] uppercase tracking-wider text-emerald-500"
                       >
                         {group}
                       </td>
@@ -407,20 +397,20 @@ export default async function Home() {
                         key={`${group}-${r.symbol}-${r.name}`}
                         className="border-b border-stone-800/50 hover:bg-stone-900/30"
                       >
-                        <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-emerald-300">
+                        <td className="whitespace-nowrap font-mono text-xs text-emerald-300">
                           {r.symbol}
                         </td>
-                        <td className="px-3 py-2 text-xs text-stone-300">{r.name}</td>
-                        <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-amber-300">
+                        <td className="text-xs text-stone-300">{r.name}</td>
+                        <td className="whitespace-nowrap font-mono text-xs text-amber-300">
                           {r.value}
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2 font-mono text-[11px] text-stone-400">
+                        <td className="whitespace-nowrap font-mono text-[11px] text-stone-400">
                           {r.cpu}
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2 font-mono text-[11px] text-stone-400">
+                        <td className="whitespace-nowrap font-mono text-[11px] text-stone-400">
                           {r.gpu}
                         </td>
-                        <td className="px-3 py-2">
+                        <td>
                           <Badge
                             variant="outline"
                             className="border-stone-700 bg-transparent font-mono text-[10px] text-stone-400"
@@ -439,7 +429,7 @@ export default async function Home() {
       </section>
 
       {/* 7 — parity + WebGL2 architecture */}
-      <section id="parity" className="scroll-mt-20 border-b border-stone-800/60">
+      <section id="parity" className="cv-section scroll-mt-20 border-b border-stone-800/60">
         <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6">
           <SectionHeading
             eyebrow="§27 · §31 · mathematical invariance"
@@ -535,7 +525,7 @@ export default async function Home() {
       </section>
 
       {/* 8 — files */}
-      <section id="files" className="scroll-mt-20">
+      <section id="files" className="cv-section scroll-mt-20">
         <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6">
           <SectionHeading
             eyebrow="§34 · deliverable"
@@ -550,7 +540,7 @@ export default async function Home() {
       </main>
 
       {/* 9 — footer */}
-      <footer className="mt-auto border-t border-stone-800 bg-stone-950">
+      <footer className="cv-section mt-auto border-t border-stone-800 bg-stone-950">
         <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-6 font-mono text-[10px] leading-relaxed text-stone-400 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <span>
             W(x,y) Continuous World Engine — WebGL2 Browser Engine
