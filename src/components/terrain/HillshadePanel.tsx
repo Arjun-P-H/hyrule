@@ -10,11 +10,8 @@
 
 import { useEffect, useRef } from 'react';
 import { DEFAULT_SEED } from '@/lib/constants';
-import {
-  HILLSHADE_SIZE,
-  sampleHillshadeRow,
-  shadeHillshadeGrid,
-} from '@/components/terrain/hillshadeCompute';
+
+const HILLSHADE_SIZE = 200;
 
 function drawOverlay(ctx: CanvasRenderingContext2D, size: number) {
   ctx.strokeStyle = 'rgba(255,255,255,0.9)';
@@ -44,6 +41,10 @@ export default function HillshadePanel({
   const workerRef = useRef<Worker | null>(null);
   const reqIdRef = useRef(0);
   const renderedOnceRef = useRef(false);
+  const seedRef = useRef(seed);
+  const fallbackRunRef = useRef<(() => void) | null>(null);
+
+  seedRef.current = seed;
 
   useEffect(() => {
     const canvas = ref.current;
@@ -64,6 +65,15 @@ export default function HillshadePanel({
         ctx.putImageData(new ImageData(pixels, HILLSHADE_SIZE, HILLSHADE_SIZE), 0, 0);
         drawOverlay(ctx, HILLSHADE_SIZE);
       };
+      const handleWorkerFailure = () => {
+        worker?.terminate();
+        if (workerRef.current === worker) {
+          workerRef.current = null;
+        }
+        fallbackRunRef.current?.();
+      };
+      worker.onerror = handleWorkerFailure;
+      worker.onmessageerror = handleWorkerFailure;
       workerRef.current = worker;
     } catch {
       workerRef.current = null;
@@ -86,6 +96,47 @@ export default function HillshadePanel({
     let rafId = 0;
     let delayId: number | null = null;
 
+    const runMainThreadFallback = (reqId: number, currentSeed: number) => {
+      void import('@/components/terrain/hillshadeCompute').then(
+        ({ sampleHillshadeRow, shadeHillshadeGrid }) => {
+          if (cancelled || reqId !== reqIdRef.current) return;
+          // Main-thread fallback with strict < 6ms per-frame slice budget
+          const data = new Float32Array(HILLSHADE_SIZE * HILLSHADE_SIZE);
+          let row = 0;
+          const sample = () => {
+            if (cancelled || reqId !== reqIdRef.current) return;
+            const sliceStart = performance.now();
+            while (row < HILLSHADE_SIZE) {
+              sampleHillshadeRow(data, row, currentSeed);
+              row++;
+              if (performance.now() - sliceStart >= 6) break;
+            }
+            if (row >= HILLSHADE_SIZE) {
+              const img = ctx.createImageData(HILLSHADE_SIZE, HILLSHADE_SIZE);
+              shadeHillshadeGrid(data, img.data);
+              ctx.putImageData(img, 0, 0);
+              drawOverlay(ctx, HILLSHADE_SIZE);
+              return;
+            }
+            rafId = requestAnimationFrame(sample);
+          };
+          rafId = requestAnimationFrame(sample);
+        },
+      ).catch(() => {
+        /* fallback module load failed — ignore */
+      });
+    };
+
+    fallbackRunRef.current = () => {
+      if (cancelled) return;
+      if (delayId !== null) {
+        window.clearTimeout(delayId);
+        delayId = null;
+      }
+      const reqId = ++reqIdRef.current;
+      runMainThreadFallback(reqId, seedRef.current);
+    };
+
     const run = () => {
       if (cancelled) return;
       const reqId = ++reqIdRef.current;
@@ -94,28 +145,7 @@ export default function HillshadePanel({
         worker.postMessage({ id: reqId, seed });
         return;
       }
-
-      // Main-thread fallback with strict < 6ms per-frame slice budget
-      const data = new Float32Array(HILLSHADE_SIZE * HILLSHADE_SIZE);
-      let row = 0;
-      const sample = () => {
-        if (cancelled || reqId !== reqIdRef.current) return;
-        const sliceStart = performance.now();
-        while (row < HILLSHADE_SIZE) {
-          sampleHillshadeRow(data, row, seed);
-          row++;
-          if (performance.now() - sliceStart >= 6) break;
-        }
-        if (row >= HILLSHADE_SIZE) {
-          const img = ctx.createImageData(HILLSHADE_SIZE, HILLSHADE_SIZE);
-          shadeHillshadeGrid(data, img.data);
-          ctx.putImageData(img, 0, 0);
-          drawOverlay(ctx, HILLSHADE_SIZE);
-          return;
-        }
-        rafId = requestAnimationFrame(sample);
-      };
-      rafId = requestAnimationFrame(sample);
+      runMainThreadFallback(reqId, seed);
     };
 
     if (!renderedOnceRef.current) {
@@ -127,6 +157,7 @@ export default function HillshadePanel({
 
     return () => {
       cancelled = true;
+      fallbackRunRef.current = null;
       if (delayId !== null) window.clearTimeout(delayId);
       cancelAnimationFrame(rafId);
     };
