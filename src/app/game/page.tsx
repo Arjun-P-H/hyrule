@@ -1,9 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import { Fragment, useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import {
-  Dices,
   Compass,
   Maximize2,
   Minimize2,
@@ -15,18 +14,29 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import {
-  useTerrainEngine,
-  type PresetId,
-} from '@/lib/engine/useTerrainEngine';
+import { SeedControl } from '@/components/terrain/SeedControl';
+import { PresetSelector } from '@/components/terrain/PresetSelector';
+import { useTerrainEngine } from '@/lib/engine/useTerrainEngine';
 import { useSeedState } from '@/lib/engine/useSeedState';
 import {
-  DEFAULT_SEED,
   CAMERA,
-  QUALITY_PRESETS,
+  CONTROLS_LEGEND,
+  DEFAULT_SEED,
+  type PresetId,
 } from '@/lib/constants';
+
+const SPEED_OPTIONS = [1, 2, 3] as const;
+const FOV_OPTIONS = [
+  { deg: 60, label: '60°' },
+  { deg: 75, label: '75°' },
+  { deg: 90, label: '90°' },
+] as const;
+const SENSITIVITY_OPTIONS = [
+  { val: 0.0012, label: 'Low' },
+  { val: 0.0022, label: 'Med' },
+  { val: 0.0038, label: 'High' },
+] as const;
 
 export default function GamePage() {
   const { seed, seedText, onSeedChange, randomizeSeed } = useSeedState(DEFAULT_SEED);
@@ -57,9 +67,9 @@ export default function GamePage() {
 
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {});
+      document.documentElement.requestFullscreen().catch(() => {});
     } else {
-      document.exitFullscreen().then(() => setIsFullscreen(false)).catch(() => {});
+      document.exitFullscreen().catch(() => {});
     }
   };
 
@@ -74,89 +84,73 @@ export default function GamePage() {
   return (
     <TooltipProvider>
       <main className="relative h-screen w-screen overflow-hidden bg-black select-none font-sans">
+        <h1 className="sr-only">W(x, y) Interactive WebGL2 Terrain Engine</h1>
         {/* Fullscreen Canvas */}
         <canvas
           ref={canvasRef}
-          className="absolute inset-0 h-full w-full block cursor-crosshair touch-none"
+          className="absolute inset-0 block h-full w-full cursor-crosshair touch-none focus:outline-none"
           tabIndex={0}
+          role="img"
+          aria-label="Fullscreen interactive procedural terrain raymarcher — click to lock mouse, WASD to move, F to toggle walk mode"
         />
 
-        {/* Top Left Navigation & HUD */}
-        <div className="absolute top-4 left-4 z-20 flex flex-col gap-2 pointer-events-auto">
+        {/* Top Navigation, HUD & Quick Controls */}
+        <div className="pointer-events-none absolute inset-x-4 top-4 z-20 flex flex-wrap items-start justify-between gap-2">
+          <div className="pointer-events-auto flex flex-col gap-2">
           <div className="flex items-center gap-2">
-            <Link href="/" passHref>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8 border-stone-800 bg-stone-950/80 backdrop-blur text-stone-300 hover:text-white hover:bg-stone-900 font-mono text-xs"
-              >
-                <ArrowLeft className="mr-1.5 size-3.5" /> Spec Console
-              </Button>
+            <Link
+              href="/"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-stone-800 bg-stone-950/80 px-3 font-mono text-xs font-medium text-stone-300 backdrop-blur transition-all hover:bg-stone-900 hover:text-white"
+            >
+              <ArrowLeft className="size-3.5" /> Spec Console
             </Link>
-            <span className="flex h-8 items-center px-2.5 rounded-md bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-mono text-xs font-semibold">
-              <Sparkles className="mr-1.5 size-3.5" /> 120-240 FPS WebGL2 Engine
+            <span className="flex h-8 items-center rounded-md border border-emerald-500/40 bg-emerald-950/85 px-2.5 font-mono text-xs font-semibold text-emerald-300 backdrop-blur">
+              <Sparkles className="mr-1.5 size-3.5" /> WebGL2 Terrain Engine
             </span>
           </div>
 
           {showHud && stats && (
-            <div className="flex flex-col gap-1.5 p-3 rounded-lg border border-stone-800/80 bg-stone-950/85 backdrop-blur-md font-mono text-xs text-stone-200 shadow-2xl min-w-[280px]">
+            <div className="flex min-w-[280px] flex-col gap-1.5 rounded-lg border border-stone-800/80 bg-stone-950/85 p-3 font-mono text-xs text-stone-200 shadow-2xl backdrop-blur-md">
               <div className="flex items-center justify-between border-b border-stone-800 pb-1.5">
-                <span className="text-emerald-400 font-bold text-sm">
-                  {stats.fps} <span className="text-[10px] text-stone-400 font-normal">FPS</span>
+                <span className="text-sm font-bold text-emerald-400">
+                  {stats.fps} <span className="text-[10px] font-normal text-stone-400">FPS</span>
                 </span>
-                <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-stone-800 text-stone-300">
+                <span className="rounded bg-stone-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-stone-300">
                   {preset} quality
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px] pt-0.5">
+              <div className="grid grid-cols-2 gap-x-2 gap-y-1 pt-0.5 text-[11px]">
                 <span className="text-stone-400">Mode:</span>
-                <span className="text-amber-300 font-semibold text-right uppercase">
+                <span className="text-right font-semibold uppercase text-amber-300">
                   {stats.mode} {stats.mode === 'walk' && (stats.grounded ? '(ground)' : '(air)')}
                 </span>
                 <span className="text-stone-400">Pos (X,Y,Z):</span>
-                <span className="text-stone-200 text-right">
+                <span className="text-right text-stone-200">
                   {stats.x.toFixed(1)}, {stats.y.toFixed(1)}, {stats.z.toFixed(1)}
                 </span>
                 <span className="text-stone-400">Chunk Origin:</span>
-                <span className="text-stone-400 text-right">
+                <span className="text-right text-stone-400">
                   [{stats.originX}, {stats.originZ}]
                 </span>
                 <span className="text-stone-400">Resolution:</span>
-                <span className="text-stone-300 text-right">{stats.resPct}% native</span>
+                <span className="text-right text-stone-300">{stats.resPct}% native</span>
               </div>
             </div>
           )}
         </div>
 
-        {/* Top Right Quick Controls */}
-        <div className="absolute top-4 right-4 z-20 flex items-center gap-2 pointer-events-auto">
-          {/* Preset Buttons */}
-          <div className="flex bg-stone-950/80 backdrop-blur-md border border-stone-800 rounded-md p-0.5">
-            {QUALITY_PRESETS.map((p) => {
-              const active = preset === p.id;
-              return (
-                <button
-                  key={p.id}
-                  onClick={() => setPreset(p.id)}
-                  className={`px-2.5 py-1 text-xs font-mono rounded transition-colors ${
-                    active
-                      ? 'bg-emerald-500 text-black font-bold'
-                      : 'text-stone-400 hover:text-stone-200'
-                  }`}
-                >
-                  {p.label.toUpperCase()}
-                </button>
-              );
-            })}
-          </div>
+          {/* Top Right Quick Controls */}
+          <div className="pointer-events-auto flex flex-wrap items-center gap-2">
+          <PresetSelector preset={preset} onChange={setPreset} variant="compact" />
 
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
+                type="button"
                 variant="outline"
                 size="sm"
                 onClick={toggleMode}
-                className="h-8 border-stone-800 bg-stone-950/80 backdrop-blur text-stone-300 hover:bg-stone-900 hover:text-emerald-400 font-mono text-xs px-2.5 flex items-center gap-1.5"
+                className="flex h-8 items-center gap-1.5 border-stone-800 bg-stone-950/80 px-2.5 font-mono text-xs text-stone-300 backdrop-blur hover:bg-stone-900 hover:text-emerald-400"
               >
                 {stats?.mode === 'walk' ? (
                   <>
@@ -171,7 +165,7 @@ export default function GamePage() {
                 )}
               </Button>
             </TooltipTrigger>
-            <TooltipContent className="bg-stone-900 border-stone-700 font-mono text-xs">
+            <TooltipContent className="border-stone-700 bg-stone-900 font-mono text-xs">
               Toggle Walk / Flight Mode (F)
             </TooltipContent>
           </Tooltip>
@@ -179,15 +173,17 @@ export default function GamePage() {
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
+                type="button"
                 variant="outline"
                 size="icon"
                 onClick={respawn}
-                className="h-8 w-8 border-stone-800 bg-stone-950/80 backdrop-blur text-stone-300 hover:bg-stone-900 hover:text-emerald-400"
+                aria-label="Respawn at spawn point"
+                className="h-8 w-8 border-stone-800 bg-stone-950/80 text-stone-300 backdrop-blur hover:bg-stone-900 hover:text-emerald-400"
               >
                 <RotateCcw className="size-3.5" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent className="bg-stone-900 border-stone-700 font-mono text-xs">
+            <TooltipContent className="border-stone-700 bg-stone-900 font-mono text-xs">
               Respawn at Spawn Point (R)
             </TooltipContent>
           </Tooltip>
@@ -195,79 +191,86 @@ export default function GamePage() {
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
+                type="button"
                 variant="outline"
                 size="icon"
                 onClick={() => setShowSettings((v) => !v)}
-                className="h-8 w-8 border-stone-800 bg-stone-950/80 backdrop-blur text-stone-300 hover:bg-stone-900"
+                aria-label="Engine settings"
+                aria-expanded={showSettings}
+                className="h-8 w-8 border-stone-800 bg-stone-950/80 text-stone-300 backdrop-blur hover:bg-stone-900"
               >
                 <Sliders className="size-4" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent className="bg-stone-900 border-stone-700 font-mono text-xs">
-              World Settings & Seed
+            <TooltipContent className="border-stone-700 bg-stone-900 font-mono text-xs">
+              World Settings &amp; Seed
             </TooltipContent>
           </Tooltip>
 
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
+                type="button"
                 variant="outline"
                 size="icon"
                 onClick={toggleFullscreen}
-                className="h-8 w-8 border-stone-800 bg-stone-950/80 backdrop-blur text-stone-300 hover:bg-stone-900"
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                className="h-8 w-8 border-stone-800 bg-stone-950/80 text-stone-300 backdrop-blur hover:bg-stone-900"
               >
                 {isFullscreen ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
               </Button>
             </TooltipTrigger>
-            <TooltipContent className="bg-stone-900 border-stone-700 font-mono text-xs">
-              Toggle Fullscreen (F11)
+            <TooltipContent className="border-stone-700 bg-stone-900 font-mono text-xs">
+              Toggle Fullscreen
             </TooltipContent>
           </Tooltip>
+          </div>
         </div>
 
         {/* Settings Modal Popover */}
         {showSettings && (
-          <div className="absolute top-16 right-4 z-30 w-80 rounded-lg border border-stone-800 bg-stone-950/95 backdrop-blur-md p-4 text-stone-200 shadow-2xl font-mono text-xs flex flex-col gap-3 pointer-events-auto">
+          <div className="pointer-events-auto absolute right-4 top-16 z-30 flex w-80 flex-col gap-3 rounded-lg border border-stone-800 bg-stone-950/95 p-4 font-mono text-xs text-stone-200 shadow-2xl backdrop-blur-md">
             <div className="flex items-center justify-between border-b border-stone-800 pb-2">
-              <span className="font-semibold text-stone-100 uppercase tracking-wider">Engine Settings</span>
+              <span className="font-semibold uppercase tracking-wider text-stone-100">
+                Engine Settings
+              </span>
               <button
+                type="button"
                 onClick={() => setShowSettings(false)}
-                className="text-stone-500 hover:text-stone-200 text-sm"
+                aria-label="Close settings"
+                className="text-sm text-stone-400 hover:text-stone-200"
               >
                 ✕
               </button>
             </div>
 
             <div className="flex flex-col gap-1.5">
-              <span className="text-stone-400 text-[11px]">Terrain Seed (uint32)</span>
-              <div className="flex gap-2">
-                <Input
-                  type="number"
-                  value={seedText}
-                  onChange={(e) => onSeedChange(e.target.value)}
-                  className="h-8 border-stone-800 bg-stone-900 font-mono text-xs text-stone-200"
-                />
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={randomizeSeed}
-                  className="h-8 w-8 border-stone-800 bg-stone-900 hover:bg-stone-800 text-stone-300 shrink-0"
-                >
-                  <Dices className="size-3.5" />
-                </Button>
-              </div>
+              <label htmlFor="game-seed-input" className="text-[11px] text-stone-400">
+                Terrain Seed (uint32)
+              </label>
+              <SeedControl
+                id="game-seed-input"
+                seedText={seedText}
+                onSeedChange={onSeedChange}
+                onRandomize={randomizeSeed}
+                size="sm"
+                inputClassName="border-stone-800 bg-stone-900"
+                buttonClassName="border-stone-800 bg-stone-900"
+              />
             </div>
 
-            <div className="flex items-center justify-between pt-1 border-t border-stone-800/80">
-              <span className="text-stone-400 text-[11px]">Flight Speed</span>
+            <div className="flex items-center justify-between border-t border-stone-800/80 pt-1">
+              <span className="text-[11px] text-stone-400">Flight Speed</span>
               <div className="flex gap-1">
-                {[1, 2, 3].map((mult) => (
+                {SPEED_OPTIONS.map((mult) => (
                   <button
                     key={mult}
+                    type="button"
                     onClick={() => setSpeedMultiplier(mult)}
-                    className={`px-2 py-0.5 rounded text-[11px] font-mono border transition-colors ${
+                    aria-pressed={speedMultiplier === mult}
+                    className={`rounded border px-2 py-0.5 font-mono text-[11px] transition-colors ${
                       speedMultiplier === mult
-                        ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300 font-bold'
+                        ? 'border-emerald-500 bg-emerald-500/20 font-bold text-emerald-300'
                         : 'border-stone-800 bg-stone-900 text-stone-400 hover:text-stone-200'
                     }`}
                   >
@@ -277,20 +280,18 @@ export default function GamePage() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between pt-1 border-t border-stone-800/80">
-              <span className="text-stone-400 text-[11px]">Field of View</span>
+            <div className="flex items-center justify-between border-t border-stone-800/80 pt-1">
+              <span className="text-[11px] text-stone-400">Field of View</span>
               <div className="flex gap-1">
-                {[
-                  { deg: 60, label: '60°' },
-                  { deg: 75, label: '75°' },
-                  { deg: 90, label: '90°' },
-                ].map((opt) => (
+                {FOV_OPTIONS.map((opt) => (
                   <button
                     key={opt.deg}
+                    type="button"
                     onClick={() => setFov(opt.deg)}
-                    className={`px-2 py-0.5 rounded text-[11px] font-mono border transition-colors ${
+                    aria-pressed={fov === opt.deg}
+                    className={`rounded border px-2 py-0.5 font-mono text-[11px] transition-colors ${
                       fov === opt.deg
-                        ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300 font-bold'
+                        ? 'border-emerald-500 bg-emerald-500/20 font-bold text-emerald-300'
                         : 'border-stone-800 bg-stone-900 text-stone-400 hover:text-stone-200'
                     }`}
                   >
@@ -300,20 +301,18 @@ export default function GamePage() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between pt-1 border-t border-stone-800/80">
-              <span className="text-stone-400 text-[11px]">Mouse Look</span>
+            <div className="flex items-center justify-between border-t border-stone-800/80 pt-1">
+              <span className="text-[11px] text-stone-400">Mouse Look</span>
               <div className="flex gap-1">
-                {[
-                  { val: 0.0012, label: 'Low' },
-                  { val: 0.0022, label: 'Med' },
-                  { val: 0.0038, label: 'High' },
-                ].map((opt) => (
+                {SENSITIVITY_OPTIONS.map((opt) => (
                   <button
                     key={opt.label}
+                    type="button"
                     onClick={() => setSensitivity(opt.val)}
-                    className={`px-2 py-0.5 rounded text-[11px] font-mono border transition-colors ${
+                    aria-pressed={sensitivity === opt.val}
+                    className={`rounded border px-2 py-0.5 font-mono text-[11px] transition-colors ${
                       sensitivity === opt.val
-                        ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300 font-bold'
+                        ? 'border-emerald-500 bg-emerald-500/20 font-bold text-emerald-300'
                         : 'border-stone-800 bg-stone-900 text-stone-400 hover:text-stone-200'
                     }`}
                   >
@@ -323,25 +322,27 @@ export default function GamePage() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between pt-1 border-t border-stone-800/80">
-              <span className="text-stone-400 text-[11px]">Control Mode</span>
+            <div className="flex items-center justify-between border-t border-stone-800/80 pt-1">
+              <span className="text-[11px] text-stone-400">Control Mode</span>
               <Button
+                type="button"
                 variant="outline"
                 size="sm"
                 onClick={toggleMode}
-                className="h-6 px-2 text-[10px] border-stone-800 bg-stone-900 font-mono text-stone-200 uppercase"
+                className="h-6 border-stone-800 bg-stone-900 px-2 font-mono text-[10px] uppercase text-stone-200"
               >
                 {stats?.mode ?? 'fly'} (F)
               </Button>
             </div>
 
-            <div className="flex items-center justify-between pt-1 border-t border-stone-800/80">
-              <span className="text-stone-400 text-[11px]">HUD Overlay</span>
+            <div className="flex items-center justify-between border-t border-stone-800/80 pt-1">
+              <span className="text-[11px] text-stone-400">HUD Overlay</span>
               <Button
+                type="button"
                 variant="outline"
                 size="sm"
                 onClick={() => setShowHud((v) => !v)}
-                className="h-6 px-2 text-[10px] border-stone-800 bg-stone-900"
+                className="h-6 border-stone-800 bg-stone-900 px-2 text-[10px]"
               >
                 {showHud ? 'Visible (H)' : 'Hidden (H)'}
               </Button>
@@ -350,21 +351,18 @@ export default function GamePage() {
         )}
 
         {/* Bottom Center Controls Banner */}
-        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
-          <div className="flex items-center gap-3 px-4 py-2 rounded-full border border-stone-800/80 bg-stone-950/80 backdrop-blur-md font-mono text-[11px] text-stone-300 shadow-xl">
-            <span><strong className="text-emerald-400">WASD</strong> Move</span>
-            <span className="text-stone-700">•</span>
-            <span><strong className="text-emerald-400">Shift</strong> Sprint</span>
-            <span className="text-stone-700">•</span>
-            <span><strong className="text-emerald-400">Space</strong> Jump / Up</span>
-            <span className="text-stone-700">•</span>
-            <span><strong className="text-emerald-400">C</strong> Descend</span>
-            <span className="text-stone-700">•</span>
-            <span><strong className="text-emerald-400">F</strong> Walk / Fly</span>
-            <span className="text-stone-700">•</span>
-            <span><strong className="text-emerald-400">R</strong> Respawn</span>
-            <span className="text-stone-700">•</span>
-            <span className="text-amber-300">
+        <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 -translate-x-1/2">
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-2xl border border-stone-800/80 bg-stone-950/80 px-4 py-2 font-mono text-[11px] text-stone-300 shadow-xl backdrop-blur-md sm:rounded-full">
+            {CONTROLS_LEGEND.map((item, idx) => (
+              <Fragment key={item.key}>
+                {idx > 0 && <span className="text-stone-600" aria-hidden="true">•</span>}
+                <span className="whitespace-nowrap">
+                  <strong className="text-emerald-400">{item.key}</strong> {item.action}
+                </span>
+              </Fragment>
+            ))}
+            <span className="text-stone-600" aria-hidden="true">•</span>
+            <span className="whitespace-nowrap text-amber-300">
               {isPointerLocked ? 'Mouse Locked (Esc to free)' : 'Click to Lock Mouse'}
             </span>
           </div>
@@ -372,8 +370,8 @@ export default function GamePage() {
 
         {/* Pointer lock hint on canvas initial click */}
         {!isPointerLocked && (
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-10 pointer-events-none opacity-80 transition-opacity">
-            <div className="px-5 py-2.5 rounded-xl border border-stone-700 bg-stone-950/90 backdrop-blur-md text-stone-300 font-mono text-xs flex items-center gap-2.5 shadow-2xl animate-pulse">
+          <div className="pointer-events-none absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 opacity-80 transition-opacity">
+            <div className="flex animate-pulse items-center gap-2.5 rounded-xl border border-stone-700 bg-stone-950/90 px-5 py-2.5 font-mono text-xs text-stone-300 shadow-2xl backdrop-blur-md">
               <Move className="size-4 text-emerald-400" />
               <span>Click anywhere to lock mouse and look around</span>
             </div>
@@ -381,10 +379,13 @@ export default function GamePage() {
         )}
 
         {error && (
-          <div className="absolute inset-0 z-50 flex items-center justify-center bg-stone-950/90 p-6">
-            <div className="p-6 rounded-xl border border-red-900 bg-red-950/40 max-w-md text-center">
-              <h3 className="text-red-400 font-bold mb-2">WebGL Engine Error</h3>
-              <p className="text-xs font-mono text-stone-300">{error}</p>
+          <div
+            role="alert"
+            className="absolute inset-0 z-50 flex items-center justify-center bg-stone-950/90 p-6"
+          >
+            <div className="max-w-md rounded-xl border border-red-900 bg-red-950/40 p-6 text-center">
+              <h2 className="mb-2 font-bold text-red-400">WebGL Engine Error</h2>
+              <p className="font-mono text-xs text-stone-300">{error}</p>
             </div>
           </div>
         )}

@@ -1,18 +1,19 @@
 'use client';
 
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { TERRAIN_FS, TERRAIN_VS } from '@/components/terrain/demoShader';
 import { elevation, updatePlayer, type PlayerState } from '@/lib/terrainMath';
 import {
+  CAMERA,
   CHUNK_SIZE,
   DEFAULT_SEED,
-  SPAWN,
-  CAMERA,
   PLAYER,
-  QUALITY_PRESETS,
+  PRESET_BY_ID,
+  SPAWN,
+  type PresetId,
 } from '@/lib/constants';
+import { initTerrainGL, type TerrainGLResources } from '@/lib/engine/webglProgram';
+import { bindTerrainInput } from '@/lib/engine/inputController';
 
-export type PresetId = 'low' | 'med' | 'high';
 export type CamMode = 'walk' | 'fly';
 
 export type EngineStats = {
@@ -46,19 +47,11 @@ export type TerrainEngineOptions = {
   enablePointerLock?: boolean;
   running?: boolean;
   onPointerLockChange?: (locked: boolean) => void;
+  onToggleHud?: () => void;
 };
 
-function compileShader(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader {
-  const sh = gl.createShader(type);
-  if (!sh) throw new Error('Failed to create WebGL shader handle');
-  gl.shaderSource(sh, src);
-  gl.compileShader(sh);
-  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-    const info = gl.getShaderInfoLog(sh);
-    gl.deleteShader(sh);
-    throw new Error(info ?? 'Shader compile failed');
-  }
-  return sh;
+function createPlayerState(x: number, y: number, z: number): PlayerState {
+  return { x, y, z, vx: 0, vy: 0, vz: 0, grounded: false };
 }
 
 export function useTerrainEngine({
@@ -72,7 +65,7 @@ export function useTerrainEngine({
   running = true,
   onPointerLockChange,
   onToggleHud,
-}: TerrainEngineOptions & { onToggleHud?: () => void }) {
+}: TerrainEngineOptions) {
   const [stats, setStats] = useState<EngineStats | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -87,6 +80,8 @@ export function useTerrainEngine({
 
   const respawnTriggerRef = useRef<(() => void) | null>(null);
   const modeToggleRef = useRef<(() => void) | null>(null);
+  const applySizeRef = useRef<(() => void) | null>(null);
+  const syncLoopRef = useRef<(() => void) | null>(null);
 
   seedRef.current = seed;
   presetRef.current = preset;
@@ -102,116 +97,48 @@ export function useTerrainEngine({
     if (!canvas) return;
 
     let raf = 0;
+    let loopActive = false;
+    let contextLost = false;
     let ro: ResizeObserver | null = null;
+    let resources: TerrainGLResources | null = null;
+    let fence: WebGLSync | null = null;
+    let unbindInput: (() => void) | null = null;
     const keys = new Set<string>();
 
-    let gl: WebGL2RenderingContext | null = null;
-    let vs: WebGLShader | null = null;
-    let fs: WebGLShader | null = null;
-    let prog: WebGLProgram | null = null;
-    let fence: WebGLSync | null = null;
+    const stopLoop = () => {
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+      loopActive = false;
+    };
 
     try {
-      gl = canvas.getContext('webgl2', {
-        antialias: false,
-        alpha: false,
-        depth: false,
-        stencil: false,
-        preserveDrawingBuffer: false,
-        powerPreference: 'high-performance',
-      });
-      if (!gl) throw new Error('WebGL2 is unavailable in this environment');
+      resources = initTerrainGL(canvas);
+      const auto = { scale: resources.software ? 0.25 : 1.0, at: 0 };
 
-      let software = false;
-      try {
-        const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-        const renderer = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
-        software = /swiftshader|software|llvmpipe|basic/i.test(renderer);
-      } catch {
-        /* renderer info unavailable — assume hardware */
-      }
-
-      const auto = { scale: software ? 0.25 : 1.0, at: 0 };
-
-      vs = compileShader(gl, gl.VERTEX_SHADER, TERRAIN_VS);
-      fs = compileShader(gl, gl.FRAGMENT_SHADER, TERRAIN_FS);
-      prog = gl.createProgram();
-      if (!prog) throw new Error('Failed to create WebGL program');
-
-      gl.attachShader(prog, vs);
-      gl.attachShader(prog, fs);
-      gl.linkProgram(prog);
-      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-        throw new Error(gl.getProgramInfoLog(prog) ?? 'Program link failed');
-      }
-      gl.useProgram(prog);
-
-      const U = (n: string) => gl!.getUniformLocation(prog!, n);
-      const u = {
-        res: U('u_res'),
-        time: U('u_time'),
-        cam: U('u_cam_pos'),
-        origin: U('u_chunk_origin'),
-        basis: U('u_basis'),
-        tan: U('u_tan_half'),
-        seed: U('u_seed'),
-        march: U('u_march_steps'),
-        shadow: U('u_shadow_steps'),
-        foot: U('u_footprint'),
-      };
-
+      const initialGround = elevation(SPAWN.x, SPAWN.z, seedRef.current, 0);
       const cam: CamState = {
         yaw: SPAWN.yaw,
         pitch: SPAWN.pitch,
         mode: 'fly',
-        fly: { x: SPAWN.x, y: 0, z: SPAWN.z },
+        fly: { x: SPAWN.x, y: initialGround + 30, z: SPAWN.z },
         flyVel: { x: 0, y: 0, z: 0 },
-        player: {
-          x: SPAWN.x,
-          y: 0,
-          z: SPAWN.z,
-          vx: 0,
-          vy: 0,
-          vz: 0,
-          grounded: false,
-        },
+        player: createPlayerState(SPAWN.x, initialGround + PLAYER.height + PLAYER.groundBias, SPAWN.z),
       };
 
-      cam.fly.y = elevation(SPAWN.x, SPAWN.z, seedRef.current, 0) + 30;
-      cam.player.y = cam.fly.y;
-
       const doRespawn = () => {
-        const s = seedRef.current;
-        const ground = elevation(SPAWN.x, SPAWN.z, s, 0);
-        const spawnY = ground + 30;
+        const ground = elevation(SPAWN.x, SPAWN.z, seedRef.current, 0);
         cam.yaw = SPAWN.yaw;
         cam.pitch = SPAWN.pitch;
-        cam.fly = { x: SPAWN.x, y: spawnY, z: SPAWN.z };
+        cam.fly = { x: SPAWN.x, y: ground + 30, z: SPAWN.z };
         cam.flyVel = { x: 0, y: 0, z: 0 };
-        cam.player = {
-          x: SPAWN.x,
-          y: ground + 1.8,
-          z: SPAWN.z,
-          vx: 0,
-          vy: 0,
-          vz: 0,
-          grounded: false,
-        };
+        cam.player = createPlayerState(SPAWN.x, ground + PLAYER.height + PLAYER.groundBias, SPAWN.z);
       };
       respawnTriggerRef.current = doRespawn;
 
       const doToggleMode = () => {
         if (cam.mode === 'fly') {
           cam.mode = 'walk';
-          cam.player = {
-            x: cam.fly.x,
-            y: cam.fly.y,
-            z: cam.fly.z,
-            vx: 0,
-            vy: 0,
-            vz: 0,
-            grounded: false,
-          };
+          cam.player = createPlayerState(cam.fly.x, cam.fly.y, cam.fly.z);
         } else {
           cam.mode = 'fly';
           cam.fly = { x: cam.player.x, y: cam.player.y, z: cam.player.z };
@@ -220,107 +147,25 @@ export function useTerrainEngine({
       };
       modeToggleRef.current = doToggleMode;
 
-      const onKey = (e: KeyboardEvent, down: boolean) => {
-        if ((e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'TEXTAREA') {
-          return;
-        }
-
-        if (e.code === 'KeyF' && down) {
-          doToggleMode();
-          return;
-        }
-
-        if (e.code === 'KeyR' && down && !e.metaKey && !e.ctrlKey) {
-          doRespawn();
-          return;
-        }
-
-        if (e.code === 'KeyH' && down && !e.metaKey && !e.ctrlKey) {
-          hudToggleRef.current?.();
-          return;
-        }
-
-        if (down) keys.add(e.code);
-        else keys.delete(e.code);
-
-        const isInteracting =
-          enablePointerLock ||
-          document.pointerLockElement === canvas ||
-          document.activeElement === canvas ||
-          dragging;
-
-        if (isInteracting && ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
-          e.preventDefault();
-        }
-      };
-
-      const kd = (e: KeyboardEvent) => onKey(e, true);
-      const ku = (e: KeyboardEvent) => onKey(e, false);
-
-      let dragging = false;
-      let lastX = 0, lastY = 0;
-
-      const pd = (e: PointerEvent) => {
-        if (enablePointerLock && document.pointerLockElement !== canvas) {
-          canvas.requestPointerLock?.();
-        }
-        dragging = true;
-        lastX = e.clientX;
-        lastY = e.clientY;
-        if (!enablePointerLock) {
-          canvas.setPointerCapture(e.pointerId);
-        }
-      };
-
-      const pu = (e?: PointerEvent) => {
-        dragging = false;
-        if (e && !enablePointerLock && canvas.hasPointerCapture(e.pointerId)) {
-          canvas.releasePointerCapture(e.pointerId);
-        }
-      };
-
-      const clearKeys = () => keys.clear();
-
-      const pm = (e: PointerEvent | MouseEvent) => {
-        const sens = sensitivityRef.current;
-        if (enablePointerLock && document.pointerLockElement === canvas) {
-          const mx = (e as MouseEvent).movementX || 0;
-          const my = (e as MouseEvent).movementY || 0;
-          if (Math.abs(mx) > 250 || Math.abs(my) > 250) return;
-          cam.yaw += mx * sens * 0.8;
-          cam.pitch -= my * sens * 0.8;
-          cam.pitch = Math.max(-1.45, Math.min(1.45, cam.pitch));
-        } else if (dragging) {
-          cam.yaw += (e.clientX - lastX) * sens;
-          cam.pitch -= (e.clientY - lastY) * sens;
-          cam.pitch = Math.max(-1.45, Math.min(1.45, cam.pitch));
-          lastX = e.clientX;
-          lastY = e.clientY;
-        }
-      };
-
-      const handlePointerLockChange = () => {
-        const locked = document.pointerLockElement === canvas;
-        if (!locked) dragging = false;
-        onPointerLockChangeRef.current?.(locked);
-      };
-
-      if (enablePointerLock) {
-        document.addEventListener('pointerlockchange', handlePointerLockChange);
-      }
-
-      window.addEventListener('keydown', kd);
-      window.addEventListener('keyup', ku);
-      window.addEventListener('blur', clearKeys);
-      canvas.addEventListener('pointerdown', pd);
-      window.addEventListener('pointerup', pu);
-      window.addEventListener('pointermove', pm);
-      canvas.addEventListener('pointercancel', pu);
+      unbindInput = bindTerrainInput({
+        canvas,
+        enablePointerLock,
+        keys,
+        getSensitivity: () => sensitivityRef.current,
+        onLookDelta: (dyaw, dpitch) => {
+          cam.yaw += dyaw;
+          cam.pitch = Math.max(-1.45, Math.min(1.45, cam.pitch + dpitch));
+        },
+        onToggleMode: doToggleMode,
+        onRespawn: doRespawn,
+        onToggleHud: () => hudToggleRef.current?.(),
+        onPointerLockChange: (locked) => onPointerLockChangeRef.current?.(locked),
+      });
 
       const applySize = () => {
-        if (!gl || !canvas) return;
-        const p = QUALITY_PRESETS.find((q) => q.id === presetRef.current) ?? QUALITY_PRESETS[1];
-        const dpr = software ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+        if (contextLost || !resources || !canvas) return;
+        const p = PRESET_BY_ID[presetRef.current] ?? PRESET_BY_ID.med;
+        const dpr = resources.software ? 1 : Math.min(window.devicePixelRatio || 1, 2);
         const s = p.resScale * auto.scale;
         const w = Math.max(2, Math.round(canvas.clientWidth * dpr * s));
         const h = Math.max(2, Math.round(canvas.clientHeight * dpr * s));
@@ -329,6 +174,7 @@ export function useTerrainEngine({
           canvas.height = h;
         }
       };
+      applySizeRef.current = applySize;
 
       ro = new ResizeObserver(applySize);
       ro.observe(canvas);
@@ -342,15 +188,19 @@ export function useTerrainEngine({
       const basis = new Float32Array(9);
 
       const frame = (now: number) => {
-        raf = requestAnimationFrame(frame);
+        raf = 0;
+        if (!runRef.current || contextLost || !resources) {
+          loopActive = false;
+          return;
+        }
+
         const dt = Math.min((now - last) / 1000, 0.05);
         last = now;
-        if (!runRef.current || !gl || !prog) return;
 
+        const { gl, program, uniforms, software } = resources;
         const s = seedRef.current;
-        const p = QUALITY_PRESETS.find((q) => q.id === presetRef.current) ?? QUALITY_PRESETS[1];
+        const p = PRESET_BY_ID[presetRef.current] ?? PRESET_BY_ID.med;
 
-        // Locomotion update
         const fwdKey = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
         const strKey = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
         const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
@@ -382,13 +232,13 @@ export function useTerrainEngine({
           pz = cam.player.z;
           grounded = cam.player.grounded;
         } else {
-          const boost = sprint ? 2.5 : 1;
+          const boost = sprint ? PLAYER.flySprintMul : 1;
           const speed = PLAYER.flySpeed * boost * speedMultiplierRef.current;
           const wx = (fx * fwdKey + rx * strKey) * speed;
           const wy = fy * fwdKey * speed + (keys.has('Space') ? speed : 0) - (keys.has('KeyC') || keys.has('ControlLeft') ? speed : 0);
           const wz = (fz * fwdKey + rz * strKey) * speed;
 
-          const k = 1 - Math.exp(-8 * dt);
+          const k = 1 - Math.exp(-PLAYER.flyAccelK * dt);
           cam.flyVel.x += (wx - cam.flyVel.x) * k;
           cam.flyVel.y += (wy - cam.flyVel.y) * k;
           cam.flyVel.z += (wz - cam.flyVel.z) * k;
@@ -396,12 +246,12 @@ export function useTerrainEngine({
           cam.fly.y += cam.flyVel.y * dt;
           cam.fly.z += cam.flyVel.z * dt;
 
-          const minY = elevation(cam.fly.x, cam.fly.z, s, 0) + 1.9;
+          const minY = elevation(cam.fly.x, cam.fly.z, s, 0) + PLAYER.flyClearance;
           if (cam.fly.y < minY) {
             cam.fly.y = minY;
             cam.flyVel.y = Math.max(cam.flyVel.y, 0);
           }
-          cam.fly.y = Math.min(cam.fly.y, 1150);
+          cam.fly.y = Math.min(cam.fly.y, PLAYER.flyMaxAltitude);
           px = cam.fly.x;
           py = cam.fly.y;
           pz = cam.fly.z;
@@ -431,22 +281,23 @@ export function useTerrainEngine({
 
         if (fence && gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) {
           emitStats();
+          raf = requestAnimationFrame(frame);
           return;
         }
 
         gl.viewport(0, 0, canvas.width, canvas.height);
-        gl.useProgram(prog);
-        gl.uniform2f(u.res, canvas.width, canvas.height);
-        gl.uniform1f(u.time, (now - t0) / 1000);
-        gl.uniform3f(u.cam, lx, py, lz);
-        gl.uniform2f(u.origin, ox, oz);
-        gl.uniformMatrix3fv(u.basis, false, basis);
+        gl.useProgram(program);
+        gl.uniform2f(uniforms.res, canvas.width, canvas.height);
+        gl.uniform1f(uniforms.time, (now - t0) / 1000);
+        gl.uniform3f(uniforms.cam, lx, py, lz);
+        gl.uniform2f(uniforms.origin, ox, oz);
+        gl.uniformMatrix3fv(uniforms.basis, false, basis);
         const tanHalf = Math.tan((fovRef.current * Math.PI / 180) * 0.5);
-        gl.uniform1f(u.tan, tanHalf);
-        gl.uniform1i(u.seed, s | 0);
-        gl.uniform1i(u.march, software ? Math.min(p.marchSteps, 48) : p.marchSteps);
-        gl.uniform1i(u.shadow, software ? Math.min(p.shadowSteps, 10) : p.shadowSteps);
-        gl.uniform1f(u.foot, (2 * tanHalf) / Math.max(canvas.height, 2));
+        gl.uniform1f(uniforms.tan, tanHalf);
+        gl.uniform1i(uniforms.seed, s | 0);
+        gl.uniform1i(uniforms.march, software ? Math.min(p.marchSteps, 48) : p.marchSteps);
+        gl.uniform1i(uniforms.shadow, software ? Math.min(p.shadowSteps, 10) : p.shadowSteps);
+        gl.uniform1f(uniforms.foot, (2 * tanHalf) / Math.max(canvas.height, 2));
         gl.drawArrays(gl.TRIANGLES, 0, 3);
 
         if (fence) gl.deleteSync(fence);
@@ -464,50 +315,97 @@ export function useTerrainEngine({
         }
 
         emitStats();
+        raf = requestAnimationFrame(frame);
       };
 
-      raf = requestAnimationFrame(frame);
+      const startLoop = () => {
+        if (loopActive || contextLost || !runRef.current || !resources) return;
+        loopActive = true;
+        const now = performance.now();
+        last = now;
+        lastRender = now;
+        raf = requestAnimationFrame(frame);
+      };
+
+      syncLoopRef.current = () => {
+        if (runRef.current) startLoop();
+        else stopLoop();
+      };
+
+      const onContextLost = (e: Event) => {
+        e.preventDefault();
+        contextLost = true;
+        fence = null;
+        resources = null;
+        stopLoop();
+        setError('WebGL2 context lost — waiting for GPU recovery');
+      };
+
+      const onContextRestored = () => {
+        try {
+          resources = initTerrainGL(canvas);
+          contextLost = false;
+          setError(null);
+          applySize();
+          startLoop();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      };
+
+      canvas.addEventListener('webglcontextlost', onContextLost);
+      canvas.addEventListener('webglcontextrestored', onContextRestored);
+
+      startLoop();
 
       return () => {
-        cancelAnimationFrame(raf);
+        stopLoop();
         ro?.disconnect();
-        if (fence && gl) gl.deleteSync(fence);
-
-        if (enablePointerLock) {
-          document.removeEventListener('pointerlockchange', handlePointerLockChange);
-        }
-        window.removeEventListener('keydown', kd);
-        window.removeEventListener('keyup', ku);
-        window.removeEventListener('blur', clearKeys);
-        canvas.removeEventListener('pointerdown', pd);
-        window.removeEventListener('pointerup', pu);
-        window.removeEventListener('pointermove', pm);
-        canvas.removeEventListener('pointercancel', pu);
-
-        if (gl) {
-          if (prog) {
-            if (vs) {
-              gl.detachShader(prog, vs);
-              gl.deleteShader(vs);
-            }
-            if (fs) {
-              gl.detachShader(prog, fs);
-              gl.deleteShader(fs);
-            }
-            gl.deleteProgram(prog);
+        unbindInput?.();
+        if (document.pointerLockElement === canvas) {
+          try {
+            document.exitPointerLock?.();
+          } catch {
+            /* ignore if pointer lock already exited */
           }
         }
-
+        canvas.removeEventListener('webglcontextlost', onContextLost);
+        canvas.removeEventListener('webglcontextrestored', onContextRestored);
+        if (fence && resources) {
+          resources.gl.deleteSync(fence);
+          fence = null;
+        }
+        resources?.dispose();
+        resources = null;
         respawnTriggerRef.current = null;
         modeToggleRef.current = null;
+        applySizeRef.current = null;
+        syncLoopRef.current = null;
       };
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       return () => {
+        stopLoop();
         ro?.disconnect();
+        unbindInput?.();
+        if (document.pointerLockElement === canvas) {
+          try {
+            document.exitPointerLock?.();
+          } catch {
+            /* ignore if pointer lock already exited */
+          }
+        }
       };
     }
   }, [canvasRef, enablePointerLock]);
+
+  useEffect(() => {
+    applySizeRef.current?.();
+  }, [preset]);
+
+  useEffect(() => {
+    syncLoopRef.current?.();
+  }, [running]);
 
   return {
     stats,

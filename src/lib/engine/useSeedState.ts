@@ -4,7 +4,6 @@ import { generateRandomSeed, parseSeedInput } from '@/lib/utils';
 
 /**
  * Unified custom hook for terrain seed input, parsing, and randomization.
- * Consolidates duplicated seed state across the spec console and fullscreen game.
  */
 export function useSeedState(initialSeed: number = DEFAULT_SEED) {
   const [seedText, setSeedText] = useState<string>(String(initialSeed));
@@ -29,7 +28,5 @@ export function useSeedState(initialSeed: number = DEFAULT_SEED) {
     seedText,
     onSeedChange,
     randomizeSeed,
-    setSeed,
-    setSeedText,
   };
 }

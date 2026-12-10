@@ -2,16 +2,11 @@
 
 /**
  * W(x,y) — live WebGL2 raymarch harness (spec §30 Stage-0 GPU parity demo).
- * ---------------------------------------------------------------------------
- * - Driven by unified useTerrainEngine hook.
- * - Walk mode: jump-preserving ground clamp, GROUND_BIAS parity absorber, slope slide gate.
- * - Fly mode: elevation clamped against the CPU twin.
- * - Toroidal floating origin: 8192-meter chunk bounds preventing fp32 jitter.
  */
 
 import { useRef, useState } from 'react';
-import { useTerrainEngine, type PresetId } from '@/lib/engine/useTerrainEngine';
-import { DEFAULT_SEED } from '@/lib/constants';
+import { useTerrainEngine } from '@/lib/engine/useTerrainEngine';
+import { CONTROLS_LEGEND, DEFAULT_SEED, type PresetId } from '@/lib/constants';
 
 export default function TerrainDemo({
   seed = DEFAULT_SEED,
@@ -35,8 +30,9 @@ export default function TerrainDemo({
     <div className="relative w-full overflow-hidden rounded-xl border bg-stone-950">
       <canvas
         ref={canvasRef}
-        className="block h-[46vh] min-h-[320px] w-full cursor-grab touch-none active:cursor-grabbing sm:h-[56vh]"
-        aria-label="Live procedural terrain raymarcher — drag to look, WASD to move, F to toggle walk mode"
+        tabIndex={0}
+        className="block h-[46vh] min-h-[320px] w-full cursor-grab touch-none focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500/60 active:cursor-grabbing sm:h-[56vh]"
+        aria-label="Live procedural terrain raymarcher — click and drag to look, WASD to move, F to toggle walk mode"
         role="img"
       />
 
@@ -57,7 +53,7 @@ export default function TerrainDemo({
         </div>
       )}
 
-      {/* pause / respawn / error controls — top right */}
+      {/* pause / respawn controls — top right */}
       <div className="absolute right-3 top-3 flex gap-2">
         {!error && (
           <>
@@ -83,8 +79,7 @@ export default function TerrainDemo({
       {/* controls hint — bottom left */}
       {!error && (
         <div className="pointer-events-none absolute bottom-3 left-3 rounded bg-stone-950/70 px-2 py-1 font-mono text-[10px] text-stone-300 backdrop-blur-sm sm:text-[11px]">
-          drag&nbsp;=look · WASD/arrows&nbsp;move · shift&nbsp;sprint · F&nbsp;walk/fly ·
-          space&nbsp;jump/up · C&nbsp;down · R&nbsp;respawn
+          drag = look · {CONTROLS_LEGEND.filter((c) => c.key !== 'H').map((c) => `${c.key} ${c.action.toLowerCase()}`).join(' · ')}
         </div>
       )}
 
