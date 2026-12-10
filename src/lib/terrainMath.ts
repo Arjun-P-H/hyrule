@@ -50,12 +50,6 @@ export function hash01(xi: number, yi: number, seed: number): number {
   return hash3(xi, yi, seed) / 4294967295.0;
 }
 
-/** Feature-point coords in [0,1]² + cell type byte unpacked from ONE hash. */
-function cellData(ix: number, iy: number, seed: number): [number, number, number] {
-  const h = hash3(ix, iy, seed);
-  return [(h & 0xfff) / 4095.0, ((h >>> 12) & 0xfff) / 4095.0, (h >>> 24) / 255.0];
-}
-
 /* ------------------------------------------------------------------ */
 /* §5 — Quintic value noise (C² continuous) & Nyquist weights          */
 /* ------------------------------------------------------------------ */
@@ -159,50 +153,72 @@ type VoronoiResult = {
   cellHash: number;    // type byte (top 8 bits) of the owning cell
 };
 
+const _vor: VoronoiResult = { f1: 0, f2: 0, edge: 0, centerX: 0, centerY: 0, cellHash: 0 };
+
 /**
- * 3×3 Worley scan. ONE hash per cell packs the feature point (two 12-bit
- * halves) and the cell type byte (top 8 bits).
+ * 3×3 Worley scan writing into module scratch `_vor` to avoid per-call heap
+ * allocations on hot terrain sampling loops. ONE hash per cell packs the
+ * feature point (two 12-bit halves) and the cell type byte (top 8 bits).
  */
-function voronoi(x: number, y: number, seed: number): VoronoiResult {
+function voronoiInto(x: number, y: number, seed: number): VoronoiResult {
   const ipx = Math.floor(x), ipy = Math.floor(y);
   const fx = x - ipx, fy = y - ipy;
   let f1 = 8.0, f2 = 8.0;
   let bcx = 0, bcy = 0, btype = 0;
   for (let j = -1; j <= 1; j++) {
+    const cy = ipy + j;
+    const uyTerm = Math.imul(cy | 0, 0x27d4eb2f) ^ Math.imul(seed | 0, 0x9e3779b9);
     for (let i = -1; i <= 1; i++) {
-      const cx = ipx + i, cy = ipy + j;
-      const [px, py, ctype] = cellData(cx, cy, seed);
+      const cx = ipx + i;
+      const h = hashU((cx | 0) ^ uyTerm);
+      const px = (h & 0xfff) / 4095.0;
+      const py = ((h >>> 12) & 0xfff) / 4095.0;
       const dx = i + px - fx;
       const dy = j + py - fy;
       const d = Math.sqrt(dx * dx + dy * dy);
       if (d < f1) {
         f2 = f1; f1 = d;
         bcx = cx + px; bcy = cy + py;
-        btype = ctype;
+        btype = (h >>> 24) / 255.0;
       } else if (d < f2) {
         f2 = d;
       }
     }
   }
-  return { f1, f2, edge: f2 - f1, centerX: bcx, centerY: bcy, cellHash: btype };
+  _vor.f1 = f1;
+  _vor.f2 = f2;
+  _vor.edge = f2 - f1;
+  _vor.centerX = bcx;
+  _vor.centerY = bcy;
+  _vor.cellHash = btype;
+  return _vor;
 }
 
 /** Spec §7: D_edge = F2 − F1 only. */
 export function worleyEdge(x: number, y: number, seed: number): number {
-  return voronoi(x, y, seed).edge;
+  return voronoiInto(x, y, seed).edge;
 }
 
 /* ------------------------------------------------------------------ */
 /* §14 — Domain warping                                                */
 /* ------------------------------------------------------------------ */
 
-export function domainWarp(
-  x: number, y: number, seed: number, dp: number,
-): [number, number] {
+let _warpX = 0;
+let _warpY = 0;
+
+function domainWarpInto(x: number, y: number, seed: number, dp: number): void {
   const wx = x * F.warp, wy = y * F.warp;
   const qx = fbm(wx, wy, seed + 11, WARP.octaves, 2.0, 0.5, dp, F.warp);
   const qy = fbm(wx + 5.2, wy + 1.3, seed + 37, WARP.octaves, 2.0, 0.5, dp, F.warp);
-  return [x + WARP.strength * qx, y + WARP.strength * qy];
+  _warpX = x + WARP.strength * qx;
+  _warpY = y + WARP.strength * qy;
+}
+
+export function domainWarp(
+  x: number, y: number, seed: number, dp: number,
+): [number, number] {
+  domainWarpInto(x, y, seed, dp);
+  return [_warpX, _warpY];
 }
 
 /* ------------------------------------------------------------------ */
@@ -210,7 +226,7 @@ export function domainWarp(
 /* ------------------------------------------------------------------ */
 
 export function anomalyE(x: number, y: number, seed: number): number {
-  const v = voronoi(x / ANOMALY.cell, y / ANOMALY.cell, seed + 400);
+  const v = voronoiInto(x / ANOMALY.cell, y / ANOMALY.cell, seed + 400);
   if (v.cellHash >= ANOMALY.probability) return 0.0;
   // center back in input-space metres
   const cx = v.centerX * ANOMALY.cell;
@@ -237,15 +253,24 @@ type RegionInfo = {
   duneAmount: number;   // 0..1 crescent-dune blend
 };
 
-export function regionField(x: number, y: number, seed: number): RegionInfo {
-  const v = voronoi(x / REGION.cell, y / REGION.cell, seed + 900);
+let _regW = 0;
+let _regMount = 0;
+let _regDune = 0;
+
+function regionFieldInto(x: number, y: number, seed: number): void {
+  const v = voronoiInto(x / REGION.cell, y / REGION.cell, seed + 900);
   const wRegion = smoothstep(REGION.blendLo, REGION.blendHi, v.edge);
   const h = v.cellHash;
-  const mountFactor = h < 0.33 ? REGION.hillsFactor
+  _regW = wRegion;
+  _regMount = h < 0.33 ? REGION.hillsFactor
     : h < 0.66 ? REGION.mountainFactor
     : REGION.duneFactor;
-  const duneAmount = smoothstep(0.66, 0.8, h) * wRegion;
-  return { wRegion, mountFactor, duneAmount };
+  _regDune = smoothstep(0.66, 0.8, h) * wRegion;
+}
+
+export function regionField(x: number, y: number, seed: number): RegionInfo {
+  regionFieldInto(x, y, seed);
+  return { wRegion: _regW, mountFactor: _regMount, duneAmount: _regDune };
 }
 
 /** Crescent (barchan) dunes — trigonometric region rule f₁ (spec §13). */
@@ -286,10 +311,15 @@ function continentFactor(x: number, z: number, seed: number): number {
  */
 export function elevation(x: number, z: number, seed: number, dp: number): number {
   // §14 — warp the domain (fluid geological folding)
-  const [wx, wy] = domainWarp(x, z, seed, dp);
+  domainWarpInto(x, z, seed, dp);
+  const wx = _warpX;
+  const wy = _warpY;
 
   // §13 — regional rules on the raw (un-warped) plane: massive structures
-  const reg = regionField(x, z, seed);
+  regionFieldInto(x, z, seed);
+  const regW = _regW;
+  const regMount = _regMount;
+  const regDune = _regDune;
 
   // §9 support — continent field (base amplitude + ocean-moisture proxy)
   const cont = continentFactor(x, z, seed);
@@ -301,7 +331,7 @@ export function elevation(x: number, z: number, seed: number, dp: number): numbe
   // §6 — ridged mountains gated by a macro mask
   const maskVal = 0.5 + 0.5 * vnoise(wx * F.mask, wy * F.mask, seed + 77);
   const mask = smoothstep(MOUNTAIN.maskLo, MOUNTAIN.maskHi, maskVal);
-  const hMount = MOUNTAIN.hMount * (1 + (reg.mountFactor - 1) * reg.wRegion);
+  const hMount = MOUNTAIN.hMount * (1 + (regMount - 1) * regW);
 
   let ridge = 0.0;
   if (mask > 0.0) {
@@ -314,7 +344,7 @@ export function elevation(x: number, z: number, seed: number, dp: number): numbe
   const valley = VALLEY.cDepth * (1.0 - smoothstep(0, VALLEY.wValley, de)) ** 2;
 
   // §13 — dune rule + §12 — anomalies (raw plane, rigid Zonai geometry)
-  const dune = dunesE(x, z, seed, dp, reg.duneAmount);
+  const dune = dunesE(x, z, seed, dp, regDune);
   const anom = anomalyE(x, z, seed);
 
   return base * (CONTINENT.minFactor + (1 - CONTINENT.minFactor) * cont)
