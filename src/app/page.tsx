@@ -244,6 +244,7 @@ export default async function Home() {
           <div className="flex items-center gap-2">
             <Link
               href="/game"
+              prefetch={false}
               className="flex items-center gap-1.5 rounded-md bg-emerald-500 px-3 py-1.5 font-mono text-xs font-bold text-stone-950 shadow-lg transition-all hover:bg-emerald-400 hover:shadow-emerald-500/20 active:scale-95"
             >
               🎮 Fullscreen Game

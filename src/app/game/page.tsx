@@ -100,6 +100,7 @@ export default function GamePage() {
           <div className="flex items-center gap-2">
             <Link
               href="/"
+              prefetch={false}
               className="inline-flex h-8 items-center gap-1.5 rounded-md border border-stone-800 bg-stone-950/80 px-3 font-mono text-xs font-medium text-stone-300 backdrop-blur transition-all hover:bg-stone-900 hover:text-white"
             >
               <ArrowLeft className="size-3.5" /> Spec Console

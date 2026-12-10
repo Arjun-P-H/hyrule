@@ -89,6 +89,7 @@ export default function TerrainConsole() {
             <div className="mt-6 flex flex-wrap items-center gap-3">
               <Link
                 href="/game"
+                prefetch={false}
                 className="flex items-center gap-2 rounded-lg bg-emerald-500 px-5 py-2.5 font-mono text-xs font-bold text-stone-950 shadow-lg transition-all hover:bg-emerald-400 hover:shadow-emerald-500/25 active:scale-95"
               >
                 🎮 Play Fullscreen in Browser
