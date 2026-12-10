@@ -110,11 +110,11 @@ export default function GamePage() {
             </span>
           </div>
 
-          {showHud && stats && (
+          {showHud && (
             <div className="flex min-w-[280px] flex-col gap-1.5 rounded-lg border border-stone-800/80 bg-stone-950/85 p-3 font-mono text-xs text-stone-200 shadow-2xl backdrop-blur-md">
               <div className="flex items-center justify-between border-b border-stone-800 pb-1.5">
                 <span className="text-sm font-bold text-emerald-400">
-                  {stats.fps} <span className="text-[10px] font-normal text-stone-400">FPS</span>
+                  {stats ? stats.fps : '—'} <span className="text-[10px] font-normal text-stone-400">FPS</span>
                 </span>
                 <span className="rounded bg-stone-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-stone-300">
                   {preset} quality
@@ -123,18 +123,18 @@ export default function GamePage() {
               <div className="grid grid-cols-2 gap-x-2 gap-y-1 pt-0.5 text-[11px]">
                 <span className="text-stone-400">Mode:</span>
                 <span className="text-right font-semibold uppercase text-amber-300">
-                  {stats.mode} {stats.mode === 'walk' && (stats.grounded ? '(ground)' : '(air)')}
+                  {stats ? `${stats.mode}${stats.mode === 'walk' ? (stats.grounded ? ' (ground)' : ' (air)') : ''}` : 'fly'}
                 </span>
                 <span className="text-stone-400">Pos (X,Y,Z):</span>
                 <span className="text-right text-stone-200">
-                  {stats.x.toFixed(1)}, {stats.y.toFixed(1)}, {stats.z.toFixed(1)}
+                  {stats ? `${stats.x.toFixed(1)}, ${stats.y.toFixed(1)}, ${stats.z.toFixed(1)}` : '—'}
                 </span>
                 <span className="text-stone-400">Chunk Origin:</span>
                 <span className="text-right text-stone-400">
-                  [{stats.originX}, {stats.originZ}]
+                  {stats ? `[${stats.originX}, ${stats.originZ}]` : '[—]'}
                 </span>
                 <span className="text-stone-400">Resolution:</span>
-                <span className="text-right text-stone-300">{stats.resPct}% native</span>
+                <span className="text-right text-stone-300">{stats ? `${stats.resPct}% native` : '—'}</span>
               </div>
             </div>
           )}
