@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { elevation, updatePlayer, type PlayerState } from '@/lib/terrainMath';
 import {
   CAMERA,
@@ -424,10 +424,13 @@ export function useTerrainEngine({
     syncLoopRef.current?.();
   }, [running]);
 
+  const respawn = useCallback(() => respawnTriggerRef.current?.(), []);
+  const toggleMode = useCallback(() => modeToggleRef.current?.(), []);
+
   return {
     stats,
     error,
-    respawn: () => respawnTriggerRef.current?.(),
-    toggleMode: () => modeToggleRef.current?.(),
+    respawn,
+    toggleMode,
   };
 }

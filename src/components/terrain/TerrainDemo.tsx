@@ -4,9 +4,15 @@
  * W(x,y) — live WebGL2 raymarch harness (spec §30 Stage-0 GPU parity demo).
  */
 
-import { useEffect, useRef, useState } from 'react';
-import { useTerrainEngine } from '@/lib/engine/useTerrainEngine';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
+import type { EngineStats } from '@/lib/engine/useTerrainEngine';
 import { CONTROLS_LEGEND, DEFAULT_SEED, type PresetId } from '@/lib/constants';
+
+const TerrainDemoEngine = dynamic(
+  () => import('@/components/terrain/TerrainDemoEngine'),
+  { ssr: false },
+);
 
 export default function TerrainDemo({
   seed = DEFAULT_SEED,
@@ -17,9 +23,16 @@ export default function TerrainDemo({
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const respawnRef = useRef<(() => void) | null>(null);
   const [running, setRunning] = useState(true);
   const [hasEntered, setHasEntered] = useState(false);
   const [inView, setInView] = useState(false);
+  const [stats, setStats] = useState<EngineStats | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const registerRespawn = useCallback((fn: (() => void) | null) => {
+    respawnRef.current = fn;
+  }, []);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -44,17 +57,20 @@ export default function TerrainDemo({
     return () => io.disconnect();
   }, []);
 
-  const { stats, error, respawn } = useTerrainEngine({
-    canvasRef,
-    seed,
-    preset,
-    enabled: hasEntered,
-    running: running && inView,
-    enablePointerLock: false,
-  });
-
   return (
     <div ref={containerRef} className="relative w-full overflow-hidden rounded-xl border bg-stone-950">
+      {hasEntered && (
+        <TerrainDemoEngine
+          canvasRef={canvasRef}
+          seed={seed}
+          preset={preset}
+          running={running && inView}
+          onStats={setStats}
+          onError={setError}
+          onRegisterRespawn={registerRespawn}
+        />
+      )}
+
       <canvas
         ref={canvasRef}
         tabIndex={0}
@@ -86,7 +102,7 @@ export default function TerrainDemo({
           <>
             <button
               type="button"
-              onClick={respawn}
+              onClick={() => respawnRef.current?.()}
               title="Respawn at initial position (R)"
               className="rounded bg-stone-950/70 px-2 py-1 font-mono text-[10px] text-stone-200 backdrop-blur-sm transition hover:bg-stone-900 hover:text-emerald-400 sm:text-[11px]"
             >
