@@ -4,7 +4,7 @@
  * W(x,y) — live WebGL2 raymarch harness (spec §30 Stage-0 GPU parity demo).
  */
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTerrainEngine } from '@/lib/engine/useTerrainEngine';
 import { CONTROLS_LEGEND, DEFAULT_SEED, type PresetId } from '@/lib/constants';
 
@@ -15,19 +15,46 @@ export default function TerrainDemo({
   seed?: number;
   preset?: PresetId;
 }) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [running, setRunning] = useState(true);
+  const [hasEntered, setHasEntered] = useState(false);
+  const [inView, setInView] = useState(false);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      const id = requestAnimationFrame(() => {
+        setHasEntered(true);
+        setInView(true);
+      });
+      return () => cancelAnimationFrame(id);
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        setInView(entry.isIntersecting);
+        if (entry.isIntersecting) setHasEntered(true);
+      },
+      { rootMargin: '250px 0px', threshold: 0.01 },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
 
   const { stats, error, respawn } = useTerrainEngine({
     canvasRef,
     seed,
     preset,
-    running,
+    enabled: hasEntered,
+    running: running && inView,
     enablePointerLock: false,
   });
 
   return (
-    <div className="relative w-full overflow-hidden rounded-xl border bg-stone-950">
+    <div ref={containerRef} className="relative w-full overflow-hidden rounded-xl border bg-stone-950">
       <canvas
         ref={canvasRef}
         tabIndex={0}

@@ -18,25 +18,31 @@ export type TerrainGLResources = {
   program: WebGLProgram;
   uniforms: TerrainUniforms;
   software: boolean;
+  /** Returns true once shader compilation & linking complete; throws on error. */
+  checkReady: () => boolean;
   dispose: () => void;
 };
 
-function compileShader(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader {
+type ParallelShaderCompileExt = {
+  COMPLETION_STATUS_KHR: number;
+};
+
+function createAndCompileShader(
+  gl: WebGL2RenderingContext,
+  type: number,
+  src: string,
+): WebGLShader {
   const sh = gl.createShader(type);
   if (!sh) throw new Error('Failed to create WebGL shader handle');
   gl.shaderSource(sh, src);
   gl.compileShader(sh);
-  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-    const info = gl.getShaderInfoLog(sh);
-    gl.deleteShader(sh);
-    throw new Error(info ?? 'Shader compile failed');
-  }
   return sh;
 }
 
 /**
- * Initialize WebGL2 context, compile/link terrain shaders, and resolve uniforms.
- * Cleans up partially allocated GPU shaders/program if any initialization step throws.
+ * Initialize WebGL2 context and start shader compile/link.
+ * Uses KHR_parallel_shader_compile when available so compilation does not
+ * block the main thread; falls back to synchronous link verification.
  */
 export function initTerrainGL(canvas: HTMLCanvasElement): TerrainGLResources {
   const gl = canvas.getContext('webgl2', {
@@ -58,55 +64,94 @@ export function initTerrainGL(canvas: HTMLCanvasElement): TerrainGLResources {
     /* renderer info unavailable — assume hardware */
   }
 
+  const parallelExt = gl.getExtension('KHR_parallel_shader_compile') as ParallelShaderCompileExt | null;
+
   let vs: WebGLShader | null = null;
   let fs: WebGLShader | null = null;
   let program: WebGLProgram | null = null;
   let disposed = false;
+  let ready = false;
 
-  const dispose = () => {
-    if (disposed) return;
-    disposed = true;
-    if (program) {
-      if (vs) gl.detachShader(program, vs);
-      if (fs) gl.detachShader(program, fs);
-      gl.deleteProgram(program);
-    }
+  const uniforms: TerrainUniforms = {
+    res: null,
+    time: null,
+    cam: null,
+    origin: null,
+    basis: null,
+    tan: null,
+    seed: null,
+    march: null,
+    shadow: null,
+    foot: null,
+  };
+
+  const cleanupShaders = () => {
+    if (program && vs) gl.detachShader(program, vs);
+    if (program && fs) gl.detachShader(program, fs);
     if (vs) gl.deleteShader(vs);
     if (fs) gl.deleteShader(fs);
     vs = null;
     fs = null;
-    program = null;
+  };
+
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    cleanupShaders();
+    if (program) {
+      gl.deleteProgram(program);
+      program = null;
+    }
+  };
+
+  const finalizeLink = (): boolean => {
+    if (ready) return true;
+    if (disposed || !program) return false;
+    if (parallelExt && !gl.getProgramParameter(program, parallelExt.COMPLETION_STATUS_KHR)) {
+      return false;
+    }
+
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      const vsErr = vs && !gl.getShaderParameter(vs, gl.COMPILE_STATUS) ? gl.getShaderInfoLog(vs) : null;
+      const fsErr = fs && !gl.getShaderParameter(fs, gl.COMPILE_STATUS) ? gl.getShaderInfoLog(fs) : null;
+      const progErr = gl.getProgramInfoLog(program);
+      dispose();
+      throw new Error(vsErr ?? fsErr ?? progErr ?? 'Program link failed');
+    }
+
+    gl.useProgram(program);
+    const loc = (name: string) => gl.getUniformLocation(program!, name);
+    uniforms.res = loc('u_res');
+    uniforms.time = loc('u_time');
+    uniforms.cam = loc('u_cam_pos');
+    uniforms.origin = loc('u_chunk_origin');
+    uniforms.basis = loc('u_basis');
+    uniforms.tan = loc('u_tan_half');
+    uniforms.seed = loc('u_seed');
+    uniforms.march = loc('u_march_steps');
+    uniforms.shadow = loc('u_shadow_steps');
+    uniforms.foot = loc('u_footprint');
+
+    cleanupShaders();
+    ready = true;
+    return true;
   };
 
   try {
-    vs = compileShader(gl, gl.VERTEX_SHADER, TERRAIN_VS);
-    fs = compileShader(gl, gl.FRAGMENT_SHADER, TERRAIN_FS);
+    vs = createAndCompileShader(gl, gl.VERTEX_SHADER, TERRAIN_VS);
+    fs = createAndCompileShader(gl, gl.FRAGMENT_SHADER, TERRAIN_FS);
     program = gl.createProgram();
     if (!program) throw new Error('Failed to create WebGL program');
 
     gl.attachShader(program, vs);
     gl.attachShader(program, fs);
     gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      throw new Error(gl.getProgramInfoLog(program) ?? 'Program link failed');
+
+    if (!parallelExt) {
+      finalizeLink();
     }
-    gl.useProgram(program);
 
-    const loc = (name: string) => gl.getUniformLocation(program!, name);
-    const uniforms: TerrainUniforms = {
-      res: loc('u_res'),
-      time: loc('u_time'),
-      cam: loc('u_cam_pos'),
-      origin: loc('u_chunk_origin'),
-      basis: loc('u_basis'),
-      tan: loc('u_tan_half'),
-      seed: loc('u_seed'),
-      march: loc('u_march_steps'),
-      shadow: loc('u_shadow_steps'),
-      foot: loc('u_footprint'),
-    };
-
-    return { gl, program, uniforms, software, dispose };
+    return { gl, program, uniforms, software, checkReady: finalizeLink, dispose };
   } catch (err) {
     dispose();
     throw err;

@@ -45,6 +45,7 @@ export type TerrainEngineOptions = {
   sensitivity?: number;
   speedMultiplier?: number;
   enablePointerLock?: boolean;
+  enabled?: boolean;
   running?: boolean;
   onPointerLockChange?: (locked: boolean) => void;
   onToggleHud?: () => void;
@@ -62,6 +63,7 @@ export function useTerrainEngine({
   sensitivity = CAMERA.sensitivity,
   speedMultiplier = 1.0,
   enablePointerLock = false,
+  enabled = true,
   running = true,
   onPointerLockChange,
   onToggleHud,
@@ -93,6 +95,7 @@ export function useTerrainEngine({
   onPointerLockChangeRef.current = onPointerLockChange;
 
   useEffect(() => {
+    if (!enabled) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
 
@@ -196,6 +199,20 @@ export function useTerrainEngine({
 
         const dt = Math.min((now - last) / 1000, 0.05);
         last = now;
+
+        try {
+          if (!resources.checkReady()) {
+            lastRender = now;
+            raf = requestAnimationFrame(frame);
+            return;
+          }
+        } catch (err) {
+          stopLoop();
+          resources.dispose();
+          resources = null;
+          setError(err instanceof Error ? err.message : String(err));
+          return;
+        }
 
         const { gl, program, uniforms, software } = resources;
         const s = seedRef.current;
@@ -397,7 +414,7 @@ export function useTerrainEngine({
         }
       };
     }
-  }, [canvasRef, enablePointerLock]);
+  }, [canvasRef, enablePointerLock, enabled]);
 
   useEffect(() => {
     applySizeRef.current?.();
