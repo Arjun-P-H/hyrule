@@ -95,7 +95,7 @@ export default function GamePage() {
         />
 
         {/* Top Navigation, HUD & Quick Controls */}
-        <div className="pointer-events-none absolute inset-x-4 top-4 z-20 flex flex-wrap items-start justify-between gap-2">
+        <div className="pointer-events-none absolute inset-x-4 top-4 z-30 flex flex-wrap items-start justify-between gap-2">
           <div className="pointer-events-auto flex flex-col gap-2">
           <div className="flex items-center gap-2">
             <Link
@@ -140,7 +140,7 @@ export default function GamePage() {
         </div>
 
           {/* Top Right Quick Controls */}
-          <div className="pointer-events-auto flex flex-wrap items-center gap-2">
+          <div className="relative pointer-events-auto flex flex-wrap items-center gap-2">
           <PresetSelector preset={preset} onChange={setPreset} variant="compact" />
 
           <Tooltip>
@@ -224,131 +224,131 @@ export default function GamePage() {
               Toggle Fullscreen
             </TooltipContent>
           </Tooltip>
+
+          {/* Settings Modal Popover */}
+          {showSettings && (
+            <div className="pointer-events-auto absolute right-0 top-full z-30 mt-2 flex max-h-[65vh] w-80 max-w-[calc(100vw-2rem)] flex-col gap-3 overflow-y-auto rounded-lg border border-stone-800 bg-stone-950/95 p-4 font-mono text-xs text-stone-200 shadow-2xl backdrop-blur-md">
+              <div className="flex items-center justify-between border-b border-stone-800 pb-2">
+                <span className="font-semibold uppercase tracking-wider text-stone-100">
+                  Engine Settings
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowSettings(false)}
+                  aria-label="Close settings"
+                  className="text-sm text-stone-400 hover:text-stone-200"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="game-seed-input" className="text-[11px] text-stone-400">
+                  Terrain Seed (uint32)
+                </label>
+                <SeedControl
+                  id="game-seed-input"
+                  seedText={seedText}
+                  onSeedChange={onSeedChange}
+                  onRandomize={randomizeSeed}
+                  size="sm"
+                  inputClassName="border-stone-800 bg-stone-900"
+                  buttonClassName="border-stone-800 bg-stone-900"
+                />
+              </div>
+
+              <div className="flex items-center justify-between border-t border-stone-800/80 pt-1">
+                <span className="text-[11px] text-stone-400">Flight Speed</span>
+                <div className="flex gap-1">
+                  {SPEED_OPTIONS.map((mult) => (
+                    <button
+                      key={mult}
+                      type="button"
+                      onClick={() => setSpeedMultiplier(mult)}
+                      aria-pressed={speedMultiplier === mult}
+                      className={`rounded border px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                        speedMultiplier === mult
+                          ? 'border-emerald-500 bg-emerald-500/20 font-bold text-emerald-300'
+                          : 'border-stone-800 bg-stone-900 text-stone-400 hover:text-stone-200'
+                      }`}
+                    >
+                      {mult}x
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between border-t border-stone-800/80 pt-1">
+                <span className="text-[11px] text-stone-400">Field of View</span>
+                <div className="flex gap-1">
+                  {FOV_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.deg}
+                      type="button"
+                      onClick={() => setFov(opt.deg)}
+                      aria-pressed={fov === opt.deg}
+                      className={`rounded border px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                        fov === opt.deg
+                          ? 'border-emerald-500 bg-emerald-500/20 font-bold text-emerald-300'
+                          : 'border-stone-800 bg-stone-900 text-stone-400 hover:text-stone-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between border-t border-stone-800/80 pt-1">
+                <span className="text-[11px] text-stone-400">Mouse Look</span>
+                <div className="flex gap-1">
+                  {SENSITIVITY_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => setSensitivity(opt.val)}
+                      aria-pressed={sensitivity === opt.val}
+                      className={`rounded border px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                        sensitivity === opt.val
+                          ? 'border-emerald-500 bg-emerald-500/20 font-bold text-emerald-300'
+                          : 'border-stone-800 bg-stone-900 text-stone-400 hover:text-stone-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between border-t border-stone-800/80 pt-1">
+                <span className="text-[11px] text-stone-400">Control Mode</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={toggleMode}
+                  className="h-6 border-stone-800 bg-stone-900 px-2 font-mono text-[10px] uppercase text-stone-200"
+                >
+                  {stats?.mode ?? 'fly'} (F)
+                </Button>
+              </div>
+
+              <div className="flex items-center justify-between border-t border-stone-800/80 pt-1">
+                <span className="text-[11px] text-stone-400">HUD Overlay</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setShowHud((v) => !v)}
+                  className="h-6 border-stone-800 bg-stone-900 px-2 text-[10px]"
+                >
+                  {showHud ? 'Visible (H)' : 'Hidden (H)'}
+                </Button>
+              </div>
+            </div>
+          )}
           </div>
         </div>
-
-        {/* Settings Modal Popover */}
-        {showSettings && (
-          <div className="pointer-events-auto absolute right-4 top-16 z-30 flex w-80 flex-col gap-3 rounded-lg border border-stone-800 bg-stone-950/95 p-4 font-mono text-xs text-stone-200 shadow-2xl backdrop-blur-md">
-            <div className="flex items-center justify-between border-b border-stone-800 pb-2">
-              <span className="font-semibold uppercase tracking-wider text-stone-100">
-                Engine Settings
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowSettings(false)}
-                aria-label="Close settings"
-                className="text-sm text-stone-400 hover:text-stone-200"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="game-seed-input" className="text-[11px] text-stone-400">
-                Terrain Seed (uint32)
-              </label>
-              <SeedControl
-                id="game-seed-input"
-                seedText={seedText}
-                onSeedChange={onSeedChange}
-                onRandomize={randomizeSeed}
-                size="sm"
-                inputClassName="border-stone-800 bg-stone-900"
-                buttonClassName="border-stone-800 bg-stone-900"
-              />
-            </div>
-
-            <div className="flex items-center justify-between border-t border-stone-800/80 pt-1">
-              <span className="text-[11px] text-stone-400">Flight Speed</span>
-              <div className="flex gap-1">
-                {SPEED_OPTIONS.map((mult) => (
-                  <button
-                    key={mult}
-                    type="button"
-                    onClick={() => setSpeedMultiplier(mult)}
-                    aria-pressed={speedMultiplier === mult}
-                    className={`rounded border px-2 py-0.5 font-mono text-[11px] transition-colors ${
-                      speedMultiplier === mult
-                        ? 'border-emerald-500 bg-emerald-500/20 font-bold text-emerald-300'
-                        : 'border-stone-800 bg-stone-900 text-stone-400 hover:text-stone-200'
-                    }`}
-                  >
-                    {mult}x
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between border-t border-stone-800/80 pt-1">
-              <span className="text-[11px] text-stone-400">Field of View</span>
-              <div className="flex gap-1">
-                {FOV_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.deg}
-                    type="button"
-                    onClick={() => setFov(opt.deg)}
-                    aria-pressed={fov === opt.deg}
-                    className={`rounded border px-2 py-0.5 font-mono text-[11px] transition-colors ${
-                      fov === opt.deg
-                        ? 'border-emerald-500 bg-emerald-500/20 font-bold text-emerald-300'
-                        : 'border-stone-800 bg-stone-900 text-stone-400 hover:text-stone-200'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between border-t border-stone-800/80 pt-1">
-              <span className="text-[11px] text-stone-400">Mouse Look</span>
-              <div className="flex gap-1">
-                {SENSITIVITY_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.label}
-                    type="button"
-                    onClick={() => setSensitivity(opt.val)}
-                    aria-pressed={sensitivity === opt.val}
-                    className={`rounded border px-2 py-0.5 font-mono text-[11px] transition-colors ${
-                      sensitivity === opt.val
-                        ? 'border-emerald-500 bg-emerald-500/20 font-bold text-emerald-300'
-                        : 'border-stone-800 bg-stone-900 text-stone-400 hover:text-stone-200'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between border-t border-stone-800/80 pt-1">
-              <span className="text-[11px] text-stone-400">Control Mode</span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={toggleMode}
-                className="h-6 border-stone-800 bg-stone-900 px-2 font-mono text-[10px] uppercase text-stone-200"
-              >
-                {stats?.mode ?? 'fly'} (F)
-              </Button>
-            </div>
-
-            <div className="flex items-center justify-between border-t border-stone-800/80 pt-1">
-              <span className="text-[11px] text-stone-400">HUD Overlay</span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setShowHud((v) => !v)}
-                className="h-6 border-stone-800 bg-stone-900 px-2 text-[10px]"
-              >
-                {showHud ? 'Visible (H)' : 'Hidden (H)'}
-              </Button>
-            </div>
-          </div>
-        )}
 
         {/* Bottom Center Controls Banner */}
         <div className="pointer-events-none absolute inset-x-4 bottom-4 z-20 flex justify-center">
