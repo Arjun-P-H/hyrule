@@ -145,17 +145,6 @@ uint hashU(uint x) {
   x ^= x >> 16;
   return x;
 }
-uint hash3(int xi, int yi, int seed) {
-  // h = xi ⊕ (yi·0x27D4EB2F) ⊕ (seed·0x9E3779B9), all uint32-wrapping
-  uint h = uint(xi) ^ (uint(yi) * 0x27d4eb2fu) ^ (uint(seed) * 0x9e3779b9u);
-  return hashU(h);
-}
-// Feature point + cell type unpacked from ONE hash.
-void cellData(int ix, int iy, int seed, out vec2 p, out float ctype) {
-  uint h = hash3(ix, iy, seed);
-  p = vec2(float(h & 0xfffu), float((h >> 12) & 0xfffu)) / 4095.0;
-  ctype = float(h >> 24) / 255.0;
-}
 
 // ---------------------------------------------------------------------------
 // §5 — quintic value noise (C²) + Nyquist weights
@@ -236,28 +225,37 @@ Vor voronoi(float x, float y, int seed) {
   float ipy = floor(y);
   float fx = x - ipx;
   float fy = y - ipy;
-  Vor v = Vor(8.0, 8.0, 0.0, 0.0, 0.0, 0.0);
+  float f1sq = 64.0;
+  float f2sq = 64.0;
+  Vor v = Vor(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+  uint s_term = uint(seed) * 0x9e3779b9u;
+  int ix0 = int(ipx);
+  int iy0 = int(ipy);
   for (int j = -1; j <= 1; j++) {
+    int cyi = iy0 + j;
+    uint uy_term = uint(cyi) * 0x27d4eb2fu ^ s_term;
+    float dy = float(j) - fy;
     for (int i = -1; i <= 1; i++) {
-      int cxi = int(ipx) + i;
-      int cyi = int(ipy) + j;
-      vec2 p;
-      float ctype;
-      cellData(cxi, cyi, seed, p, ctype);
-      float dx = float(i) + p.x - fx;
-      float dy = float(j) + p.y - fy;
-      float d = sqrt(dx * dx + dy * dy);
-      if (d < v.f1) {
-        v.f2 = v.f1;
-        v.f1 = d;
-        v.cx = float(cxi) + p.x;
-        v.cy = float(cyi) + p.y;
-        v.type = ctype;
-      } else if (d < v.f2) {
-        v.f2 = d;
+      int cxi = ix0 + i;
+      uint h = hashU(uint(cxi) ^ uy_term);
+      float px = float(h & 0xfffu) / 4095.0;
+      float py = float((h >> 12) & 0xfffu) / 4095.0;
+      float dx = float(i) + px - fx;
+      float ddy = dy + py;
+      float d2 = dx * dx + ddy * ddy;
+      if (d2 < f1sq) {
+        f2sq = f1sq;
+        f1sq = d2;
+        v.cx = float(cxi) + px;
+        v.cy = float(cyi) + py;
+        v.type = float(h >> 24) / 255.0;
+      } else if (d2 < f2sq) {
+        f2sq = d2;
       }
     }
   }
+  v.f1 = sqrt(f1sq);
+  v.f2 = sqrt(f2sq);
   v.edge = v.f2 - v.f1;
   return v;
 }

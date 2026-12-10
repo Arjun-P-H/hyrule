@@ -163,31 +163,67 @@ const _vor: VoronoiResult = { f1: 0, f2: 0, edge: 0, centerX: 0, centerY: 0, cel
 function voronoiInto(x: number, y: number, seed: number): VoronoiResult {
   const ipx = Math.floor(x), ipy = Math.floor(y);
   const fx = x - ipx, fy = y - ipy;
-  let f1 = 8.0, f2 = 8.0;
+  let f1sq = 64.0, f2sq = 64.0;
   let bcx = 0, bcy = 0, btype = 0;
+  const sTerm = Math.imul(seed | 0, 0x9e3779b9);
   for (let j = -1; j <= 1; j++) {
     const cy = ipy + j;
-    const uyTerm = Math.imul(cy | 0, 0x27d4eb2f) ^ Math.imul(seed | 0, 0x9e3779b9);
+    const uyTerm = Math.imul(cy | 0, 0x27d4eb2f) ^ sTerm;
+    const dy = j - fy;
     for (let i = -1; i <= 1; i++) {
       const cx = ipx + i;
       const h = hashU((cx | 0) ^ uyTerm);
       const px = (h & 0xfff) / 4095.0;
       const py = ((h >>> 12) & 0xfff) / 4095.0;
       const dx = i + px - fx;
-      const dy = j + py - fy;
-      const d = Math.sqrt(dx * dx + dy * dy);
-      if (d < f1) {
-        f2 = f1; f1 = d;
+      const ddy = dy + py;
+      const d2 = dx * dx + ddy * ddy;
+      if (d2 < f1sq) {
+        f2sq = f1sq; f1sq = d2;
         bcx = cx + px; bcy = cy + py;
         btype = (h >>> 24) / 255.0;
-      } else if (d < f2) {
-        f2 = d;
+      } else if (d2 < f2sq) {
+        f2sq = d2;
       }
     }
   }
+  const f1 = Math.sqrt(f1sq);
+  const f2 = Math.sqrt(f2sq);
   _vor.f1 = f1;
   _vor.f2 = f2;
   _vor.edge = f2 - f1;
+  _vor.centerX = bcx;
+  _vor.centerY = bcy;
+  _vor.cellHash = btype;
+  return _vor;
+}
+
+/** Nearest-cell-only Worley scan (no F2 or sqrt needed inside loop). */
+function voronoiNearestInto(x: number, y: number, seed: number): VoronoiResult {
+  const ipx = Math.floor(x), ipy = Math.floor(y);
+  const fx = x - ipx, fy = y - ipy;
+  let f1sq = 64.0;
+  let bcx = 0, bcy = 0, btype = 0;
+  const sTerm = Math.imul(seed | 0, 0x9e3779b9);
+  for (let j = -1; j <= 1; j++) {
+    const cy = ipy + j;
+    const uyTerm = Math.imul(cy | 0, 0x27d4eb2f) ^ sTerm;
+    const dy = j - fy;
+    for (let i = -1; i <= 1; i++) {
+      const cx = ipx + i;
+      const h = hashU((cx | 0) ^ uyTerm);
+      const px = (h & 0xfff) / 4095.0;
+      const py = ((h >>> 12) & 0xfff) / 4095.0;
+      const dx = i + px - fx;
+      const ddy = dy + py;
+      const d2 = dx * dx + ddy * ddy;
+      if (d2 < f1sq) {
+        f1sq = d2;
+        bcx = cx + px; bcy = cy + py;
+        btype = (h >>> 24) / 255.0;
+      }
+    }
+  }
   _vor.centerX = bcx;
   _vor.centerY = bcy;
   _vor.cellHash = btype;
@@ -226,7 +262,7 @@ export function domainWarp(
 /* ------------------------------------------------------------------ */
 
 export function anomalyE(x: number, y: number, seed: number): number {
-  const v = voronoiInto(x / ANOMALY.cell, y / ANOMALY.cell, seed + 400);
+  const v = voronoiNearestInto(x / ANOMALY.cell, y / ANOMALY.cell, seed + 400);
   if (v.cellHash >= ANOMALY.probability) return 0.0;
   // center back in input-space metres
   const cx = v.centerX * ANOMALY.cell;
