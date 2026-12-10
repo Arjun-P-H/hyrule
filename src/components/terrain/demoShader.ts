@@ -1,10 +1,12 @@
 /**
  * W(x,y) — WebGL2 / GLSL ES 3.00 raymarcher.
  * ---------------------------------------------------------------------------
- * EXACT port of src/lib/terrainMath.ts (the double-precision CPU twin).
- * Parity rules (spec §27, worklog constants lock):
+ * Exact GLSL port of src/lib/terrainMath.ts (the double-precision CPU twin).
+ * Contract constants and BIOME_ANCHORS are interpolated directly from
+ * src/lib/constants.ts so CPU and GPU share a single source of truth.
+ *
+ * Parity rules (spec §27):
  *   - Hashing: strict uint32 integer math (Math.imul → GLSL uint mult).
- *   - All constants mirror src/lib/constants.ts verbatim.
  *   - The GPU evaluates the field on (chunk_local + u_chunk_origin) in fp32;
  *     the CPU twin evaluates globals in fp64. The dyadic frequency table
  *     (n / 2^20) keeps origin·f exactly representable, so lattice cells align
@@ -16,6 +18,47 @@
  * Camera basis is LEFT-handed (x=right, z=forward) to match the CPU twin's
  * yaw convention: forward = (sin yaw, 0, cos yaw), right = (cos yaw, 0, −sin yaw).
  */
+
+import {
+  ANOMALY,
+  BIOME_ANCHORS,
+  CLIMATE,
+  CONTINENT,
+  F,
+  LIGHT,
+  MACRO,
+  MARCH,
+  MAX_DIST,
+  MAX_WORLD_H,
+  MOUNTAIN,
+  REGION,
+  VALLEY,
+  WARP,
+} from '@/lib/constants';
+
+const f = (n: number): string => (Number.isInteger(n) ? `${n}.0` : String(n));
+const v3 = (a: readonly [number, number, number]): string =>
+  `vec3(${f(a[0])}, ${f(a[1])}, ${f(a[2])})`;
+
+const [sx, sy, sz] = LIGHT.sunDir;
+const sl = Math.hypot(sx, sy, sz);
+const SUN_NORM: readonly [number, number, number] = [sx / sl, sy / sl, sz / sl];
+
+const BIOME_WEIGHTS_GLSL = BIOME_ANCHORS.map(
+  (b, i) =>
+    `  float w${i} = rbf(T, ${f(b.t)}, ${f(b.sT)}) * rbf(M, ${f(b.m)}, ${f(b.sM)}) * rbf(e, ${f(b.e)}, ${f(b.sE)}) * rbf(slopeM, ${f(b.slope)}, ${f(b.sS)});`,
+).join('\n');
+
+const BIOME_WSUM_GLSL = BIOME_ANCHORS.map((_, i) => `w${i}`).join(' + ');
+
+const BIOME_LAB_GLSL = BIOME_ANCHORS.map(
+  (b, i) => `    w${i} * ${v3(b.oklab)}`,
+).join(' +\n');
+
+const BIOME_VEG_GLSL =
+  BIOME_ANCHORS.flatMap((b, i) =>
+    b.veg > 0 ? [`w${i} * ${f(b.veg)}`] : [],
+  ).join(' + ') || '0.0';
 
 export const TERRAIN_VS = /* glsl */ `#version 300 es
 void main() {
@@ -43,54 +86,55 @@ uniform float u_footprint;    // 2·tan(FOV/2)/Res_y  (Nyquist Δp per unit t)
 
 out vec4 fragColor;
 
-// ---- contract constants (MIRROR src/lib/constants.ts — audit together) ----
-const float MAXH      = 1300.0;              // early-exit ceiling (§26)
-const float MAXDIST   = 6000.0;              // march cutoff (§16)
-const float F_MACRO   = 512.0  / 1048576.0;  // 1/2048
-const float F_RIDGE   = 341.0  / 1048576.0;  // ~1/3074.6
-const float F_MASK    = 128.0  / 1048576.0;  // 1/8192
-const float F_WARP    = 655.0  / 1048576.0;  // ~1/1600.9
-const float F_VALLEY  = 1942.0 / 1048576.0;  // ~1/539.9
-const float F_CONT    = 64.0   / 1048576.0;  // 1/16384
-const float F_MOIST   = 512.0  / 1048576.0;  // 1/2048
-const float F_DUNE    = 23.0   / 1048576.0;  // dune phase wavelength ~45.6 m
-const float F_CLOUD   = 403.0  / 1048576.0;  // ~1/2601.9
-const float VEG_WL    = 14.0;                // vegetation clump wavelength (m)
+// ---- contract constants (interpolated from src/lib/constants.ts) ----------
+const float MAXH      = ${f(MAX_WORLD_H)};
+const float MAXDIST   = ${f(MAX_DIST)};
+const float F_MACRO   = ${f(F.macro)};
+const float F_RIDGE   = ${f(F.ridge)};
+const float F_MASK    = ${f(F.mask)};
+const float F_WARP    = ${f(F.warp)};
+const float F_VALLEY  = ${f(F.valley)};
+const float F_CONT    = ${f(F.cont)};
+const float F_MOIST   = ${f(F.moist)};
+const float F_DUNE    = ${f(F.dune)};
+const float F_CLOUD   = ${f(F.cloud)};
+const float VEG_WL    = ${f(F.veg)};
 
-const int   OCT_MACRO = 9;
-const float LAC_MACRO = 2.0,  GAIN_MACRO = 0.5,  H_BASE  = 90.0;
-const int   OCT_RIDGE = 5;
-const float LAC_RIDGE = 2.17, GAIN_RIDGE = 0.48, H_MOUNT = 880.0;
-const float MASK_LO = 0.28,  MASK_HI = 0.60;
-const int   OCT_WARP = 2;
-const float S_WARP   = 620.0;
-const float C_DEPTH  = 48.0,  W_VALLEY = 0.42, W_LEVEL = 5.0, W_WIDTH = 0.18;
-const float CONT_LO  = 0.22,  CONT_HI  = 0.44, CONT_MIN = 0.2;
-const float REGION_CELL = 8192.0;
-const float REG_BLEND_LO = 0.04, REG_BLEND_HI = 0.18;
-const float REG_HILLS = 0.45, REG_MTN = 1.3, REG_DUNE = 0.85, DUNE_H = 42.0;
-const float ANOM_CELL = 2048.0, P_ANOM = 0.06;
-const float ANOM_R_IN = 380.0,  ANOM_R_OUT = 620.0;
-const float TERRACE_STEP = 70.0, TERRACE_H = 15.0;
-const float SPIRE_H = 250.0, SPIRE_R = 150.0;
-const float SPIRAL_AMP = 16.0, SPIRAL_TURNS = 6.0, SPIRAL_RAD = 0.05;
-const float T_BASE = 14.0, L_LAT = 1.2e-5, L_ALT = 0.02;
-const float M_BASE = 0.5,  M_AMP = 0.40, M_OCEAN = 0.35;
+const int   OCT_MACRO = ${MACRO.octaves};
+const float LAC_MACRO = ${f(MACRO.lacunarity)}, GAIN_MACRO = ${f(MACRO.gain)}, H_BASE = ${f(MACRO.hBase)};
+const int   OCT_RIDGE = ${MOUNTAIN.octaves};
+const float LAC_RIDGE = ${f(MOUNTAIN.lacunarity)}, GAIN_RIDGE = ${f(MOUNTAIN.gain)}, H_MOUNT = ${f(MOUNTAIN.hMount)};
+const float MASK_LO = ${f(MOUNTAIN.maskLo)}, MASK_HI = ${f(MOUNTAIN.maskHi)};
+const int   OCT_WARP = ${WARP.octaves};
+const float S_WARP   = ${f(WARP.strength)};
+const float C_DEPTH  = ${f(VALLEY.cDepth)}, W_VALLEY = ${f(VALLEY.wValley)}, W_LEVEL = ${f(VALLEY.wLevel)}, W_WIDTH = ${f(VALLEY.wWidth)};
+const float CONT_LO  = ${f(CONTINENT.lo)}, CONT_HI = ${f(CONTINENT.hi)}, CONT_MIN = ${f(CONTINENT.minFactor)};
+const float REGION_CELL = ${f(REGION.cell)};
+const float REG_BLEND_LO = ${f(REGION.blendLo)}, REG_BLEND_HI = ${f(REGION.blendHi)};
+const float REG_HILLS = ${f(REGION.hillsFactor)}, REG_MTN = ${f(REGION.mountainFactor)}, REG_DUNE = ${f(REGION.duneFactor)}, DUNE_H = ${f(REGION.duneHeight)};
+const float ANOM_CELL = ${f(ANOMALY.cell)}, P_ANOM = ${f(ANOMALY.probability)};
+const float ANOM_R_IN = ${f(ANOMALY.rIn)}, ANOM_R_OUT = ${f(ANOMALY.rOut)};
+const float TERRACE_STEP = ${f(ANOMALY.terraceStep)}, TERRACE_H = ${f(ANOMALY.terraceHeight)};
+const float SPIRE_H = ${f(ANOMALY.spireHeight)}, SPIRE_R = ${f(ANOMALY.spireRadius)};
+const float SPIRAL_AMP = ${f(ANOMALY.spiralAmp)}, SPIRAL_TURNS = ${f(ANOMALY.spiralTurns)}, SPIRAL_RAD = ${f(ANOMALY.spiralRadial)};
+const float T_BASE = ${f(CLIMATE.tBase)}, L_LAT = ${f(CLIMATE.lambdaLat)}, L_ALT = ${f(CLIMATE.lambdaAlt)};
+const float M_BASE = ${f(CLIMATE.mBase)}, M_AMP = ${f(CLIMATE.mNoiseAmp)}, M_OCEAN = ${f(CLIMATE.mOceanLambda)};
 
-const float LAMBDA  = 0.8;    // Lipschitz step relax (§16)
-const float DMIN    = 0.05;   // minimum step (§16)
-const float GROWTH  = 0.0015; // adaptive step growth (§26)
-const float START_T = 0.4;
-const int   BISECT  = 6;
+const float LAMBDA  = ${f(MARCH.lambdaStep)};
+const float DMIN    = ${f(MARCH.deltaMin)};
+const float GROWTH  = ${f(MARCH.stepGrowth)};
+const float START_T = ${f(MARCH.startT)};
+const int   BISECT  = ${MARCH.bisectSteps};
 
-const vec3  SUN      = vec3(0.550744, 0.420568, 0.720974); // normalize(0.55,0.42,0.72)
-const vec3  SUN_COL  = vec3(1.0, 0.955, 0.885) * 3.4;
-const vec3  SKY_ZEN  = vec3(0.20, 0.36, 0.52);
-const vec3  SKY_HOR  = vec3(0.78, 0.80, 0.82);
-const float CLOUD_PLANE = 1500.0;
-const int   CLOUD_OCT = 4;
-const float SIGMA_FOG = 9.0e-4;   // 1/m extinction at sea level (§19)
-const float FOG_H     = 900.0;    // fog scale height (§19)
+const vec3  SUN      = ${v3(SUN_NORM)};
+const vec3  SUN_RGB  = ${v3(LIGHT.sunColor)};
+const vec3  SUN_COL  = SUN_RGB * ${f(LIGHT.sunEnergy)};
+const vec3  SKY_ZEN  = ${v3(LIGHT.skyZenith)};
+const vec3  SKY_HOR  = ${v3(LIGHT.skyHorizon)};
+const float CLOUD_PLANE = ${f(LIGHT.cloudPlane)};
+const int   CLOUD_OCT = ${LIGHT.cloudOctaves};
+const float SIGMA_FOG = ${f(LIGHT.sigmaFog)};
+const float FOG_H     = ${f(LIGHT.fogScaleHeight)};
 
 // ---------------------------------------------------------------------------
 // §4 — deterministic hashing (uint32, Murmur3 finalizer) — mirrors terrainMath
@@ -106,18 +150,11 @@ uint hash3(int xi, int yi, int seed) {
   uint h = uint(xi) ^ (uint(yi) * 0x27d4eb2fu) ^ (uint(seed) * 0x9e3779b9u);
   return hashU(h);
 }
-float hash01(int xi, int yi, int seed) {
-  // GPU note: float(uint) rounds beyond 2^24 — quantisation ≤ 6e-8, absorbed
-  // by GROUND_BIAS (see header). CPU twin divides in double.
-  return float(hash3(xi, yi, seed)) / 4294967295.0;
-}
-// Feature point + cell type packed from ONE hash (GPU budget — see worklog).
-void cellPoint(int ix, int iy, int seed, out vec2 p) {
+// Feature point + cell type unpacked from ONE hash.
+void cellData(int ix, int iy, int seed, out vec2 p, out float ctype) {
   uint h = hash3(ix, iy, seed);
   p = vec2(float(h & 0xfffu), float((h >> 12) & 0xfffu)) / 4095.0;
-}
-float cellType(int ix, int iy, int seed) {
-  return float(hash3(ix, iy, seed) >> 24) / 255.0;
+  ctype = float(h >> 24) / 255.0;
 }
 
 // ---------------------------------------------------------------------------
@@ -127,9 +164,8 @@ float quintic(float t) { return t * t * t * (t * (t * 6.0 - 15.0) + 10.0); }
 
 float vnoise(float x, float y, int seed) {
   float ix = floor(x), iy = floor(y);
-  float fx = x - ix,   fy = y - iy;
-  float ux = fx * fx * fx * (fx * (fx * 6.0 - 15.0) + 10.0);
-  float uy = fy * fy * fy * (fy * (fy * 6.0 - 15.0) + 10.0);
+  float ux = quintic(x - ix);
+  float uy = quintic(y - iy);
 
   uint ux0 = uint(int(ix));
   uint ux1 = ux0 + 1u;
@@ -206,7 +242,8 @@ Vor voronoi(float x, float y, int seed) {
       int cxi = int(ipx) + i;
       int cyi = int(ipy) + j;
       vec2 p;
-      cellPoint(cxi, cyi, seed, p);
+      float ctype;
+      cellData(cxi, cyi, seed, p, ctype);
       float dx = float(i) + p.x - fx;
       float dy = float(j) + p.y - fy;
       float d = sqrt(dx * dx + dy * dy);
@@ -215,7 +252,7 @@ Vor voronoi(float x, float y, int seed) {
         v.f1 = d;
         v.cx = float(cxi) + p.x;
         v.cy = float(cyi) + p.y;
-        v.type = cellType(cxi, cyi, seed);
+        v.type = ctype;
       } else if (d < v.f2) {
         v.f2 = d;
       }
@@ -279,18 +316,20 @@ float dunesE(float x, float y, int seed, float dp, float amount) {
   return DUNE_H * amount * c * c * c; // crescent (barchan) profile
 }
 
+float continentFactor(vec2 g, int seed) {
+  return smoothstep(CONT_LO, CONT_HI,
+    0.5 + 0.5 * vnoise(g.x * F_CONT, g.y * F_CONT, seed + 801));
+}
+
 // ---------------------------------------------------------------------------
 // Master elevation field — spec §2 composition (mirror terrainMath.elevation)
 // ---------------------------------------------------------------------------
 float elevation(vec2 g, float dp, int seed) {
-  // g = (local + chunk_origin) fp32 globals; CPU twin uses fp64 globals.
   vec2 wq;
   domainWarp(g.x, g.y, seed, dp, wq);          // §14 warp
 
   Reg reg = regionField(g.x, g.y, seed);       // §13 on the RAW plane
-
-  float cont = smoothstep(CONT_LO, CONT_HI,    // §9 continent field
-    0.5 + 0.5 * vnoise(g.x * F_CONT, g.y * F_CONT, seed + 801));
+  float cont = continentFactor(g, seed);       // §9 continent field
 
   float base = H_BASE * (0.5 + 0.5 * fbm(      // §5 macro hills (warped)
     wq.x * F_MACRO, wq.y * F_MACRO, seed + 1,
@@ -321,8 +360,6 @@ float elevation(vec2 g, float dp, int seed) {
 }
 
 // §17 — analytic normal via central differences at the pixel footprint.
-// Note: This must remain a central difference (4 taps) to match the CPU twin
-// (Nyquist-consistent normals); the CPU twin queries near-field with ε = 0.25.
 vec2 gradient(vec2 g, float eps, float dp, int seed) {
   float e = max(eps, 0.05);
   float gx = (elevation(g + vec2(e, 0.0), dp, seed) - elevation(g - vec2(e, 0.0), dp, seed)) / (2.0 * e);
@@ -333,18 +370,16 @@ vec2 gradient(vec2 g, float eps, float dp, int seed) {
 // ---------------------------------------------------------------------------
 // §9 — climate fields
 // ---------------------------------------------------------------------------
-float temperature(vec2 g, float e, int seed) {
+float temperature(vec2 g, float e) {
   return T_BASE - L_LAT * abs(g.y) - L_ALT * max(e, 0.0);
 }
-float moisture(vec2 g, int seed) {
+float moisture(vec2 g, int seed, float cont) {
   float n = fbm(g.x * F_MOIST, g.y * F_MOIST, seed + 61, 2, 2.0, 0.5, 0.0, F_MOIST);
-  float cont = smoothstep(CONT_LO, CONT_HI,
-    0.5 + 0.5 * vnoise(g.x * F_CONT, g.y * F_CONT, seed + 801));
   return M_BASE + M_AMP * n + M_OCEAN * (1.0 - cont);
 }
 
 // ---------------------------------------------------------------------------
-// §10/§11/§21 — biome RBF anchors in OKLab (mirror constants.ts BIOME_ANCHORS)
+// §10/§11/§21 — biome RBF anchors in OKLab (interpolated from constants.ts)
 // ---------------------------------------------------------------------------
 vec3 oklabToLinear(vec3 lab) {
   float l_ = lab.x + 0.3963377774 * lab.y + 0.2158037573 * lab.z;
@@ -363,28 +398,20 @@ float rbf(float x, float c, float s) {
 }
 
 // Weights over (T, M, E, slope); colours mix in OKLab, convert once (§21).
-vec3 biomeColor(float T, float M, float e, float slopeM, float vegNoise, out float vegOut) {
-  float w0 = rbf(T, -4.0, 4.5)  * rbf(M, 0.55, 0.45) * rbf(e, 800.0, 600.0) * rbf(slopeM, 1.0, 1.1);
-  float w1 = rbf(T, 9.0, 22.0)  * rbf(M, 0.45, 0.55) * rbf(e, 550.0, 600.0) * rbf(slopeM, 1.7, 0.8);
-  float w2 = rbf(T, 13.0, 6.5)  * rbf(M, 0.72, 0.22) * rbf(e, 90.0, 260.0)  * rbf(slopeM, 0.32, 0.5);
-  float w3 = rbf(T, 11.0, 7.0)  * rbf(M, 0.9, 0.15)  * rbf(e, 230.0, 380.0) * rbf(slopeM, 0.45, 0.55);
-  float w4 = rbf(T, 16.0, 8.0)  * rbf(M, 0.13, 0.17) * rbf(e, 55.0, 320.0)  * rbf(slopeM, 0.35, 0.5);
+vec3 biomeColor(float T, float M, float e, float slopeM, float vegNoise) {
+${BIOME_WEIGHTS_GLSL}
 
-  float wsum = w0 + w1 + w2 + w3 + w4;
-  wsum = max(wsum, 1e-6);
+  float wsum = max(${BIOME_WSUM_GLSL}, 1e-6);
   vec3 lab = (
-    w0 * vec3(0.93,  0.0,    -0.015) +
-    w1 * vec3(0.44,  0.004,   0.008) +
-    w2 * vec3(0.52, -0.058,   0.048) +
-    w3 * vec3(0.32, -0.072,   0.032) +
-    w4 * vec3(0.79,  0.012,   0.072)) / wsum;
+${BIOME_LAB_GLSL}
+  ) / wsum;
 
-  vegOut = (w2 * 0.92 + w3 * 1.0 + w1 * 0.06 + w4 * 0.05) / wsum;
+  float veg = (${BIOME_VEG_GLSL}) / wsum;
 
   // §11 vegetation clumps: canopy darkening modulated at the 14 m wavelength
   float clump = smoothstep(0.2, 0.8, 0.5 + 0.5 * vegNoise);
   vec3 col = oklabToLinear(lab);
-  return mix(col, col * 0.52 + vec3(0.002, 0.020, 0.004), vegOut * clump * 0.85);
+  return mix(col, col * 0.52 + vec3(0.002, 0.020, 0.004), veg * clump * 0.85);
 }
 
 // ---------------------------------------------------------------------------
@@ -486,8 +513,7 @@ void main() {
     if (p.y < e) { hit = true; break; }
 
     // Lipschitz ‖∇E‖ via forward differences, refreshed every 2nd sample
-    // (§16/§34.1); the horizon clamp below bounds the stale window.
-    if (i - (i / 2) * 2 == 0) {
+    if (i % 2 == 0) {
       float eps = max(dp, 0.15);
       vec2 g = p.xz + u_chunk_origin;
       float ex = elevation(g + vec2(eps, 0.0), dp, u_seed);
@@ -528,12 +554,12 @@ void main() {
     vec3 n = normalize(vec3(-grad2.x, 1.0, -grad2.y));
 
     float e = elevation(g, dp, u_seed);
-    float T = temperature(g, e, u_seed);
-    float M = moisture(g, u_seed);
+    float cont = continentFactor(g, u_seed);
+    float T = temperature(g, e);
+    float M = moisture(g, u_seed, cont);
 
     float vegNoise = vnoise(g.x / VEG_WL, g.y / VEG_WL, u_seed + 171);
-    float veg;
-    vec3 albedo = biomeColor(T, M, e, length(grad2), vegNoise, veg);
+    vec3 albedo = biomeColor(T, M, e, length(grad2), vegNoise);
 
     float ndl = max(dot(n, SUN), 0.0);
     float sh = softShadow(p + n * 0.15, u_seed, u_footprint);
@@ -569,7 +595,7 @@ void main() {
     float fres = 0.02 + 0.98 * pow(1.0 - max(dot(-rd, n), 0.0), 5.0);
     float spec = pow(max(dot(reflect(rd, n), SUN), 0.0), 240.0) * 3.0;
 
-    col = mix(body, refl, fres) + SUN_COL * spec / 3.4;
+    col = mix(body, refl, fres) + SUN_RGB * spec;
     col = applyFog(col, tWater, W_LEVEL, rd);
   } else {
     // ---------------- sky + clouds (§20/§22) ----------------

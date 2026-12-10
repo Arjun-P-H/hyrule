@@ -1,9 +1,8 @@
 /**
  * W(x,y) — CPU physics twin, TypeScript reference implementation (double precision).
  * ---------------------------------------------------------------------------
- * This is the exact math of the GPU raymarcher (demoShader.ts /
- * terrain_raymarch.gdshader), evaluated on the CPU:
- *   - walk-mode collision in the WebGL demo (spec §31 movement loop),
+ * Exact CPU twin of the GPU raymarcher (src/components/terrain/demoShader.ts):
+ *   - walk-mode collision in the WebGL2 engine (spec §31 movement loop),
  *   - the hillshade relief map on the hero panel,
  *   - the live worked numerical example (spec §30).
  *
@@ -38,7 +37,7 @@ export function hashU(x: number): number {
  * H(x_i, y_i, s) = finalize(x_i ⊕ (y_i · 0x27D4EB2F) ⊕ (s · 0x9E3779B9))
  * xi/yi are integer lattice coords (may be negative — two's-complement wrap).
  */
-export function hash3(xi: number, yi: number, seed: number): number {
+function hash3(xi: number, yi: number, seed: number): number {
   const h =
     (xi | 0) ^
     Math.imul(yi | 0, 0x27d4eb2f) ^
@@ -51,15 +50,10 @@ export function hash01(xi: number, yi: number, seed: number): number {
   return hash3(xi, yi, seed) / 4294967295.0;
 }
 
-/** Feature-point coords in [0,1]² packed from the two 12-bit halves of one hash. */
-export function cellPoint(ix: number, iy: number, seed: number): [number, number] {
+/** Feature-point coords in [0,1]² + cell type byte unpacked from ONE hash. */
+function cellData(ix: number, iy: number, seed: number): [number, number, number] {
   const h = hash3(ix, iy, seed);
-  return [(h & 0xfff) / 4095.0, ((h >>> 12) & 0xfff) / 4095.0];
-}
-
-/** Cell type byte packed from the top 8 bits of the same hash (0..1). */
-export function cellType(ix: number, iy: number, seed: number): number {
-  return (hash3(ix, iy, seed) >>> 24) / 255.0;
+  return [(h & 0xfff) / 4095.0, ((h >>> 12) & 0xfff) / 4095.0, (h >>> 24) / 255.0];
 }
 
 /* ------------------------------------------------------------------ */
@@ -72,10 +66,10 @@ export function quintic(t: number): number {
 
 export function vnoise(x: number, y: number, seed: number): number {
   const ix = Math.floor(x), iy = Math.floor(y);
-  const fx = x - ix, fy = y - iy;
-  const ux = fx * fx * fx * (fx * (fx * 6.0 - 15.0) + 10.0);
-  const uy = fy * fy * fy * (fy * (fy * 6.0 - 15.0) + 10.0);
+  const ux = quintic(x - ix);
+  const uy = quintic(y - iy);
 
+  // Hoist y & seed terms out of the 4 lattice corner hashes for hot-loop parity.
   const ux0 = ix | 0;
   const ux1 = (ux0 + 1) | 0;
   const uy0 = Math.imul(iy | 0, 0x27d4eb2f);
@@ -104,7 +98,7 @@ export function nyqW(freq: number, dp: number): number {
 
 /**
  * fBm with Nyquist attenuation + amplitude renormalization (spec §5).
- * `px, py` are pre-scaled coordinates (p · f0); `f0` is the base world
+ * `x, y` are pre-scaled coordinates (p · f0); `f0` is the base world
  * frequency so the Nyquist weight uses the ABSOLUTE octave frequency
  * f_i = f0 · lac^i against the metre-space footprint Δp.
  */
@@ -156,7 +150,7 @@ export function ridged(
 /* §7 / §12 / §13 — Cellular (Worley) fields                           */
 /* ------------------------------------------------------------------ */
 
-export type VoronoiResult = {
+type VoronoiResult = {
   f1: number;          // nearest feature distance (cell units)
   f2: number;          // second nearest
   edge: number;        // F2 − F1 (spec §7 edge distance)
@@ -167,9 +161,9 @@ export type VoronoiResult = {
 
 /**
  * 3×3 Worley scan. ONE hash per cell packs the feature point (two 12-bit
- * halves) and the cell type byte (top 8 bits) — see worklog, GPU budget.
+ * halves) and the cell type byte (top 8 bits).
  */
-export function voronoi(x: number, y: number, seed: number): VoronoiResult {
+function voronoi(x: number, y: number, seed: number): VoronoiResult {
   const ipx = Math.floor(x), ipy = Math.floor(y);
   const fx = x - ipx, fy = y - ipy;
   let f1 = 8.0, f2 = 8.0;
@@ -177,14 +171,14 @@ export function voronoi(x: number, y: number, seed: number): VoronoiResult {
   for (let j = -1; j <= 1; j++) {
     for (let i = -1; i <= 1; i++) {
       const cx = ipx + i, cy = ipy + j;
-      const [px, py] = cellPoint(cx, cy, seed);
+      const [px, py, ctype] = cellData(cx, cy, seed);
       const dx = i + px - fx;
       const dy = j + py - fy;
       const d = Math.sqrt(dx * dx + dy * dy);
       if (d < f1) {
         f2 = f1; f1 = d;
         bcx = cx + px; bcy = cy + py;
-        btype = cellType(cx, cy, seed);
+        btype = ctype;
       } else if (d < f2) {
         f2 = d;
       }
@@ -237,7 +231,7 @@ export function anomalyE(x: number, y: number, seed: number): number {
 /* §13 — Regional mathematical rules                                   */
 /* ------------------------------------------------------------------ */
 
-export type RegionInfo = {
+type RegionInfo = {
   wRegion: number;      // 0 at cell borders → 1 in cell interior
   mountFactor: number;  // H_MOUNT multiplier for this region
   duneAmount: number;   // 0..1 crescent-dune blend
@@ -277,6 +271,14 @@ export function clamp(x: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, x));
 }
 
+function continentFactor(x: number, z: number, seed: number): number {
+  return smoothstep(
+    CONTINENT.lo,
+    CONTINENT.hi,
+    0.5 + 0.5 * vnoise(x * F.cont, z * F.cont, seed + 801),
+  );
+}
+
 /**
  * E(x, z) — terrain elevation in metres. `dp` is the Nyquist pixel footprint
  * (spec §5): pass ~0 for full-detail CPU evaluation, or the screen footprint
@@ -290,10 +292,7 @@ export function elevation(x: number, z: number, seed: number, dp: number): numbe
   const reg = regionField(x, z, seed);
 
   // §9 support — continent field (base amplitude + ocean-moisture proxy)
-  const cont = smoothstep(
-    CONTINENT.lo, CONTINENT.hi,
-    0.5 + 0.5 * vnoise(x * F.cont, z * F.cont, seed + 801),
-  );
+  const cont = continentFactor(x, z, seed);
 
   // §5 — macro fBm hills
   const base = MACRO.hBase * (0.5 + 0.5 * fbm(wx * F.macro, wy * F.macro, seed + 1,
@@ -303,7 +302,7 @@ export function elevation(x: number, z: number, seed: number, dp: number): numbe
   const maskVal = 0.5 + 0.5 * vnoise(wx * F.mask, wy * F.mask, seed + 77);
   const mask = smoothstep(MOUNTAIN.maskLo, MOUNTAIN.maskHi, maskVal);
   const hMount = MOUNTAIN.hMount * (1 + (reg.mountFactor - 1) * reg.wRegion);
-  
+
   let ridge = 0.0;
   if (mask > 0.0) {
     ridge = ridged(wx * F.ridge, wy * F.ridge, seed + 5,
@@ -346,7 +345,7 @@ export function slope(x: number, z: number, seed: number): number {
 /* ------------------------------------------------------------------ */
 
 export function temperature(
-  x: number, z: number, e: number, _seed = 0, globalY?: number,
+  _x: number, z: number, e: number, _seed = 0, globalY?: number,
 ): number {
   const lat = globalY !== undefined ? globalY : z;
   return CLIMATE.tBase
@@ -354,12 +353,10 @@ export function temperature(
     - CLIMATE.lambdaAlt * Math.max(0, e);
 }
 
-export function moisture(x: number, z: number, e: number, seed: number): number {
+export function moisture(x: number, z: number, _e: number, seed: number): number {
   const n = fbm(x * F.moist, z * F.moist, seed + 61, 2, 2.0, 0.5, 0, F.moist);
-  const cont = smoothstep(CONTINENT.lo, CONTINENT.hi,
-    0.5 + 0.5 * vnoise(x * F.cont, z * F.cont, seed + 801));
-  // λ_ocean·exp(−D_ocean/σ) approximated by the continent field itself
-  // (smooth, deterministic, identical CPU/GPU — see worklog).
+  // Ocean-proximity moisture approximated by (1 − continent) for identical CPU/GPU parity.
+  const cont = continentFactor(x, z, seed);
   return CLIMATE.mBase + CLIMATE.mNoiseAmp * n + CLIMATE.mOceanLambda * (1 - cont);
 }
 
@@ -400,9 +397,8 @@ function octaveWeights(
 }
 
 /**
- * March one ray against E. Records every step so the worked example (§30)
- * can show the Nyquist weights collapsing and the Lipschitz denominator
- * shrinking the steps near cliffs.
+ * March one ray against E. Records every step when `record: true` so the
+ * worked example (§30) can inspect Nyquist weights and Lipschitz step sizing.
  */
 export function marchRay(
   ro: [number, number, number],
@@ -413,9 +409,11 @@ export function marchRay(
     footprint: number;     // 2·tan(FOV/2)/Res_y
     maxDist?: number;
     record?: boolean;
+    maxRows?: number;
   },
 ): MarchResult {
   const maxDist = opts.maxDist ?? MAX_DIST;
+  const maxRows = opts.maxRows ?? opts.steps;
   const rows: MarchRow[] = [];
   let t: number = MARCH.startT;
   let tPrev: number = t;
@@ -431,7 +429,7 @@ export function marchRay(
     const dp = Math.max(t * opts.footprint, 1e-4);
     const e = elevation(px, pz, seed, dp);
 
-    if (opts.record && rows.length < 40) {
+    if (opts.record && rows.length < maxRows) {
       rows.push({
         i, t, px, py, pz, e, gap: py - e, dp, grad,
         step: t - tPrev,
@@ -457,8 +455,7 @@ export function marchRay(
     }
 
     // Lipschitz factor ‖∇E‖ via forward differences at the pixel-footprint
-    // scale, refreshed every 2nd sample (bisection catches overshoot; the
-    // horizon clamp below bounds the *stale* window — see §16/§34.1).
+    // scale, refreshed every 2nd sample; horizon clamp bounds the stale window.
     if (i % 2 === 0) {
       const eps = Math.max(dp, 0.15);
       const ex = elevation(px + eps, pz, seed, dp);
@@ -472,9 +469,7 @@ export function marchRay(
       (py - e) / Math.sqrt(grad * grad + 1.0) * MARCH.lambdaStep,
     );
     step *= 1.0 + t * MARCH.stepGrowth; // §26 adaptive growth
-    // Horizon clamp: no single step may exceed ~6% of distance travelled —
-    // bounds tunneling through unseen cliffs when the gradient is stale.
-    step = Math.min(step, t * 0.06 + 2.0);
+    step = Math.min(step, t * 0.06 + 2.0); // horizon clamp (anti-tunnel)
     t += step;
 
     if (t > maxDist) return { hit: false, t, rows, bisectRows: [] };
@@ -515,7 +510,7 @@ export type PlayerState = {
   grounded: boolean;
 };
 
-export type InputState = {
+type InputState = {
   forward: number; strafe: number;   // −1..1
   jump: boolean;
   sprint: boolean;
@@ -525,8 +520,7 @@ export type InputState = {
 /**
  * §31 loop verbatim: gravity always integrates; the ground clamp only ever
  * zeroes NEGATIVE vertical velocity so jumps are never killed; the slope
- * gate slides the player off steep warped ridges. Global frame, evaluated
- * through chunk-local coordinates (CHUNK_SIZE lattice alignment).
+ * gate slides the player off steep warped ridges.
  */
 export function updatePlayer(
   s: PlayerState, input: InputState, dt: number, seed: number,
@@ -547,10 +541,8 @@ export function updatePlayer(
   s.vy -= PLAYER.gravity * dt;              // GRAVITY
   s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
 
-  // Global-frame evaluation (spec §25/§27): the CPU twin computes in double
-  // precision on GLOBAL coordinates; the GPU computes (local + chunk_origin)
-  // in fp32 — the dyadic frequency table keeps that sum exact, and the
-  // residual divergence is absorbed by GROUND_BIAS below.
+  // Global-frame evaluation (spec §25/§27): double precision on CPU vs
+  // dyadic chunk-local fp32 on GPU; residual < 1 mm absorbed by GROUND_BIAS.
   const groundZ = elevation(s.x, s.z, seed, 0) + PLAYER.groundBias + PLAYER.height;
 
   s.grounded = false;
@@ -560,7 +552,7 @@ export function updatePlayer(
     s.grounded = true;
   }
 
-  // Slope gate: slide off steep warped ridges (spec §31 insert)
+  // Slope gate: slide off steep warped ridges (spec §31)
   if (s.grounded) {
     const [gx, gz] = gradient(s.x, s.z, seed, 0.25);
     const m = Math.hypot(gx, gz);

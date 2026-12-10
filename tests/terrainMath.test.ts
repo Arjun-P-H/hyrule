@@ -1,4 +1,8 @@
-import { describe, it, expect } from 'bun:test';
+import {
+  describe,
+  it,
+  expect,
+} from 'bun:test';
 import {
   hashU,
   hash01,
@@ -22,16 +26,28 @@ import {
 import {
   CHUNK_SIZE,
   MAX_WORLD_H,
+  MAX_DIST,
   DEFAULT_SEED,
   SPAWN,
   F,
+  MACRO,
+  MOUNTAIN,
+  VALLEY,
   PLAYER,
   CLIMATE,
   CAMERA,
   MARCH,
+  LIGHT,
   WORKED_EXAMPLE,
   QUALITY_PRESETS,
+  PRESET_BY_ID,
 } from '../src/lib/constants';
+import { TERRAIN_FS } from '../src/components/terrain/demoShader';
+import {
+  parseSeedInput,
+  generateRandomSeed,
+  oklabToHex,
+} from '../src/lib/utils';
 
 describe('1. MurmurHash3 & Integer Determinism', () => {
   it('hashU produces deterministic 32-bit unsigned integers', () => {
@@ -416,29 +432,28 @@ describe('12. Slope Slide-Off Gate & Steep Terrain Physics', () => {
       if (foundSteep) break;
     }
 
-    if (foundSteep) {
-      const ground = elevation(steepX, steepZ, DEFAULT_SEED, 0);
-      const pSteep: PlayerState = {
-        x: steepX,
-        y: ground + PLAYER.height + PLAYER.groundBias,
-        z: steepZ,
-        vx: 0,
-        vy: 0,
-        vz: 0,
-        grounded: true,
-      };
+    expect(foundSteep).toBe(true);
+    const ground = elevation(steepX, steepZ, DEFAULT_SEED, 0);
+    const pSteep: PlayerState = {
+      x: steepX,
+      y: ground + PLAYER.height + PLAYER.groundBias,
+      z: steepZ,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      grounded: true,
+    };
 
-      updatePlayer(
-        pSteep,
-        { forward: 0, strafe: 0, jump: false, sprint: false, yaw: 0 },
-        0.05,
-        DEFAULT_SEED,
-      );
+    updatePlayer(
+      pSteep,
+      { forward: 0, strafe: 0, jump: false, sprint: false, yaw: 0 },
+      0.05,
+      DEFAULT_SEED,
+    );
 
-      // Slide acceleration must have imparted horizontal downhill velocity
-      const slideSpeed = Math.hypot(pSteep.vx, pSteep.vz);
-      expect(slideSpeed).toBeGreaterThan(0);
-    }
+    // Slide acceleration must have imparted horizontal downhill velocity
+    const slideSpeed = Math.hypot(pSteep.vx, pSteep.vz);
+    expect(slideSpeed).toBeGreaterThan(0);
   });
 });
 
@@ -459,11 +474,49 @@ describe('13. Worked-Example Raymarch Convergence (Spec §30)', () => {
       steps: 96,
       footprint: foot,
       record: true,
+      maxRows: 96,
     });
 
     expect(result.hit).toBe(true);
     expect(result.t).toBeGreaterThan(1500);
     expect(result.t).toBeLessThan(3000);
+    expect(result.rows.length).toBeGreaterThan(40);
     expect(result.bisectRows.length).toBeGreaterThanOrEqual(MARCH.bisectSteps);
+  });
+});
+
+describe('14. Shader Constant Parity & Utility Helpers', () => {
+  it('interpolates valid GLSL constants from constants.ts without NaN or undefined', () => {
+    expect(TERRAIN_FS).not.toContain('NaN');
+    expect(TERRAIN_FS).not.toContain('undefined');
+    expect(TERRAIN_FS).toContain(`const float MAXH      = ${MAX_WORLD_H}.0;`);
+    expect(TERRAIN_FS).toContain(`const float MAXDIST   = ${MAX_DIST}.0;`);
+    expect(TERRAIN_FS).toContain(`const int   OCT_MACRO = ${MACRO.octaves};`);
+    expect(TERRAIN_FS).toContain(`H_MOUNT = ${MOUNTAIN.hMount}.0;`);
+    expect(TERRAIN_FS).toContain(`W_LEVEL = ${VALLEY.wLevel}.0`);
+    expect(TERRAIN_FS).toContain(`SIGMA_FOG = ${LIGHT.sigmaFog};`);
+    expect(TERRAIN_FS).not.toContain('float veg = ()');
+    expect(PRESET_BY_ID.med.marchSteps).toBe(96);
+  });
+
+  it('parseSeedInput normalizes uint32 seeds and rejects invalid strings', () => {
+    expect(parseSeedInput('1337')).toBe(1337);
+    expect(parseSeedInput('0')).toBe(0);
+    expect(parseSeedInput('-1')).toBe(4294967295);
+    expect(parseSeedInput('4294967296')).toBe(0);
+    expect(parseSeedInput('')).toBeNull();
+    expect(parseSeedInput('   ')).toBeNull();
+    expect(parseSeedInput('abc')).toBeNull();
+
+    const rnd = generateRandomSeed();
+    expect(Number.isInteger(rnd)).toBe(true);
+    expect(rnd).toBeGreaterThanOrEqual(1);
+    expect(rnd).toBeLessThan(1_000_000);
+  });
+
+  it('oklabToHex converts OKLab colors to valid lowercase 6-digit hex strings', () => {
+    expect(oklabToHex(0, 0, 0)).toBe('#000000');
+    expect(oklabToHex(1, 0, 0)).toBe('#ffffff');
+    expect(oklabToHex(0.52, -0.058, 0.048)).toMatch(/^#[0-9a-f]{6}$/);
   });
 });

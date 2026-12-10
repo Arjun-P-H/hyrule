@@ -2,9 +2,9 @@
  * W(x,y) Continuous World Engine — Shared Parameter Contract
  * ------------------------------------------------------------
  * Single source of truth for every implementation of the terrain math:
- *   - src/lib/terrainMath.ts            (TypeScript CPU twin, double precision)
- *   - src/components/terrain/demoShader.ts  (WebGL2 / GLSL ES 3.00)
- *   - src/app/game/page.tsx             (Fullscreen browser game controller)
+ *   - src/lib/terrainMath.ts             (TypeScript CPU twin, double precision)
+ *   - src/components/terrain/demoShader.ts (WebGL2 / GLSL ES 3.00, interpolated)
+ *   - src/lib/engine/useTerrainEngine.ts   (Browser WebGL2 + physics loop)
  *
  * SPEC PARITY RULE (§27, §31):
  *   Global state = double, local (chunk-relative) state = float32,
@@ -154,7 +154,7 @@ export const LIGHT = {
   fogScaleHeight: 900.0,
 } as const;
 
-/** Player physics twin (spec §31). */
+/** Player physics twin & flight parameters (spec §31). */
 export const PLAYER = {
   height: 1.7,
   groundBias: 0.08, // absorbs CPU/GPU float divergence (spec §31)
@@ -163,11 +163,12 @@ export const PLAYER = {
   sprintMul: 1.8,
   jumpVelocity: 8.5,
   flySpeed: 40.0,
+  flySprintMul: 2.5,
+  flyAccelK: 8.0,
+  flyClearance: 1.9,
+  flyMaxAltitude: 1150.0,
   slopeMax: 1.5, // gradient-magnitude gate for the slide-off gate
   slideAccel: 14.0,
-  // Camera smoothing (spec §24)
-  rotK: 14.0, // exponential smoothing rate for yaw/pitch
-  springK: 60.0, // critically damped position spring (kD = 2√kS)
 } as const;
 
 export type QualityPreset = {
@@ -208,13 +209,17 @@ export const QUALITY_PRESETS: QualityPreset[] = [
   },
 ];
 
-/** Camera (spec §23, §24). */
+export const PRESET_BY_ID: Record<PresetId, QualityPreset> = {
+  low: QUALITY_PRESETS[0],
+  med: QUALITY_PRESETS[1],
+  high: QUALITY_PRESETS[2],
+};
+
+/** Camera (spec §23). */
 export const CAMERA = {
   fov: 70.0,
-  near: 0.1,
-  far: 16000.0,
   sensitivity: 0.0022,
-};
+} as const;
 
 /** Demo spawn (tuned against seed 1337 — see worked example, spec §30). */
 export const SPAWN = {
@@ -222,21 +227,32 @@ export const SPAWN = {
   z: -2592.0,
   yaw: 2.056, // radians — facing the tuned 530 m ridge at ~2.15 km
   pitch: 0.1,
-};
+} as const;
 
 /** Worked-example ray (spec §30) — tuned against seed 1337. The camera
- *  stands 30 m above the spawn, aimed 25 m below the summit of a 530 m
- *  warped ridge at ~2.15 km; the march brackets it and bisects to t*. */
+ *  stands 30 m above the spawn, aimed 25 m below the summit of a ~523 m
+ *  warped ridge at ~2.14 km; the march brackets it and bisects to t*. */
 export const WORKED_EXAMPLE = {
   camHeight: 30.0,
   aimBelowSummit: 25.0,
   expectedT: 2147.4,
   resY: 540, // half-res render target — the real pixel footprint
-};
+} as const;
+
+/** Shared keyboard/pointer control legend for console & fullscreen game. */
+export const CONTROLS_LEGEND = [
+  { key: "WASD / Arrows", action: "Move" },
+  { key: "Shift", action: "Sprint" },
+  { key: "Space", action: "Jump / Up" },
+  { key: "C", action: "Descend" },
+  { key: "F", action: "Walk / Fly" },
+  { key: "R", action: "Respawn" },
+  { key: "H", action: "Toggle HUD" },
+] as const;
 
 /**
  * §29 parameter table (rendered on the page). `cpu` / `gpu` name the exact
- * constant in the CPU twin and the shader so parity is auditable.
+ * constant or function in the CPU twin and the GLSL shader so parity is auditable.
  */
 export type ParamRow = {
   group: string;
@@ -249,20 +265,20 @@ export type ParamRow = {
 };
 
 export const PARAM_TABLE: ParamRow[] = [
-  { group: "World / Precision", symbol: "ChunkSize", name: "Floating-origin chunk size (2^13)", value: "8192", cpu: "CHUNK_SIZE", gpu: "u_chunk / const", spec: "§25" },
-  { group: "World / Precision", symbol: "MAX_WORLD_H", name: "Early-exit ceiling height", value: "1300 m", cpu: "MAX_WORLD_H", gpu: "MAX_WORLD_H", spec: "§26" },
-  { group: "World / Precision", symbol: "MAX_DIST", name: "Raymarch cutoff distance", value: "6000 m", cpu: "MAX_DIST", gpu: "u_max_dist", spec: "§16" },
+  { group: "World / Precision", symbol: "ChunkSize", name: "Floating-origin chunk size (2^13)", value: "8192", cpu: "CHUNK_SIZE", gpu: "u_chunk_origin", spec: "§25" },
+  { group: "World / Precision", symbol: "MAX_WORLD_H", name: "Early-exit ceiling height", value: "1300 m", cpu: "MAX_WORLD_H", gpu: "MAXH", spec: "§26" },
+  { group: "World / Precision", symbol: "MAX_DIST", name: "Raymarch cutoff distance", value: "6000 m", cpu: "MAX_DIST", gpu: "MAXDIST", spec: "§16" },
   { group: "Macro Terrain", symbol: "S_macro", name: "Macro fBm frequency (dyadic 512/2^20)", value: "1/2048", cpu: "F.macro", gpu: "F_MACRO", spec: "§5" },
   { group: "Macro Terrain", symbol: "Octaves", name: "fBm octave count", value: "9", cpu: "MACRO.octaves", gpu: "OCT_MACRO", spec: "§5" },
   { group: "Macro Terrain", symbol: "Roughness", name: "fBm persistence (gain)", value: "0.50", cpu: "MACRO.gain", gpu: "GAIN_MACRO", spec: "§5" },
   { group: "Macro Terrain", symbol: "H_BASE", name: "Rolling-hills amplitude", value: "90 m", cpu: "MACRO.hBase", gpu: "H_BASE", spec: "§5" },
   { group: "Mountains", symbol: "S_mountain", name: "Ridged frequency (341/2^20)", value: "≈1/3075", cpu: "F.ridge", gpu: "F_RIDGE", spec: "§6" },
-  { group: "Mountains", symbol: "Lac / Gain", name: "Ridged lacunarity / gain", value: "2.17 / 0.48", cpu: "MOUNTAIN.*", gpu: "LAC/GAIN_RIDGE", spec: "§6" },
+  { group: "Mountains", symbol: "Lac / Gain", name: "Ridged lacunarity / gain", value: "2.17 / 0.48", cpu: "MOUNTAIN.*", gpu: "LAC_RIDGE / GAIN_RIDGE", spec: "§6" },
   { group: "Mountains", symbol: "H_MOUNT", name: "Peak amplitude", value: "880 m", cpu: "MOUNTAIN.hMount", gpu: "H_MOUNT", spec: "§6" },
-  { group: "Mountains", symbol: "M_mask", name: "Macro mask smoothstep", value: "0.28 → 0.60", cpu: "MOUNTAIN.mask*", gpu: "MASK_LO/HI", spec: "§6" },
-  { group: "Nyquist", symbol: "Δp(t)", name: "Pixel footprint", value: "t·2tan(FOV/2)/Res_y", cpu: "footprint()", gpu: "u_footprint·t", spec: "§5" },
-  { group: "Nyquist", symbol: "w_i", name: "Per-octave weight", value: "clamp(2 − f·Δp/0.5, 0, 1)", cpu: "nyqW()", gpu: "nyq_w()", spec: "§5" },
-  { group: "Nyquist", symbol: "w′", name: "Ridged octave weight (2f)", value: "clamp(2 − 2f·Δp/0.5)", cpu: "nyqW(2f)", gpu: "nyq_w(2f)", spec: "§5n" },
+  { group: "Mountains", symbol: "M_mask", name: "Macro mask smoothstep", value: "0.28 → 0.60", cpu: "MOUNTAIN.mask*", gpu: "MASK_LO / MASK_HI", spec: "§6" },
+  { group: "Nyquist", symbol: "Δp(t)", name: "Pixel footprint", value: "t·2tan(FOV/2)/Res_y", cpu: "t * opts.footprint", gpu: "t * u_footprint", spec: "§5" },
+  { group: "Nyquist", symbol: "w_i", name: "Per-octave weight", value: "clamp(2 − f·Δp/0.5, 0, 1)", cpu: "nyqW()", gpu: "nyqW()", spec: "§5" },
+  { group: "Nyquist", symbol: "w′", name: "Ridged octave weight (2f)", value: "clamp(2 − 2f·Δp/0.5)", cpu: "nyqW(2f)", gpu: "nyqW(2f)", spec: "§5n" },
   { group: "Warp", symbol: "S_warp", name: "Domain-warp strength", value: "620 m", cpu: "WARP.strength", gpu: "S_WARP", spec: "§14" },
   { group: "Warp", symbol: "F_warp", name: "Warp fBm frequency", value: "≈1/1601", cpu: "F.warp", gpu: "F_WARP", spec: "§14" },
   { group: "Valleys", symbol: "C_depth", name: "Cellular carve depth", value: "48 m", cpu: "VALLEY.cDepth", gpu: "C_DEPTH", spec: "§7" },
@@ -273,20 +289,18 @@ export const PARAM_TABLE: ParamRow[] = [
   { group: "Climate", symbol: "λ_alt", name: "Altitude lapse rate (game-tuned)", value: "0.02 /m", cpu: "CLIMATE.lambdaAlt", gpu: "L_ALT", spec: "§9" },
   { group: "Climate", symbol: "M_base", name: "Base moisture", value: "0.5", cpu: "CLIMATE.mBase", gpu: "M_BASE", spec: "§9" },
   { group: "Anomaly", symbol: "P_anom", name: "Anomaly cell probability", value: "0.06", cpu: "ANOMALY.probability", gpu: "P_ANOM", spec: "§12" },
-  { group: "Anomaly", symbol: "R_anom", name: "Falloff radius (in → out)", value: "380 → 620 m", cpu: "ANOMALY.r*", gpu: "ANOM_R_*", spec: "§12" },
+  { group: "Anomaly", symbol: "R_anom", name: "Falloff radius (in → out)", value: "380 → 620 m", cpu: "ANOMALY.r*", gpu: "ANOM_R_IN / ANOM_R_OUT", spec: "§12" },
   { group: "Regions", symbol: "S_region", name: "Macro Voronoi cell", value: "8192 m", cpu: "REGION.cell", gpu: "REGION_CELL", spec: "§13" },
-  { group: "Marching", symbol: "λ_step", name: "Lipschitz step relax factor", value: "0.8", cpu: "MARCH.lambdaStep", gpu: "LAMBDA_STEP", spec: "§16" },
-  { group: "Marching", symbol: "Δ_min", name: "Minimum step", value: "0.05 m", cpu: "MARCH.deltaMin", gpu: "DELTA_MIN", spec: "§16" },
-  { group: "Marching", symbol: "N_bisect", name: "Bisection refinements", value: "6", cpu: "MARCH.bisectSteps", gpu: "BISECT_STEPS", spec: "§16" },
+  { group: "Marching", symbol: "λ_step", name: "Lipschitz step relax factor", value: "0.8", cpu: "MARCH.lambdaStep", gpu: "LAMBDA", spec: "§16" },
+  { group: "Marching", symbol: "Δ_min", name: "Minimum step", value: "0.05 m", cpu: "MARCH.deltaMin", gpu: "DMIN", spec: "§16" },
+  { group: "Marching", symbol: "N_bisect", name: "Bisection refinements", value: "6", cpu: "MARCH.bisectSteps", gpu: "BISECT", spec: "§16" },
   { group: "Shadows", symbol: "Shadow_res", name: "Shadow ray steps (Med preset)", value: "20", cpu: "QUALITY_PRESETS", gpu: "u_shadow_steps", spec: "§18" },
-  { group: "Shadows", symbol: "4×Δp", name: "Shadow footprint inflation (penumbra)", value: "4", cpu: "softShadow()", gpu: "soft_shadow()", spec: "§18" },
+  { group: "Shadows", symbol: "4×Δp", name: "Shadow footprint inflation (penumbra)", value: "4", cpu: "softShadow()", gpu: "softShadow()", spec: "§18" },
   { group: "Atmosphere", symbol: "σ_fog", name: "Extinction coefficient", value: "9e-4 /m", cpu: "LIGHT.sigmaFog", gpu: "SIGMA_FOG", spec: "§19" },
   { group: "Atmosphere", symbol: "H_fog", name: "Fog scale height", value: "900 m", cpu: "LIGHT.fogScaleHeight", gpu: "FOG_H", spec: "§19" },
   { group: "Player", symbol: "H_p", name: "Player height", value: "1.7 m", cpu: "PLAYER.height", gpu: "—", spec: "§31" },
   { group: "Player", symbol: "b_skin", name: "GROUND_BIAS (parity absorber)", value: "0.08 m", cpu: "PLAYER.groundBias", gpu: "—", spec: "§31" },
   { group: "Player", symbol: "g", name: "Gravity", value: "22 m/s²", cpu: "PLAYER.gravity", gpu: "—", spec: "§31" },
   { group: "Player", symbol: "Slope gate", name: "Slide-off gradient threshold", value: "1.5", cpu: "PLAYER.slopeMax", gpu: "—", spec: "§31" },
-  { group: "Camera", symbol: "FOV", name: "Field of view", value: "70°", cpu: "CAMERA.fov", gpu: "u_tan_half_fov", spec: "§23" },
-  { group: "Camera", symbol: "k_rot", name: "Rotation exponential smoothing", value: "14", cpu: "PLAYER.rotK", gpu: "—", spec: "§24" },
-  { group: "Camera", symbol: "k_s / k_d", name: "Position spring (critical damping)", value: "60 / 2√60", cpu: "PLAYER.springK", gpu: "—", spec: "§24" },
+  { group: "Camera", symbol: "FOV", name: "Field of view", value: "70°", cpu: "CAMERA.fov", gpu: "u_tan_half", spec: "§23" },
 ];
