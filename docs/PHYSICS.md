@@ -737,10 +737,32 @@ Rulings (2026-12-15):
 - Loot is the game's (`spoils` says which crate held some). Cost: a broken crate leaves nothing until the game's
   lines are in.
 
-The game's lines (`combat/world.ts`, `combat/scene.ts`: the loot at its `broke` line, `ignite` for a camp's lit fire
-and a foe alight, flames over the crates `alight`) are the owner's and not made here.
+### The game's lines
 
-Not built: the 1.3 m crate and barrels breaking or burning, boards harming or heard, kept or told to the others, a
+Made at the owner's word (2026-12-16) and left in the owner's files, not committed:
+
+- `combat/world.ts`, at its `broke` line: a broken crate that held something (`spoils`) drops it, by its own hash
+  (the same crate, the same): 5 arrows 4 times in 10, an apple 3, a heart 1, nothing 2. It lies in the game whose
+  crate broke, as a foe's loot does.
+- `combat/world.ts`, each frame before the engine's step: `ignite` for each camp whose fire is lit (awake, or cleared
+  under 60 s, as the scene draws it) at its middle 0.3 m up, reaching 0.45 m, and for each foe alight at 0.9 m up,
+  reaching 0.5 m. By those numbers, a crate against the fire's ring of stones (0.62 m out) does not catch; one on
+  the fire does.
+- `combat/scene.ts`: over each crate `alight`, two flames (lower as it burns through), a glow, and embers now and
+  then, as over a camp's fire.
+
+Measured, the real game (solo, headless Chrome, the spawn camp awake, its foes frozen): a crate 0.8 m from a foe,
+unlit till the foe was set alight, caught 0.02 s after it and broke 6.1 s after that, holding nothing by its hash and
+dropping nothing; one let fall onto the camp's fire caught 0.04 s after and broke 6.5 s after, dropping its 5 arrows;
+the conjured crate, broken, dropped nothing; the flames and glow seen in screenshots; no page errors. The apple and
+the heart were not seen dropped (the camp's two crates hold arrows and nothing); they are dropped as a foe's are.
+
+Rulings (2026-12-16):
+- Loot by the crate's own hash, as a foe's is rolled. Cost: the same crate always holds the same thing.
+- A foe alight sets alight a crate within 0.5 m of its chest. Cost: a burning foe brushing past a crate lights it.
+
+Not built: the 1.3 m crate and barrels breaking or burning; boards harming or heard, kept or told to the others; the
+Emberhide's Kindling (its blades and arrows set foes alight) setting a crate alight, where its stroke breaks it; a
 plank model. Design: `docs/superpowers/specs/2026-11-15-breakable-crates-design.md`.
 
 ## Carts
