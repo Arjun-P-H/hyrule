@@ -51,7 +51,7 @@ import { elevation, updatePlayer, type PlayerState, type InputState } from '@/li
 import { DRS_HARDWARE, DRS_SOFTWARE, createDrsState, drsStep, updateFpsEma } from './drs';
 import { createHeroState, firstPersonGround, heroAction, placeHero, type HeroState } from '@/lib/hero/locomotion';
 import { createHeroRig, heroLocalToWorld, packHeroUniforms, updateHeroRig, HERO_UNIFORM } from '@/lib/hero/rig';
-import { createRockFrame, focusRocks, freeRocks, packRocks, setRocksOn, type RockFrame } from '@/lib/rocks/field';
+import { ROCK_MSG, createRockFrame, focusRocks, freeRocks, packRocks, setRocksOn, type RockFrame } from '@/lib/rocks/field';
 import { Horses, createHorseFrame, createHorseInput, type Horse, type HorseFrame } from '@/lib/horse/horses';
 import { loadHorse, loadModel } from '@/lib/horse/model';
 import { Colossi, COLOSSUS_MSG, COLOSSUS_URL, createColossusFrame, type Colossus, type ColossusFrame } from '@/lib/colossus/colossi';
@@ -78,6 +78,7 @@ import { BOWS, SHIELDS, WEAPONS, itemName } from '@/lib/combat/weapons';
 import type { CombatHudState, CombatHudStore } from '@/lib/combat/hud';
 import { readPouch, type PouchCommand, type PouchStore } from '@/lib/combat/pouch';
 import type { CombatFrame } from '@/lib/gpu/frame';
+import type { PhysicsSession } from '@/lib/physics/session';
 import { J } from '@/lib/hero/rig';
 import { DEFAULT_KEYMAP, HELD, heldMask, normalizeCode, type Keymap } from './keybinds';
 import { createKeyLook, stepKeyLook } from './keyLook';
@@ -657,6 +658,15 @@ export function startEngine(
     // Combat: the world round the hero (its locomotion runs in there in third person), its view for
     // the renderer, its sounds, and what the HUD shows. Foes only where they can be drawn (WebGPU).
     const combat = new CombatWorld(cam.hero, seedNow());
+    // (the rig's pose, so a heavy hit throws the hero limp from where it stands: combat/world.ts strikeHero)
+    combat.heroLocal = rig.local;
+    // Rocks on the move, and the crates and barrels, are bodies of the physics engine (docs/PHYSICS.md), always: its
+    // chunk is fetched once the hero's world is running (until it is there the rocks are stepRock()'s), and it is asked
+    // for again 10 s after it fails to start.
+    // shortcut: a failed download of its chunk stays failed (Turbopack keeps it) until the page loads again, upgrade by
+    // loading the engine with the game if downloads are seen to fail
+    let physics: PhysicsSession | null = null;
+    let physicsWanted = true, physicsGone = false;
     // (development builds: the hero, the camera and the fight on window.__hyrule, for scripted checks in a browser)
     if (process.env.NODE_ENV === 'development') (window as unknown as { __hyrule?: object }).__hyrule = { cam, combat, rig, freeRocks, get horses() { return horses; }, get colossi() { return colossi; } };
     if (inputs.kit?.current) combat.stock();
@@ -1231,6 +1241,8 @@ export function startEngine(
       // (a colossus's state from its thinker, a player's blow on its eye: for every view)
       if (d[0] === COLOSSUS_MSG.state) colossi.receive(d);
       else if (d[0] === COLOSSUS_MSG.hit) colossi.struckBy(d[1], d[2]);
+      // (a rock another player threw or pushed, with the physics engine on)
+      else if (d[0] === ROCK_MSG.state) { if (physics) physics.receive(d); }
       else if (cam.mode === 'hero') combat.receive(id, d);
     };
     const netIn = (net: NetLink, now: number, dt: number) => {
@@ -1454,6 +1466,22 @@ export function startEngine(
         pitchFloor = sky ? -1.45 : Math.min(HERO_CAMERA.pitchMin, pitchFloor + 0.8 * dt);
         if (cam.pitch < pitchFloor) cam.pitch = pitchFloor;
         else if (cam.pitch > HERO_CAMERA.pitchMax) cam.pitch = HERO_CAMERA.pitchMax;
+        // (a new world: the old one's bodies and land go)
+        if (physics && physics.seed !== s) { combat.rockPhysics = null; physics.dispose(); physics = null; physicsWanted = true; }
+        if (physicsWanted) {
+          physicsWanted = false;
+          const h = cam.hero;
+          void import('@/lib/physics/session').then((m) => m.startPhysics(s, h.x, h.y, h.z)).then((p) => {
+            // (the world changed while it loaded: this one goes, and the next frame asks again for the new one)
+            if (physicsGone || physics || seedNow() !== p.seed) { p.dispose(); if (!physicsGone && !physics) physicsWanted = true; return; }
+            physics = p;
+            combat.rockPhysics = p;
+            canvas.dataset.physics = 'jolt';
+          }, (e) => {
+            console.warn('physics: the engine did not start, trying again in 10 s', e);
+            setTimeout(() => { if (!physicsGone && !physics) physicsWanted = true; }, 10_000);
+          });
+        }
         if (combat.seed !== s) combat.reset(s);
         combat.foesOn = !!gpu && (inputs.foes?.current ?? true);
         // (behind the lobby the foes wait)
@@ -1471,6 +1499,11 @@ export function startEngine(
         ci.throw = (keyMask & HELD.throw) !== 0;
         ci.action = (keyMask & HELD.interact) !== 0;
         ci.swap = (keyMask & HELD.swap) !== 0;
+        ci.rewind = (keyMask & HELD.rewind) !== 0;
+        ci.gust = (keyMask & HELD.gust) !== 0;
+        ci.float = (keyMask & HELD.float) !== 0;
+        ci.conjure = (keyMask & HELD.conjure) !== 0;
+        ci.cart = (keyMask & HELD.cart) !== 0;
         ci.camYaw = cam.yaw;
         ci.camPitch = tp.pitch;
         // The horses first: mounting, the ridden horse carrying the hero (its own steps then stand aside), the herds.
@@ -1490,7 +1523,7 @@ export function startEngine(
           }
           if (horses.riding) {
             ci.forward = ci.strafe = 0;
-            ci.sprint = ci.jump = ci.sneak = ci.attack = ci.guard = ci.aim = ci.throw = ci.swap = false;
+            ci.sprint = ci.jump = ci.sneak = ci.attack = ci.guard = ci.aim = ci.throw = ci.swap = ci.rewind = ci.gust = ci.float = ci.conjure = ci.cart = false;
           }
         }
         // (the view: last frame's eye and the way through the screen's centre, for the bow and throws)
@@ -1536,7 +1569,7 @@ export function startEngine(
           for (const H of horses.vanished) combat.effect('vanish', H.x, H.y + 1.1, H.z, H.yaw);
           if (horses.riding) {
             // (struck on horseback: thrown off it)
-            if (combat.act === 'hurt' || combat.act === 'dead') {
+            if (combat.act === 'hurt' || combat.act === 'dead' || combat.act === 'thrown') {
               horses.dismount(cam.hero, true);
               combat.throwHero(cam.hero.vx, cam.hero.vy, cam.hero.vz, rig.local);
             } else horses.seat(cam.hero);
@@ -1574,6 +1607,7 @@ export function startEngine(
               for (const C of colossi.list) net.sendCombat(colossi.encode(C), null);
             }
           }
+          if (physics && net && net.inWorld() && world === 'land') for (const m of physics.outgoing(now)) net.sendCombat(m, null);
           colossi.sent.length = 0;
           combat.outCount = 0;
           combatTime += dt;
@@ -1737,6 +1771,9 @@ export function startEngine(
       canvas.removeEventListener('mousedown', md);
       window.removeEventListener('mouseup', mu);
       canvas.removeEventListener('contextmenu', noMenu);
+      physicsGone = true;
+      combat.rockPhysics = null;
+      if (physics) { physics.dispose(); physics = null; }
       sfx.dispose();
 
       view.dispose();

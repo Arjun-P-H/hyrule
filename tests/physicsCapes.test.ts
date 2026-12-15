@@ -10,7 +10,12 @@ import { PhysicsSession } from '../src/lib/physics/session';
 import { breeze } from '../src/lib/physics/banners';
 import { CAPE, Capes, capeShape, capesFrame, drawCape, wearCape } from '../src/lib/physics/capes';
 import { HERO_UNIFORM } from '../src/lib/hero/rig';
-import { ARMOR_MODEL as A } from '../src/lib/combat/weapons';
+import * as weapons from '../src/lib/combat/weapons';
+
+// The armors' models by name: combat/weapons.ts ARMOR_MODEL where the armor's code is in the tree (so the numbers
+// capes.ts keys by are checked against it), else those numbers, so this builds and runs without it.
+const MODELS = { none: 0, emberhide: 1, frostscale: 2, duskplate: 3, aether: 4, storm: 5, terra: 6, tide: 7, sky: 8, shadowveil: 9, radiant: 10, abyssal: 11 };
+const A: typeof MODELS = 'ARMOR_MODEL' in weapons ? (weapons.ARMOR_MODEL as typeof MODELS) : MODELS;
 
 const DT = PHYS.dt, N = CAPE.nx * CAPE.ny, E = (x: number, z: number) => elevation(x, z, SEED, 0);
 let J: JoltModule;

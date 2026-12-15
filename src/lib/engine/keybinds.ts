@@ -35,6 +35,11 @@ const DEFS = [
   { id: 'throw', group: 'Combat (third person)', label: 'Throw (hold)', keys: ['KeyG'] },
   { id: 'interact', group: 'Combat (third person)', label: 'Action / surf', keys: ['KeyE'] },
   { id: 'swap', group: 'Combat (third person)', label: 'Next weapon', keys: ['KeyX'] },
+  { id: 'rewind', group: 'Combat (third person)', label: 'Rewind an object', keys: ['KeyY'] },
+  { id: 'gust', group: 'Combat (third person)', label: 'Gust of wind', keys: ['KeyP'] },
+  { id: 'float', group: 'Combat (third person)', label: 'Float an object', keys: ['KeyO'] },
+  { id: 'conjure', group: 'Combat (third person)', label: 'Conjure a crate', keys: ['Semicolon'] },
+  { id: 'cart', group: 'Combat (third person)', label: 'Conjure a cart', keys: ['Quote'] },
   { id: 'inventory', group: 'Combat (third person)', label: 'Inventory', keys: ['KeyI'] },
   { id: 'toggleMode', group: 'Camera & world', label: 'Fly / land', keys: ['KeyF'] },
   { id: 'toggleView', group: 'Camera & world', label: 'First / third person', keys: ['KeyV'] },
@@ -223,7 +228,7 @@ export const DEFAULT_KEYMAP: Keymap = compileKeymap(DEFAULT_BINDINGS);
 
 const HELD_ACTIONS = [
   'forward', 'back', 'left', 'right', 'sprint', 'jump', 'crouch', 'lookUp', 'lookDown', 'lookLeft', 'lookRight',
-  'attack', 'guard', 'aim', 'throw', 'interact', 'swap', 'whistle',
+  'attack', 'guard', 'aim', 'throw', 'interact', 'swap', 'whistle', 'rewind', 'gust', 'float', 'conjure', 'cart',
 ] as const satisfies readonly ActionId[];
 
 /** The actions the engine polls every frame, one bit each. */

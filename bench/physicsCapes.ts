@@ -9,7 +9,6 @@ import { PHYS, PhysicsWorld, loadJolt } from '../src/lib/physics/world';
 import { breeze } from '../src/lib/physics/banners';
 import { CAPE, Capes, capesFrame, drawCape, wearCape } from '../src/lib/physics/capes';
 import { HERO_UNIFORM } from '../src/lib/hero/rig';
-import { ARMOR_MODEL } from '../src/lib/combat/weapons';
 
 const J = await loadJolt(), DT = PHYS.dt, WARM = 60, FRAMES = 120;
 function run(n: number): number {
@@ -26,7 +25,7 @@ function run(n: number): number {
       const a = (k * DT * HERO.runSpeed) / 6 + i * 0.8, yaw = a + Math.PI / 2, s = Math.sin(yaw), c = Math.cos(yaw);
       b[0] = 6 * Math.sin(a); b[1] = 0; b[2] = 6 * Math.cos(a);
       b[t] = c; b[t + 1] = 0; b[t + 2] = -s; b[t + 3] = 0; b[t + 4] = 1; b[t + 5] = 0; b[t + 6] = s; b[t + 7] = 0; b[t + 8] = c;
-      b[HERO_UNIFORM.dress + 3] = ARMOR_MODEL.storm;
+      b[HERO_UNIFORM.dress + 3] = 5; // (Stormcaller Mail: combat/weapons.ts ARMOR_MODEL.storm, the number capes.ts keys by)
       if (wearCape(b, 0, 0, 0)) drawCape(b, pts);
     });
     capesFrame();

@@ -437,6 +437,7 @@ export const HERO = {
   runSpeed: 5.4,
   sprintSpeed: 8.6,
   sneakSpeed: 1.7,
+  walkSpeed: 1.6,         // the walk key held (the run is the default)
   exhaustedSpeed: 2.4,
   wadeFactor: 0.7,        // speed factor with the feet in shallow water
   accel: 10.0,            // ground velocity approach rate

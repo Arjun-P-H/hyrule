@@ -164,7 +164,7 @@ drifts downhill as it is pushed. The hero climbed the 1.3 m crate, which did not
 Measured, a foe (`tests/physicsSession.test.ts`, spawn camp, a foe set chasing the hero through the 0.8 m crate,
 1 s): the crate moved 1.06 m (0.98 m the way the foe ran), at most 1.47 m/s; the foe did not climb it; the crate did
 not reach the hero (20 quarters kept). Before the change it moved 0.00 m. The `combat/world.ts` lines that pass the
-foes stay uncommitted with the rest of its physics wiring (it is the owner's work in progress).
+foes are in the game's wiring ("The game's wiring").
 
 Checked later in the real game (`bun bench/physicsSync.ts --more`, two players, one run, rocks set moving in the
 page): the barrel walked into for 2 s moved 0.89 m; the hero on the 1.3 m crate set sliding at 4 m/s went the 0.32 m
@@ -642,8 +642,8 @@ when:
 - its level speed is more than 4.5 m/s under while its downward speed is less than 3 m/s under, and it is stuck to
   nothing: stopped by what stands in its way (a pillar, a tree, the big crate), not by landing.
 
-`session.broke` names the crate for that one step, so the game can show it: `combat/world.ts` plays `shatter`
-there (the frozen foe's ice; that line is uncommitted, with the owner's work) and tests no harm for it. A camp's
+`session.broke` names the crate for that one step, so the game can show it: `combat/world.ts` emits `shatter`
+there (its dust and sound, the frozen foe's ice, are the owner's work) and tests no harm for it. A camp's
 broken crate stays gone for the session; the conjured one is conjured again. Not another player's (its owner's game
 decides), nor the one rewinding. A crate conjured away, rewound or just made starts with no speed to lose.
 
@@ -748,8 +748,8 @@ kN·m·s/rad, at most 1800 N·m, `SHAFT.grip`) turns it each frame toward the wa
 to come back under the hands 2 m ahead of them (`SHAFT.look`). Two shafts are drawn from the board's back to either
 side of the hands (`drawShafts`), and no rope. From the saddle it is a rope: the engine's distance joint (`joinRope`, 0
 to its length) from the hauler's capsule to the board's middle, as long as it was when taken (at least 0.6 m): walked
-away from, the cart follows behind and turns after the hauler; walked into, it is pushed as before. The hauler walks at half the run's pace and does not sprint (`HAUL_PACE` in `combat/world.ts`, with the key's
-few lines, uncommitted with the owner's work).
+away from, the cart follows behind and turns after the hauler; walked into, it is pushed as before. The hauler walks at half the run's pace and does not sprint (`HAUL_PACE` in `combat/world.ts`,
+with the key's few lines: "The game's wiring").
 
 It lets go by itself when the hauler or the board is gone (the limp body, a remade cart), a part is in the hands, the
 hands are 1.5 m past the rope's length from the board (put elsewhere), they go from it (by the shafts, to or from it)
@@ -2960,7 +2960,7 @@ the crate passed by its body, the path check's wider reach still striking it. Ea
 Not checked with two players: each game's horses shove its own copies of the objects; a crate shoved is sent once it
 has moved (as any object woken by a neighbour), and another player's object passes this game's horses. A horse
 walking into a crate was not seen in the real game. The `combat/world.ts` lines that pass horses and other players
-stay uncommitted (the owner's work in progress).
+are in the game's wiring.
 
 Not built: impacts from other players' objects (each browser sounds its own); sounds by material (wood, stone, metal: one sound
 for all). Changed with a session: a body rolling into the hero at 1.4 to 2.5 m/s no longer hurts (under `BODY.min`).
@@ -2982,7 +2982,7 @@ engine's world.
 A ray that starts inside a solid sees nothing of it (no top, no wall), so a body thrown from inside one comes out.
 While the session is asked, `frame()` keeps the bodies of the trees, boulders and ruins about the hero made (as it
 does about a moving rock). `combat/world.ts` passes the solids and stands the risen hero on the top under it (two
-lines, uncommitted with the owner's work). Without the engine the limp body is as it was.
+lines, in the game's wiring). Without the engine the limp body is as it was.
 
 Measured, the tests (`tests/physicsRagdoll.test.ts`), thrown at 9 m/s from 3 m: at a ruin's pillar no point was
 in the stone, the pelvis got 2.36 m at most and came to rest 0.16 m over the platform (3.6 m and more without the
@@ -3116,8 +3116,8 @@ for it and removed 0.1 s after its last read; a fifth limp body, or one outside 
 lies limp till it goes up in smoke. A foe knocked flat is handed back to its rig once the body is at rest, or 0.8 s
 before it gets up at the latest: facing from the head toward the feet, the root where the knockdown pose (on its
 back) has its feet, and the rig takes the body back over 0.3 s. A foe that falls into deep water is left as it was.
-`combat/world.ts` calls it for each live foe and passes the session's `limpSolids` (four lines, uncommitted with the
-owner's work).
+`combat/world.ts` calls it for each live foe and passes the session's `limpSolids` (four lines, in the game's
+wiring).
 
 `Ragdoll.start` counts a velocity twice (its last point a tick back, its steps half ticks), and the hero's throws are
 tuned with that, so a foe's is started with half the tick (a `shortcut:` in `foeLimp.ts`).
@@ -3388,6 +3388,37 @@ Not built:
 - the outfit torn or cut; the hero's gust on it;
 - past the points or corners a frame holds (85 banners' worth near the hero), the clothes are not drawn, and their
   wearers lack those parts.
+
+## The game's wiring
+
+The game reaches the engine through a few lines in the owner's files, committed apart from the owner's work in
+progress around them (backlog item 25), so a clean checkout builds and plays with the engine:
+
+- `engine/engineCore.ts`: fetches the engine's chunk once the hero's world runs and starts the session
+  (`startPhysics`), hands it to the combat world (`rockPhysics`) with the rig's pose (`heroLocal`), passes other
+  players' object messages in (`ROCK_MSG.state`) and the session's out, drops the session with its world, unseats a
+  rider a blow threw, and reads the keys below.
+- `engine/keybinds.ts`: rewind an object (Y), a gust (P), float an object (O), conjure a crate (;) and a cart (').
+- `combat/world.ts`: the session's field and its calls (each frame's step with the foes, other players and horses
+  as walkers, a loose object's step, its blows and impacts, cutting, sticking, pulling, hauling, pushing), the foes'
+  limp bodies, the hero struck and thrown limp, the inputs above and the `impact` and `shatter` events.
+- `hero/locomotion.ts`: walking into a small crate pushes it (`heroPushes`), a swimmer climbs on to a floater, and
+  the walk's pace that pushing holds the hero to (`HeroInput.walk`, `HERO.walkSpeed` in `constants.ts`).
+
+The walk is the owner's work: its key (Ctrl) stays with it, so a clean checkout walks only while pushing. Left with
+the owner's work, as they lean on it: loose objects through linked portals (`combat/world.ts`, the portals' pairs),
+the cloth's drawing (`rasterRenderer.ts`, `hero.wgsl.ts`, `demoShader.ts`, `portalView.ts`: the shader's outfit
+shares its lines with the armors'), and the `shatter` event's dust, sound and shake (`scene.ts`, `sfx.ts`,
+`engineCore.ts`). So a clean checkout draws the capes and the outfit as the shader did, not as cloth, and a crate
+that breaks goes without a sound.
+
+The same commit mends two earlier commits of hunks of the owner's files that left HEAD unbuildable: a `case`'s
+brace in `combat/scene.ts` (47495d4) and the floater climb in `hero/locomotion.ts`, its call out of its `case` and
+its function inside another (eece9fc). Checked as a copy of the commit: `tsc` with no errors (44 before). Its tests
+pass 1093 of 1186: the physics tests look for what lies round the spawn of seed 193, the owner's world (`constants.ts`
+`DEFAULT_SEED`, `SPAWN`, uncommitted), not seed 1337's. With that seed and spawn laid over the copy, 341 of the 343
+tests in the 32 files that failed pass: the outfit's run needs the owner's run (`hero/rig.ts`), and a shield's surf
+test is the owner's, changed with their spawn.
 
 ## Names
 

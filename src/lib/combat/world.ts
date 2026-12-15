@@ -46,10 +46,11 @@
  */
 
 import { COMBAT, FOE, HERO, PLAYER } from '../constants';
-import { launchHero, startSurf, stopSurf, updateHero, type HeroInput, type HeroState } from '../hero/locomotion';
+import { heroPushes, launchHero, startSurf, stopSurf, updateHero, type HeroInput, type HeroState } from '../hero/locomotion';
 import { createCombatPose, J, type CombatPose } from '../hero/rig';
 import { elevation, surfaceAt } from '../terrainMath';
-import { Ragdoll } from '../hero/ragdoll';
+import { Ragdoll, type Solids } from '../hero/ragdoll';
+import { FoeLimp } from './foeLimp';
 import { COMBO, MOVE, MOVES, THROW_HOLD, THROW_RELEASE } from './moves';
 import { BOW, BOWS, FOOD, FOODS, ITEM_CODE, MODEL, SHIELD, SHIELDS, WEAPON, WEAPONS, type Carried } from './weapons';
 import {
@@ -59,7 +60,7 @@ import {
 import { aimAt, createProjectile, segmentsMeet, stepProjectile, STUCK_LIFE, type Projectile } from './projectiles';
 import { STONE, stoneClass, stoneNear } from './stones';
 import { dropRock, freeRocks, movedRock, stepRock, takeRock, type RockBody } from '../rocks/field';
-import { ROCK_EXTENT } from '../rocks/tiers';
+import { PROP_TIER, ROCK_EXTENT } from '../rocks/tiers';
 import { HERO_HEAD, MSG, MSG_MAX, OUTCOME, pvpQuarters, rivalGuards, rivalJoint, type Rival } from './pvp';
 
 export type CombatInput = {
@@ -69,9 +70,15 @@ export type CombatInput = {
   throw: boolean;
   action: boolean;   // pick up, step onto the shield
   swap: boolean;     // the next weapon
+  rewind: boolean;   // rewind the crate or barrel the view points at (Y, docs/PHYSICS.md)
+  gust: boolean;     // a gust of wind before the hero (P, docs/PHYSICS.md)
+  float: boolean;    // float the crate or barrel the view points at (O, docs/PHYSICS.md)
+  conjure: boolean;  // this player's crate appears before the hero (;, docs/PHYSICS.md)
+  cart: boolean;     // this player's cart appears before the hero (', docs/PHYSICS.md)
   jump: boolean;
   sprint: boolean;
   sneak: boolean;
+  walk: boolean;     // the walk key (the run is the default)
   forward: number;   // −1..1, camera-relative
   strafe: number;
   camYaw: number;    // the orbit (the hero's movement is relative to it)
@@ -83,7 +90,7 @@ export type CombatInput = {
 
 export function createCombatInput(): CombatInput {
   return {
-    attack: false, guard: false, aim: false, throw: false, action: false, swap: false, jump: false, sprint: false, sneak: false,
+    attack: false, guard: false, aim: false, throw: false, action: false, swap: false, rewind: false, gust: false, float: false, conjure: false, cart: false, jump: false, sprint: false, sneak: false, walk: false,
     forward: 0, strafe: 0, camYaw: 0, camPitch: 0, eyeX: 0, eyeY: 0, eyeZ: 0, dirX: 0, dirY: 0, dirZ: 1,
   };
 }
@@ -104,7 +111,9 @@ export type CombatEventType =
   | 'throw' | 'alert' | 'down' | 'poof' | 'pickup' | 'hurt' | 'die' | 'break' | 'surf' | 'charged' | 'spin'
   | 'draw' | 'swap' | 'return' | 'empty' | 'defeat' | 'parried' | 'equip' | 'eat'
   | 'vanish' // a slain beast gone in a drift of motes (a: its heading)
-  | 'quake';  // something colossal meeting the ground (colossus/colossi.ts; a: the dust's reach, m)
+  | 'impact' // an object that struck the land, a tree, a wall or another (a: how fast it closed, m/s; docs/PHYSICS.md, "Impacts")
+  | 'quake'   // something colossal meeting the ground (colossus/colossi.ts; a: the dust's reach, m)
+  | 'shatter'; // a crate or barrel that broke on what it struck (docs/PHYSICS.md)
 
 /**
  * A big animal the hero's blows, arrows and throws strike (set each tick as `beasts`): a horse (horse/horses.ts) is
@@ -153,7 +162,11 @@ const MAX_SHOTS = 48;
 const MAX_PICKUPS = 24;
 const MAX_EVENTS = 64;
 const MAX_OUT = 16;
+/** Hauling a cart: the walk's pace, of the run's (docs/PHYSICS.md, "Hauling"). */
+const HAUL_PACE = 0.5;
 const MAX_IN = 32;
+/** In a rock's `struck`: the hero's own throw or push, which never strikes it (foes use bits 0-11). */
+const HERO_BIT = 1 << 30;
 const NO_RIVALS: readonly Rival[] = [];
 const WRAP = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 const round = (v: number, k: number) => Math.round(v * k) / k;
@@ -177,6 +190,8 @@ export class CombatWorld implements FoeWorld {
   campsOn = true;
   /** The foes and what flies stand still (an overlay such as the multiplayer lobby is open); the hero does not. */
   paused = false;
+  /** Rocks on the move as bodies of a physics engine (physics/session.ts), when one runs; else rocks/field.ts stepRock(). */
+  rockPhysics: { isPuppet?(b: RockBody): boolean; frame(dt: number, x: number, y: number, z: number, hero?: { x: number; y: number; z: number; yaw: number }, foes?: Iterable<{ x: number; y: number; z: number; yaw: number }>, horses?: Iterable<{ x: number; y: number; z: number; yaw: number }>): void; readonly pushing?: boolean; stick?(b: RockBody): void; rewindAt?(ex: number, ey: number, ez: number, dx: number, dy: number, dz: number): boolean; gust?(hero: { x: number; y: number; z: number; yaw: number }): boolean; floatAt?(ex: number, ey: number, ez: number, dx: number, dy: number, dz: number): boolean; conjure?(hero: { x: number; y: number; z: number; yaw: number }): boolean; cart?(hero: { x: number; y: number; z: number; yaw: number }): boolean; haul?(hero: { x: number; y: number; z: number; yaw: number; riding?: boolean }): boolean; readonly hauling?: boolean; pull?(hero: { x: number; y: number; z: number; yaw: number }): boolean; letGo?(hero: { x: number; y: number; z: number; yaw: number }): boolean; rides?(b: RockBody): boolean; readonly solids?: Solids; limpSolids?(): Solids; cut?(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean; readonly passed?: RockBody | null; readonly broke?: RockBody | null; readonly impacts?: readonly { x: number; y: number; z: number; speed: number; water: boolean }[]; readonly blows?: readonly { on: object; b: RockBody; x: number; z: number; speed: number }[]; portals?: readonly { a: { x: number; y: number; z: number; yaw: number }; b: { x: number; y: number; z: number; yaw: number } | null }[]; stepRock(b: RockBody, dt: number): 'water' | 'ground' | 'rest' | null } | null = null;
 
   // ---- the hero ----
   hearts: number = COMBAT.hearts;
@@ -225,6 +240,14 @@ export class CombatWorld implements FoeWorld {
   private ragAt = new Float64Array(3);
   private ragSurf: [number, number] = [0, 0];
   private ragPlane = { x: 0, z: 0, y: 0, gx: 0, gz: 0 };
+  /** Struck-down foes' limp bodies. */
+  private foeLimp = new FoeLimp();
+  /** The bodies of the foes on their feet this frame: they push crates as the hero does. */
+  private walkers: HeroState[] = [];
+  /** The horses among the beasts this frame (rockPhysics.frame: each a body in the engine). */
+  private steeds: Beast[] = [];
+  /** The objects that struck the hero heavily or a foe this frame through the engine: half their speed given up after the step. */
+  private yielded = new Set<RockBody>();
   // the rocks in its hands (combat/stones.ts): lifted, carried, being thrown or put down; a boulder being pushed
   /** The rock in the hands, or null. */
   stone: RockBody | null = null;
@@ -245,6 +268,10 @@ export class CombatWorld implements FoeWorld {
 
   // ---- pace ----
   hitStop = 0;
+  /** The rig's hero-local joints (rig.ts), to throw the hero limp from: set by the game each frame. */
+  heroLocal: ArrayLike<number> | null = null;
+  /** What last struck the hero, until it rests: once per flight. */
+  private rockHit: RockBody | null = null;
   /** The world's and the hero's pace this tick (hit-stop, a flurry, bullet time). */
   worldScale = 1;
   heroScale = 1;
@@ -363,6 +390,22 @@ export class CombatWorld implements FoeWorld {
     const dtw = dt * this.worldScale, dth = dt * this.heroScale;
     this.heroDt = dth;
 
+    if (inp.gust && !this.prev.gust && this.act !== 'dead' && this.rockPhysics?.gust?.(this.hero)) this.emit('swing', s.x, s.y + 1.2, s.z, 0);
+    if (inp.conjure && !this.prev.conjure && this.act !== 'dead' && this.act !== 'carry' && this.rockPhysics?.conjure) {
+      this.emit(this.rockPhysics.conjure(this.hero) ? 'poof' : 'empty', s.x, s.y + 1.2, s.z, 1);
+    }
+    // (by its own cart's board, on foot or from the saddle, the key takes it in hand or lets go; elsewhere it brings the cart)
+    if (inp.cart && !this.prev.cart && this.act !== 'dead' && this.act !== 'carry' && this.rockPhysics?.cart && !this.rockPhysics.haul?.(this.hero)) {
+      this.emit(this.rockPhysics.cart(this.hero) ? 'poof' : 'empty', s.x, s.y + 1.2, s.z, 1);
+    }
+    // (hung from a zipline's trolley: a jump or the action key lets go)
+    if (s.clinging && ((inp.jump && !this.prev.jump) || (inp.action && !this.prev.action)) && this.rockPhysics?.letGo?.(this.hero)) this.emit('swing', s.x, s.y + 1.2, s.z, 0);
+    if (inp.float && !this.prev.float && this.act !== 'dead' && this.rockPhysics?.floatAt) {
+      this.emit(this.rockPhysics.floatAt(inp.eyeX, inp.eyeY, inp.eyeZ, inp.dirX, inp.dirY, inp.dirZ) ? 'thud' : 'empty', s.x, s.y + 1.2, s.z, 1);
+    }
+    if (inp.rewind && !this.prev.rewind && this.act !== 'dead' && this.rockPhysics?.rewindAt) {
+      this.emit(this.rockPhysics.rewindAt(inp.eyeX, inp.eyeY, inp.eyeZ, inp.dirX, inp.dirY, inp.dirZ) ? 'thud' : 'empty', s.x, s.y + 1.2, s.z, 1);
+    }
     this.stepHero(dt, dth, inp);
     this.stepRivals();
     this.stepCamps();
@@ -370,6 +413,7 @@ export class CombatWorld implements FoeWorld {
     for (const f of this.foes) if (f.live && f.mind === 'attack') this.attackers++;
     for (const f of this.foes) {
       if (!f.live || this.paused) continue;
+      this.foeLimp.step(f, dtw, this.seed, this.rockPhysics);
       stepFoe(f, this, dtw);
       if (f.mind === 'dead' && f.t > FOE.corpse) this.vanish(f);
     }
@@ -380,7 +424,7 @@ export class CombatWorld implements FoeWorld {
 
     const p = this.prev;
     p.attack = inp.attack; p.guard = inp.guard; p.aim = inp.aim; p.throw = inp.throw;
-    p.action = inp.action; p.swap = inp.swap; p.jump = inp.jump;
+    p.action = inp.action; p.swap = inp.swap; p.jump = inp.jump; p.rewind = inp.rewind; p.gust = inp.gust; p.float = inp.float; p.conjure = inp.conjure; p.cart = inp.cart;
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -402,8 +446,10 @@ export class CombatWorld implements FoeWorld {
 
     // Locomotion's input, as the player gave it; the acts below take their say.
     hi.forward = inp.forward; hi.strafe = inp.strafe; hi.camYaw = inp.camYaw;
-    hi.sprint = inp.sprint; hi.jump = inp.jump; hi.sneak = inp.sneak;
+    hi.sprint = inp.sprint; hi.jump = inp.jump; hi.sneak = inp.sneak; hi.walk = inp.walk;
     hi.face = NaN; hi.speedScale = 1; hi.noClimb = false;
+    // (hauling the cart: a walk, no sprint)
+    if (this.rockPhysics?.hauling) { hi.speedScale = HAUL_PACE; hi.sprint = false; }
 
     const free = s.move === 'ground' || s.move === 'air' || s.move === 'surf';
     const fresh = !s.exhausted && s.stamina > 0;
@@ -595,6 +641,8 @@ export class CombatWorld implements FoeWorld {
         hi.sprint = hi.sprint && this.stoneHand;
         if (!this.stoneHand) hi.jump = false;
         if (!this.stone) { this.setAct('idle'); break; }
+        // (the guard key arms a crate or barrel: it sticks to what it next rests against, docs/PHYSICS.md)
+        if (guardP && this.rockPhysics?.stick && this.stone.tier === PROP_TIER) { this.rockPhysics.stick(this.stone); this.emit('thud', s.x, s.y + 1, s.z, 0); }
         if (attackP || throwP) {
           this.setAct('hurl');
           this.u = 0;
@@ -632,6 +680,8 @@ export class CombatWorld implements FoeWorld {
         break;
       }
       case 'idle': {
+        // a drawbridge's lever within reach: pulled
+        if (actionP && s.move === 'ground' && !s.surfing && this.rockPhysics?.pull?.(this.hero)) { this.emit('thud', s.x, s.y + 1, s.z, 1); break; }
         if (actionP && s.move === 'ground' && !s.surfing && this.nearestPickup() < 0) {
           // a rock ahead: lift it, or push a boulder
           const b = stoneNear(s, this.seed);
@@ -699,6 +749,8 @@ export class CombatWorld implements FoeWorld {
       this.health = Math.min(this.hearts * 4, this.health + COMBAT.regenRate * dt);
     }
 
+    heroPushes.on = !!this.rockPhysics;
+    if (this.rockPhysics?.pushing) { hi.walk = true; hi.sprint = false; }
     if (this.act !== 'flurry' && this.act !== 'thrown') updateHero(s, hi, dth, this.seed);
     this.fillPose(inp);
   }
@@ -921,6 +973,8 @@ export class CombatWorld implements FoeWorld {
     const yaw = s.yaw;
     const fx = Math.sin(yaw), fz = Math.cos(yaw);
     const cosArc = Math.cos(m.arc);
+    // (the blade's stroke, knee high from just ahead to its reach: a rope bridge's rope it meets is cut)
+    this.rockPhysics?.cut?.(s.x + fx * 0.5, s.y + 0.3, s.z + fz * 0.5, s.x + fx * m.reach, s.y + 0.3, s.z + fz * m.reach);
     let landed = false, heavy = false;
     for (const f of this.foes) {
       if (!f.live || f.mind === 'dead' || this.struck & (1 << f.slot)) continue;
@@ -1128,7 +1182,7 @@ export class CombatWorld implements FoeWorld {
     g.gz = (elevation(P[0], P[2] + 0.5, this.seed, 0) - g.y) / 0.5;
     // (into deep water: the body is left to swim)
     if (sf[1] - sf[0] > HERO.swimDepth) { s.move = 'air'; s.vx = s.vz = 0; s.vy = -1; this.setAct('idle'); return; }
-    R.step(dt, g);
+    R.step(dt, g, this.rockPhysics?.solids);
     R.at(J.pelvis, P);
     s.x = P[0]; s.z = P[2];
     s.y = Math.max(P[1] - 0.9, g.y) + PLAYER.groundBias;
@@ -1145,7 +1199,8 @@ export class CombatWorld implements FoeWorld {
     const dx = P[0] - bx, dz = P[2] - bz;
     if (Math.hypot(dx, dz) > 0.05) s.yaw = Math.atan2(-dx, -dz);
     s.x = bx + Math.sin(s.yaw) * LIE_REACH; s.z = bz + Math.cos(s.yaw) * LIE_REACH;
-    s.y = elevation(s.x, s.z, this.seed, 0) + PLAYER.groundBias;
+    // (on what it came to rest on: a ruin's stone, a boulder, the land)
+    s.y = Math.max(elevation(s.x, s.z, this.seed, 0), this.rockPhysics?.solids?.top(s.x, P[1], s.z) ?? -Infinity) + PLAYER.groundBias;
     s.vx = s.vy = s.vz = 0;
     this.setAct('rising');
   }
@@ -1340,6 +1395,8 @@ export class CombatWorld implements FoeWorld {
       if (p.from !== null) {
         if (this.act !== 'dead') this.rivalShotHits(p);
       } else if (p.friendly) {
+        // (its step through the air cuts a rope bridge's rope it meets)
+        this.rockPhysics?.cut?.(p.px, p.py, p.pz, p.x, p.y, p.z);
         for (const f of this.foes) {
           if (!f.live || f.mind === 'dead' || !p.live) continue;
           const k = FOE_KINDS[f.kind].scale;
@@ -1517,7 +1574,7 @@ export class CombatWorld implements FoeWorld {
     // (tumbling end over end, about the hero's right)
     const spinRate = (k ? 5 : 9) * (0.8 + 0.4 * ((b.rnd >>> 10) & 255) / 255);
     b.wx = Math.cos(s.yaw) * spinRate; b.wy = 0.6; b.wz = -Math.sin(s.yaw) * spinRate;
-    b.struck = 0;
+    b.struck = HERO_BIT; // (the hero's own: never strikes it)
     b.still = 0;
     b.age = 0;
     this.peace = 0;
@@ -1543,7 +1600,7 @@ export class CombatWorld implements FoeWorld {
     const v = STONE.pushSpeed / Math.sqrt(b.size);
     b.state = 'rolling';
     b.vx = (dx / d) * v; b.vz = (dz / d) * v; b.vy = 0;
-    b.struck = 0;
+    b.struck = HERO_BIT;
     b.still = 0;
     b.age = 0;
     this.peace = 0;
@@ -1563,16 +1620,51 @@ export class CombatWorld implements FoeWorld {
   /** Rocks thrown and rolling: they fly, roll and come to rest (rocks/field.ts stepRock), and strike the foes in their way. */
   private stepStones(dt: number): void {
     if (dt <= 0) return;
+    const ph = this.rockPhysics;
+    if (ph) {
+      this.walkers.length = 0;
+      for (const f of this.foes) if (f.live && f.mind !== 'dead' && f.mind !== 'down') this.walkers.push(f.body);
+      // (other players standing too, not lying or limp: what is thrown at them stops against them; their own games push for them)
+      for (const r of this.rivals) if (r.pose.act !== 'dead' && r.pose.act !== 'down' && !(r.pose.ragW > 0)) this.walkers.push(r.body);
+      this.steeds.length = 0;
+      for (const B of this.beasts) if (!B.meets && B.hp > 0) this.steeds.push(B);
+      ph.frame(dt, this.hero.x, this.hero.y, this.hero.z, this.hero, this.walkers, this.steeds);
+    }
+    // (the engine's own blows, as hard as each was (a splash's a too): they are the sound of a landing, not the step's guess below)
+    if (ph?.impacts) for (const i of ph.impacts) this.emit(i.water ? 'splash' : 'impact', i.x, i.y, i.z, i.speed);
+    if (this.rockHit && this.rockHit.state !== 'flying' && this.rockHit.state !== 'rolling') this.rockHit = null;
+    // (the engine's own contacts with the hero's body, as fast as the point that struck came: a lowered deck's end, a
+    // spinning crate's corner; first, so the path check below takes it as already struck)
+    // (on a foe's body too, which the path check below misses when the body stopped the object short of it)
+    const yielded = this.yielded;
+    yielded.clear();
+    if (ph?.blows) for (const k of ph.blows) {
+      const b = k.b;
+      if (k.speed < (b.state === 'rolling' ? STONE.rollHarm : STONE.flyHarm)) continue;
+      if (k.on === this.hero) { if (this.rockMayStrike(b) && this.rockStrikes(b, k.x, k.z, k.speed)) yielded.add(b); continue; }
+      const f = this.foes.find((g) => g.body === k.on);
+      if (!f || !f.live || f.mind === 'dead' || b.struck === 0xffffffff || (b.struck & (1 << f.slot))) continue;
+      this.rockHitsFoe(f, b, k.speed, b.x, b.z);
+      yielded.add(b);
+    }
     const rocks = freeRocks();
     for (let i = rocks.length - 1; i >= 0; i--) {
       const b = rocks[i];
       if (b.state !== 'flying' && b.state !== 'rolling') continue;
       const px = b.x, py = b.y, pz = b.z;
-      const what = stepRock(b, dt, this.seed);
+      const what = ph ? ph.stepRock(b, dt) : stepRock(b, dt, this.seed);
+      // (the hero, thrown, took half of what threw them: the engine's capsule is immovable, so the body bounced off whole;
+      // halved once the step has read that bounce, or the step would set it back to the speed it came in at)
+      if (yielded.has(b)) { b.vx *= 0.5; b.vy *= 0.5; b.vz *= 0.5; }
       if (what === 'water') { this.emit('splash', b.x, b.y, b.z); dropRock(b); continue; }
-      if (what === 'ground') this.emit('thud', b.x, b.y, b.z, b.tier >= 2 || !this.isStone(b) ? 1 : 0);
+      // (a crate that broke on what it struck is out of the game, docs/PHYSICS.md: it is shown breaking, and strikes no one)
+      if (ph?.broke === b) { this.emit('shatter', b.x, b.y, b.z); continue; }
+      if (what === 'ground' && !ph?.impacts) this.emit('thud', b.x, b.y, b.z, b.tier >= 2 || !this.isStone(b) ? 1 : 0);
+      // (through a portal this frame: from where it was to where it is is no path, and nothing between is hit)
+      if (ph?.passed === b) continue;
       const v = Math.hypot(b.vx, b.vy, b.vz);
       const harm = b.state === 'flying' ? STONE.flyHarm : STONE.rollHarm;
+      this.strikeHero(b, px, py, pz, v, harm);
       if (v < harm || b.struck === 0xffffffff) continue;
       for (const f of this.foes) {
         if (!f.live || f.mind === 'dead' || (b.struck & (1 << f.slot))) continue;
@@ -1581,25 +1673,10 @@ export class CombatWorld implements FoeWorld {
         foeJoint(f, J.chest, V3);
         const hit = segmentsMeet(px, py + b.roll * 0.3, pz, b.x, b.y + b.roll * 0.3, b.z, P3B[0], P3B[1] - 0.35 * k, P3B[2], V3[0], V3[1] + 0.2 * k, V3[2], 0.42 * k + b.roll * 0.85);
         if (hit < 0) continue;
-        b.struck |= 1 << f.slot;
-        let dmg: number, knock: number, heavy: boolean;
-        if (b.state === 'rolling') {
-          dmg = Math.min(STONE.rollMaxDamage, STONE.rollDamage * v * Math.sqrt(b.size));
-          knock = 6 + v; heavy = true;
-          b.vx *= 0.75; b.vz *= 0.75;
-        } else {
-          const hand = this.isStone(b) ? 0 : 1;
-          dmg = STONE.damage[hand] * Math.min(1.3, v / STONE.speed[hand] + 0.2);
-          knock = STONE.knock[hand]; heavy = hand === 1;
-          // (it glances off and falls)
-          b.vx *= -0.25; b.vz *= -0.25; b.vy = Math.min(b.vy, 1);
-        }
-        dmg *= sneakMultiplier(f, this.heroSneaking);
-        const died = harmFoe(f, dmg, px, pz, knock, heavy);
-        this.emit('hit', b.x, b.y + b.roll, b.z, dmg);
-        if (died) this.emit('down', b.x, b.y, b.z, f.kind);
-        this.hitStop = Math.max(this.hitStop, COMBAT.hitStop * 0.6);
-        this.peace = 0;
+        this.rockHitsFoe(f, b, v, px, pz);
+        if (b.state === 'rolling') { b.vx *= 0.75; b.vz *= 0.75; }
+        // (it glances off and falls)
+        else { b.vx *= -0.25; b.vz *= -0.25; b.vy = Math.min(b.vy, 1); }
       }
       for (const B of this.beasts) {
         if (B.hp <= 0 || B.rockHit === b) continue;
@@ -1614,6 +1691,74 @@ export class CombatWorld implements FoeWorld {
         this.hitStop = Math.max(this.hitStop, COMBAT.hitStop * 0.6);
       }
     }
+  }
+
+  /** Rock b, coming at v m/s from (px, pz), strikes foe f: once a flight; rolling it bowls them over, thrown it knocks them by the hand it fits. */
+  private rockHitsFoe(f: Foe, b: RockBody, v: number, px: number, pz: number): void {
+    b.struck |= 1 << f.slot;
+    let dmg: number, knock: number, heavy: boolean;
+    if (b.state === 'rolling') {
+      dmg = Math.min(STONE.rollMaxDamage, STONE.rollDamage * v * Math.sqrt(b.size));
+      knock = 6 + v; heavy = true;
+    } else {
+      const hand = this.isStone(b) ? 0 : 1;
+      dmg = STONE.damage[hand] * Math.min(1.3, v / STONE.speed[hand] + 0.2);
+      knock = STONE.knock[hand]; heavy = hand === 1;
+    }
+    dmg *= sneakMultiplier(f, this.heroSneaking);
+    const died = harmFoe(f, dmg, px, pz, knock, heavy);
+    this.emit('hit', b.x, b.y + b.roll, b.z, dmg);
+    if (died) this.emit('down', b.x, b.y, b.z, f.kind);
+    this.hitStop = Math.max(this.hitStop, COMBAT.hitStop * 0.6);
+    this.peace = 0;
+  }
+
+  /**
+   * What flies or rolls at the hero strikes it (docs/PHYSICS.md): a light knock, or thrown limp by a heavy thing coming
+   * fast. Not its own throw or push, nor what harms no one, unless another player's; once per flight.
+   */
+  private strikeHero(b: RockBody, px: number, py: number, pz: number, v: number, harm: number): void {
+    const s = this.hero, ph = this.rockPhysics;
+    // (where the engine holds the hero's body its contacts judge, as `blows`; another player's object it lets pass through)
+    if (v < harm || !this.rockMayStrike(b) || (ph?.blows && !ph.isPuppet?.(b))) return;
+    // (its speed toward the nearest of the body: a barrel rolling into the shins counts in full, a crate falling on the head too)
+    const mx = px, my = py + b.roll, mz = pz;
+    const ny = Math.min(s.y + 1.4, Math.max(s.y + 0.55, my));
+    const dx = s.x - mx, dy = ny - my, dz = s.z - mz, d = Math.hypot(dx, dy, dz) || 1;
+    const vn = (b.vx * dx + b.vy * dy + b.vz * dz) / d;
+    if (vn < harm) return;
+    // (at least as far as the hero's own collision holds it off, 0.35 + reach, or what it walks into is never met)
+    if (segmentsMeet(px, py + b.roll * 0.3, pz, b.x, b.y + b.roll * 0.3, b.z, s.x, s.y + 0.55, s.z, s.x, s.y + 1.4, s.z, 0.4 + Math.max(b.roll * 0.85, b.reach)) < 0) return;
+    if (this.rockStrikes(b, px, pz, vn)) { b.vx *= 0.5; b.vy *= 0.5; b.vz *= 0.5; }
+    else if (b.state === 'rolling') { b.vx *= 0.75; b.vz *= 0.75; } else { b.vx *= -0.25; b.vz *= -0.25; b.vy = Math.min(b.vy, 1); }
+  }
+
+  /** Whether b may strike the hero now: not the cart they ride, not their own throw or push unless another player's, once per flight. */
+  private rockMayStrike(b: RockBody): boolean {
+    // (the cart the hero stands on goes with them: it is no blow, however fast)
+    if (b === this.rockHit || this.rockPhysics?.rides?.(b)) return false;
+    if ((b.struck & HERO_BIT) && !this.rockPhysics?.isPuppet?.(b)) return false;
+    if (this.act === 'dead' || this.act === 'thrown' || this.act === 'dodge' || this.act === 'flurry') return false;
+    return !(this.invulnerable > 0 || this.hero.clinging);
+  }
+
+  /** b strikes the hero from (px, pz) at vn m/s toward them: a light knock, or thrown limp by a heavy thing; true if heavy. */
+  private rockStrikes(b: RockBody, px: number, pz: number, vn: number): boolean {
+    this.rockHit = b;
+    this.hitStop = Math.max(this.hitStop, COMBAT.hitStop * 0.6);
+    if (!this.isStone(b) && vn >= STONE.heroHeavy) {
+      const tx = STONE.heroThrow * b.vx, ty = STONE.heroPop, tz = STONE.heroThrow * b.vz, local = this.heroLocal;
+      const q = Math.min(STONE.heroMost, STONE.heroQuarters[1] + Math.floor((vn - STONE.heroHeavy) / STONE.heroPer));
+      if (!local) {
+        if (this.guards(px, pz)) this.emit('block', b.x, b.y + b.roll, b.z);
+        else this.hurt(q, px, pz, STONE.knock[1]);
+      } else if (this.guards(px, pz)) this.throwHero(tx, ty, tz, local);
+      else this.smashHero(q, tx, ty, tz, local);
+      return true;
+    }
+    if (this.guards(px, pz)) this.emit('block', b.x, b.y + b.roll, b.z);
+    else this.hurt(STONE.heroQuarters[0], px, pz, STONE.knock[0]);
+    return false;
   }
 
   /** A stone of one hand (thrown far), else a rock or a boulder. */

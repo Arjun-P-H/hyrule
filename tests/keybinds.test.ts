@@ -45,6 +45,11 @@ const ORIGINAL: Record<ActionId, readonly string[]> = {
   throw: ['KeyG'],
   interact: ['KeyE'],
   swap: ['KeyX'],
+  rewind: ['KeyY'], // (new with rewinding an object)
+  gust: ['KeyP'], // (new with the gust and the float)
+  float: ['KeyO'],
+  conjure: ['Semicolon'], // (new with the conjured crate)
+  cart: ['Quote'], // (new with the cart)
   inventory: ['KeyI'], // (new with the inventory screen)
   toggleMode: ['KeyF'],
   toggleView: ['KeyV'],

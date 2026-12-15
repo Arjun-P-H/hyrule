@@ -102,6 +102,8 @@ export type HeroInput = {
   speedScale?: number;
   /** Never grab a wall (foes; the hero mid-swing). */
   noClimb?: boolean;
+  /** Walk instead of run on foot (the walk key held); absent: run. */
+  walk?: boolean;
 };
 
 export type HeroAction =
@@ -486,6 +488,10 @@ function easeOutCubic(x: number): number {
 // FLAT) leaning as the wall does above and below the hips.
 
 const climbRocks: RockBody[] = [];
+/** While a hero on the ground looks for a wall to grab: a crate or barrel under 1 m is none (walking into it pushes it, docs/PHYSICS.md; a jump at it still grabs). */
+let pushNotClimb = false;
+/** Set by the game: the physics engine is running, so walking into a small crate pushes it (without it, it is climbed as ever). */
+export const heroPushes = { on: false };
 let rocksX = NaN, rocksZ = NaN, rocksSeed = NaN;
 
 /** Gather the rocks a body at (x, z) can climb on (kept while it stays within a metre of where they were gathered). */
@@ -501,11 +507,25 @@ function solidTop(x: number, z: number, y: number, seed: number): number {
   let top = f ? floorHeight(f, x, z) : elevation(x, z, seed, 0);
   if (top !== top) top = -Infinity;
   for (const b of climbRocks) {
-    if (b.state === 'flying' || b.state === 'rolling') continue;
+    if (b.state === 'flying' || b.state === 'rolling' || (pushNotClimb && b.tier === PROP_TIER && b.size < 1)) continue;
     const r = rockTopAt(b, x, z);
     if (r > top) top = r;
   }
   return top;
+}
+
+/** A swimmer within arm's reach of a floater whose top rides near the water stands on top of it; true if so. */
+function climbFloater(s: HeroState, seed: number): boolean {
+  rocksFor(s.x, s.z, seed);
+  for (const b of climbRocks) {
+    if (b.tier !== PROP_TIER || !b.afloat) continue;
+    const top = rockTopAt(b, b.x, b.z), reach = b.reach + HERO_RADIUS + 0.4;
+    if ((s.x - b.x) ** 2 + (s.z - b.z) ** 2 > reach * reach || top < s.water - 0.2 || top > s.water + 1) continue;
+    s.x = b.x; s.z = b.z; s.y = top + PLAYER.groundBias;
+    s.vx = s.vz = s.vy = 0; s.move = 'ground'; s.jumpHeld = true;
+    return true;
+  }
+  return false;
 }
 
 const PROBE = 0.12;                      // m between a contact search's steps (then halved to ~2 mm)
@@ -548,20 +568,6 @@ function frameWall(s: HeroState, px: number, pz: number, y: number, nx: number, 
     // (on the same wall: halfway from the normal it had, so a bend comes round over a few reframings, not at once)
     const mx = 0.5 * (nx + s.wallNX), mz = 0.5 * (nz + s.wallNZ), ml = Math.sqrt(mx * mx + mz * mz);
     if (ml > 1e-3) { nx = mx / ml; nz = mz / ml; }
-/** A swimmer within arm's reach of a floater whose top rides near the water stands on top of it; true if so. */
-function climbFloater(s: HeroState, seed: number): boolean {
-  rocksFor(s.x, s.z, seed);
-  for (const b of climbRocks) {
-    if (b.tier !== PROP_TIER || !b.afloat) continue;
-    const top = rockTopAt(b, b.x, b.z), reach = b.reach + HERO_RADIUS + 0.4;
-    if ((s.x - b.x) ** 2 + (s.z - b.z) ** 2 > reach * reach || top < s.water - 0.2 || top > s.water + 1) continue;
-    s.x = b.x; s.z = b.z; s.y = top + PLAYER.groundBias;
-    s.vx = s.vz = s.vy = 0; s.move = 'ground'; s.jumpHeld = true;
-    return true;
-  }
-  return false;
-}
-
   }
   let R = FLAT;
   if (sides === 2) {
@@ -660,6 +666,12 @@ function ledgeOver(s: HeroState, feet: number, seed: number): number {
  * is walked up.
  */
 function grabWall(s: HeroState, wx: number, wz: number, mag: number, ok: boolean, air: boolean, vx: number, vz: number, seed: number): boolean {
+  pushNotClimb = !air && heroPushes.on;
+  const got = grabWallAt(s, wx, wz, mag, ok, air, vx, vz, seed);
+  pushNotClimb = false;
+  return got;
+}
+function grabWallAt(s: HeroState, wx: number, wz: number, mag: number, ok: boolean, air: boolean, vx: number, vz: number, seed: number): boolean {
   if (!ok) return false;
   let dx = wx, dz = wz;
   const hv = Math.sqrt(vx * vx + vz * vz);
@@ -1115,7 +1127,7 @@ export function updateHero(s: HeroState, input: HeroInput, dt: number, seed: num
         if (s.recover === 0) s.rolling = false;
       } else {
         s.sneaking = input.sneak;
-        let speed: number = s.exhausted ? HERO.exhaustedSpeed : s.sneaking ? HERO.sneakSpeed : HERO.runSpeed;
+        let speed: number = s.exhausted ? HERO.exhaustedSpeed : s.sneaking ? HERO.sneakSpeed : input.walk ? HERO.walkSpeed : HERO.runSpeed;
         if (input.sprint && fresh && !s.sneaking && mag > 0) {
           speed = HERO.sprintSpeed;
           s.sprinting = true;
@@ -1302,6 +1314,8 @@ export function updateHero(s: HeroState, input: HeroInput, dt: number, seed: num
     case 'swim': {
       // (swimming into a steep bank or a rock: climb out of the water up it)
       if (grabWall(s, wx, wz, mag, climbs, false, 0, 0, seed)) break;
+      // (a jump beside a floating crate or barrel hauls the swimmer up on to it; docs/PHYSICS.md "Water")
+      if (jumpPressed && climbFloater(s, seed)) break;
       const dash = input.sprint && fresh && mag > 0;
       const speed = dash ? HERO.swimDashSpeed : s.exhausted ? HERO.swimSpeed * 0.6 : HERO.swimSpeed;
       if (dash) {
@@ -1363,8 +1377,6 @@ export function heroAction(s: HeroState): HeroAction {
       if (hv < 0.3) return 'idle';
       if (s.sneaking) return 'sneak';
       if (s.exhausted) return 'tired';
-      // (a jump beside a floating crate or barrel hauls the swimmer up on to it; docs/PHYSICS.md "Water")
-      if (jumpPressed && climbFloater(s, seed)) break;
       return hv < 3.0 ? 'walk' : 'run';
     case 'air':
       if (s.skydive) return s.dive > 0.5 ? 'dive' : 'skydive';

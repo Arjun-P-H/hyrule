@@ -167,8 +167,8 @@ export class CombatScene {
           }
           this.emit(SPRITE.ring, e.x, e.y + 0.02, e.z, 0, 0, 0, 0.5, 0.1, 0.8 * k, 0.8, 0.9, 1, 0.6);
           break;
-        case 'dodge':
         }
+        case 'dodge':
           if (e.a === 2) this.emit(SPRITE.ring, e.x, e.y, e.z, 0, 0, 0, 0.45, 0.4, 2.2, 0.6, 2.4, 3.2, 0);
           else this.smoke(e.x, e.y - 0.4, e.z, 3, 0.4, 0.36, 0.31, 0.24, 0.45, 0.4, 0.5);
           break;

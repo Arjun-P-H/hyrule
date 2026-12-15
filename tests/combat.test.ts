@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'bun:test';
 import { elevation, slope, waterLevel } from '../src/lib/terrainMath';
-import { COMBAT, DEFAULT_SEED, FOE, HERO, HERO_SHAPE, SPAWN } from '../src/lib/constants';
+import { COMBAT, DEFAULT_SEED, FOE, HERO, HERO_SHAPE, PLAYER, SPAWN } from '../src/lib/constants';
 import { createHeroState, startSurf, type HeroState } from '../src/lib/hero/locomotion';
 import { createCombatPose, createHeroRig, updateHeroRig, GEAR, J, type CombatPose } from '../src/lib/hero/rig';
 import { CombatWorld, createCombatInput, type CombatInput } from '../src/lib/combat/world';
@@ -637,4 +637,84 @@ describe('Combat — the rig and the scene', () => {
     expect(segmentsMeet(0, 0, 0, 2, 0, 0, 1, -1, 0.1, 1, 1, 0.1, 0.11)).toBeCloseTo(0.5, 6);
     expect(segmentsMeet(0, 0, 0, 2, 0, 0, 1, -1, 0.3, 1, 1, 0.3, 0.2)).toBe(-1);
   });
+});
+
+describe('engine blows on the hero (docs/PHYSICS.md, "Impacts")', () => {
+  it('a drawbridge deck lowered onto the hero on the land knocks them flat: the engine’s contact, as fast as its end came', async () => {
+    const { loadJolt, sampleWindow, PHYS } = await import('../src/lib/physics/world');
+    const { PhysicsSession } = await import('../src/lib/physics/session');
+    const { DRAW, PLATE } = await import('../src/lib/physics/props');
+    const { ruinSiteAt } = await import('../src/lib/ruins');
+    const { freeRocks, resetRocks } = await import('../src/lib/rocks/field');
+    const { PROP_TIER } = await import('../src/lib/rocks/tiers');
+    const J0 = await loadJolt(), E = (x: number, z: number) => elevation(x, z, DEFAULT_SEED, 0);
+    resetRocks();
+    const site = ruinSiteAt(16014.7, 20969.5, DEFAULT_SEED)!;
+    const ses = new PhysicsSession(J0, DEFAULT_SEED, async (x0, z0, n, s, oy) => sampleWindow(E, x0, z0, n, s, oy), site.x, site.top, site.z);
+    for (let i = 0; i < 120; i++) {
+      ses.frame(PHYS.dt, site.x, site.top, site.z);
+      for (const r of freeRocks()) if (r.state === 'flying' || r.state === 'rolling') ses.stepRock(r, PHYS.dt);
+      await Promise.resolve();
+    }
+    const lever = freeRocks().find((r) => r.tier === PROP_TIER && r.ix >= DRAW.from && r.ix < PLATE.from && (r.iz & 1) === 1)!;
+    // (on the land 2 m out from the platform's end, under where the deck comes down)
+    const yaw = site.boxes[0].yaw, u = -site.boxes[0].hx - 2;
+    const s = createHeroState(site.x + Math.cos(yaw) * u, site.z - Math.sin(yaw) * u, 0, DEFAULT_SEED);
+    const w = new CombatWorld(s, DEFAULT_SEED), inp = createCombatInput();
+    w.campsOn = false;
+    w.rockPhysics = ses;
+    for (let i = 0; i < 10; i++) { w.step(PHYS.dt, inp); await Promise.resolve(); }
+    const before = w.health;
+    expect(ses.pull({ x: lever.x + 0.8, y: site.top + PLAYER.groundBias, z: lever.z, yaw: 0 })).toBe(true);
+    for (let i = 0; i < 90; i++) { w.step(PHYS.dt, inp); await Promise.resolve(); }
+    console.log(`a deck lowered onto the hero in the game: ${before - w.health} quarter(s) taken`);
+    // (a heavy blow: over STONE.heroHeavy, a half heart and more)
+    expect(before - w.health).toBeGreaterThanOrEqual(2);
+    ses.dispose();
+  });
+});
+
+describe('engine blows on foes (docs/PHYSICS.md, "Impacts")', () => {
+  it('every crate hurled at the smallest foe that strikes its body hard harms it, wherever across it it strikes', async () => {
+    const { loadJolt, sampleWindow, PHYS } = await import('../src/lib/physics/world');
+    const { PhysicsSession } = await import('../src/lib/physics/session');
+    const { freeRocks, resetRocks } = await import('../src/lib/rocks/field');
+    const { PROP_TIER } = await import('../src/lib/rocks/tiers');
+    const { STONE } = await import('../src/lib/combat/stones');
+    const J0 = await loadJolt(), E = (x: number, z: number) => elevation(x, z, DEFAULT_SEED, 0);
+    let struck = 0, spared = 0;
+    // (at 12 m/s, from 0.9 m to one side of the foe's middle to 0.9 m to the other)
+    for (let off = -0.9; off <= 0.91; off += 0.15) {
+      resetRocks();
+      const camp = spawnCamp(DEFAULT_SEED)!, cy = E(camp.x, camp.z);
+      const ses = new PhysicsSession(J0, DEFAULT_SEED, async (x0, z0, n, s, oy) => sampleWindow(E, x0, z0, n, s, oy), camp.x, cy, camp.z);
+      for (let i = 0; i < 180; i++) {
+        ses.frame(PHYS.dt, camp.x, cy, camp.z);
+        for (const r of freeRocks()) if (r.state === 'flying' || r.state === 'rolling') ses.stepRock(r, PHYS.dt);
+        await Promise.resolve();
+      }
+      const b = freeRocks().find((r) => r.tier === PROP_TIER && Math.abs(r.size - 0.8) < 0.01)!;
+      const d = Math.hypot(b.x - camp.x, b.z - camp.z), dx = (b.x - camp.x) / d, dz = (b.z - camp.z) / d;
+      // (the hero 6 m back toward the fire; the foe 2.5 m beyond the crate, facing it)
+      const w = new CombatWorld(createHeroState(b.x - dx * 6, b.z - dz * 6, 0, DEFAULT_SEED), DEFAULT_SEED), inp = createCombatInput();
+      w.campsOn = false;
+      w.rockPhysics = ses;
+      const f = w.spawnFoe(0, b.x + dx * 2.5 - dz * off, b.z + dz * 2.5 + dx * off, Math.atan2(-dx, -dz))!;
+      for (let i = 0; i < 5; i++) { w.step(PHYS.dt, inp); await Promise.resolve(); }
+      const hp = f.hp;
+      // (as the hero's throw leaves it: theirs)
+      b.y += 0.5; b.state = 'flying'; b.vx = 12 * dx; b.vy = 1.5; b.vz = 12 * dz; b.still = 0; b.struck = 1 << 30;
+      let blow = 0;
+      for (let i = 0; i < 60; i++) {
+        w.step(PHYS.dt, inp);
+        await Promise.resolve();
+        for (const k of ses.blows) if (k.on === f.body) blow = Math.max(blow, k.speed);
+      }
+      if (blow >= STONE.flyHarm) { struck++; if (f.hp === hp) spared++; }
+      ses.dispose();
+    }
+    console.log(`crates hurled at an Emberling at 12 m/s across 1.8 m: ${struck} struck its body, ${spared} of them harmed it not`);
+    expect(struck).toBeGreaterThan(3);
+    expect(spared).toBe(0);
+  }, 30000);
 });
