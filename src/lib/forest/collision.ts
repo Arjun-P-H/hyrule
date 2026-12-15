@@ -14,6 +14,7 @@ import { setTreesNear } from '../rocks/field';
 import { ruinSiteAt } from '../ruins';
 import { skyPlantInCell } from '../skyworld/flora';
 import { elevation, hash3 } from '../terrainMath';
+import { stumpOf } from './felled';
 import { trunkColliders, type TrunkCollider } from './models';
 import { plantInCell, SCALE, type PlaceWorld } from './placement';
 import { CELL, SPECIES, VARIANTS, type Species } from './species';
@@ -21,9 +22,10 @@ import { CELL, SPECIES, VARIANTS, type Species } from './species';
 /**
  * A trunk: centre (m) at hip height, the height it stands on, its radius, and how high it reaches above that;
  * a tree's also its climbing profile (models.ts TrunkCollider.prof, scaled and turned as placed: height over
- * `y`, centre x, z off (x, z), radius). The boulders and the cacti have none (they are not climbed).
+ * `y`, centre x, z off (x, z), radius). The boulders and the cacti have none (they are not climbed). A tree's (and
+ * a felled tree's stump: forest/felled.ts) has its lattice cell (ix, iz) and layer (sky: an island's).
  */
-export type Trunk = { x: number; z: number; y: number; r: number; top: number; prof?: Float64Array };
+export type Trunk = { x: number; z: number; y: number; r: number; top: number; prof?: Float64Array; ix?: number; iz?: number; sky?: boolean };
 
 /**
  * The trunk's cross-section `h` metres over the ground it stands on, into `out`: its centre x, z and radius,
@@ -55,7 +57,7 @@ function worldFor(seed: number): PlaceWorld {
 }
 
 /** A plant's trunk, shaped and turned as forestGen does from the cell's spare hash (`salt`), its scale as the GPU stores it (8 bits). */
-function trunkOf(species: Species, px: number, pz: number, y: number, scale: number, ix: number, iz: number, salt: number): Trunk | null {
+function trunkOf(species: Species, px: number, pz: number, y: number, scale: number, ix: number, iz: number, salt: number, sky: boolean): Trunk | null {
   if (species === 'bush') return null;
   colliders ??= trunkColliders();
   const bits = hash3(ix, iz, salt);
@@ -65,7 +67,7 @@ function trunkOf(species: Species, px: number, pz: number, y: number, scale: num
   const s = SCALE.lo + (SCALE.span * Math.min(255, Math.max(0, Math.round(((scale - SCALE.lo) / SCALE.span) * 255)))) / 255;
   const cy = Math.cos(yaw), sy = Math.sin(yaw);
   // (a cactus is bumped into, not climbed: no profile)
-  if (species === 'cactus') return { x: px + (cy * c.x + sy * c.z) * s, z: pz + (-sy * c.x + cy * c.z) * s, y, r: c.r * s, top: c.top * s };
+  if (species === 'cactus') return { x: px + (cy * c.x + sy * c.z) * s, z: pz + (-sy * c.x + cy * c.z) * s, y, r: c.r * s, top: c.top * s, ix, iz, sky };
   const prof = new Float64Array(c.prof.length);
   for (let k = 0; k < prof.length; k += 4) {
     prof[k] = c.prof[k] * s;
@@ -73,7 +75,7 @@ function trunkOf(species: Species, px: number, pz: number, y: number, scale: num
     prof[k + 2] = (-sy * c.prof[k + 1] + cy * c.prof[k + 2]) * s;
     prof[k + 3] = c.prof[k + 3] * s;
   }
-  return { x: px + (cy * c.x + sy * c.z) * s, z: pz + (-sy * c.x + cy * c.z) * s, y, r: c.r * s, top: c.top * s, prof };
+  return { x: px + (cy * c.x + sy * c.z) * s, z: pz + (-sy * c.x + cy * c.z) * s, y, r: c.r * s, top: c.top * s, prof, ix, iz, sky };
 }
 
 /** The cell's trunks: on the land (the ground layer) and on an island's top (the sky layer). */
@@ -81,8 +83,8 @@ function trunksAt(ix: number, iz: number, seed: number): [Trunk | null, Trunk | 
   const p = plantInCell(ix, iz, seed, worldFor(seed));
   const q = skyPlantInCell(ix, iz, seed);
   return [
-    p && trunkOf(p.species, p.x, p.z, elevation(p.x, p.z, seed, 0), p.scale, ix, iz, seed + 7104),
-    q && trunkOf(q.species, q.x, q.z, q.y, q.scale, ix, iz, seed + 7304),
+    p && trunkOf(p.species, p.x, p.z, elevation(p.x, p.z, seed, 0), p.scale, ix, iz, seed + 7104, false),
+    q && trunkOf(q.species, q.x, q.z, q.y, q.scale, ix, iz, seed + 7304, true),
   ];
 }
 
@@ -102,7 +104,8 @@ function trunksInCell(ix: number, iz: number, seed: number): [Trunk | null, Trun
  * The trunks that can touch a body at (x, z): those of the 3 × 3 cells round
  * it (a trunk's circle reaches at most ~1.3 m past its cell, a body is 0.35 m
  * round), on the land and up on the islands (the caller sorts them by height),
- * and (unless `rocks` is false) the boulders round it (rocks/collision.ts: circles of the same shape).
+ * and (unless `rocks` is false) the boulders round it (rocks/collision.ts: circles of the same shape); a felled
+ * tree's stump in its place (forest/felled.ts).
  * Fills and returns `out` (reuse it: nothing is allocated once cached).
  */
 export function trunksNear(x: number, z: number, seed: number, out: Trunk[], rocks = true): Trunk[] {
@@ -111,8 +114,8 @@ export function trunksNear(x: number, z: number, seed: number, out: Trunk[], roc
   for (let dz = -1; dz <= 1; dz++) {
     for (let dx = -1; dx <= 1; dx++) {
       const pair = trunksInCell(cx + dx, cz + dz, seed);
-      if (pair[0]) out.push(pair[0]);
-      if (pair[1]) out.push(pair[1]);
+      if (pair[0]) out.push(stumpOf(seed, cx + dx, cz + dz, false) ?? pair[0]);
+      if (pair[1]) out.push(stumpOf(seed, cx + dx, cz + dz, true) ?? pair[1]);
     }
   }
   return rocks ? rocksNear(x, z, seed, out) : out;

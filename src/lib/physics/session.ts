@@ -35,6 +35,7 @@ import { CART, CART_PARTS, cartWheel, isCartWheel } from './cart';
 import { groundKind } from './ground';
 import { Wagons } from './wagons';
 import { Splinters } from './splinters';
+import { FELL, Felling, isFelledLog } from './felling';
 import { LimpBody } from './limp';
 import { Capes } from './capes';
 import type { Solids } from '../hero/ragdoll';
@@ -201,6 +202,8 @@ export class PhysicsSession {
   readonly world: PhysicsWorld;
   private rocks: RockBodies;
   private obstacles: Obstacles;
+  /** The trees a blade cuts into, and the felling of them (felling.ts). */
+  private felling: Felling;
   private props: Props;
   private pending = false;
   private live = true;
@@ -477,7 +480,9 @@ export class PhysicsSession {
     this.world.groundOf = (x, z, sl) => groundKind(x, z, seed, sl);
     this.rocks = new RockBodies(this.world, seed);
     this.rocks.ball = (b) => (b.tier === PROP_TIER && b.ix >= SLIDE.from && b.ix < SLIDE.to && (b.iz & 3) > 0 ? SLIDE_BALL : null);
+    this.rocks.roll = (b) => (isFelledLog(b) ? FELL.roll : 0);
     this.obstacles = new Obstacles(this.world, seed);
+    this.felling = new Felling(this.world, seed, this.obstacles, this.rocks);
     this.props = new Props(seed, (b, p) => {
       this.stuck.pin(b, p);
       if (isHoistDeck(b)) { this.hoists.set(b, { rise: p.hi, up: false, go: false, j: -1 }); return; }
@@ -694,6 +699,7 @@ export class PhysicsSession {
     // (a crate striking a foe's or another player's body hard enough to harm it breaks there; not the hero's own)
     for (const k of this.blows) if (k.on !== hero && k.speed >= BREAK.foe && this.breakable(k.b)) this.doom(k.b);
     this.burn(dt);
+    this.felling.step(dt);
     this.splinters.frame(dt, x, z);
     // the hero standing on a rock that moves goes with it, and so does a foe
     if (floor && hero!.y - m!.top <= PUSH.onTop) this.carry(hero!, floor, dt);
@@ -722,7 +728,7 @@ export class PhysicsSession {
     if (this.notes.length > 64) this.notes.splice(0, this.notes.length - 64);
     if (this.armed && !free.includes(this.armed)) this.armed = null;
     else if (this.armed && this.armed.state === 'loose') this.rest(this.armed);
-    for (const b of free) if (this.rocks.has(b) && b.state !== 'loose') this.obstacles.near(b.x, b.z);
+    for (const b of free) if (this.rocks.has(b) && b.state !== 'loose') { this.obstacles.near(b.x, b.z); this.felling.reach(b); }
     if (this.clock - this.limpAt < 0.5) this.obstacles.near(x, z);
     // (a limp body no longer read is the hero (or a foe) up again, or gone)
     for (const l of this.limps) if (l.body.live && this.clock - l.readAt > 0.1) { l.body.dispose(); l.owner = null; }
@@ -734,6 +740,7 @@ export class PhysicsSession {
     this.pots.draw();
     this.wagons.draw();
     this.drawTracks(x, z);
+    this.felling.draw(x, z);
     this.drawShafts();
     this.splinters.draw();
     // (its next walk is from where the hero ends this frame, whatever else moved it)
@@ -1744,8 +1751,8 @@ export class PhysicsSession {
   /**
    * A stroke from (x0, y0, z0) to (x1, y1, z1) (a blade's swing, an arrow's step): a banner it meets tears (a level
    * stroke, a blade's, slices it chest high), and a rope bridge's rope it meets is cut, and with it every rope of that
-   * bridge across the same gap (each half then hangs from its bank). True if it cut or tore one; the others are told of
-   * a bridge.
+   * bridge across the same gap (each half then hangs from its bank); a blade's cuts into a tree it meets (felling.ts).
+   * True if it cut or tore one; the others are told of a bridge.
    */
   cut(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean {
     // shortcut: the others are not told of a tear (their banners hang whole); send the tears if they should be seen
@@ -1753,7 +1760,8 @@ export class PhysicsSession {
     const fired = this.trebs.cut(x0, y0, z0, x1, y1, z1, CUT.rad), dropped = this.pots.cut(x0, y0, z0, x1, y1, z1, CUT.rad), struck = this.strike(x0, y0, z0, x1, y1, z1);
     // (a crate it meets breaks: a blade's stroke is level, an arrow's step is not)
     const smashed = this.smash(x0, y0, z0, x1, y1, z1, y0 === y1 ? CUT.rad : BREAK.arrow);
-    const torn = this.banners.cut(x0, y0, z0, x1, y1, z1) || fired || dropped || struck || smashed;
+    const chopped = y0 === y1 && this.felling.chop(x0, y0, z0, x1, z1);
+    const torn = this.banners.cut(x0, y0, z0, x1, y1, z1) || fired || dropped || struck || smashed || chopped;
     const r = this.stuck.ropeAt(x0, y0, z0, x1, y1, z1, CUT.rad);
     // (a log trap's rope: its catch rope lets it go; one it hangs from goes, and that end falls)
     // shortcut: a cut hanging rope is gone whole, not left hanging, and the others are not told; send it and hang it if it should be seen

@@ -2103,6 +2103,104 @@ shortcuts in the code: the others are not told; trees, ruins and rings not kept 
 - Limits: a cut hanging rope is gone whole (not left hanging), and the others are not told of it. No stake is drawn
   where the catch rope meets the platform. None past cell x −32768 to 32767 (its names' range).
 
+## Felled trees
+
+A blade's level stroke (`cut`, which the game calls each frame of a swing's hit window, knee high) cuts into each tree
+of the land it passes within 0.1 m of the bark of, at the stroke's height (`FELL.edge`; `physics/felling.ts`). A tree
+adds up the frames a blade was in it, and falls once they come to 0.8 s a metre of its radius where struck
+(`FELL.per`): a birch in 2 strokes, an oak in 5. What a tree has taken stays in it for the session.
+
+- Its stump stays: the tree's circle, 0.4 m tall (`STUMP`), kept by `forest/felled.ts` by cell for the seed (another
+  seed forgets them, as it does the free rocks). `trunksNear` gives the stump in the tree's place, so all that meets
+  trunks (the hero, arrows, horses, the engine's obstacles, rocks on the move) meets the stump; the tree's engine body
+  goes (`Obstacles.drop`). Placement still sees the tree's circle, so nothing new grows there. The stump is drawn as a
+  sawn log within 160 m of the hero (`piecesDrawn` kind 4: the rafts' log mesh, as wide as the trunk at the stump's
+  top, sunk 0.15 m under its foot for a slope; `FELL.drawn`, `FELL.sunk`).
+- The forest draws the tree no more: the tile it grew in is made again with its cell marked (`felledTiles`,
+  `felledMask`: a bit a cell, the land's and the islands' apart), and `forestGen` leaves a marked cell empty. These
+  lines are in `gpu/forest.ts` and `gpu/forest.wgsl.ts` and are not committed (see "The game's lines" below).
+- Its trunk falls as the engine's body: a log (the rafts' log kind, the engine's cylinder, which rolls and floats),
+  from the stump's top to the top of the trunk (where the crown begins), as thick as the trunk is on average there. It
+  is a free rock (`addFree`) with no name the others know (key NaN). The crown goes with the felling.
+- It tips the way the stroke drove into it (from where the stroke started to the trunk's middle). It is held at the
+  stump by a hinge on the stump's top at the bark on that side (`joinHingeAt` to the world): its axis is level and
+  square to the way it falls, and it is free from 0.1 rad back to 2 rad on. It starts turning just fast enough to bring
+  its middle over the hinge with 0.4 rad/s to spare (`FELL.tip`). The hinge lets go once the log has turned slower than
+  0.3 rad/s for 0.15 s, or after 4 s (`FELL.still`, `rest`, `hold`).
+- On land, its rolling resistance is 0.15 (`FELL.roll`, as a rockslide's stone has: bark and stubs), taken off its
+  turning about its own length (`setRoll(h, c, true)`, `dragAxle` in `world.ts`), not about the level line square to
+  its way as for a ball, a barrel or a wheel.
+- While it moves, the trunks round both its ends are made bodies, not only those round its middle (`reach`).
+- Drawn as the rocks are. The rocks' shader culled a body by its size (a log's width), so a log 13.6 m long and 0.3 m
+  across went undrawn while it stood and fell. It now culls by the body's longest side, never less than its size
+  (`rockList`, `rocks.wgsl.ts`).
+
+Measured, the tests (`tests/physicsFelled.test.ts`, by the spawn camp):
+
+- a birch 0.22 m round where struck fell in 2 strokes: a log 11.42 m long and 0.132 m round; an oak 0.69 m round, in
+  5: 3.70 m long and 0.380 m round;
+- on level ground the birch lay still 2.28 s after it was felled: its length 3.5° off level and 3.5° off the stroke's
+  way, its middle 5.81 m on and 0.08 m aside, its butt 0.11 m from the stump;
+- the stump stands where the tree did, 0.4 m tall, drawn with its top 0.4 m over the foot and as wide as the trunk
+  there; struck again, no second trunk falls; nothing of the log is sent to the others;
+- an arrow's steps (a stroke that is not level) through a trunk for 2 s fell nothing;
+- felled along a steep slope's level line, it rolled 7.00 m down the slope (2.33 m lower), turning 6.55 times;
+- set down on a lake, it floats: afloat, its middle 0.037 m under the water line, 0.149 m round;
+- the forest: the felled tree's tile is made again once, with its cell's bit set; another seed forgets the felling;
+- falling free off its stump onto level ground (no hinge), the log came down with 137 J/kg. With its rolling
+  resistance about its own length it never had more after that and lay still at 8.6 s; with none, 14.4 s; about the
+  level line it rose to 318 J/kg and lay still at 9.2 s.
+
+Measured, the real game (solo, no foes, headless Chrome; a birch on a hillside, the hero 1 m from it facing the way it
+was to fall): two strokes of the J key felled it, a log 13.64 m long and 0.157 m round. It was 85.7° from level 0.05 s
+after it was felled, 74.9° at 0.47 s, 58.5° at 0.88, 30.3° at 1.30 and 0.6° at 1.72. It lay still 2.28 s after it was
+felled, 0.6° off level, its middle 6.28 m on and 3.21 m to one side of the stroke's way, its butt 0.24 m from the stump.
+In the pictures the tree was no longer drawn, the stump was, and so was the log, all the way down. No page errors.
+
+Cost (`bun bench/physicsFelled.ts`, by the birch on level ground, the median of 9 runs, twice): a frame 16.9 and 16.6 µs
+with no tree felled, 43.7 and 44.7 with its log falling (its first second, on its hinge), 18.8 and 18.8 with it lying
+still; a stroke's `cut` into a tree 2.7 and 2.8 µs; `trunksNear` 0.069 and 0.068 µs with no tree felled, 0.082 and 0.080
+with 64 felled round it; a tile's felled cells for the forest (`felledMask`, 64 felled) 0.075 and 0.072 µs.
+
+Rulings (2026-12-16):
+- A tree falls after 0.8 s of blade a metre of its radius, the frames a stroke was in it added up. Cost: a birch
+  falls in 2 strokes and an oak in 5, whatever the weapon.
+- Any level stroke fells, a club's as a blade's: the game's stroke carries no weapon, as for ropes and crates. Cost:
+  a club fells a tree.
+- Trees of the land only, not an island's (the engine has no land under one) nor a cactus. Cost: those stand.
+- The stump is the tree's circle, 0.4 m tall, given by `trunksNear`, so whatever meets trunks meets it, and placement
+  still sees the tree. Cost: the stump is as wide as the tree's circle at its foot, wider than the drawn stump.
+- The crown goes with the felling, and the trunk falls bare. Cost: no canopy falls or lies; a felled tree looks like
+  a pole going down.
+- Held at the stump by a hinge till it lies still. Free, a bare cylinder's foot skidded off the stump on the way down
+  and struck the land on its rim, which spun it on its length at up to 47 rad/s for 6 s; it lay still at 8.6 s (14.4
+  with no rolling resistance), held at 2.3 s. Cost: for up to 4 s the log turns only about the stump's rim; one that
+  lands across something is held to its stump till then.
+- Set turning so that its middle passes over the hinge with 0.4 rad/s to spare. A thick oak (4 m long, 0.43 m round)
+  given 0.4 rad/s alone rocked back and stood. Cost: a thick tree starts down faster than a thin one.
+- Its rolling resistance about its own length. About the level line (the rule for balls, barrels and wheels) a long
+  body's turning gained energy (137 to 318 J/kg, measured). Cost: a log that skids along its length is slowed only by
+  its friction.
+- The stump drawn as a sawn piece of a raft's log. Cost: no rings and no roots.
+- Fellings kept for the page, not saved. Cost: a reload regrows them.
+- The rocks' shader culls a body by its longest side. Cost: long rocks and rope pieces are drawn a little farther out
+  and nearer the view's edges (GPU cost not measured).
+
+Not built: the crown, falling or lying; an island's trees and cacti; trees felled by anything but a stroke (fire, a
+rock, a foe); the others told (backlog item 12: their tree stands); a log that leaves the engine's window while on its
+hinge loses its hinge; the log cut into pieces. Other long bodies (a raft's log on mud or sand) are still slowed about
+the level line.
+
+### The game's lines
+
+Made at the owner's word (2026-12-16), not committed:
+
+- `gpu/forest.ts` (the owner's): the jobs buffer holds two vec4i a tile, its place and slot and then its felled
+  cells; each frame `felledTiles` adds the tiles where a tree was felled since the last frame, and `felledMask` fills
+  each job's cells.
+- `gpu/forest.wgsl.ts`: `forestGen` reads the two and puts no plant in a marked cell. It goes in with `forest.ts`:
+  either alone breaks the forest's jobs.
+
 ## Soft balls
 
 **Pressure soft bodies.** `PhysicsWorld.addBall(r, x, y, z, mass, pressure, roll)` is the engine's soft body closed
@@ -3655,11 +3753,8 @@ not measured (a name is one add more than before).
 
 ## Hooks for what comes next
 
-Tested in `tests/physics.test.ts`, used by nothing yet.
-
-| `PhysicsWorld` | Use |
-| :--- | :--- |
-| `wakeBox(x0, y0, z0, x1, y1, z1)` | wake what rested on a body that was removed |
+None now: `wakeBox(x0, y0, z0, x1, y1, z1)` (tested in `tests/physics.test.ts`), which wakes what rested on a body
+that was removed, is used by the rocks, the session and the felling of trees.
 
 ## Rules for a new kind of body
 

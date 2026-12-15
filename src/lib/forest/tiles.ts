@@ -10,7 +10,7 @@
 export const TILE_CELLS = 8;
 
 /** A tile to generate: absolute tile coordinates and the slot it goes to. */
-type TileJob = [tx: number, tz: number, slot: number];
+export type TileJob = [tx: number, tz: number, slot: number];
 
 const mod = (i: number, n: number) => ((i % n) + n) % n;
 
@@ -32,6 +32,12 @@ export class TileWindow {
 
   slot(tx: number, tz: number): number {
     return mod(tz, this.side) * this.side + mod(tx, this.side);
+  }
+
+  /** Whether tile (tx, tz) is in the window now. */
+  holds(tx: number, tz: number): boolean {
+    const x0 = this.first(this.cx), z0 = this.first(this.cz);
+    return tx >= x0 && tx < x0 + this.side && tz >= z0 && tz < z0 + this.side;
   }
 
   /** Forget everything (the next update regenerates the whole window). */

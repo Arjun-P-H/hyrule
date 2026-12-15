@@ -227,8 +227,11 @@ fn rockList(@builtin(global_invocation_id) id: vec3u) {
   if (d > CAM.w) { return; }
   let size = R.p.w;
   let px = size / (max(d, 1.0) * u.footprint);
-  if (px < 2.5) { return; }
   let asp = R.s.xyz;
+  // (seen, and in view, by its longest side, never less than its size: a felled tree's log, 0.3 m round and 13.6 m long,
+  // was not drawn while it fell)
+  let big = size * max(1.0, max(asp.x, max(asp.y, asp.z)));
+  if (big / (max(d, 1.0) * u.footprint) < 2.5) { return; }
   var land = R.p.y;
   var y0 = R.p.y;
   var slope = 0.0;
@@ -238,7 +241,7 @@ fn rockList(@builtin(global_invocation_id) id: vec3u) {
     y0 = land + R.p.y - edge * size * asp.y * 1.7;
     slope = length(gradientAt(xz, max(0.4, 0.4 * size), CAM.z));
   }
-  if (!rkInFrustum(vec3f(relXZ.x, y0 + 0.2 * size - u.camPos.y, relXZ.y), size * 1.9)) { return; }
+  if (!rkInFrustum(vec3f(relXZ.x, y0 + 0.2 * size - u.camPos.y, relXZ.y), big * 1.9)) { return; }
   // (a piece of rope, m.w 2, or of chain, 3, is a stretched barrel: never its nearest mesh, whose iron hoops would show;
   // anything else marked with how far it has burnt, as less than 0: rocks/field.ts packRocks, s.w)
   let rope = R.m.w == 2u || R.m.w == 3u;

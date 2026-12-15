@@ -108,6 +108,8 @@ export class RockBodies {
   anchor: ((b: RockBody) => readonly number[] | null) | null = null;
   /** Rock b's body as a ball (radius r, its middle `at` over b's origin, its rolling resistance on land `roll`), not its hull, or null (a rockslide's stone: the boulder's hull has a flat foot, and stops rolling). */
   ball?: (b: RockBody) => { r: number; at: number; roll: number } | null;
+  /** Rock b's rolling resistance on land about its own up axis (world.ts setRoll `own`: a log's length), where it is not a ball: 0 for none. */
+  roll?: (b: RockBody) => number;
   constructor(private world: PhysicsWorld, private seed: number) {}
 
   /** Whether the window holds b (or its group: anchor). */
@@ -120,6 +122,11 @@ export class RockBodies {
   has(b: RockBody): boolean { return this.of.has(b); }
   /** Its engine body, if it has one. */
   handle(b: RockBody): number | undefined { return this.of.get(b); }
+  /** Its engine body, made now if it has none and the window holds it (as its next step would make it). */
+  body(b: RockBody): number | undefined {
+    if (!this.of.has(b) && this.holds(b)) this.make(b);
+    return this.of.get(b);
+  }
   /** The rock an engine body is, if it is one. */
   rock(h: number): RockBody | undefined { return this.at[h]; }
   private at: (RockBody | undefined)[] = [];
@@ -291,6 +298,7 @@ export class RockBodies {
         ? w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCKER.damp, ROCKER.density, [0, (LOGAN_FOOT.y - LOGAN_FOOT.r + ROCKER.pin - ROCKER.give) * b.size, 0])
         : w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCK_TURN_DAMPING, b.kind === CANVAS ? CANVAS_DENSITY : b.kind === SACK ? SACK_DENSITY : b.kind === CAGE_KIND ? CAGE_DENSITY : b.kind === MINECART ? MINECART_DENSITY : 1000);
     if (ball) w.setRoll(h, ball.roll);
+    else { const roll = this.roll?.(b) ?? 0; if (roll > 0) w.setRoll(h, roll, true); }
     if (b.kind === LOGAN) {
       // (hung at its pin (see ROCKER), free to turn every way about it: the engine's point joint, gone with its body; the pin is b's own (0, f, 0), turned as b is)
       const f = (LOGAN_FOOT.y - LOGAN_FOOT.r + ROCKER.pin) * b.size;
@@ -381,6 +389,12 @@ export class Obstacles {
       // (toBoxLocal's turn: local (u, v) is world (u cos + v sin, −u sin + v cos), a turn of `yaw` about the vertical)
       else this.of.set(key, { h: this.world.addBox(b.hx, b.hy, b.hz, b.x, b.y, b.z, 'static', 0, Math.sin(b.yaw / 2), 0, Math.cos(b.yaw / 2)), seen: this.now });
     }
+  }
+
+  /** Trunk t's body goes now (its tree felled: forest/felled.ts; near() makes its stump's when asked). */
+  drop(t: Trunk): void {
+    const key = `t${t.x},${t.z}`, o = this.of.get(key);
+    if (o) { this.world.remove(o.h); this.of.delete(key); }
   }
 
   /** Once a frame. A boulder that left its cell (pushed, lifted) goes at once: it is a moving body now. */

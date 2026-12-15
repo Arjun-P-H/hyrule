@@ -287,6 +287,8 @@ export class PhysicsWorld {
   private dragged = new Map<number, number>();
   /** Bodies with a rolling resistance of their own on any land (setRoll): the more of it and the ground's is taken. */
   private rolls = new Map<number, number>();
+  /** Bodies that roll about their own y axis (a log along its length), not about the level line across their way. */
+  private axled = new Set<number>();
   // scratch (made once)
   /** Each mutable compound's part numbers in the engine's order, and the number its next part gets. */
   private mutable = new Map<number, { ids: number[]; next: number }>();
@@ -427,9 +429,13 @@ export class PhysicsWorld {
     if (roll > 0 && this.kinds[h] === 'dynamic') this.dragged.set(h, roll);
   }
 
-  /** Body h rolls on any land with rolling resistance c at least (as GROUND's roll: a stone is not round). */
-  setRoll(h: number, c: number): void {
+  /**
+   * Body h rolls on any land with rolling resistance c at least (as GROUND's roll: a stone is not round); `own`: about
+   * its own y axis (a log along its length) rather than the level line across its way.
+   */
+  setRoll(h: number, c: number, own = false): void {
     this.rolls.set(h, c);
+    if (own) this.axled.add(h);
   }
 
   /** The kind of ground at (x, z), an index into GROUND: the window's nearest sample's (asked of groundOf once a window); earth outside the window or with no groundOf. */
@@ -449,13 +455,17 @@ export class PhysicsWorld {
    * Each body that touched sand or mud in the last step rolls slower: its rolling (its turning about the level axis
    * across the way it goes) loses what rolling resistance takes, enough to slow its rim by the ground's `roll` × g a
    * second when it rolls true (the engine has no rolling friction). A wheel still topples and a top still spins; one
-   * barely moving stops rolling.
+   * barely moving stops rolling. One that rolls about its own axis (setRoll's `own`: a log) loses its turning about that
+   * axis alone, as much: taken off the level line, a long body's turning can gain energy, not lose it (a felled birch's
+   * log, 13.6 m long and 0.16 m round, falling free off its stump onto level ground: 137 J/kg as it came down, then up to
+   * 318; off its own axis never more, and still at 8.6 s, at 14.4 with none: tests/physicsFelled.test.ts).
    */
   private drag(): void {
     const g = -this.g.GetY();
     for (const [h, c] of this.dragged) {
       const b = this.bodies[h];
       if (!b || !b.IsActive()) continue;
+      if (this.axled.has(h)) { this.dragAxle(b, c * g); continue; }
       const v = b.GetLinearVelocity(), vx = v.GetX(), vz = v.GetZ(), s = Math.hypot(vx, vz);
       if (s < 1e-3) continue;
       const w = b.GetAngularVelocity(), k = Math.min(1, c * g * PHYS.dt / s) * (w.GetX() * vz - w.GetZ() * vx) / (s * s);
@@ -463,6 +473,19 @@ export class PhysicsWorld {
       this.bi.SetAngularVelocity(b.GetID(), this.v);
     }
     this.dragged.clear();
+  }
+
+  /** Body b, rolling about its own y axis, slowed by rolling resistance `a` (m/s² at its rim when it rolls true). */
+  private dragAxle(b: Jolt.Body, a: number): void {
+    const q = b.GetRotation(), qx = q.GetX(), qy = q.GetY(), qz = q.GetZ(), qw = q.GetW();
+    const ux = 2 * (qx * qy - qw * qz), uy = 1 - 2 * (qx * qx + qz * qz), uz = 2 * (qy * qz + qw * qx);
+    const v = b.GetLinearVelocity(), w = b.GetAngularVelocity();
+    // (its speed across its axis: rolling true, its turning about the axis times its radius)
+    const va = v.GetX() * ux + v.GetY() * uy + v.GetZ() * uz;
+    const s = Math.hypot(v.GetX() - va * ux, v.GetY() - va * uy, v.GetZ() - va * uz);
+    const wa = w.GetX() * ux + w.GetY() * uy + w.GetZ() * uz, k = wa * Math.min(1, (a * PHYS.dt) / Math.max(s, 1e-3));
+    this.v.Set(w.GetX() - k * ux, w.GetY() - k * uy, w.GetZ() - k * uz);
+    this.bi.SetAngularVelocity(b.GetID(), this.v);
   }
 
   /** b's velocity at the engine-space point (x, y, z), v + ω × r, in pv. */
@@ -774,6 +797,7 @@ export class PhysicsWorld {
     this.bodies[h] = null;
     this.mutable.delete(h);
     this.rolls.delete(h);
+    this.axled.delete(h);
     if (this.kinds[h] === 'dynamic') this.dyn.splice(this.dyn.indexOf(h), 1);
     if (h === this.win) { this.win = -1; this.winH = null; }
     this.spare.push(h);
