@@ -34,6 +34,7 @@ import { ruinSiteAt, toBoxLocal } from '../ruins';
 import { CART, CART_PARTS, cartWheel, isCartWheel } from './cart';
 import { groundKind } from './ground';
 import { Wagons } from './wagons';
+import { Splinters } from './splinters';
 import { LimpBody } from './limp';
 import { Capes } from './capes';
 import type { Solids } from '../hero/ragdoll';
@@ -153,8 +154,18 @@ const CONJURE = { from: 524288, size: 0.8, ahead: 1.6, over: 0.7, clear: 0.9, mo
  * upwards and a slide to rest are no blow; a blow spread over a few steps is one).
  * Measured (tests, a crate at the 11 m/s the hero throws one at): into the 1.3 m crate it loses 6.2 m/s of level speed;
  * landing on open land 3.1 level and 8.5 in all; a shove, a drop of 0.5 m, a gust and a toppled stack 0.1 and 3.5.
+ * It breaks too: striking a foe's or another player's body at `foe` m/s or more (the speed at which a thrown one harms
+ * a foe, combat/stones.ts STONE.flyHarm); met by a blade's level stroke within CUT.rad m of its box, or by an arrow's
+ * step within `arrow` m; burnt through (BURN). Each of those breaks it at the game's next stepRock of it (doom).
  */
-const BREAK = { wall: 4.5, fall: 3, blow: 10, size: 0.8, fade: 25 };
+const BREAK = { wall: 4.5, fall: 3, blow: 10, size: 0.8, fade: 25, foe: 3, arrow: 0.05 };
+/**
+ * A crate on fire (ignite): it burns through in `time` s (drawn charring: RockBody.burn) and breaks; alight `spread` s,
+ * it sets alight each other crate within `reach` m (between their sides, as upright cubes); water puts it out, as far
+ * as it burnt. Only a crate that breaks burns (BREAK).
+ * shortcut: the big crate and the barrels do not burn; give them a burning of their own (nothing to break into) if they should.
+ */
+export const BURN = { time: 6, spread: 2, reach: 0.3 };
 /** This player's conjured crate's name (ix), picked once a page: a session made anew (the seed changed, back from the clouds) keeps it, so the other players' copy is still the one crate. */
 let myName = 0;
 const NAME_KEY = 'hyrule.conjured';
@@ -219,6 +230,12 @@ export class PhysicsSession {
   passed: RockBody | null = null;
   /** The crate the last stepRock() broke, or null: it is out of the game, and the game may show it breaking where it is. */
   broke: RockBody | null = null;
+  /** The broken crates' boards. */
+  readonly splinters: Splinters;
+  /** Crates to break at the game's next stepRock of each (doom). */
+  private readonly doomed = new Set<RockBody>();
+  /** The crates alight, each with the s it has been. */
+  private readonly burning = new Map<RockBody, number>();
   /** The most speed, level speed and downward speed each breakable crate had lately (see BREAK). */
   private peak = new WeakMap<RockBody, [number, number, number, number, number, number]>();
   /** This player's conjured crate, and the other players' conjured objects by name (ix × 8 + iz). */
@@ -502,6 +519,7 @@ export class PhysicsSession {
     this.world.beyond = (x, z) => elevation(x, z, seed, 0);
     this.pots = new Pots(this.world, seed);
     this.wagons = new Wagons(this.world, seed);
+    this.splinters = new Splinters(this.world, seed);
     // (the hero among the loose objects: collideRocks, which its movement calls, leaves them to the engine's character)
     walker.on = this.walks = {
       body: null,
@@ -673,6 +691,10 @@ export class PhysicsSession {
       const b = this.rocks.rock(bw[k + 1]);
       if (b) for (const [on, a] of this.actors) if (a.h === bw[k]) this.blows.push({ on, b, x: bw[k + 2], y: bw[k + 3], z: bw[k + 4], speed: bw[k + 5] });
     }
+    // (a crate striking a foe's or another player's body hard enough to harm it breaks there; not the hero's own)
+    for (const k of this.blows) if (k.on !== hero && k.speed >= BREAK.foe && this.breakable(k.b)) this.doom(k.b);
+    this.burn(dt);
+    this.splinters.frame(dt, x, z);
     // the hero standing on a rock that moves goes with it, and so does a foe
     if (floor && hero!.y - m!.top <= PUSH.onTop) this.carry(hero!, floor, dt);
     for (const [f, b] of this.riders) this.carry(f, b, dt);
@@ -713,6 +735,7 @@ export class PhysicsSession {
     this.wagons.draw();
     this.drawTracks(x, z);
     this.drawShafts();
+    this.splinters.draw();
     // (its next walk is from where the hero ends this frame, whatever else moved it)
     if (this.walker >= 0 && hero) w.placeWalker(this.walker, hero.x, hero.y - PLAYER.groundBias, hero.z);
   }
@@ -808,6 +831,8 @@ export class PhysicsSession {
     const px = b.x, pz = b.z;
     this.passed = null;
     this.broke = null;
+    // (marked to break: by a blade, an arrow, a body it struck, fire)
+    if (this.doomed.delete(b) && this.breakable(b)) { this.shatter(b); return 'ground'; }
     // (its velocity is not what this session left it with: the game turned it, off a foe say; that is no blow)
     const p0 = this.peak.get(b);
     if (p0 && (b.vx !== p0[3] || b.vy !== p0[4] || b.vz !== p0[5])) this.peak.delete(b);
@@ -863,6 +888,66 @@ export class PhysicsSession {
     dropRock(b);
     this.owned.add(b);
     this.broke = b;
+    this.doomed.delete(b);
+    this.burning.delete(b);
+    this.splinters.burst(b, b.burn >= 0.5);
+  }
+
+  /** b is a crate of this game that breaks (BREAK): with a body, not another player's, not the one rewinding. */
+  private breakable(b: RockBody): boolean {
+    const rw = this.rewinds.now;
+    return b.tier === PROP_TIER && b.kind === ROCK_PROP_KIND && b.size <= BREAK.size && !(b.ix >= CONJURE.from && b.iz > 0)
+      && this.rocks.has(b) && !this.puppets.has(b) && b !== rw && !(rw && this.stuck.group(rw).includes(b));
+  }
+
+  /**
+   * b breaks at the game's next stepRock of it (combat/world.ts stepStones, which shows it breaking: its own line for a
+   * crate that broke); one lying still is set rolling, so the game steps it this frame. Not one in the hands.
+   */
+  private doom(b: RockBody): void {
+    if (b.state === 'carried') return;
+    this.doomed.add(b);
+    if (b.state !== 'flying' && b.state !== 'rolling') { b.state = 'rolling'; b.still = 0; }
+  }
+
+  /** The crates a stroke from (x0, y0, z0) to (x1, y1, z1) meets (within r m of their boxes) are to break. True if one is. */
+  private smash(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, r: number): boolean {
+    let hit = false;
+    for (const b of freeRocks()) if (!this.doomed.has(b) && b.state !== 'carried' && this.breakable(b) && meetsBox(b, x0, y0, z0, x1, y1, z1, r)) { this.doom(b); hit = true; }
+    return hit;
+  }
+
+  /**
+   * A fire at (x, y, z) reaching `r` m (a camp's fire, a flame): each crate that breaks (BREAK) whose box it reaches is
+   * set alight (BURN); not one afloat. True if one caught.
+   */
+  ignite(x: number, y: number, z: number, r: number): boolean {
+    let lit = false;
+    for (const b of freeRocks()) if (!this.burning.has(b) && !b.afloat && b.burn < 1 && this.breakable(b) && meetsBox(b, x, y, z, x, y, z, r)) { this.burning.set(b, 0); lit = true; }
+    return lit;
+  }
+
+  /** b, broken, held something (the game's loot): a camp's crate, not the conjured one, which is conjured again and again. */
+  spoils(b: RockBody): boolean { return b.ix < CONJURE.from; }
+
+  /** The crates alight now (for their flames). */
+  get alight(): IterableIterator<RockBody> { return this.burning.keys(); }
+
+  /** Each crate alight, by dt: burning on (afloat: out), setting alight those against it, broken when burnt through. */
+  private burn(dt: number): void {
+    if (!this.burning.size) return;
+    const free = freeRocks();
+    for (const [b, t] of this.burning) {
+      if (!free.includes(b) || b.afloat) { this.burning.delete(b); continue; }
+      this.burning.set(b, t + dt);
+      b.burn = Math.min(1, b.burn + dt / BURN.time);
+      if (b.burn >= 1 - 1e-9) { b.burn = 1; this.doom(b); continue; }
+      if (t + dt < BURN.spread) continue;
+      for (const c of free) {
+        if (c === b || this.burning.has(c) || c.afloat || c.burn >= 1 || !this.breakable(c)) continue;
+        if (Math.hypot(c.x - b.x, c.y - b.y, c.z - b.z) <= 0.5 * (b.size + c.size) + BURN.reach) this.burning.set(c, 0);
+      }
+    }
   }
 
   /** The engine's limp bodies (physics/limp.ts), each with the handle that holds it (null: free) and when it was last read. */
@@ -1666,7 +1751,9 @@ export class PhysicsSession {
     // shortcut: the others are not told of a tear (their banners hang whole); send the tears if they should be seen
     // (both looked at: a stroke can tear a banner and loose a trebuchet)
     const fired = this.trebs.cut(x0, y0, z0, x1, y1, z1, CUT.rad), dropped = this.pots.cut(x0, y0, z0, x1, y1, z1, CUT.rad), struck = this.strike(x0, y0, z0, x1, y1, z1);
-    const torn = this.banners.cut(x0, y0, z0, x1, y1, z1) || fired || dropped || struck;
+    // (a crate it meets breaks: a blade's stroke is level, an arrow's step is not)
+    const smashed = this.smash(x0, y0, z0, x1, y1, z1, y0 === y1 ? CUT.rad : BREAK.arrow);
+    const torn = this.banners.cut(x0, y0, z0, x1, y1, z1) || fired || dropped || struck || smashed;
     const r = this.stuck.ropeAt(x0, y0, z0, x1, y1, z1, CUT.rad);
     // (a log trap's rope: its catch rope lets it go; one it hangs from goes, and that end falls)
     // shortcut: a cut hanging rope is gone whole, not left hanging, and the others are not told; send it and hang it if it should be seen
@@ -1855,6 +1942,7 @@ export class PhysicsSession {
     ropeLines.length = 0;
     for (const l of this.limps) l.body.dispose();
     this.banners.dispose();
+    this.splinters.dispose();
     this.capes.dispose();
     this.trebs.dispose();
     this.balls.dispose();
@@ -1911,4 +1999,28 @@ export async function startPhysics(seed: number, x: number, y: number, z: number
 /** A joint for the other players: st 4, a is stuck to o; st 6, a (a cart's wheel) is hinged to o (its deck); st 5, a is stuck to nothing any more. */
 function note(a: RockBody, st: 4 | 5 | 6 | 8, o: RockBody | null): number[] {
   return [ROCK_MSG.state, a.tier, a.ix, a.iz, st, o ? o.tier : 0, o ? o.ix : 0, o ? o.iz : 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+}
+
+/**
+ * The segment from (px, py, pz) to (qx, qy, qz) meets b's box grown by r m along each of its own axes (a little more
+ * than r at its edges and corners); a point when the two ends are one.
+ */
+function meetsBox(b: RockBody, px: number, py: number, pz: number, qx: number, qy: number, qz: number, r: number): boolean {
+  const [ax, ay, az] = unturned(b, px, py, pz), [bx, by, bz] = unturned(b, qx, qy, qz);
+  let t0 = 0, t1 = 1;
+  for (const [a, d, e] of [[ax, bx - ax, 0.5 * b.size * b.ax + r], [ay, by - ay, 0.5 * b.size * b.ay + r], [az, bz - az, 0.5 * b.size * b.az + r]]) {
+    if (Math.abs(d) < 1e-12) { if (Math.abs(a) > e) return false; continue; }
+    const u = (-e - a) / d, v = (e - a) / d;
+    t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v));
+    if (t0 > t1) return false;
+  }
+  return true;
+}
+
+/** (x, y, z) in b's own axes about its middle: turned back by its turn. */
+function unturned(b: RockBody, x: number, y: number, z: number): [number, number, number] {
+  const qx = -b.qx, qy = -b.qy, qz = -b.qz, qw = b.qw, vx = x - b.x, vy = y - b.y, vz = z - b.z;
+  // (v + 2w (q × v) + 2 q × (q × v), with q the conjugate)
+  const cx = qy * vz - qz * vy, cy = qz * vx - qx * vz, cz = qx * vy - qy * vx;
+  return [vx + 2 * (qw * cx + qy * cz - qz * cy), vy + 2 * (qw * cy + qz * cx - qx * cz), vz + 2 * (qw * cz + qx * cy - qy * cx)];
 }

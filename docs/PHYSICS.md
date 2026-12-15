@@ -662,8 +662,86 @@ where it dug in on another run and lost 13.2), depending on how it had settled.
 No blow: a crate whose velocity the game itself rewrote since the last step (turned back off a foe), and one
 stuck to the crate that is rewinding (dragged at the record's speed, stopped at its end).
 
-Not built: splinters as objects, loot, a plank model, breaking by sword, arrow, fire or on a foe. Design:
-`docs/superpowers/specs/2026-11-15-breakable-crates-design.md`.
+### Broken by a blade, an arrow, a foe or fire
+
+Each of these marks the crate (`doom`), and it breaks at the game's next `stepRock` of it as one that lost its speed
+does, so the game's own `broke` line shows it whatever broke it; one lying still is set rolling, so the game steps it
+that frame. Which crates: those that break as above, and not one in the hands.
+
+- A blade: `cut`, which the game calls each frame of a swing's hit window (a level stroke knee high, from 0.5 m out
+  to the weapon's reach), breaks a crate whose box, in its own turn, the stroke passes within 0.4 m of (`CUT.rad`, as
+  it cuts a banner).
+- An arrow: `cut` with a stroke that is not level (a friendly arrow's step) breaks one within 0.05 m of its box
+  (`BREAK.arrow`).
+- A foe: a blow on a foe's or another player's body at 3 m/s or more (`BREAK.foe`: the game's harm from a flying
+  stone, `STONE.flyHarm`), not on the hero's own.
+- Fire: `ignite(x, y, z, r)` sets alight the crates whose boxes are within r of a point (none afloat or burnt
+  through). One alight chars over 6 s (`BURN.time`; its `burn`, 0 to 1, drawn by rocks.wgsl.ts: black spreading
+  through a noise, glowing cracks that flicker and die out at the end), sets alight a crate within 0.3 m of it once
+  it has burnt 2 s (`BURN.spread`, `BURN.reach`), is put out in water, and burnt through breaks. `alight` lists the
+  crates burning, for their flames.
+
+### Splinters
+
+A crate broken leaves 8 boards (`physics/splinters.ts`): the engine's dynamic boxes in the crate's own turn, its four
+sides' boards, two of its lid and one of its bottom (`SPLINTER.boards`, shares of its size: 6.4 cm thick at 0.8 m),
+each lifted clear of the land under it, thrown out from its middle at 2 m/s and up at 1 m/s with half the crate's
+velocity and a spin of up to 6 rad/s. Drawn as wooden pieces (`piecesDrawn` kind 0; from a crate burnt half through or
+more, kind 3: charred, drawn burnt through); they lie 20 s, then shrink away over 1 s; at most 48 (the oldest go
+first), gone past 80 m from the hero. An awake board whose middle is more than 0.1 m under the land is put back on it
+at rest, as a rock is (`rocks.ts`). They are not rocks: they make no blows, no landings and no sound, and they are not
+kept or told to the others.
+
+`spoils(b)`: a broken crate held something, the game's loot, if it is a camp's, not the conjured one (conjured again
+and again).
+
+Measured, the tests (`tests/physicsBreak.test.ts`, `tests/physicsWater.test.ts`, `tests/rocksBurn.test.ts`):
+
+- a level stroke through a crate lying still breaks it at the game's next step; 0.5 m clear of it, or through the
+  1.3 m crate or a barrel, nothing; an arrow's step through it breaks it, one 0.09 m over its top does not;
+- thrown at a foe at 10.5 m/s (the hero's two-handed throw) it broke in the frame it struck the foe; pushed into one
+  at 2.5 m/s (its middle came 0.490 m from the foe's, no blow) or let fall onto the hero (struck at 7.12 m/s) it did
+  not;
+- its 8 boards start within 0.7 m of where it broke; thrown at 16 m/s, 3 s on all lay within −0.05 to 0.15 m of the
+  land, the farthest 5.42 m off; the origin moved, they kept their places within 1 mm; halfway through their fade
+  drawn at half size, then gone;
+- alight, burnt through in 6.00 s (0.503 burnt at 3 s), a crate 2.8 m off not lit; one 0.1 m from it caught at
+  2.00 s and both broke; its boards charred; let fall into a lake, put out at 6 % burnt, and it floats on unbroken;
+- packed for the shader: a crate's `burn` in its record, a charred board as burnt through.
+
+Measured, the real game (solo, headless Chrome, by the spawn camp): one swing (the J key, 1.15 m from the nearer
+crate, facing it from the side away from the other) broke both of the camp's 0.8 m crates, 16 boards, the farthest
+2.56 m from the first; a crate set alight (through the session, `ignite`) was half burnt 3 s on, broke 6.2 s after it
+was lit and left 8 charred boards; one thrown at a foe from 4 m at 10.5 m/s broke on it (the foe 26 to 8.0 hp, down);
+no page errors.
+
+Cost (`bun bench/physicsCrates.ts`, by the spawn camp, the median of 9 runs, twice): a frame 71.3 and 68.1 µs with
+no splinters, 207.0 and 204.1 with 8 flying (their first second), 75.8 and 70.2 with 8 lying, 95.4 and 92.8 with 48
+lying; a stroke's `cut` meeting nothing 2.9 and 3.0 µs; an `ignite` catching nothing 0.6 and 0.5; a frame's burning
+with a crate alight past the time it spreads 1.0 and 1.0.
+
+Rulings (2026-12-15):
+- One way out: whatever breaks a crate marks it, and it breaks at the game's next step of it, where the game already
+  shows a crate breaking. Cost: a frame late; one lying still is set rolling for that frame.
+- A blade breaks what its stroke passes within 0.4 m of, as it cuts a banner. Cost: a stroke that grazes a corner
+  breaks it, and one through two crates in a line breaks both (as in the game).
+- A blow on a foe or another player at 3 m/s breaks it; on the hero's own body none does. Cost: a crate let fall on
+  the hero's head stays whole (it struck at 7.12 m/s in the test).
+- Boards as the engine's bodies, 6.4 cm thick, keeping half the crate's velocity, and put back on the land when one
+  goes under it: thinner boards, or all its velocity, went under the land (3.2 cm: 1 to 6 of 8 in a throw down; 4.8 cm
+  at half: 1 of 80; 6.4 cm at all: 3 of 80, one flying 17 m; this layout without the putting back: 2 of 80, with
+  it: 0, in 10 throws, blows and strokes). Cost: thick boards, and a board under the land jumps onto it.
+- Boards silent, harmless, not kept and not told. Cost: the others see the crate gone, without boards.
+- Fire through `ignite`, which the game calls where something burns. Cost: nothing in the game sets a crate alight
+  until the game's lines are in.
+- Loot is the game's (`spoils` says which crate held some). Cost: a broken crate leaves nothing until the game's
+  lines are in.
+
+The game's lines (`combat/world.ts`, `combat/scene.ts`: the loot at its `broke` line, `ignite` for a camp's lit fire
+and a foe alight, flames over the crates `alight`) are the owner's and not made here.
+
+Not built: the 1.3 m crate and barrels breaking or burning, boards harming or heard, kept or told to the others, a
+plank model. Design: `docs/superpowers/specs/2026-11-15-breakable-crates-design.md`.
 
 ## Carts
 

@@ -6,9 +6,11 @@ import { elevation, slope, waterLevel } from '../src/lib/terrainMath';
 import { DEFAULT_SEED as SEED, PLAYER } from '../src/lib/constants';
 import { spawnCamp } from '../src/lib/combat/foes';
 import { PROP_TIER } from '../src/lib/rocks/tiers';
-import { ROCK_MSG, freeRocks, resetRocks, rockBodiesNear, type RockBody } from '../src/lib/rocks/field';
+import { ROCK_MSG, freeRocks, piecesDrawn, resetRocks, rockBodiesNear, type RockBody } from '../src/lib/rocks/field';
 import { PHYS, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
-import { PhysicsSession } from '../src/lib/physics/session';
+import { BURN, PhysicsSession } from '../src/lib/physics/session';
+import { SPLINTER } from '../src/lib/physics/splinters';
+import { turned } from '../src/lib/physics/joints';
 
 const DT = PHYS.dt, E = (x: number, z: number) => elevation(x, z, SEED, 0);
 let J: JoltModule;
@@ -271,5 +273,197 @@ test('a crate dragged by its partner’s rewind does not break when the rewind e
   expect(top).toBeGreaterThan(10.5);
   await step(s.ses, 5); await rested(s); await rested(s, B);
   expect(broke).toEqual([]);
+  s.ses.dispose();
+});
+
+// ---- broken by a blade, an arrow, a body, fire; its splinters (docs/PHYSICS.md, "Breakable crates") ----
+
+/** b laid upright on the land at (x, z), turned `yaw`, and at rest there. */
+async function lay(s: Scene, b: RockBody, x: number, z: number, yaw = 0): Promise<void> {
+  b.x = x; b.z = z; b.y = E(x, z) + 0.5 * b.size * b.ay + 0.05; b.qx = 0; b.qy = Math.sin(yaw / 2); b.qz = 0; b.qw = Math.cos(yaw / 2);
+  b.state = 'flying'; b.vx = 0; b.vy = 0; b.vz = 0; b.wx = 0; b.wy = 0; b.wz = 0; b.still = 0;
+  await rested(s, b);
+}
+/** From the fire out through b: the way a stroke from outside the camp at it runs, reversed. */
+const out = (s: Scene): [number, number] => [s.uz, -s.ux];
+const R13 = new Float64Array(13);
+const lying = (b: RockBody) => b.state === 'loose';
+
+test('a blade’s level stroke through a crate lying still breaks it, at the game’s next step of it', async () => {
+  const s = await scene(), A = s.A, n = props().length, [ox, oz] = out(s);
+  clear();
+  // (knee high, as combat's swing: from 1.4 m outside it to 0.2 m past its middle)
+  const y = A.y - 0.1;
+  expect(s.ses.cut(A.x + ox * 1.4, y, A.z + oz * 1.4, A.x - ox * 0.2, y, A.z - oz * 0.2)).toBe(true);
+  await step(s.ses, 1);
+  expect(broke).toEqual([A]);
+  expect(props().length).toBe(n - 1);
+  // (a camp's crate held something; the conjured one, conjured again and again, nothing)
+  expect(s.ses.spoils(A)).toBe(true);
+  expect(s.ses.spoils({ ...A, ix: 524288 })).toBe(false);
+  s.ses.dispose();
+});
+
+test('a stroke 0.5 m clear of a crate, or in the big crate or a barrel, breaks nothing', async () => {
+  const s = await scene(), h = open(s), A = s.A, C = s.C, barrel = props().find((r) => r !== s.A && r !== s.B && r !== s.C)!;
+  const [px, , pz] = ahead(h, 3);
+  await lay(s, A, px, pz, h.yaw);
+  const n = props().length, fx = Math.sin(h.yaw), fz = Math.cos(h.yaw), y = A.y - 0.1;
+  clear();
+  // (level, across the hero's way, its line 0.5 m past A's near face)
+  const near = 0.5 * A.size * A.az + 0.5, cx = A.x - fx * near, cz = A.z - fz * near;
+  expect(s.ses.cut(cx - fz * 1.5, y, cz + fx * 1.5, cx + fz * 1.5, y, cz - fx * 1.5)).toBe(false);
+  // (short strokes in their middles)
+  for (const b of [C, barrel]) s.ses.cut(b.x - 0.1, b.y, b.z, b.x + 0.1, b.y, b.z);
+  await step(s.ses, 5);
+  expect(broke).toEqual([]);
+  expect(props().length).toBe(n);
+  s.ses.dispose();
+});
+
+test('an arrow’s step through a crate breaks it; one passing 0.09 m over its top does not', async () => {
+  const s = await scene(), h = open(s), A = s.A;
+  const [px, , pz] = ahead(h, 3);
+  await lay(s, A, px, pz);
+  const top = 0.5 * A.size * A.ay;
+  clear();
+  // (a frame's step at 60 m/s, along its own x, dropping 1 cm, over its top in its own frame)
+  let [x0, y0, z0] = turned(A, [-0.6, top + 0.1, 0]), [x1, y1, z1] = turned(A, [0.6, top + 0.09, 0]);
+  s.ses.cut(x0, y0, z0, x1, y1, z1);
+  await step(s.ses, 1);
+  expect(broke).toEqual([]);
+  [x0, y0, z0] = turned(A, [-0.6, 0.01, 0]); [x1, y1, z1] = turned(A, [0.6, -0.01, 0]);
+  expect(s.ses.cut(x0, y0, z0, x1, y1, z1)).toBe(true);
+  await step(s.ses, 1);
+  expect(broke).toEqual([A]);
+  s.ses.dispose();
+});
+
+test('a crate thrown at a foe as the hero throws it (both hands, 10.5 m/s) breaks on its body, in the frame it strikes it', async () => {
+  const s = await scene(), h = open(s), A = s.A, foe = on(h, 4);
+  clear();
+  A.x = h.x; A.z = h.z; A.y = h.y + 1; A.state = 'flying'; A.vx = Math.sin(h.yaw) * 10.5; A.vz = Math.cos(h.yaw) * 10.5; A.vy = 1; A.still = 0; A.struck = 0;
+  let blew = -1, i = 0;
+  for (; i < 90 && !broke.length; i++) {
+    await step(s.ses, 1, () => {
+      s.ses.frame(DT, camp.x, CY, camp.z, undefined, [foe]);
+      if (blew < 0 && s.ses.blows.some((k) => k.b === A && k.on === foe)) blew = i;
+    });
+  }
+  expect(broke).toEqual([A]);
+  expect(blew).toBe(i - 1);
+  console.log(`thrown at a foe 4 m off: struck it in frame ${blew}, broke in the same frame`);
+  s.ses.dispose();
+});
+
+test('a crate pushed into a foe at 2.5 m/s, or let fall onto the hero, does not break', async () => {
+  const s = await scene(), h = open(s), A = s.A, fx = Math.sin(h.yaw), fz = Math.cos(h.yaw);
+  const [px, , pz] = ahead(h, 3);
+  await lay(s, A, px, pz, h.yaw);
+  // (its middle 0.55 m past A's far side: its body some 0.2 m off it)
+  const foe = on(h, 3 + 0.5 * A.size + 0.55);
+  clear();
+  A.state = 'rolling'; A.vx = fx * 2.5; A.vz = fz * 2.5; A.vy = 0; A.still = 0; A.struck = 0;
+  let top = 0;
+  const run = (hero?: { x: number; y: number; z: number; yaw: number }, foes?: { x: number; y: number; z: number; yaw: number }[]) => () => {
+    s.ses.frame(DT, camp.x, CY, camp.z, hero, foes);
+    for (const k of s.ses.blows) if (k.b === A) top = Math.max(top, k.speed);
+  };
+  for (let i = 0; i < 300 && (i < 5 || !lying(A)); i++) await step(s.ses, 1, run(undefined, [foe]));
+  // (it reached the foe, whose body lets a body slower than 2.5 m/s by, unstruck: session.ts BODY.min)
+  expect(level(A, [foe.x, 0, foe.z])).toBeLessThan(0.5 * A.size + 0.35);
+  expect(broke).toEqual([]);
+  console.log(`pushed into a foe: its middle came to ${level(A, [foe.x, 0, foe.z]).toFixed(3)} m from the foe's, the most blow ${top.toFixed(2)} m/s`);
+  // (onto the hero's head from 1.5 m over it)
+  const me = at(A.x, A.z, h.yaw);
+  top = 0;
+  A.x = me.x; A.z = me.z; A.y = me.y + 1.8 + 1.5; A.state = 'flying'; A.vx = 0; A.vy = 0; A.vz = 0; A.still = 0;
+  const hit = { n: 0 };
+  for (let i = 0; i < 300 && (i < 5 || !lying(A)); i++) await step(s.ses, 1, () => { run(me)(); if (s.ses.blows.some((k) => k.b === A && k.on === me)) hit.n++; });
+  expect(hit.n).toBeGreaterThan(0);
+  expect(top).toBeGreaterThan(3);
+  expect(broke).toEqual([]);
+  console.log(`let fall onto the hero: struck them at ${top.toFixed(2)} m/s`);
+  s.ses.dispose();
+});
+
+test('a crate breaks into splinters: engine boards flying apart from where it broke, at rest on the land in 3 s, drawn, gone after their time', async () => {
+  const s = await scene(), A = s.A, w = s.ses.world;
+  await step(s.ses, 1);
+  const pieces0 = piecesDrawn.length;
+  clear();
+  hurl(s, A, 16, 2);
+  for (let i = 0; i < 120 && !broke.length; i++) await step(s.ses, 1);
+  expect(broke).toEqual([A]);
+  const at0 = place(A), sp = s.ses.splinters.list;
+  expect(sp.length).toBe(SPLINTER.boards.length);
+  for (const p of sp) { w.read(p.h, R13); expect(Math.hypot(R13[0] - at0[0], R13[1] - at0[1], R13[2] - at0[2])).toBeLessThan(0.7); }
+  // (drawn: a wooden beam each)
+  expect(piecesDrawn.length - pieces0).toBe(11 * sp.length);
+  for (let k = pieces0; k < piecesDrawn.length; k += 11) expect(piecesDrawn[k + 10]).toBe(0);
+  await step(s.ses, 180);
+  let far = 0;
+  for (const p of sp) {
+    w.read(p.h, R13);
+    const over = R13[1] - E(R13[0], R13[2]);
+    expect(Math.hypot(R13[7], R13[8], R13[9])).toBeLessThan(0.05);
+    expect(over).toBeLessThan(0.15);
+    expect(over).toBeGreaterThan(-0.05);
+    far = Math.max(far, Math.hypot(R13[0] - at0[0], R13[2] - at0[2]));
+  }
+  expect(far).toBeGreaterThan(0.5);
+  console.log(`splinters: ${sp.length}, at rest 3 s on, the farthest ${far.toFixed(2)} m from where it broke`);
+  // (the origin moved: they lie where they lay)
+  const was = sp.map((p) => Array.from(w.read(p.h, R13).subarray(0, 3)));
+  w.rebase(w.ox + 512, w.oy + 30, w.oz - 256);
+  sp.forEach((p, k) => { w.read(p.h, R13); expect(Math.hypot(R13[0] - was[k][0], R13[1] - was[k][1], R13[2] - was[k][2])).toBeLessThan(1e-3); });
+  w.rebase(w.ox - 512, w.oy - 30, w.oz + 256);
+  // (shrinking at the end, then gone)
+  await step(s.ses, Math.round((SPLINTER.life + SPLINTER.fade / 2) / DT) - 180);
+  expect(s.ses.splinters.list.length).toBe(sp.length);
+  const end = piecesDrawn.length - 11 * sp.length;
+  sp.forEach((p, k) => expect(piecesDrawn[end + 11 * k + 7] / p.size[0]).toBeCloseTo(0.5, 1));
+  await step(s.ses, Math.round(SPLINTER.fade / DT));
+  expect(s.ses.splinters.list.length).toBe(0);
+  expect(piecesDrawn.length).toBe(pieces0);
+  s.ses.dispose();
+});
+
+test('a crate set alight burns through in its time and breaks into charred splinters; another 2 m off does not catch', async () => {
+  const s = await scene(), h = open(s), A = s.A, B = s.B, fx = Math.sin(h.yaw), fz = Math.cos(h.yaw);
+  const [px, , pz] = ahead(h, 3);
+  await lay(s, A, px, pz);
+  await lay(s, B, px - fz * 2.8, pz + fx * 2.8);
+  clear();
+  expect(s.ses.ignite(A.x, A.y, A.z, 0.1)).toBe(true);
+  let i = 0, half = 0;
+  for (; i < Math.ceil(2 * BURN.time / DT) && !broke.length; i++) { await step(s.ses, 1); if (i === Math.round(BURN.time / 2 / DT)) half = A.burn; }
+  expect(broke).toEqual([A]);
+  expect(Math.abs(i * DT - BURN.time)).toBeLessThan(0.05);
+  expect(half).toBeCloseTo(0.5, 1);
+  expect(B.burn).toBe(0);
+  expect(s.ses.splinters.list.every((p) => p.charred)).toBe(true);
+  // (drawn charred: a piece of kind 3)
+  let charred = 0;
+  for (let k = 0; k < piecesDrawn.length; k += 11) if (piecesDrawn[k + 10] === 3) charred++;
+  expect(charred).toBe(s.ses.splinters.list.length);
+  console.log(`burnt through in ${(i * DT).toFixed(2)} s, half burnt at half time: ${half.toFixed(3)}`);
+  s.ses.dispose();
+});
+
+test('a burning crate sets alight the crate against it, which burns through after it', async () => {
+  const s = await scene(), h = open(s), A = s.A, B = s.B, fx = Math.sin(h.yaw), fz = Math.cos(h.yaw);
+  const [px, , pz] = ahead(h, 3);
+  await lay(s, A, px, pz);
+  // (B beside it, 0.1 m between their faces)
+  await lay(s, B, px - fz * (0.5 * A.size + 0.5 * B.size + 0.1), pz + fx * (0.5 * A.size + 0.5 * B.size + 0.1));
+  clear();
+  s.ses.ignite(A.x, A.y, A.z, 0.1);
+  let caught = -1;
+  for (let i = 0; i < Math.ceil(3 * BURN.time / DT) && broke.length < 2; i++) { await step(s.ses, 1); if (caught < 0 && B.burn > 0) caught = i * DT; }
+  expect(broke).toEqual([A, B]);
+  expect(caught).toBeGreaterThan(BURN.spread - 0.05);
+  expect(caught).toBeLessThan(BURN.spread + 0.05);
+  console.log(`the crate against it caught ${caught.toFixed(2)} s on`);
   s.ses.dispose();
 });

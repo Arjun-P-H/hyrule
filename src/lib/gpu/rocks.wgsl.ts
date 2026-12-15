@@ -239,10 +239,11 @@ fn rockList(@builtin(global_invocation_id) id: vec3u) {
     slope = length(gradientAt(xz, max(0.4, 0.4 * size), CAM.z));
   }
   if (!rkInFrustum(vec3f(relXZ.x, y0 + 0.2 * size - u.camPos.y, relXZ.y), size * 1.9)) { return; }
-  // (a piece of rope, m.w 2, or of chain, 3, is a stretched barrel: never its nearest mesh, whose iron hoops would show)
+  // (a piece of rope, m.w 2, or of chain, 3, is a stretched barrel: never its nearest mesh, whose iron hoops would show;
+  // anything else marked with how far it has burnt, as less than 0: rocks/field.ts packRocks, s.w)
   let rope = R.m.w == 2u || R.m.w == 3u;
   let lod = select(select(select(2u, 1u, px > 18.0), 0u, px > 70.0), max(select(2u, 1u, px > 18.0), 1u), rope);
-  rkEmit(xz, land, y0, size, R.q, asp, min(R.m.y, ${ROCK_KINDS.length - 1}u), lod, slope, R.m.z, groundCacheAt(xz), select(select(0.0, 1.0, rope), 2.0, R.m.w == 3u));
+  rkEmit(xz, land, y0, size, R.q, asp, min(R.m.y, ${ROCK_KINDS.length - 1}u), lod, slope, R.m.z, groundCacheAt(xz), select(select(-R.s.w, 1.0, rope), 2.0, R.m.w == 3u));
 }
 
 ${shadows ? `
@@ -275,6 +276,8 @@ struct RkOut {
   @location(4) loc: vec3f,
   @location(5) nl: vec3f,
   @location(6) @interpolate(flat) q: vec4f,
+  // how far it has burnt (0 to 1: wood charring, physics/session.ts ignite)
+  @location(7) @interpolate(flat) burn: f32,
 };
 
 @vertex
@@ -296,6 +299,7 @@ fn vsRock(@builtin(instance_index) ii: u32, @location(0) pos: vec3f, @location(1
   o.c = R.c;
   // (a rope's pieces are marked below every prop's material: hemp in the fragment shader; a chain's iron)
   o.attr = vec4f(attr.xy, R.p.w, select(select(attr.w, -1.0, R.s.w > 0.5), 128.0 / 255.0, R.s.w > 1.5));
+  o.burn = max(-R.s.w, 0.0);
   // (a window of the texture of its own: each rock's random number moves it over the tile)
   let rh = vec3f(f32(R.c.w & 1023u), f32((R.c.w >> 10u) & 1023u), f32((R.c.w >> 20u) & 1023u)) * (16.0 / 1024.0);
   o.loc = pos * sc + rh;
@@ -369,6 +373,7 @@ fn fsRock(i: RkOut) -> @location(0) vec4f {
   var tone = 1.0;
   var cav = 1.0;
   var tilt = vec3f(0.0);
+  var ember = vec3f(0.0);
   // (a rock is small: its texture is gone by a hundred metres, much sooner for a small one, and the taps are not made past it)
   // (a crate or a barrel, wood or iron, has none of the stone's marks: every stone block below is switched off for it)
   let prop = i.attr.w < 0.75;
@@ -405,6 +410,16 @@ fn fsRock(i: RkOut) -> @location(0) vec4f {
     // wood: brown with a grain stretched along the object's own y; iron: near black
     let grain = 1.0 + 0.12 * vnoise((i.loc.x + i.loc.z) * 14.0, i.loc.y, i32(i.c.w & 255u) + 77);
     albedo = select(vec3f(0.07, 0.07, 0.08), vec3f(0.30, 0.19, 0.10) * (0.85 + 0.3 * tv) * grain, i.attr.w < 0.125);
+    if (i.burn > 0.0 && i.attr.w < 0.125) {
+      // burning wood: charred black in patches that spread over it as it burns through (on its own axes, so they stay
+      // on it as it is thrown), and while it burns embers in the cracks of the char, flickering
+      let cn = vnoise(i.loc.x * 6.0 + i.loc.z * 4.0, i.loc.y * 6.0 - i.loc.z * 3.0, i32(i.c.w & 255u) + 131);
+      let ch = smoothstep(0.0, 0.3, i.burn * 1.6 - 0.3 - 0.3 * cn);
+      albedo = mix(albedo, vec3f(0.035, 0.03, 0.028), ch);
+      let crack = 1.0 - smoothstep(0.0, 0.08, abs(vnoise(i.loc.x * 11.0 - i.loc.z * 7.0, i.loc.y * 11.0 + i.loc.z * 5.0, i32(i.c.w & 255u) + 137)));
+      let fl = 0.75 + 0.25 * sin(u.time * 9.0 + 7.0 * cn) * sin(u.time * 5.3 + 3.0 * i.loc.y);
+      ember = vec3f(1.6, 0.45, 0.08) * ch * crack * fl * (1.0 - smoothstep(0.9, 1.0, i.burn));
+    }
     if (i.attr.w >= 0.125 && i.attr.w < 0.375) {
       // canvas (64): undyed linen, paler and greyer than the logs (twice this clipped to white in the sun), its weave
       // across (x) and down (y) its own face (gone with distance)
@@ -464,7 +479,7 @@ fn fsRock(i: RkOut) -> @location(0) vec4f {
     let lit = smoothstep(0.0, 0.25, nl) * 0.7 + max(nl, 0.0) * 0.3;
     col = albedo * (kc * 0.85 * lit * ws + skyAmb(n, 0.38 + 0.3 * n.y) + bounceCol(vec3f(0.10, 0.085, 0.05)) * max(-n.y, 0.0));
   }
-  col = surfaceFog(col, dist, p.y, rd);
+  col = surfaceFog(col + ember, dist, p.y, rd);
   return display(col);
 }
 `;

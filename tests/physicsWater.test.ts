@@ -10,7 +10,7 @@ import { PROP_TIER, ROCK_PROP_KIND } from '../src/lib/rocks/tiers';
 import { ROCK_KINDS } from '../src/lib/rocks/models';
 import { addFree, collideRocks, createRockFrame, dropRock, freeRocks, looseBody, packRocks, resetRocks, type RockBody } from '../src/lib/rocks/field';
 import { PHYS, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
-import { PhysicsSession } from '../src/lib/physics/session';
+import { BURN, PhysicsSession } from '../src/lib/physics/session';
 import { createHeroState, heroPushes, placeHero } from '../src/lib/hero/locomotion';
 import { createHeroRig, updateHeroRig } from '../src/lib/hero/rig';
 import { CombatWorld, createCombatInput } from '../src/lib/combat/world';
@@ -330,3 +330,16 @@ test('the cart made by a hero swimming on the lake appears afloat before them, a
   expect(1 - 2 * (deck.qx ** 2 + deck.qz ** 2)).toBeGreaterThan(0.9);
   ses.dispose();
 }, 30000);
+
+test('a burning crate let fall into a lake is put out, and floats on unbroken', async () => {
+  const { ses, run } = await lake();
+  const b = fall(PROP_TIER, ROCK_PROP_KIND, 0.8);
+  await run(1);
+  expect(ses.ignite(b.x, b.y, b.z, 0.1)).toBe(true);
+  expect(await run(Math.ceil(BURN.time / DT) + 60)).toEqual([]);
+  expect(freeRocks()).toContain(b);
+  expect(b.burn).toBeGreaterThan(0);
+  expect(b.burn).toBeLessThan(0.5);
+  console.log(`put out in the lake, ${(100 * b.burn).toFixed(0)} % burnt`);
+  ses.dispose();
+});

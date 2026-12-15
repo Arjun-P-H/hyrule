@@ -60,6 +60,8 @@ export type RockBody = {
   shape: Shape | null;
   /** Last buoyed by water (physics/rocks.ts): one lying still so is drawn bobbing on it. */
   afloat: boolean;
+  /** How far it has burnt (0 to 1, physics/session.ts ignite): drawn charring. */
+  burn: number;
   /** Its circle for the arrows and the foes (forest/collision.ts Trunk's shape), for the blocking tiers. */
   circle: RockCircle | null;
 };
@@ -89,7 +91,7 @@ function cellHash(ix: number, iz: number, salt: number): void {
 function newBody(): RockBody {
   return {
     key: NaN, tier: 0, ix: 0, iz: 0, kind: 0, size: 1, rnd: 0, x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, ax: 1, ay: 1, az: 1,
-    lift: 0, state: 'ground', vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0, reach: 1, roll: 0.5, height: 1, still: 0, age: 0, struck: 0, afloat: false,
+    lift: 0, state: 'ground', vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0, reach: 1, roll: 0.5, height: 1, still: 0, age: 0, struck: 0, afloat: false, burn: 0,
     shape: null, circle: null,
   };
 }
@@ -811,7 +813,8 @@ export const clothDrawn: Array<{ pts: Float64Array; faces: readonly number[]; nx
 /**
  * The pieces of built things to draw this frame (a trebuchet's frame and arm), 11 numbers a piece: its middle (x, y, z,
  * world m), its turn (qx, qy, qz, qw), its full size along its own axes (sx, sy, sz, m) and its kind (0 a wooden beam,
- * drawn as a stretched crate; 1 a stone, sx across; 2 a pot, drawn as a barrel stretched to sx across and sy tall);
+ * drawn as a stretched crate; 1 a stone, sx across; 2 a pot, drawn as a barrel stretched to sx across and sy tall; 3 a
+ * charred board, as 0 burnt through);
  * filled by the physics session each frame, drawn by packRocks after the ropes (docs/PHYSICS.md, "Trebuchets").
  */
 export const piecesDrawn: number[] = [];
@@ -855,7 +858,7 @@ export function packRocks(camX: number, camZ: number, out: RockFrame, t = 0): Ro
     // (one asleep afloat rides the swell as it is drawn: awake, the engine floats it on the swell itself)
     f[o] = b.x - ox; f[o + 1] = onCell ? b.lift : b.afloat && b.state === 'loose' ? b.y + bobAt(b.x, b.z, t) : b.y; f[o + 2] = b.z - oz; f[o + 3] = b.size;
     f[o + 4] = b.qx; f[o + 5] = b.qy; f[o + 6] = b.qz; f[o + 7] = b.qw;
-    f[o + 8] = b.ax; f[o + 9] = b.ay; f[o + 10] = b.az; f[o + 11] = 0;
+    f[o + 8] = b.ax; f[o + 9] = b.ay; f[o + 10] = b.az; f[o + 11] = b.burn;
     u[o + 12] = b.tier; u[o + 13] = b.kind; u[o + 14] = b.rnd; u[o + 15] = onCell ? 1 : 0;
     if (b.kind >= ROCK_PROP_KIND) props++;
     m++;
@@ -887,7 +890,7 @@ export function packRocks(camX: number, camZ: number, out: RockFrame, t = 0): Ro
     const P = piecesDrawn, o = m * 16, stone = P[k + 10] === 1, w = P[k + 10] === 2 ? PIECE_POT.across : 1;
     f[o] = P[k] - ox; f[o + 1] = P[k + 1]; f[o + 2] = P[k + 2] - oz; f[o + 3] = stone ? P[k + 7] : 1;
     f[o + 4] = P[k + 3]; f[o + 5] = P[k + 4]; f[o + 6] = P[k + 5]; f[o + 7] = P[k + 6];
-    f[o + 8] = stone ? 1 : P[k + 7] / w; f[o + 9] = stone ? 1 : P[k + 8]; f[o + 10] = stone ? 1 : P[k + 9] / w; f[o + 11] = 0;
+    f[o + 8] = stone ? 1 : P[k + 7] / w; f[o + 9] = stone ? 1 : P[k + 8]; f[o + 10] = stone ? 1 : P[k + 9] / w; f[o + 11] = P[k + 10] === 3 ? 1 : 0;
     u[o + 12] = stone ? PIECE_STONE.tier : PROP_TIER; u[o + 13] = stone ? PIECE_STONE.kind : w === 1 ? ROCK_PROP_KIND : PIECE_POT.kind;
     u[o + 14] = Math.imul(k + 7, 2246822519) >>> 0; u[o + 15] = 0;
     if (!stone) props++;
