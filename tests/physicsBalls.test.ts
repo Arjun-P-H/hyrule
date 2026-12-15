@@ -107,3 +107,27 @@ test('once the hero is far off it leaves the world and is no longer drawn', asyn
   expect(live(ses.world)).toBe(0);
   ses.dispose();
 });
+
+test('kept as left (docs/PHYSICS.md, "Kept as left"): knocked away, then left till the window leaves it, it lies where it was knocked when the hero comes back, not by its fire', async () => {
+  const { ses, run } = await at(camp.x, camp.z);
+  await run(180);
+  const b0 = drawnBall()!, ux = (b0.x - camp.x) / Math.hypot(b0.x - camp.x, b0.z - camp.z), uz = (b0.z - camp.z) / Math.hypot(b0.x - camp.x, b0.z - camp.z);
+  const h = { x: b0.x - ux * 2, y: 0, z: b0.z - uz * 2, yaw: Math.atan2(ux, uz), vx: ux * 4, vz: uz * 4 };
+  for (let i = 0; i < 90; i++) {
+    h.x += h.vx * DT; h.z += h.vz * DT; h.y = E(h.x, h.z) + PLAYER.groundBias;
+    ses.frame(DT, h.x, h.y, h.z, h);
+    await Promise.resolve();
+  }
+  await run(300, h.x, h.z);
+  const lay = drawnBall()!;
+  await run(30, camp.x + 1000, camp.z);
+  expect(drawnBall()).toBeNull();
+  expect(live(ses.world)).toBe(0);
+  await run(30, h.x, h.z);
+  const back = drawnBall()!;
+  expect(back).not.toBeNull();
+  console.log(`knocked ${Math.hypot(lay.x - site.x, lay.z - site.z).toFixed(2)} m from its place; back, ${(Math.hypot(back.x - lay.x, back.y - lay.y, back.z - lay.z) * 1000).toFixed(3)} mm from where it lay`);
+  expect(Math.hypot(lay.x - site.x, lay.z - site.z)).toBeGreaterThan(1);
+  expect(Math.hypot(back.x - lay.x, back.y - lay.y, back.z - lay.z)).toBeLessThan(0.001);
+  ses.dispose();
+});

@@ -148,4 +148,25 @@ describe('a camp tent in play', () => {
     expect(Math.abs(P[p + 1] - land - TENT.high)).toBeLessThan(0.1);
     ses.dispose();
   }, 120000);
+
+  test('kept as left (docs/PHYSICS.md, "Kept as left"): slit, then left till it is taken down, it is slit as it was left when the hero comes back', async () => {
+    const { ses, run, t, h, cloth } = await at(5);
+    await run(60);
+    const whole = ses.world.clothFaces(cloth!.c).length;
+    const nx = -t.uz, nz = t.ux, ox = t.x + nx * 1.6, oz = t.z + nz * 1.6, y = Math.max(...corners(t).map((q) => q[1])) - 0.3;
+    ses.cut(ox - t.ux * 1.5, y, oz - t.uz * 1.5, ox + t.ux * 1.5, y, oz + t.uz * 1.5);
+    await run(120);
+    const F = ses.world.clothFaces(cloth!.c);
+    expect(F.length).toBeLessThan(whole);
+    const x0 = h.x;
+    h.x = x0 + 1000; h.y = E(h.x, h.z);
+    await run(5);
+    h.x = x0; h.y = E(h.x, h.z);
+    await run(5);
+    const banners = (ses as unknown as { banners: { hung: Map<string, { c: number; site: { key: string } }> } }).banners;
+    const again = [...banners.hung.values()].find((v) => v.site.key.startsWith('t'))!;
+    console.log(`slit, ${F.length / 3} of ${whole / 3} faces left; back, ${ses.world.clothFaces(again.c).length / 3}`);
+    expect(ses.world.clothFaces(again.c)).toEqual(F);
+    ses.dispose();
+  }, 120000);
 });

@@ -9,7 +9,7 @@ import { hash01 } from '../noise';
 import { piecesDrawn, ropeLines } from '../rocks/field';
 import { elevation } from '../terrainMath';
 import { segments } from './joints';
-import type { PhysicsWorld } from './world';
+import type { KeptBody, PhysicsWorld } from './world';
 
 const DEG = Math.PI / 180;
 /**
@@ -29,6 +29,8 @@ type Vec = [number, number, number];
 type PotSite = { key: string; top: Vec; feet: Vec[] };
 /** One hung: its tripod, chain and pot bodies, the chain's cone joint at the top and the pot's point joint, the poles drawn. */
 type Hung = { site: PotSite; tripod: number; chain: number; pot: number; hook: number; bail: number; legs: number[] };
+/** One taken down, kept by name (docs/PHYSICS.md, "Kept as left"): its chain's and pot's bodies, its joints' (the hook's null once cut). */
+type Kept = { chain: KeptBody; pot: KeptBody; hook: Uint8Array | null; bail: Uint8Array };
 const CAMPS: Camp[] = [];
 
 /** Camp c's pot: the tripod over its fire, its feet a third of a turn apart from a hashed start. */
@@ -53,6 +55,7 @@ function turn(qx: number, qy: number, qz: number, qw: number, x: number, y: numb
 /** The camps' pots in play about the hero, in one physics world. */
 export class Pots {
   private hung = new Map<string, Hung>();
+  private kept = new Map<string, Kept>();
   private looked = [NaN, NaN];
   constructor(private world: PhysicsWorld, private seed: number) {}
 
@@ -71,8 +74,8 @@ export class Pots {
 
   /**
    * The tripod (one static compound of its three poles), the chain hung plumb from it on a cone joint at its top, the
-   * pot hung plumb from the chain's end on a point joint.
-   * shortcut: a pot taken down comes back hung (a cut forgotten), keep it by name if that shows.
+   * pot hung plumb from the chain's end on a point joint. One taken down before comes back as it was: swinging,
+   * still, or cut down where it fell (made as at first, then put as kept: docs/PHYSICS.md, "Kept as left").
    */
   private hang(s: PotSite): void {
     const P = CAMP_POT, w = this.world, [tx, ty, tz] = s.top, legs: number[] = [];
@@ -88,13 +91,21 @@ export class Pots {
     const chain = w.addCompound([{ box: [P.link, P.chain / 2, P.link], at: [0, 0, 0], density: P.iron }], tx, end + P.chain / 2, tz, 0, 0, 0, 1, 'dynamic');
     const pot = w.addCompound([{ drum: [P.tall / 2, P.r], at: [0, 0, 0], density: P.kg / (Math.PI * P.r * P.r * P.tall) }], tx, end - P.bail - P.tall / 2, tz, 0, 0, 0, 1, 'dynamic');
     for (const h of [chain, pot]) w.setDamping(h, P.damp[0], P.damp[1]);
-    const hook = w.joinCone(tripod, chain, tx, ty, tz, 0, -1, 0, P.cone);
+    const k = this.kept.get(s.key);
+    const hook = k && !k.hook ? -1 : w.joinCone(tripod, chain, tx, ty, tz, 0, -1, 0, P.cone);
     const bail = w.joinPoint(chain, pot, tx, end, tz);
+    if (k) {
+      w.restoreBody(chain, k.chain); w.restoreBody(pot, k.pot);
+      if (k.hook) w.restoreJoint(hook, k.hook);
+      w.restoreJoint(bail, k.bail);
+    }
     this.hung.set(s.key, { site: s, tripod, chain, pot, hook, bail, legs });
   }
 
   private takeDown(t: Hung): void {
-    for (const h of [t.pot, t.chain, t.tripod]) this.world.remove(h);
+    const w = this.world;
+    this.kept.set(t.site.key, { chain: w.saveBody(t.chain), pot: w.saveBody(t.pot), hook: w.joined(t.hook) ? w.saveJoint(t.hook) : null, bail: w.saveJoint(t.bail) });
+    for (const h of [t.pot, t.chain, t.tripod]) w.remove(h);
   }
 
   /** True if engine body h is a hung pot (the hero's body knocks it, as it does no other body that is not a rock). */
@@ -140,7 +151,8 @@ export class Pots {
 
   /** Takes every pot out of the world. */
   dispose(): void {
-    for (const t of this.hung.values()) this.takeDown(t);
+    for (const t of this.hung.values()) for (const h of [t.pot, t.chain, t.tripod]) this.world.remove(h);
     this.hung.clear();
+    this.kept.clear();
   }
 }

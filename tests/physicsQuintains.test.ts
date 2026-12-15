@@ -8,7 +8,7 @@ import { DEFAULT_SEED as SEED, FOE } from '../src/lib/constants';
 import { spawnCamp, campsNear, type Camp } from '../src/lib/combat/foes';
 import { elevation, surfaceAt } from '../src/lib/terrainMath';
 import { PROP_TIER } from '../src/lib/rocks/tiers';
-import { freeRocks, resetRocks, dropRock } from '../src/lib/rocks/field';
+import { freeRocks, resetRocks, dropRock, type RockBody } from '../src/lib/rocks/field';
 import { PHYS, sampleWindow, loadJolt, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession, type HeroBody } from '../src/lib/physics/session';
 import { QUINTAIN, cellName, quintainOf, standardOf, tentOf, type TentSite } from '../src/lib/physics/props';
@@ -155,6 +155,28 @@ describe('a quintain in play', () => {
     const foot = sack!.y - QUINTAIN.sack[1] / 2 - E(sack!.x, sack!.z);
     console.log(`its rope cut: 2 s on the sack's foot ${foot.toFixed(2)} m over the land`);
     expect(foot).toBeLessThan(0.2);
+    ses.dispose();
+  }, 120000);
+
+  test('kept as left (docs/PHYSICS.md, "Kept as left"): its rope cut, then left till it is out of play, its sack lies where it fell when the hero comes back', async () => {
+    const { ses, run, c, q, h } = await at();
+    const ps = parts(c) as RockBody[], [, arm, , sack] = ps, e = QUINTAIN.arm[0] / 2 - 0.05;
+    const mx = arm.x - q.ux * e, mz = arm.z - q.uz * e, my = (arm.y - QUINTAIN.arm[1] / 2 + sack.y + QUINTAIN.sack[1] / 2) / 2, nx = -q.uz, nz = q.ux;
+    ses.cut(mx - nx * 1, my, mz - nz * 1, mx + nx * 1, my, mz + nz * 1);
+    await run(120);
+    const lay = [sack.x, sack.y, sack.z], x0 = h.x;
+    h.x = x0 + 1000; h.y = E(h.x, h.z);
+    let away = 0;
+    for (; away < 600 && ps.some((p) => freeRocks().includes(p)); away++) await run(1);
+    const out = !ps.some((p) => freeRocks().includes(p));
+    h.x = x0; h.y = E(h.x, h.z);
+    await run(120);
+    const foot = sack.y - QUINTAIN.sack[1] / 2 - E(sack.x, sack.z), off = Math.hypot(sack.x - lay[0], sack.y - lay[1], sack.z - lay[2]);
+    console.log(`its rope cut, out of play after ${away} frames away; back, the sack's foot ${foot.toFixed(2)} m over the land, ${(off * 1000).toFixed(1)} mm from where it lay`);
+    expect(out).toBe(true);
+    expect(freeRocks().includes(sack)).toBe(true);
+    expect(foot).toBeLessThan(0.2);
+    expect(off).toBeLessThan(0.05);
     ses.dispose();
   }, 120000);
 });

@@ -181,4 +181,25 @@ describe('a cable ferry in play', () => {
     expect(went).toBeGreaterThan(5);
     ses.dispose();
   }, 120000);
+
+  test('kept as left (docs/PHYSICS.md, "Kept as left"): its cable cut, then left till it is out of play, it is not tied again when the hero comes back', async () => {
+    const { cx, cz, s } = SITES[0];
+    const { ses, run, h, logs, ring } = await at(cx, cz, s, false);
+    const d0 = down(s, logs[2]);
+    const k = along(s, ring) + 3 * Math.sign(span(s) / 2 - along(s, ring)), x = s.c.x1 + s.ux * k, z = s.c.z1 + s.uz * k, y = ring.y;
+    expect(ses.cut(x - s.fx, y, z - s.fz, x + s.fx, y, z + s.fz)).toBe(true);
+    await run(600);
+    const went = down(s, logs[2]) - d0, x0 = h.x, y0 = h.y;
+    h.x = x0 + 1000; h.y = E(h.x, h.z);
+    let away = 0;
+    for (; away < 600 && logs.some((p) => freeRocks().includes(p)); away++) await run(1);
+    const out = !logs.some((p) => freeRocks().includes(p));
+    h.x = x0; h.y = y0;
+    await run(300);
+    const back = down(s, logs[2]) - d0;
+    console.log(`its cable cut, 10 s on ${went.toFixed(2)} m downstream; out of play after ${away} frames away: ${out}; back, 5 s on ${back.toFixed(2)} m downstream`);
+    expect(went).toBeGreaterThan(5);
+    expect(back).toBeGreaterThan(went - 0.5);
+    ses.dispose();
+  }, 120000);
 });

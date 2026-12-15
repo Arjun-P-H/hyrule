@@ -101,6 +101,8 @@ type Cloth = {
   prev: Float64Array; cur: Float64Array;
   /** Each point's place about the anchor as hung (x, y, z), and whether it is held there (1). */
   rest: Float32Array; pin: Uint8Array;
+  /** What was torn off was put to sleep where the land's window left it (holdLoose). */
+  parked: boolean;
 };
 /** Skinned cloth (addSkinned): its soft body, its faces (3 points each), which points are held on their skin, where its
  *  points start in the engine's heap (floats), its joints' matrices, where they start in the heap (floats) and their
@@ -127,6 +129,64 @@ function triArea(p: ArrayLike<number>, a: number, b: number, c: number): number 
 /** A soft ball (addBall): its body, its points' base in the engine's heap and how many, where it was made (its body's
  *  frame), its faces, its points at the last two steps (world m). */
 type Ball = { body: Jolt.Body; base: number; n: number; ax: number; ay: number; az: number; faces: readonly number[]; prev: Float64Array; cur: Float64Array; roll: number; still: number };
+/**
+ * A body's state as the engine held it (PhysicsWorld.saveBody): the origin then, Jolt's bytes, awake or not, its
+ * wheels', and a dynamic one's pose at the step before (world m: drawn between the two).
+ */
+export type KeptBody = { readonly o: readonly [number, number, number]; readonly b: Uint8Array; readonly awake: boolean; readonly wheels?: Uint8Array; readonly prev?: Float64Array };
+/** A ball's (saveBall): its body's, where it was made (its points' frame, world m), its count of steps held still, its points at the step before (world m). */
+export type KeptBall = KeptBody & { readonly a: readonly [number, number, number]; readonly still: number; readonly was: Float64Array };
+/** A banner's (saveCloth): where it hangs from (world m), which faces hold, its points at the last two steps (world m), its two parts', what was torn off put to sleep by the window or not. */
+export type KeptCloth = { readonly a: readonly [number, number, number]; readonly live: Uint8Array; readonly prev: Float64Array; readonly cur: Float64Array; readonly hang: KeptBody | null; readonly loose: KeptBody | null; readonly parked: boolean };
+
+/**
+ * Jolt's state recorder over bytes kept here (docs/PHYSICS.md, "Kept as left"): what a body or joint writes of its
+ * state (SaveState) and, read back, puts into one (RestoreState). A read past the bytes there are fails and reads zeros.
+ */
+class Tape {
+  private r: Jolt.StateRecorderJS;
+  private buf = new Uint8Array(4096);
+  private n = 0;
+  private at = 0;
+  private failed = false;
+  constructor(private J: JoltModule) {
+    const r = this.r = new J.StateRecorderJS();
+    r.WriteBytes = (p: number, k: number) => {
+      if (this.n + k > this.buf.length) { const b = new Uint8Array(2 * (this.n + k)); b.set(this.buf.subarray(0, this.n)); this.buf = b; }
+      this.buf.set(J.HEAPU8.subarray(p, p + k), this.n);
+      this.n += k;
+    };
+    r.ReadBytes = (p: number, k: number) => {
+      if (this.at + k > this.n) { this.failed = true; J.HEAPU8.fill(0, p, p + k); return; }
+      J.HEAPU8.set(this.buf.subarray(this.at, this.at + k), p);
+      this.at += k;
+    };
+    r.IsEOF = () => this.at >= this.n;
+    r.IsFailed = () => this.failed;
+  }
+
+  /** What `save` writes. */
+  write(save: (r: Jolt.StateRecorder) => void): Uint8Array {
+    this.n = 0;
+    save(this.r);
+    return this.buf.slice(0, this.n);
+  }
+
+  /** `bytes` read back by `load`, the first three numbers (a body's place) moved by (dx, dy, dz) first. False: it read more or less than there was. */
+  read(bytes: Uint8Array, load: (r: Jolt.StateRecorder) => void, dx = 0, dy = 0, dz = 0): boolean {
+    if (bytes.length > this.buf.length) this.buf = new Uint8Array(2 * bytes.length);
+    this.buf.set(bytes);
+    this.n = bytes.length; this.at = 0; this.failed = false;
+    if (dx || dy || dz) {
+      const d = new DataView(this.buf.buffer);
+      d.setFloat32(0, d.getFloat32(0, true) + dx, true); d.setFloat32(4, d.getFloat32(4, true) + dy, true); d.setFloat32(8, d.getFloat32(8, true) + dz, true);
+    }
+    load(this.r);
+    return !this.failed && this.at === this.n;
+  }
+
+  dispose(): void { this.J.destroy(this.r); }
+}
 /**
  * A soft ball's skin: each of its points `radius` m round; its edges `stiff` (compliance, m/N: 0, leather does not
  * stretch), bending `bend` (floppy, so its gas holds it round); `passes` solver passes; `damping` /s, for the grass's
@@ -239,6 +299,7 @@ export class PhysicsWorld {
   private bpMoving: Jolt.DefaultBroadPhaseLayerFilter; private olMoving: Jolt.DefaultObjectLayerFilter; private seen: Jolt.ObjectLayerPairFilterTable;
   private anyBody: Jolt.BodyFilter; private anyShape: Jolt.ShapeFilter;
   private listener: Jolt.ContactListenerJS;
+  private tape: Tape;
   /**
    * The blows of the last advance(): per contact begun at a closing speed over PHYS.contactMin m/s, six numbers: the
    * two bodies' handles (−1: one not made here), where they met (x, y, z), and the speed at which they closed (m/s).
@@ -309,6 +370,7 @@ export class PhysicsWorld {
     this.anyBody = new J.BodyFilter();
     this.anyShape = new J.ShapeFilter();
     this.setGravity(gravity);
+    this.tape = new Tape(J);
     // (called inside the engine's step: it only notes numbers, and never calls back into the engine)
     const L = this.listener = new J.ContactListenerJS();
     L.OnContactValidate = (p1: number, p2: number, off: number, cr: number) => {
@@ -426,6 +488,7 @@ export class PhysicsWorld {
     for (const o of [this.v, this.w, this.rv, this.q, this.g, this.ray, this.raySet, this.rayHit, this.bpMoving, this.olMoving, this.seen, this.anyBody, this.anyShape]) J.destroy(o);
     J.destroy(this.jolt);
     J.destroy(this.listener);
+    this.tape.dispose();
   }
 
   // ---- bodies -----------------------------------------------------------------------------------------------
@@ -1089,6 +1152,98 @@ export class PhysicsWorld {
     }
   }
 
+  // ---- kept as left (docs/PHYSICS.md, "Kept as left") ---------------------------------------------------------
+  /** Body h's state as the engine holds it, and its wheels' (Jolt's StateRecorder): restoreBody puts it into a body of its shape. */
+  saveBody(h: number): KeptBody {
+    const v = this.vehicles.get(h), o = h * POSE;
+    return { ...this.keep(this.bodies[h]!), wheels: v && this.tape.write((r) => v.c.SaveState(r)), prev: this.kinds[h] === 'dynamic' ? this.prev.slice(o, o + POSE) : undefined };
+  }
+
+  /** Body h (of the shape `k` was saved from, with the same wheels) as `k` was: where, how fast, awake or asleep. False: `k` did not fit it. */
+  restoreBody(h: number, k: KeptBody): boolean {
+    const b = this.bodies[h]!, v = this.vehicles.get(h);
+    let ok = this.unkeep(b, k);
+    if (v && k.wheels) ok = this.tape.read(k.wheels, (r) => v.c.RestoreState(r)) && ok;
+    if (this.kinds[h] === 'dynamic') {
+      const o = h * POSE, p = b.GetPosition(), r = b.GetRotation();
+      this.cur[o] = p.GetX() + this.ox; this.cur[o + 1] = p.GetY() + this.oy; this.cur[o + 2] = p.GetZ() + this.oz;
+      this.cur[o + 3] = r.GetX(); this.cur[o + 4] = r.GetY(); this.cur[o + 5] = r.GetZ(); this.cur[o + 6] = r.GetW();
+      this.prev.set(k.prev ?? this.cur.subarray(o, o + POSE), o);
+    }
+    return ok;
+  }
+
+  /** Joint j's state as the engine holds it (what it last pushed with, its motor's): restoreJoint puts it into a joint made alike. */
+  saveJoint(j: number): Uint8Array {
+    const c = this.joints.get(j)!.c;
+    return this.tape.write((r) => c.SaveState(r));
+  }
+
+  /** Joint j as `k` was. Make it as the first was, its bodies where they were made, before they are put back: its frames are where they are as it is made. False: `k` did not fit it. */
+  restoreJoint(j: number, k: Uint8Array): boolean {
+    const c = this.joints.get(j)!.c;
+    return this.tape.read(k, (r) => c.RestoreState(r));
+  }
+
+  /** Ball b's state as the engine holds it (every point's place and speed): restoreBall puts it into any ball made alike. */
+  saveBall(b: number): KeptBall {
+    const o = this.balls[b]!;
+    return { ...this.keep(o.body), a: [o.ax, o.ay, o.az], still: o.still, was: o.prev.slice() };
+  }
+
+  /** Ball b (made as `k`'s was) as `k` was, wherever b was made. False: `k` did not fit it. */
+  restoreBall(b: number, k: KeptBall): boolean {
+    const o = this.balls[b]!, F = this.J.HEAPF32;
+    // (its points are about where the kept one was made: that is its frame from now on)
+    [o.ax, o.ay, o.az] = k.a; o.still = k.still;
+    const ok = this.unkeep(o.body, k);
+    for (let i = 0; i < o.n; i++) {
+      const v = o.base + VTX * i + VPOS;
+      o.cur[3 * i] = F[v] + o.ax; o.cur[3 * i + 1] = F[v + 1] + o.ay; o.cur[3 * i + 2] = F[v + 2] + o.az;
+    }
+    o.prev.set(k.was);
+    return ok;
+  }
+
+  /** Banner c's state as the engine holds it: which faces hold, and its parts' (what hangs, what was torn off). */
+  saveCloth(c: number): KeptCloth {
+    const cl = this.cloths[c]!;
+    return { a: [cl.ax, cl.ay, cl.az], live: cl.live.slice(), prev: cl.prev.slice(), cur: cl.cur.slice(), hang: cl.hang && this.keep(cl.hang.body), loose: cl.loose && this.keep(cl.loose.body), parked: cl.parked };
+  }
+
+  /** Banner c (made as `k`'s was) as `k` was: torn where it was torn, what hangs and what fell where they were. False: `k` did not fit it. */
+  restoreCloth(c: number, k: KeptCloth): boolean {
+    const cl = this.cloths[c]!;
+    if (k.live.length !== cl.live.length) return false;
+    [cl.ax, cl.ay, cl.az] = k.a;
+    cl.live.set(k.live);
+    // (its parts made again from the faces that hold, in the order they were, then each put as it was)
+    this.regroup(cl, new Uint8Array(cl.nx * cl.ny), 0, 0, 0);
+    let ok = !cl.hang === !k.hang && !cl.loose === !k.loose;
+    if (cl.hang && k.hang) ok = this.unkeep(cl.hang.body, k.hang) && ok;
+    if (cl.loose && k.loose) ok = this.unkeep(cl.loose.body, k.loose) && ok;
+    cl.cur.set(k.cur);
+    cl.prev.set(k.prev);
+    cl.parked = k.parked;
+    return ok;
+  }
+
+  /** Body b's state now: the origin, Jolt's bytes, awake or not. */
+  private keep(b: Jolt.Body): KeptBody {
+    return { o: [this.ox, this.oy, this.oz], b: this.tape.write((r) => b.SaveState(r)), awake: b.IsActive() };
+  }
+
+  /** Body b as `k` was (moved as far as the origin has since), the broad phase told where it is, awake or asleep as it was. */
+  private unkeep(b: Jolt.Body, k: KeptBody): boolean {
+    const J = this.J, ok = this.tape.read(k.b, (r) => b.RestoreState(r), k.o[0] - this.ox, k.o[1] - this.oy, k.o[2] - this.oz);
+    const p = b.GetPosition(), q = b.GetRotation();
+    this.rv.Set(p.GetX(), p.GetY(), p.GetZ());
+    this.q.Set(q.GetX(), q.GetY(), q.GetZ(), q.GetW());
+    this.bi.SetPositionAndRotation(b.GetID(), this.rv, this.q, J.EActivation_DontActivate);
+    if (k.awake) this.bi.ActivateBody(b.GetID()); else this.bi.DeactivateBody(b.GetID());
+    return ok;
+  }
+
   /** Turns a dynamic body kinematic (to play a recorded path back: rewind) and back. */
   setKinematic(h: number, on: boolean): void {
     const J = this.J;
@@ -1593,7 +1748,7 @@ export class PhysicsWorld {
     }
     const n = tri.length / 3, cl: Cloth = {
       nx, ny, s, ax: x, ay: y, az: z, ux, uz, tri, live: new Uint8Array(n).fill(1), faces: Array.from(tri),
-      hang: null, loose: null, prev: cur.slice(), cur, rest, pin,
+      hang: null, loose: null, prev: cur.slice(), cur, rest, pin, parked: false,
     };
     cl.hang = this.clothPart(cl, Array.from({ length: n }, (_, f) => f), false, null, true);
     const c = this.clothSpare.pop() ?? this.cloths.length;
@@ -1744,16 +1899,33 @@ export class PhysicsWorld {
     this.clothSave(oldHang, state); this.clothSave(oldLoose, state);
     for (let p = 0; p < np; p++) if (torn[p] && !cl.pin[p]) { state[6 * p + 3] += tx; state[6 * p + 4] += ty; state[6 * p + 5] += tz; }
     if (!same(oldHang, hang)) { cl.hang = this.clothPart(cl, hang, false, state, oldHang ? oldHang.body.IsActive() : true); this.dropClothPart(oldHang); }
-    if (!same(oldLoose, loose)) { cl.loose = this.clothPart(cl, loose, true, state, true); this.dropClothPart(oldLoose); }
+    if (!same(oldLoose, loose)) { cl.loose = this.clothPart(cl, loose, true, state, true); cl.parked = false; this.dropClothPart(oldLoose); }
   }
 
-  /** Wakes banner `c` (on) or puts it to sleep: asleep, it is not stepped and the wind does not stir it. Call it on a
-   *  change only. What was torn off it is left alone: it sleeps on its own once still, and wakes when something meets it
-   *  (put to sleep in the air it would hang there; woken off the land, fall through). */
+  /** Wakes banner `c` (on) or puts it to sleep, if it is not so already: asleep, it is not stepped and the wind does not
+   *  stir it. It never sleeps on its own, and what wakes it (its pole, as it leaves the engine) is not told: call it each
+   *  frame. What was torn off it is left alone: it sleeps on its own once still, and wakes when something meets it
+   *  (holdLoose keeps it asleep where the land's window does not hold it). */
   wakeCloth(c: number, on: boolean): void {
     const part = this.cloths[c]?.hang;
-    if (!part) return;
+    if (!part || part.body.IsActive() === on) return;
     if (on) this.bi.ActivateBody(part.body.GetID()); else this.bi.DeactivateBody(part.body.GetID());
+  }
+
+  /**
+   * Once a frame: what was torn off banner `c`, while it is awake where the land's window does not hold every point of
+   * it, put to sleep where it is (awake there it falls through the land: 46 m in 2 s, measured), and woken once the
+   * window holds it all again if it was put so. Put to sleep again each frame something wakes it (the banner's pole and
+   * bar, awake for the frames before they leave the engine, did: it fell a frame's way).
+   */
+  holdLoose(c: number): void {
+    const cl = this.cloths[c], part = cl?.loose;
+    if (!cl || !part) return;
+    let held = true;
+    for (let i = 0; held && i < part.pts.length; i++) { const p = 3 * part.pts[i]; held = this.windowHolds(cl.cur[p], cl.cur[p + 2], 0); }
+    const id = part.body.GetID();
+    if (!held && part.body.IsActive()) { this.bi.DeactivateBody(id); cl.parked = true; }
+    else if (held && cl.parked) { this.bi.ActivateBody(id); cl.parked = false; }
   }
 
   /** Takes banner `c`, and what was torn off it, out of the world; its handle is given out again. */

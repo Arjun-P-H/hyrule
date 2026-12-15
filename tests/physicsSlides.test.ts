@@ -112,6 +112,28 @@ describe('a rockslide in play', () => {
     ses.dispose();
   }, 120000);
 
+  test('kept as left (docs/PHYSICS.md, "Kept as left"): let go, then left till it is out of play, its log and stones lie where they came to rest when the hero comes back, not set again', async () => {
+    const { run, ps, stroke, ses } = await at();
+    const d0 = ps.map(toCamp);
+    await run(360, (i) => { if (i < 20) stroke(); });
+    // (5 s more: what still rolls comes to rest)
+    await run(300);
+    const lay = ps.map((b) => [b.x, b.y, b.z]), x0 = h.x, y0 = h.y;
+    h.x = x0 + 1000; h.y = E(h.x, h.z);
+    let away = 0;
+    for (; away < 600 && ps.some((p) => freeRocks().includes(p)); away++) await run(1);
+    const out = !ps.some((p) => freeRocks().includes(p));
+    h.x = x0; h.y = y0;
+    await run(120);
+    const off = ps.map((b, i) => Math.hypot(b.x - lay[i][0], b.y - lay[i][1], b.z - lay[i][2]));
+    console.log(`let go, out of play after ${away} frames away; back, toward the camp by ${d0.map((d, i) => (d - toCamp(ps[i])).toFixed(1)).join(', ')} m, at most ${(Math.max(...off) * 1000).toFixed(1)} mm from where they lay`);
+    expect(out).toBe(true);
+    for (let i = 1; i < ps.length; i++) expect(d0[i] - toCamp(ps[i])).toBeGreaterThan(4);
+    // (each is made again where it lay and settles there again, as every object coming back into play does: 0.105 m)
+    expect(Math.max(...off)).toBeLessThan(0.2);
+    ses.dispose();
+  }, 120000);
+
   test('a body striking its log hard lets it go (a crate falling onto it at 8 m/s)', async () => {
     const { ses, run, ps } = await at();
     // (over the log's downhill side, clear of the stones that lean over it)

@@ -10,7 +10,7 @@ import { clothDrawn } from '../rocks/field';
 import { WIND, type Forces } from './forces';
 import { STANDARD, TENT, gateGap, standardOf, tentOf, type TentSite } from './props';
 import { elevation } from '../terrainMath';
-import type { PhysicsWorld } from './world';
+import type { KeptCloth, PhysicsWorld } from './world';
 
 /**
  * A banner: nx × ny points s m apart; in play within `in` m of the hero (where its top row starts), looked for again
@@ -20,7 +20,7 @@ import type { PhysicsWorld } from './world';
 export const BANNER = { nx: 5, ny: 9, s: 0.2, in: 96, step: 8, out: 128, awake: 48, most: 4, under: 0.3, off: 0.05 } as const;
 /** Where a banner hangs: its name, where its top row starts (x, y, z, world m) and the way the row runs (ux, uz, a unit vector); a tent's, where its ridge starts and the tent. */
 export type BannerSite = { key: string; x: number; y: number; z: number; ux: number; uz: number; tent?: TentSite };
-type Hung = { site: BannerSite; c: number; awake: boolean; d: number; drawn: (typeof clothDrawn)[number] };
+type Hung = { site: BannerSite; c: number; awake: boolean; d: number; drawn: (typeof clothDrawn)[number]; torn: boolean };
 
 /**
  * The wind on a banner: the grass's wind × `speed` (m/s), a light breeze: 1.9 m/s on average, 4.2 m/s one moment in
@@ -98,6 +98,8 @@ function tentCloth(s: BannerSite, seed: number): [Float32Array, Uint8Array] {
 /** The banners in play about the hero, in one physics world. */
 export class Banners {
   private hung = new Map<string, Hung>();
+  /** Each torn one taken down, kept by name (docs/PHYSICS.md, "Kept as left"): the engine's state, and awake or not. */
+  private kept = new Map<string, { k: KeptCloth; awake: boolean }>();
   private sites: BannerSite[] = [];
   private order: Hung[] = [];
   private t = 0;
@@ -137,8 +139,9 @@ export class Banners {
       const half = halfOf(h.site), mx = h.site.x + h.site.ux * half, mz = h.site.z + h.site.uz * half;
       // (its points lie within 2 m of there; and off the sampled land what is torn off would fall through it)
       if (Math.hypot(mx - x0, mz - z0) > len + 2 || !w.windowHolds(mx, mz, 4)) continue;
-      if (y0 === y1 && len > 1e-6) torn = w.sliceCloth(h.c, x0, y0 + BLADE.up, z0, (x1 - x0) / len, (z1 - z0) / len, len, BLADE.cos) || torn;
-      else torn = w.tearCloth(h.c, s) || torn;
+      const t = y0 === y1 && len > 1e-6 ? w.sliceCloth(h.c, x0, y0 + BLADE.up, z0, (x1 - x0) / len, (z1 - z0) / len, len, BLADE.cos) : w.tearCloth(h.c, s);
+      h.torn ||= t;
+      torn ||= t;
     }
     return torn;
   }
@@ -146,8 +149,9 @@ export class Banners {
   /**
    * Once a frame, the hero at (x, z): hangs each banner within BANNER.in not yet hung (looking the land over again only
    * once the hero is BANNER.step from where it last did: a look costs up to ≈190 µs, measured), takes down each beyond
-   * BANNER.out, and keeps the BANNER.most nearest within BANNER.awake awake, the rest asleep.
-   * shortcut: a banner taken down comes back whole (its tears forgotten), keep the torn faces by name if that shows.
+   * BANNER.out, and keeps the BANNER.most nearest within BANNER.awake awake, the rest asleep. One taken down torn is
+   * kept by name: it comes back torn as it was left, what hangs and what fell where they were (docs/PHYSICS.md, "Kept
+   * as left"); one whole comes back whole, as it was made.
    */
   near(x: number, z: number): void {
     const B = BANNER, w = this.world, L = this.looked;
@@ -156,19 +160,26 @@ export class Banners {
       for (const s of bannerSites(x, z, B.in, this.seed, this.sites)) {
         if (this.hung.has(s.key)) continue;
         const C = s.tent ? TENT : B, c = s.tent ? w.addCloth(C.nx, C.ny, C.s, s.x, s.y, s.z, s.ux, s.uz, ...tentCloth(s, this.seed)) : w.addCloth(C.nx, C.ny, C.s, s.x, s.y, s.z, s.ux, s.uz);
-        this.hung.set(s.key, { site: s, c, awake: true, d: 0, drawn: { pts: new Float64Array(C.nx * C.ny * 3), faces: w.clothFaces(c), nx: C.nx, canvas: !!s.tent } });
+        const k = this.kept.get(s.key);
+        if (k) w.restoreCloth(c, k.k);
+        this.hung.set(s.key, { site: s, c, awake: k ? k.awake : true, d: 0, drawn: { pts: new Float64Array(C.nx * C.ny * 3), faces: w.clothFaces(c), nx: C.nx, canvas: !!s.tent }, torn: !!k });
+        this.kept.delete(s.key);
       }
     }
     const order = this.order;
     order.length = 0;
     for (const [key, h] of this.hung) {
       h.d = Math.hypot(h.site.x - x, h.site.z - z);
-      if (h.d > B.out) { w.removeCloth(h.c); this.hung.delete(key); } else order.push(h);
+      if (h.d <= B.out) { order.push(h); w.holdLoose(h.c); continue; }
+      // (only a torn one: a whole one comes back as made, and each kept takes some 3.6 kB)
+      if (h.torn) this.kept.set(key, { k: w.saveCloth(h.c), awake: h.awake });
+      w.removeCloth(h.c); this.hung.delete(key);
     }
     order.sort((a, b) => a.d - b.d);
     for (let i = 0; i < order.length; i++) {
       const h = order[i], on = i < B.most && h.d <= B.awake;
-      if (on !== h.awake) { w.wakeCloth(h.c, on); h.awake = on; }
+      w.wakeCloth(h.c, on);
+      h.awake = on;
     }
   }
 
@@ -186,6 +197,7 @@ export class Banners {
   dispose(): void {
     for (const h of this.hung.values()) this.world.removeCloth(h.c);
     this.hung.clear();
+    this.kept.clear();
     clothDrawn.length = 0;
   }
 }

@@ -154,6 +154,31 @@ describe('a rope bridge cut', () => {
     ses.dispose();
   });
 
+  test('kept as left (docs/PHYSICS.md, "Kept as left"): cut, then left till it is out of play, it is still cut when the hero comes back', async () => {
+    const { ses, go } = await at();
+    const ps = planks(), n = ps.length, k = n >> 1, y0 = ps.map((p) => p.y);
+    expect(ses.cut(...across(k))).toBe(true);
+    await go(240);
+    const y1 = ps.map((p) => p.y);
+    // (1000 m off till every plank is out of play: its engine body gone, its pose kept by the object)
+    const [x, z] = SPANNED, fx = x + 1000, handle = (b: RockBody) => (ses as unknown as { rocks: { handle(b: RockBody): number | undefined } }).rocks.handle(b);
+    let away = 0;
+    for (; away < 600 && ps.some((p) => handle(p) !== undefined); away++) {
+      ses.frame(DT, fx, E(fx, z), z);
+      for (const r of freeRocks()) if (r.state === 'flying' || r.state === 'rolling') ses.stepRock(r, DT);
+      await Promise.resolve();
+    }
+    expect(ps.every((p) => handle(p) === undefined)).toBe(true);
+    await go(240);
+    expect(ps.every((p) => handle(p) !== undefined)).toBe(true);
+    const back = ps.map((p, i) => Math.abs(p.y - y1[i]));
+    console.log(`cut at plank ${k} of ${n}, out of play after ${away} frames away; back, the planks either side ${(y0[k - 1] - ps[k - 1].y).toFixed(2)} and ${(y0[k] - ps[k].y).toFixed(2)} m under where they were made, at most ${Math.max(...back).toFixed(3)} m from where they hung when left`);
+    expect(y0[k - 1] - ps[k - 1].y).toBeGreaterThan(1);
+    expect(y0[k] - ps[k].y).toBeGreaterThan(1);
+    expect(Math.max(...back)).toBeLessThan(0.1);
+    ses.dispose();
+  }, 30000);
+
   test("another player's word cuts this game's bridge at the same gap; a malformed one is dropped", async () => {
     const { ses, go } = await at();
     const ps = planks(), k = ps.length >> 1, y0 = ps[k].y;

@@ -11,7 +11,7 @@ import { addFree, dropRock, looseBody, movedRock, piecesDrawn, ropeLines, type R
 import { ROCK_KINDS } from '../rocks/models';
 import { elevation, slope, waterLevel } from '../terrainMath';
 import { segments } from './joints';
-import type { PhysicsWorld } from './world';
+import type { KeptBody, PhysicsWorld } from './world';
 
 const DEG = Math.PI / 180;
 /**
@@ -34,7 +34,9 @@ export const TREB = {
 /** Where a trebuchet stands: its name, its foot (x, z, world m) and the land it is built on there, the way it faces (fx, fz, a unit vector to its camp). */
 type TrebuchetSite = { key: string; x: number; z: number; land: number; fx: number; fz: number };
 /** One built: its frame and arm bodies, the axle's hinge and the hold rope (joint handles), the stone in the cup (its part of the arm, −1 when thrown), winding back, where the rope is tied and its length, the way it faces. */
-type Built = { site: TrebuchetSite; frame: number; arm: number; hinge: number; rope: number; stone: number; winding: boolean; anchor: [number, number, number]; len: number; yaw: number };
+type Built = { site: TrebuchetSite; frame: number; arm: number; hinge: number; rope: number; stone: number; winding: boolean; anchor: [number, number, number]; len: number; yaw: number; made: number[] };
+/** One taken down, kept by name (docs/PHYSICS.md, "Kept as left"): loaded or not, winding back or not, its arm's body and its pose when its hinge was last made, its hinge's and hold rope's (null once untied). */
+type Kept = { loaded: boolean; winding: boolean; arm: KeptBody; made: number[]; hinge: Uint8Array; rope: Uint8Array | null };
 
 const CAMPS: Camp[] = [];
 const STONE_KIND = ROCK_KINDS.indexOf('stone');
@@ -108,6 +110,7 @@ function turn(qx: number, qy: number, qz: number, qw: number, x: number, y: numb
 /** The trebuchets in play about the hero, in one physics world. */
 export class Trebuchets {
   private built = new Map<string, Built>();
+  private kept = new Map<string, Kept>();
   private sites: TrebuchetSite[] = [];
   private looked = [NaN, NaN];
   private thrown: RockBody[] = [];
@@ -127,25 +130,38 @@ export class Trebuchets {
   /**
    * The frame, cocked: the arm turned to `yaw` and its long end TREB.cock below level, hinged on the frame about the
    * axle (positive: the long end rising forward), the hold rope from the base to the long end, a stone in the cup.
-   * shortcut: a trebuchet taken down comes back whole and loaded (its shot forgotten), keep it by name if that shows.
+   * One taken down before comes back as it was left: thrown or loaded, tied or not, its arm where it was (made so,
+   * cocked, then put as kept: docs/PHYSICS.md, "Kept as left").
    */
   private build(s: TrebuchetSite): void {
     const T = TREB, w = this.world, yaw = Math.atan2(-s.fz, s.fx), sy = Math.sin(yaw / 2), cy = Math.cos(yaw / 2);
-    const sz = Math.sin(T.cock / 2), cz = Math.cos(T.cock / 2), py = s.land + T.pivot;
+    const sz = Math.sin(T.cock / 2), cz = Math.cos(T.cock / 2), py = s.land + T.pivot, k = this.kept.get(s.key);
+    const loaded = !k || k.loaded;
+    // (one kept is made where its arm was when its hinge was last made: a joint's frames are where its bodies are as
+    // it is made, and the hinge is made again at each throw and load, where the arm is then)
+    const [ax, ay, az, qx, qy, qz, qw] = k ? k.made : [s.x, py, s.z, sy * sz, sy * cz, cy * sz, cy * cz];
     const frame = w.addCompound(FRAME, s.x, s.land, s.z, 0, sy, 0, cy, 'static');
-    const arm = w.addMutable([...ARM, SHOT], s.x, py, s.z, sy * sz, sy * cz, cy * sz, cy * cz);
-    const t: Built = { site: s, frame, arm, hinge: -1, rope: -1, stone: ARM.length, winding: false, anchor: [0, 0, 0], len: 0, yaw };
+    const arm = w.addMutable(loaded ? [...ARM, SHOT] : ARM, ax, ay, az, qx, qy, qz, qw);
+    const t: Built = { site: s, frame, arm, hinge: -1, rope: -1, stone: loaded ? ARM.length : -1, winding: false, anchor: [0, 0, 0], len: 0, yaw, made: [] };
     this.hinge(t);
     const u = T.long * Math.cos(T.cock);
     t.anchor = [s.x + s.fx * u, s.land + 0.3, s.z + s.fz * u];
     t.len = py + T.long * Math.sin(T.cock) - t.anchor[1];
-    this.tie(t);
+    if (!k || k.rope) this.tie(t);
+    if (k) {
+      // (its winding's motor set again: the hinge's kept state holds its speed, not how hard it may push)
+      if (k.winding) { t.winding = true; w.motor(t.hinge, T.windSpeed, T.wind); }
+      w.restoreBody(arm, k.arm);
+      w.restoreJoint(t.hinge, k.hinge);
+      if (k.rope) w.restoreJoint(t.rope, k.rope);
+    }
     this.built.set(s.key, t);
   }
 
   /** The axle's hinge, the arm on its frame, from where the arm is now (no limits, 400 N·m of friction). */
   private hinge(t: Built): void {
     const s = t.site;
+    t.made = Array.from(this.world.read(t.arm, B).subarray(0, 7));
     t.hinge = this.world.joinHingeAt(t.frame, t.arm, s.x, s.land + TREB.pivot, s.z, -s.fz, 0, s.fx, -Math.PI, Math.PI, 400);
   }
 
@@ -177,8 +193,10 @@ export class Trebuchets {
   }
 
   private takeDown(t: Built): void {
-    this.world.remove(t.arm);
-    this.world.remove(t.frame);
+    const w = this.world;
+    this.kept.set(t.site.key, { loaded: t.stone >= 0, winding: t.winding, arm: w.saveBody(t.arm), made: t.made, hinge: w.saveJoint(t.hinge), rope: w.joined(t.rope) ? w.saveJoint(t.rope) : null });
+    w.remove(t.arm);
+    w.remove(t.frame);
   }
 
   /**
@@ -281,8 +299,9 @@ export class Trebuchets {
 
   /** Takes every trebuchet out of the world and the drawn list. */
   dispose(): void {
-    for (const t of this.built.values()) this.takeDown(t);
+    for (const t of this.built.values()) { this.world.remove(t.arm); this.world.remove(t.frame); }
     this.built.clear();
+    this.kept.clear();
     piecesDrawn.length = 0;
   }
 }

@@ -199,6 +199,51 @@ describe('a trebuchet in play', () => {
     ses.dispose();
     expect(piecesDrawn.length).toBe(0);
   });
+
+  test('kept as left (docs/PHYSICS.md, "Kept as left"): once it has thrown, left till it leaves the world, it comes back as it was left: empty, untied, its arm swinging on where it was', async () => {
+    // (thrown, and its arm let swing on 10 s: a beam of 8.6 t on a rubbed axle, it still swings then)
+    const thrown = async () => {
+      const o = await at();
+      o.ses.pull(o.h);
+      await o.run(120, () => slung().length > 0);
+      await o.run(600);
+      return o;
+    };
+    const arm = (ses: PhysicsSession) => Float64Array.from(ses.world.read(armOf(ses).h, new Float64Array(13)));
+    // (one that stays: where its arm is 5 frames on)
+    const twin = await thrown();
+    const swing = Math.hypot(...arm(twin.ses).subarray(10, 13));
+    await twin.run(5);
+    const T = arm(twin.ses);
+    twin.ses.dispose();
+    // (one left for 5 frames, then 5 frames back: the frame it is taken down in, it is not stepped; the frame it comes
+    // back in, it is: so it too is 5 frames on)
+    const { ses, run, h } = await thrown();
+    const empty = armOf(ses).kg, x0 = h.x;
+    expect(cupStone()).toBeNull();
+    h.x = x0 + 1000;
+    await run(5);
+    expect(piecesDrawn.length).toBe(0);
+    h.x = x0;
+    await run(5);
+    const B = arm(ses), kg = armOf(ses).kg;
+    // (the turn between the two: 2 asin of the vector part of T's inverse times B; 2 acos of the dot product reads
+    // 0.05 deg between two quaternions the same to the last bit, as rounding leaves it just under 1)
+    const vx = T[6] * B[3] - B[6] * T[3] - (T[4] * B[5] - T[5] * B[4]), vy = T[6] * B[4] - B[6] * T[4] - (T[5] * B[3] - T[3] * B[5]), vz = T[6] * B[5] - B[6] * T[5] - (T[3] * B[4] - T[4] * B[3]);
+    const off = Math.hypot(B[0] - T[0], B[1] - T[1], B[2] - T[2]), turned = 2 * Math.asin(Math.min(1, Math.hypot(vx, vy, vz)));
+    console.log(`swinging at ${swing.toFixed(2)} rad/s when left; back, its arm ${(off * 1000).toFixed(4)} mm and ${(turned * 180 / Math.PI).toExponential(1)} deg off the one that stayed, ${kg.toFixed(1)} kg (empty ${empty.toFixed(1)}), a stone in its cup: ${cupStone() !== null}`);
+    expect(swing).toBeGreaterThan(0.5);
+    expect(cupStone()).toBeNull();
+    expect(kg).toBeCloseTo(empty, 1);
+    // (a frame's swing is 1.4 deg; made cocked, not where its hinge was last made, it was 2 mm off)
+    expect(off).toBeLessThan(1e-6);
+    expect(turned).toBeLessThan(1e-6);
+    // (untied: the action key winds it back, as after a throw)
+    expect(ses.pull(h)).toBe(true);
+    await run(600, () => cupStone() !== null);
+    expect(cupStone()).not.toBeNull();
+    ses.dispose();
+  }, 30000);
 });
 
 test("each piece is in the rocks' list after the ropes: a beam a crate stretched to its size, a stone a field stone", () => {

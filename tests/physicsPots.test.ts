@@ -142,6 +142,25 @@ test('once the hero is far off it leaves the world, and is hung again when they 
   ses.dispose();
 });
 
+test('kept as left (docs/PHYSICS.md, "Kept as left"): cut down, then left till it leaves the world, it lies where it fell when the hero comes back, its chain still cut', async () => {
+  const { ses, run } = await at(camp.x + 3, camp.z);
+  await run(60);
+  const [tx, ty, tz] = pot.top, y = ty - CAMP_POT.hook - CAMP_POT.chain / 2;
+  expect(ses.cut(tx, y, tz + 0.6, tx, y, tz - 0.6)).toBe(true);
+  await run(300);
+  const lay = drawnPot()!;
+  await run(5, camp.x + 1000, camp.z);
+  expect(drawnPot()).toBeNull();
+  await run(5, camp.x + 3, camp.z);
+  const back = drawnPot()!;
+  expect(back).not.toBeNull();
+  const off = Math.hypot(back.x - lay.x, back.y - lay.y, back.z - lay.z);
+  console.log(`cut, it lay ${Math.hypot(lay.x - camp.x, lay.z - camp.z).toFixed(2)} m from the fire; back, ${(off * 1000).toFixed(3)} mm from there, hung: ${chain() !== null}`);
+  expect(chain()).toBeNull();
+  expect(off).toBeLessThan(0.001);
+  ses.dispose();
+});
+
 test("a pot piece is in the rocks' list as a barrel stretched to its size", () => {
   resetRocks();
   ropeLines.length = 0;

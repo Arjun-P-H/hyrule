@@ -1766,8 +1766,8 @@ export class PhysicsSession {
   }
 
   /**
-   * Plank b's bridge cut at gap g: every rope of it that spans g goes. `say`: the others are told. The number cut.
-   * shortcut: a cut bridge is whole again once it comes back into play (its ropes are tied as its planks are made), upgrade if cuts should last.
+   * Plank b's bridge cut at gap g: every rope of it that spans g goes. `say`: the others are told. The number cut. The
+   * cut lasts the session: its ropes are tied as its planks are made, once a session (docs/PHYSICS.md, "Kept as left").
    */
   private cutAt(b: RockBody, g: number, say: boolean): number {
     const cz = Math.floor(b.iz / 64);

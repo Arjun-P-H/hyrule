@@ -11,7 +11,7 @@ import { hash01 } from '../noise';
 import { laidRocksNear, piecesDrawn, type RockCircle } from '../rocks/field';
 import { ruinSiteAt, toBoxLocal } from '../ruins';
 import { elevation, slope, waterLevel } from '../terrainMath';
-import type { PhysicsWorld } from './world';
+import type { KeptBody, PhysicsWorld } from './world';
 
 /**
  * A camp's wagon: `far` m from its fire (outside the camp's ring of crates), square across the way to it, where the
@@ -77,14 +77,16 @@ function mul(a: number[], b: number[]): number[] {
 export class Wagons {
   /** Each in play: its place, its bed's body. */
   private out = new Map<string, { site: WagonSite; h: number }>();
+  /** Each wagon taken out, kept by its camp's name (docs/PHYSICS.md, "Kept as left"): the engine's state and its pose then. */
+  private kept = new Map<string, { site: WagonSite; k: KeptBody; p: number[] }>();
   private sites: WagonSite[] = [];
   private looked = [NaN, NaN];
   constructor(private world: PhysicsWorld, private seed: number) {}
 
   /**
    * Once a frame, the hero at (x, z): puts in play each wagon within WAGON.look whose place the land's window holds
-   * (on its wheels, braked), takes out each the window left.
-   * shortcut: a wagon taken out comes back by its camp, wherever it was hauled; keep where it was left by name if that shows.
+   * (on its wheels, braked), takes out each the window left. One taken out is kept by name: it comes back where it was
+   * left, as it was, when the window holds that place again (docs/PHYSICS.md, "Kept as left").
    */
   near(x: number, z: number): void {
     const w = this.world, L = this.looked;
@@ -95,10 +97,23 @@ export class Wagons {
     }
     for (const [key, o] of this.out) {
       w.read(o.h, B);
-      if (!w.windowHolds(B[0], B[2])) { w.remove(o.h); this.out.delete(key); }
+      if (w.windowHolds(B[0], B[2])) continue;
+      this.kept.set(key, { site: o.site, k: w.saveBody(o.h), p: Array.from(B.subarray(0, 7)) });
+      w.remove(o.h); this.out.delete(key);
+    }
+    for (const [key, k] of this.kept) {
+      const [px, py, pz, qx, qy, qz, qw] = k.p;
+      if (Math.hypot(px - x, pz - z) > W.look || !w.windowHolds(px, pz, W.tip + 1)) continue;
+      const h = w.addCompound(PARTS, px, py, pz, qx, qy, qz, qw, 'dynamic');
+      // (made as a fresh one is, braked, then put as it was: braked after, the input it knows would wake it)
+      w.addWheels(h, WHEELS);
+      w.drive(h, 0, 0, 1);
+      w.restoreBody(h, k.k);
+      this.out.set(key, { site: k.site, h });
+      this.kept.delete(key);
     }
     for (const s of this.sites) {
-      if (this.out.has(s.key) || Math.hypot(s.x - x, s.z - z) > W.look || !w.windowHolds(s.x, s.z, W.tip + 1)) continue;
+      if (this.out.has(s.key) || this.kept.has(s.key) || Math.hypot(s.x - x, s.z - z) > W.look || !w.windowHolds(s.x, s.z, W.tip + 1)) continue;
       // (leaning on the land under its wheels, pitched and rolled to it, its springs nearly stretched: it does not
       // lurch onto a slope as it appears)
       const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), { x: ax, z: az } = W.wheel;
@@ -184,5 +199,6 @@ export class Wagons {
   dispose(): void {
     for (const o of this.out.values()) this.world.remove(o.h);
     this.out.clear();
+    this.kept.clear();
   }
 }

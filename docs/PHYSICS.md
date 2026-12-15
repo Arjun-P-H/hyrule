@@ -1433,7 +1433,8 @@ its plank's gap the same way.
 - Others are told: `ROCK_MSG.state` with state 7, (tier, ix, iz) a plank of the bridge, d[5] the gap, the rest 0.
   Checked on receipt (the rest 0, a whole gap ≥ 0, a bridge's name), not echoed; a bridge they do not have in play
   is left alone.
-- shortcut in the code: a cut bridge is whole again once it comes back into play.
+- A cut stays cut for the session: a bridge's planks are made once a session and their ropes tied then, so a rope
+  cut is gone till a new session ("Kept as left").
 
 Measured, the tests (`tests/physicsSnap.test.ts`): a rope, a fixed and a hinge joint each read within 5 % of the
 weight they hold; a box's rope over strength snaps, under it holds; a stuck pair weaker than half its box's weight tears
@@ -1715,7 +1716,7 @@ fight swings 0.3 m over the feet, so it cuts chest high), within 50° of the way
 arrow's step: `tearCloth` tears the faces it crosses and those within 0.2 m of where it crossed. The torn faces'
 points are given 1 m/s along the stroke, and what no longer hangs from the top row falls as a soft body of its own.
 Only banners whose middle is within the stroke's length + 2 m of its start, where the land's window holds them, are
-tried (off it, a torn part would fall through the land).
+tried (off it, a torn part would have no land under it).
 
 **Drawing.** After the engine's steps `Banners.draw` puts each banner's points and faces into `clothDrawn`
 (rocks/field.ts). `packRocks` packs each whole, chunk-local, with a normal at each point (the sum of its faces'), up to
@@ -1730,7 +1731,8 @@ banner: awake, its foot hung 0.30 m downwind on average and swayed over 1.21 m i
 downwind blew its foot back 0.15–0.40 m and laid it on its pole: its middle stopped 0.029 m short of the pole's face.
 A blade stroke from 1.5 m off cut it across: within 3 s the part below lay on the land, and the top row had not moved.
 An arrow through its middle tore a hole; one 0.6 m past its edge tore nothing. Asleep (the hero 60 m off), no point
-moved in 2 s. Keeping banners in play while walking by the camp: 1.2–1.3 µs a frame.
+moved in 2 s. Keeping banners in play while walking by the camp: 1.2–1.3 µs a frame. Cut and left at once (the hero
+60 m off 10 frames after), what was cut off slept 0.313 m over the land ("Kept as left": it fell through before).
 
 On the CPU (throwaway scripts, one machine, two runs each), a banner's engine step costs:
 
@@ -1750,7 +1752,8 @@ bodies and before the 8 m look; it has not been run in the game since.
 
 Not built:
 
-- tears kept: a banner taken down (beyond 128 m), or met in a new session, comes back whole;
+- tears kept across sessions: met in a new session, a banner is whole (taken down and back, it is kept: "Kept as
+  left");
 - other players told of a tear;
 - the banners' wind on the grass's clock: theirs is the session's own, so a banner and the grass by it sway apart;
 - banners meeting the land, trees, ruins or each other: meeting the land would cost ≈55 µs a banner (measured), and a
@@ -1766,7 +1769,7 @@ Not built:
 - another dye; sails and capes (tents are built: see Tents);
 - banners moving in fly mode (no physics runs there).
 
-shortcuts in the code: the others are not told of a tear; a banner taken down comes back whole; the wind's clock; a
+shortcuts in the code: the others are not told of a tear; the wind's clock; a
 dead-level arrow step is taken for a blade; meeting the land; a torn part is not blown; the rim's points weigh as much
 as the middle's; a new part may miss a body in its first step.
 
@@ -1881,15 +1884,15 @@ Not built:
 
 - a sling (real trebuchets throw from one, further);
 - the others seeing it: the shot, the stone and the winding are not sent, so their trebuchet stands cocked;
-- shots kept: one taken down (beyond 128 m), or met in a new session, comes back cocked and loaded;
+- shots kept across sessions: met in a new session, one is cocked and loaded (taken down and back, it is kept: "Kept
+  as left");
 - the hero meeting the frame (its capsule does not meet static bodies) or the arm (it passes the hero);
 - keeping trees, ruins and other camps' rings clear of where one stands;
 - foes working it, or aiming it: it throws where it faces, at its camp;
 - a mesh of its own (it is drawn as stretched crates), and a prompt for the action key;
 - a slower stop: with 400 N·m of friction the arm swings on for several seconds after a throw.
 
-shortcuts in the code: the others are not told; one taken down comes back whole; trees, ruins and
-rings not kept clear.
+shortcuts in the code: the others are not told; trees, ruins and rings not kept clear.
 
 ## Watchtowers
 
@@ -2062,7 +2065,8 @@ Not built:
 - kicking or throwing it: it is only walked into (and hit by what the engine moves);
 - arrows or blades popping it, or the gas leaking;
 - a leather look: it is drawn as the banners' red wool, its gold band at one pole;
-- keeping where it was knocked: one taken out comes back by its fire;
+- keeping where it was knocked across sessions: met in a new session, it lies by its fire (taken out and back, it is
+  kept: "Kept as left");
 - a bounce tuned: how high it bounces has not been measured.
 
 Hay bales as the engine's volume soft bodies (tried 2026-11-30, dropped): the engine meets a rigid body with a soft body
@@ -2070,7 +2074,7 @@ only at its points' spheres, so a small box fell between the points; a stiff bal
 of the speed it landed at (point damping and the contact's mass scale did not stop it), and one without its diagonals
 had no stiffness against shear.
 
-shortcuts in the code: drawn as cloth; one taken out comes back by its fire.
+shortcuts in the code: drawn as cloth.
 
 ## Camp pots
 
@@ -2131,11 +2135,11 @@ Not seen in the game: it has been tested and measured, not looked at in headless
 Not built:
 - the hero meeting the tripod (its body does not meet static bodies), or being stopped by the pot;
 - the others seeing it: a swing or a cut is not sent;
-- keeping a cut: one taken down comes back hung;
+- keeping a cut across sessions: met in a new session, it hangs (taken down and back, it is kept: "Kept as left");
 - the fire doing anything to it, or anything in the pot (stew, a cooking sound), or foes tending it;
 - an iron look: the chain is drawn as hemp rope, the pot as a barrel.
 
-shortcuts in the code: one taken down comes back hung; the others are not told.
+shortcuts in the code: the others are not told.
 
 ## Water
 
@@ -2447,7 +2451,8 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
     a camp (9.83 and 21.0 ms checked first on each try).
 - Cost: +54 µs a frame while a tent is awake, +89 µs once slit (the tent nearest the spawn camp, the hero 5 m from it,
   the same session with and without tents, warm medians of 6 runs each, both orders).
-- Limits: the others are not told of a slit; a tent taken down (beyond 128 m) comes back whole; its cloth meets no land
+- Limits: the others are not told of a slit; met in a new session, a tent is whole (taken down and back, it is kept:
+  "Kept as left"); its cloth meets no land
   between its held rows and no ridge pole (it is held over it); the hero walking under its ridge pole (1.68 m up) was
   not tried; no way in, and nothing inside.
 
@@ -2497,7 +2502,7 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
   without it, warm medians of 6 runs each, both orders.
 - Limits: the others are not told of a blow (their quintain stands still), nor of a cut rope; heavier moves turn it
   no faster. Not tried: an arrow's turn (1 rad/s), the hero walking into it (props under size 1 are pushed, not
-  climbed, so it should turn), and whether a cut rope stays cut once the quintain leaves play and comes back.
+  climbed, so it should turn). A cut rope stays cut once the quintain leaves play and comes back ("Kept as left").
 
 ## Hanging cages
 
@@ -2589,8 +2594,8 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
   Measured on the tests' rockslide, the hero 1.2 m past its log's end, the same session with and without it, warm
   medians of 6 runs each, both orders. `slideOf` takes 4.88 ms on average and 22.1 ms at the worst of those 60 camps (their
   tents', quintains' and trebuchets' spots worked out first), once a camp: up to 80 spots, a dozen land heights each.
-- Limits: the others are not told it was let go (their stones stay held); not checked: whether one let go is set
-  again when its camp leaves play and comes back. One a camp; its stones do not break; nothing marks the log as the
+- Limits: the others are not told it was let go (their stones stay held). One let go is not set again when its camp
+  leaves play and comes back ("Kept as left"). One a camp; its stones do not break; nothing marks the log as the
   thing to strike.
 
 ## Cable ferries
@@ -2646,8 +2651,8 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
   warm medians of 6 runs each, both orders. As a moored raft's (+154 µs), most is the engine carrying five floating
   logs that never sleep on a river. A cell is looked over in 1.36 ms on average and 7.7 ms at worst of the 625 about the
   spawn (the faster of two calls; up to 22 ms on the first calls in a fresh process), once, when first met.
-- Limits: the others are not told it moved or that its cable was cut. Not checked: whether a cut ferry is set again
-  when its cell leaves play and comes back. A blade's stroke at the raft's upstream end could cut its rope (inferred
+- Limits: the others are not told it moved or that its cable was cut. A cut ferry is not tied again when its cell
+  leaves play and comes back ("Kept as left"). A blade's stroke at the raft's upstream end could cut its rope (inferred
   from the rope's height, not tested). One a cell; a foe aboard would ride it as on any moving object (not tested).
 
 ## Ice
@@ -3420,6 +3425,111 @@ pass 1093 of 1186: the physics tests look for what lies round the spawn of seed 
 tests in the 32 files that failed pass: the outfit's run needs the owner's run (`hero/rig.ts`), and a shield's surf
 test is the owner's, changed with their spawn.
 
+## Kept as left
+
+What leaves play comes back as it was left, for the rest of the session (backlog item 26). When a camp's ball, wagon,
+pot or trebuchet, or a torn banner or tent, is taken out of the engine, the engine's own saved state of each of its
+parts is kept by its name; when it comes back it is made as it was first made and each part is put back as kept.
+The saved state is Jolt's (`StateRecorder`), written through a recorder over bytes kept in JS (`Tape`, `world.ts`):
+
+- `PhysicsWorld.saveBody(h)` / `restoreBody(h, k)`: a body as the engine holds it (place, turn, speed and turning,
+  the force on it this step, its sleep timer, asleep or not; 129 bytes), its wheels' if it has the engine's wheels
+  (337 bytes a wagon's), and a dynamic one's pose the step before, which it is drawn from.
+- `saveJoint(j)` / `restoreJoint(j, k)`: what a joint last pushed with, its motor's state (not how hard the motor may
+  push: set that again first; 41 bytes a hinge).
+- `saveBall(b)` / `restoreBall(b, k)`: every point's place and speed (1185 bytes for 42 points), where it was made,
+  its steps held still, its points the step before.
+- `saveCloth(c)` / `restoreCloth(c, k)`: which faces hold, its points at its last two steps, what hangs and what fell
+  (their parts made again from the faces that hold, in the order they were, each then put as it was).
+- A record holds the origin it was saved under: put back after the origin has moved, it is moved by as much (the
+  first three numbers of a body's bytes, its place).
+
+What the game keeps (each module's `kept`, by name, emptied with the session):
+
+- a camp's ball: where it lies or flies when the land's window leaves it, back when the window holds that place and
+  the hero is within 64 m of it (not of its fire);
+- a camp's wagon: where it was hauled or let go, braked as it was, its wheels as they were;
+- a camp's pot: swinging, still, or cut down where it fell (its hook not made again once cut);
+- a trebuchet: loaded or thrown, tied or untied, winding back or not, its arm where it was and swinging on;
+- a banner or a tent once torn: torn as it was, what hangs and what fell where they were (a whole one comes back as
+  made).
+
+What the props already kept, checked now: a cut rope bridge stays cut, a quintain's cut rope stays cut, a rockslide
+let go is not set again, a cut cable ferry is not tied again (their objects are made once a session and their ropes
+tied then; an object coming back into play is made again where it lay and settles there again).
+
+Measured, `tests/physicsKept.test.ts` (6, the engine alone): a box in flight made anew of its shape 0 off as kept,
+drawn as it was, 40 steps on 0 off the first; asleep put back asleep, awake awake; across a move of the origin by
+(512, 30, −256) m 0 off; a ball in flight drawn as it was and 30 steps on 0 off, at rest 0 off where it lay; a
+torn banner (48 of 64 faces) the same faces, drawn as it was, 30 steps on 0 off; a swinging arm and its hinge 60 steps
+on 0 off. In a session (the camp tests), each left till it was taken out and come back:
+
+- the spawn camp's ball, knocked 1.58 m from its place: 0.000 mm from where it lay (it came back by its fire before);
+- its wagon, hauled 5.83 m and let go: 0.000 mm and 0 rad from where it stood (it came back where it was made before);
+- its pot, cut down 0.20 m from the fire: 0.000 mm from where it lay, its chain still cut (hung again before);
+- its trebuchet, thrown and its arm swinging at 1.42 rad/s when left: 0.0000 mm and 0 deg off one that stayed, 5
+  frames on each (cocked and loaded again before, 80.9 deg off);
+- its banner, cut across (56 of 64 faces left): 56, every point 0.000 mm from where it was; a tent slit (211 of 224
+  faces left): 211;
+- the rope bridge at (1552, −3183), cut at plank 10 of 21, out of play 2 frames after the hero left: the planks
+  either side 2.98 and 3.19 m under where they were made, at most 0.009 m from where they hung;
+- a quintain's sack, its rope cut: 0.0 mm from where it lay; a rockslide let go: its stones 16.3 to 31.6 m nearer
+  the camp still, at most 0.105 m from where they lay; a cable ferry cut: 11.61 m downstream when left, 16.88 m
+  5 s after the hero came back.
+
+Found on the way and mended: what was cut off a banner, still falling when the land's window left it, fell through
+the land (46.4 m under it 2 s after the hero went 60 m off): now it sleeps where it is while
+the window does not hold all of it, and wakes when it does (`PhysicsWorld.holdLoose`, each frame): it slept 0.313 m
+over the land, and lay 0.031 m over it 4 s after the hero came back. And a banner's hanging part is put awake or
+asleep each frame as it should be, not only when that changes: its pole and bar, awake for the two frames before they
+left the engine, woke it, and it swung on while `Banners` had it asleep. Keeping banners in play: 1.2 µs a frame, as
+before.
+
+In the game (solo, headless Chrome, the dev server, the spawn camp of seed 193): its ball kicked lay 0.61 m from its
+place, its banner cut across kept 56 of 64 faces; the hero 60 m off for 3 s (what was cut off had come down before the
+window left it: put to sleep 0.031 m over the land), then 400 m off (both taken out and kept 0.2 s later), then back:
+the ball 0.0 mm from where it lay, the banner 56 faces, torn, what fell 0.031 m over the land (the land read from the
+window's own heights, which rays down at 8 spots met within 0.3 mm); no page errors. Not tried in the game: the
+wagon, pot, trebuchet, tent and the props.
+
+Cost (`bench/physicsKept.ts`, the median of 9 runs of 200, twice): a crate saved in 2.0 and 2.0 µs and put back in
+3.7 and 3.6; a wagon and its wheels 12.7 and 12.9, 14.3 and 14.5; a hinge 1.5 and 1.5 each way; a soft ball 17.0 and
+17.5, 18.6 and 19.1; a torn banner 20.1 and 22.2, 84.1 and 80.3 (its parts made again from the faces that hold). Each
+is paid once, as the object leaves play or comes back, not each frame; the making is not counted.
+
+Rulings:
+
+- Jolt's own saved state, not a copy of place and speed made here: it holds what a copy would miss (a ball's and a
+  banner's every point, the force on a body this step, its sleep timer, a joint's last push, a wheel's spin), and it
+  puts a body back exactly — cost: a record is this build's bytes, so it lives only for the session (never stored or
+  sent), and moving it with the origin leans on a body's place being its first three numbers (measured on
+  jolt-physics 1.1.1; the origin test fails if that changes).
+- Made as at first, then put as kept: a joint's frames are where its bodies are as it is made, so a kept object's
+  joints are made with its parts where they were made, and its parts are put back after. A trebuchet's hinge is made
+  again at each throw and load, where the arm is then: its arm is made where it was at its hinge's last making (made
+  cocked, it came back 2 mm off one that stayed); a hinge joined after its arm was put back mid-swing went 9.5 mm off
+  in 60 steps — cost: a kind whose joints are made again in play must keep where its parts were then.
+- Kept by name for the session; a new session makes all as new, as it does crates — cost: a reload or a new seed
+  forgets every cut, tear and shot.
+- A banner is kept only once torn: a whole one comes back as made (a kept banner is 3.6 kB: its points twice and
+  its parts' bytes, measured on one cut across) — cost: a whole banner comes back hanging still where one was left
+  swaying (beyond 48 m it sleeps anyway).
+- Rewinding is not built on it: a rewind plays an object's path back (as built), and a saved state is one moment of
+  that path, not the path — cost: none known.
+- Not sent: what the others get of an object is still its 18 numbers (`ROCK_MSG.state`); a late joiner meets every
+  object as made. Left to backlog item 12 (sync), which may send these records (they carry their origin) — cost: until
+  then another player sees the banners whole and the trebuchets loaded.
+- No whole-world save: nothing in the game could use one (each player's world is their own window of the land, and
+  what the game keeps of objects, their names, ropes and records, is not in it). A whole-world save and restore ran
+  30 steps on 0 off (measured while designing, a throwaway) — cost: none known.
+- What was cut off a banner is put to sleep, not held up, where the window leaves it — cost: one put to sleep in the
+  air waits there till the window holds it again, then falls.
+
+Not built: these records told to the others or to a player who joins later (item 12); rocks and props kept by the
+engine's state (they come back at their pose, asleep, and settle again: up to 0.105 m, the rockslide's stones); a
+crate's or barrel's speed kept (one taken out moving waits, then moves on as it was: "Known limits"); anything kept
+across sessions.
+
 ## Names
 
 What the game and the other players share of an object is its name (tier, ix, iz). A feature built one to a cell (a
@@ -3460,6 +3570,8 @@ Tested in `tests/physics.test.ts`, used by nothing yet.
 - Moving bodies keep `LinearCast` and the enhanced internal-edge removal that `world.ts` sets: without the first a
   fast ball passes through the land, without the second a rolling one is thrown sideways by the land's triangles.
 - A body taken out of the engine must wake what rested on it (`wakeBox`).
+- One that leaves play and comes back keeps how it was left: save its parts (`saveBody`, `saveJoint`, `saveBall`,
+  `saveCloth`) as it goes, make it as it was made and put them back as it comes ("Kept as left").
 - Nothing outside `world.ts` imports `jolt-physics`.
 
 ## Known limits

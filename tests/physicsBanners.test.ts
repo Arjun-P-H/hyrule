@@ -250,6 +250,51 @@ describe('banners in the wind and under the blade', () => {
     ses.dispose();
   });
 
+  test('what was cut off it, still falling when the land the session holds leaves it, sleeps where it is: it does not fall through the land', async () => {
+    const { ses, run } = await camped();
+    await run(240);
+    const hx = mx + 1.5 * nx, hz = mz + 1.5 * nz, hy = E(hx, hz) + PLAYER.groundBias, fx = -nx, fz = -nz;
+    expect(ses.cut(hx + fx * 0.5, hy + 0.3, hz + fz * 0.5, hx + fx * 2.25, hy + 0.3, hz + fz * 2.25)).toBe(true);
+    await run(10);
+    // (the hero 60 m off at once: the land's window goes with them)
+    const go = async (n: number, x: number) => { for (let i = 0; i < n; i++) { ses.frame(DT, x, E(x, camp.z), camp.z); await Promise.resolve(); } };
+    const lowest = () => { const p = pointsOf().pts; let m = Infinity; for (let i = 0; i < p.length; i += 3) m = Math.min(m, p[i + 1] - E(p[i], p[i + 2])); return m; };
+    await go(120, camp.x + 60);
+    const away = lowest();
+    await go(240, camp.x);
+    const back = lowest();
+    console.log(`its lowest point 2 s after the hero left ${away.toFixed(3)} m over the land, 4 s after they came back ${back.toFixed(3)} m`);
+    expect(away).toBeGreaterThan(-0.05);
+    expect(back).toBeGreaterThan(-0.05);
+    ses.dispose();
+  });
+
+  test('kept as left (docs/PHYSICS.md, "Kept as left"): cut across, then left till it is taken down, it hangs torn as it was left when the hero comes back', async () => {
+    const { ses, run } = await camped();
+    await run(240);
+    const hx = mx + 1.5 * nx, hz = mz + 1.5 * nz, hy = E(hx, hz) + PLAYER.groundBias, fx = -nx, fz = -nz;
+    expect(ses.cut(hx + fx * 0.5, hy + 0.3, hz + fz * 0.5, hx + fx * 2.25, hy + 0.3, hz + fz * 2.25)).toBe(true);
+    await run(180);
+    // (the hero 60 m off: put asleep, it hangs still, as does what fell; then 1000 m off, where it is taken down, and back)
+    const go = async (n: number, x: number) => { for (let i = 0; i < n; i++) { ses.frame(DT, x, E(x, camp.z), camp.z); await Promise.resolve(); } };
+    await go(120, camp.x + 60);
+    const left = pointsOf(), P = left.pts.slice(), F = [...left.faces];
+    expect(F.length).toBeLessThan(192);
+    await go(5, camp.x + 1000);
+    expect(clothDrawn.length).toBe(0);
+    await go(5, camp.x + 60);
+    const back = pointsOf();
+    let off = 0;
+    for (let i = 0; i < P.length; i++) off = Math.max(off, Math.abs(back.pts[i] - P[i]));
+    console.log(`left with ${F.length / 3} of 64 faces; back, ${back.faces.length / 3}, its points ${(off * 1000).toFixed(3)} mm from where they were`);
+    expect([...back.faces]).toEqual(F);
+    expect(off).toBeLessThan(1e-6);
+    // (and near again, it wakes torn: what hangs blows in the wind)
+    await go(120, camp.x);
+    expect([...pointsOf().faces]).toEqual(F);
+    ses.dispose();
+  });
+
   test('an arrow through it tears a hole; one beside it, or through it beyond the land the session holds, tears nothing', async () => {
     // (through its middle point, or du m along its way from there: from its downwind side, falling a little)
     const shot = (ses: PhysicsSession, du: number) => {

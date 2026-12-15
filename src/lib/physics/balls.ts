@@ -9,7 +9,7 @@ import { hash01 } from '../noise';
 import { clothDrawn } from '../rocks/field';
 import { elevation, waterLevel } from '../terrainMath';
 import { standardOf } from './props';
-import type { PhysicsWorld } from './world';
+import type { KeptBall, PhysicsWorld } from './world';
 
 /**
  * A camp's ball: `far` m from its fire (on the far side from its standard's pole, or a hashed way if it has none),
@@ -20,6 +20,8 @@ import type { PhysicsWorld } from './world';
 export const CAMP_BALL = { far: 2.2, r: 0.3, mass: 0.45, pressure: 60, roll: 0.3, in: 64, step: 8 } as const;
 type BallSite = { key: string; x: number; z: number };
 type Out = { site: BallSite; b: number; drawn: (typeof clothDrawn)[number] };
+/** A ball taken in, kept by its camp's name (docs/PHYSICS.md, "Kept as left"): the engine's state, and where it lay (x, z). */
+type Kept = { site: BallSite; k: KeptBall; x: number; z: number };
 const CAMPS: Camp[] = [];
 
 /** Camp c's ball, or null where the land there is wet. */
@@ -34,14 +36,15 @@ export function ballSite(c: Camp, seed: number): BallSite | null {
 /** The camps' balls in play about the hero, in one physics world. */
 export class Balls {
   private out = new Map<string, Out>();
+  private kept = new Map<string, Kept>();
   private sites: BallSite[] = [];
   private looked = [NaN, NaN];
   constructor(private world: PhysicsWorld, private seed: number) {}
 
   /**
    * Once a frame, the hero at (x, z): puts out each ball within CAMP_BALL.in not yet out whose place the land's window
-   * holds (just over the land there), takes in each the window left.
-   * shortcut: a ball taken in comes back by its fire, wherever it was knocked; keep where it lay by name if that shows.
+   * holds (just over the land there), takes in each the window left. One taken in is kept by name: it comes back where
+   * it lay, as it lay (moving on if it was), when the hero is as near there (docs/PHYSICS.md, "Kept as left").
    */
   near(x: number, z: number): void {
     const B = CAMP_BALL, w = this.world, L = this.looked;
@@ -52,13 +55,27 @@ export class Balls {
     }
     for (const [key, o] of this.out) {
       w.readBall(o.b, o.drawn.pts);
-      if (!w.windowHolds(o.drawn.pts[0], o.drawn.pts[2])) { w.removeBall(o.b); this.out.delete(key); }
+      const px = o.drawn.pts[0], pz = o.drawn.pts[2];
+      if (w.windowHolds(px, pz)) continue;
+      this.kept.set(key, { site: o.site, k: w.saveBall(o.b), x: px, z: pz });
+      w.removeBall(o.b); this.out.delete(key);
+    }
+    for (const [key, k] of this.kept) {
+      if (Math.hypot(k.x - x, k.z - z) > B.in || !w.windowHolds(k.x, k.z)) continue;
+      const b = w.addBall(B.r, k.k.a[0], k.k.a[1], k.k.a[2], B.mass, B.pressure, B.roll);
+      w.restoreBall(b, k.k);
+      this.put(k.site, b);
+      this.kept.delete(key);
     }
     for (const s of this.sites) {
-      if (this.out.has(s.key) || Math.hypot(s.x - x, s.z - z) > B.in || !w.windowHolds(s.x, s.z)) continue;
-      const b = w.addBall(B.r, s.x, elevation(s.x, s.z, this.seed, 0) + B.r + 0.05, s.z, B.mass, B.pressure, B.roll);
-      this.out.set(s.key, { site: s, b, drawn: { pts: new Float64Array(w.ballPoints(b) * 3), faces: w.ballFaces(b), nx: w.ballPoints(b) } });
+      if (this.out.has(s.key) || this.kept.has(s.key) || Math.hypot(s.x - x, s.z - z) > B.in || !w.windowHolds(s.x, s.z)) continue;
+      this.put(s, w.addBall(B.r, s.x, elevation(s.x, s.z, this.seed, 0) + B.r + 0.05, s.z, B.mass, B.pressure, B.roll));
     }
+  }
+
+  private put(site: BallSite, b: number): void {
+    const w = this.world;
+    this.out.set(site.key, { site, b, drawn: { pts: new Float64Array(w.ballPoints(b) * 3), faces: w.ballFaces(b), nx: w.ballPoints(b) } });
   }
 
   /**
@@ -76,5 +93,6 @@ export class Balls {
   dispose(): void {
     for (const o of this.out.values()) this.world.removeBall(o.b);
     this.out.clear();
+    this.kept.clear();
   }
 }

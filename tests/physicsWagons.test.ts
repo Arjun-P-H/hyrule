@@ -174,3 +174,25 @@ test('once the land under it is out of play it leaves the world, and stands agai
   expect(engine(ses.world)).toBe(none);
   ses.dispose();
 });
+
+test('kept as left (docs/PHYSICS.md, "Kept as left"): hauled off and let go, then left till the land under it is out of play, it stands where it was left when the hero comes back', async () => {
+  const { ses, h } = await scene();
+  expect(ses.haul(h)).toBe(true);
+  await walk(ses, h, 180, FX * 2, FZ * 2);
+  expect(ses.haul(h)).toBe(true);
+  await walk(ses, h, 120);
+  const left = bed()!;
+  h.x += 1000;
+  await walk(ses, h, 30);
+  expect(bed()).toBeNull();
+  h.x -= 1000;
+  await walk(ses, h, 30);
+  const back = bed()!;
+  expect(back).not.toBeNull();
+  const off = Math.hypot(back.x - left.x, back.y - left.y, back.z - left.z), turned = Math.abs(wrap(heading(back) - heading(left)));
+  console.log(`left ${along(left).toFixed(2)} m along from its place; back, ${(off * 1000).toFixed(3)} mm and ${turned.toExponential(1)} rad from where it was left`);
+  expect(along(left)).toBeGreaterThan(4);
+  expect(off).toBeLessThan(0.001);
+  expect(turned).toBeLessThan(0.001);
+  ses.dispose();
+}, 30000);
