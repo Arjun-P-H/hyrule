@@ -135,7 +135,7 @@ const isHoistDeck = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= HO
 const isWheel = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= WHEEL.from && b.ix < WHEEL.to;
 const isMill = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= MILL.from && b.ix < MILL.to;
 const isPlank = (b: RockBody): boolean => b.tier === PROP_TIER && b.ix >= ROPE.from && b.ix < ROPE.to;
-const B = new Float64Array(13), POSE = new Float64Array(13), W = new Float64Array(13);
+const B = new Float64Array(13), POSE = new Float64Array(13), W = new Float64Array(13), LEANT = new Float64Array(1);
 /**
  * An armed object at rest sticks to the crates and barrels within `gap` m of its shape (the engine's own reach for a
  * contact, its speculative contact distance), at most `most`, the nearest first. Another player's word that two are stuck
@@ -149,18 +149,18 @@ const CUT = { rad: 0.4 };
  * What the others are told past an object's own state (ROCK_MSG.state's st after 0 to 9; docs/PHYSICS.md, "Others see
  * it"): a stroke that cut or tore what stays so (`stroke`) or only struck or broke (`struck`), a tree felled (`felled`),
  * a thing a lever sets (`set`, which one LEVER says), an impact this game's object made (`impact`), a haul rope in hand
- * (`haul`), a camp's wagon's state (`wagon`). A stroke told is at most `reach` m long (a blade's is 1.75 m, an arrow's
+ * (`haul`), a camp's wagon's state (`wagon`), a camp's ball's (`ball`), a crate broken (`broke`). A stroke told is at most `reach` m long (a blade's is 1.75 m, an arrow's
  * step under 1); at most `most` things set are kept to (the oldest go); another player's haul rope is drawn till `rope`
  * s after its last word (it is told twenty times a second), at most `ropes` at once, its hauler's end on the body of
  * whoever else stands within `snap` m of where they are told it is (the body as drawn here). A game asks the relay for
- * what the others changed that lasts (`ask`, never taken by a game: past `last`) when it first sends, and when it sends
+ * what the others changed that lasts (`ask`, never taken by a game) when it first sends, and when it sends
  * again after `gap` ms without; a lasting change told that finds nothing here is owed (at most `owed`, the oldest go)
  * and tried again every `retry` s: a stroke only within `near` m of the hero (a banner hangs within 96), at most `tries`
  * strokes a time (each played again costs 0.5 to 1.3 µs, measured: bench/physicsSyncCost.ts).
  */
-const SAY = { stroke: 10, felled: 11, set: 12, struck: 13, impact: 14, haul: 15, wagon: 16, last: 16, ask: 17, reach: 20, most: 256, rope: 0.5, ropes: 8, snap: 1, owed: 256, retry: 0.5, near: 100, tries: 16, gap: 1000 } as const;
-/** The things SAY.set names (each by its key's two numbers, or its part's (ix, iz)), and what its 1 is: down, open, in, up, wound back, let go. */
-const LEVER = { bridge: 1, sluice: 2, clutch: 3, hoist: 4, trebuchet: 5, slide: 6 } as const;
+const SAY = { stroke: 10, felled: 11, set: 12, struck: 13, impact: 14, haul: 15, wagon: 16, ask: 17, ball: 18, broke: 19, last: 19, reach: 20, most: 256, rope: 0.5, ropes: 8, snap: 1, owed: 256, retry: 0.5, near: 100, tries: 16, gap: 1000 } as const;
+/** The things SAY.set names (each by its key's two numbers, or its part's (ix, iz)), and what its 1 is: down, open, in, up, wound back, let go, on. */
+const LEVER = { bridge: 1, sluice: 2, clutch: 3, hoist: 4, trebuchet: 5, slide: 6, brake: 7 } as const;
 /** A key "a,b" (a lever's thing's) as its two numbers. */
 function pair(key: string): [number, number] {
   const i = key.indexOf(',');
@@ -263,6 +263,9 @@ export class PhysicsSession {
   readonly splinters: Splinters;
   /** Crates to break at the game's next stepRock of each (doom). */
   private readonly doomed = new Set<RockBody>();
+  /** Of those, the crates a stroke breaks (each game plays a stroke itself), and those another player's game said broke (SAY.broke). */
+  private readonly byStroke = new Set<RockBody>();
+  private readonly heardBroke = new Set<RockBody>();
   /** The crates alight, each with the s it has been. */
   private readonly burning = new Map<RockBody, number>();
   /** The most speed, level speed and downward speed each breakable crate had lately (see BREAK). */
@@ -358,6 +361,7 @@ export class PhysicsSession {
   /** When the haul rope in hand was last told (outgoing's clock, ms). */
   private ropeSentAt = -Infinity;
   private wagonOut: number[][] = [];
+  private ballOut: number[][] = [];
   /** What each lever's thing is to be (`what:a,b`: LEVER, its name), as set here or told by the others: kept to each frame (keepTold). */
   private told = new Map<string, { what: number; a: number; b: number; v: number; key: string }>();
   /** The wheels whose lift's clutch is in: their motors turn them, not the river. */
@@ -377,6 +381,8 @@ export class PhysicsSession {
   get pushing(): boolean { return this.clock - this.heroPush.at < 0.25; }
   /** The loose object the hero stands on this frame (its handle), and where their feet are. */
   private weighed: number | undefined = undefined;
+  /** The rocking stones other walkers stand on, as the hero is weighed: each stone's body, and where (x, y, z). */
+  private leaning: number[] = [];
   /**
    * The hero on a springy thing: their weight (`g`, a 70 kg body that meets nothing) joined (`j`; −1 once a step let it
    * go) at their feet on it (`b`, its body `hb`); `vy` the weight's speed up after the last step.
@@ -408,6 +414,8 @@ export class PhysicsSession {
     for (const l of this.limps) if (l.body.live) l.body.tense(PHYS.dt);
     // (the hero standing on it, where they stand: it sinks lower and tips toward them; landing on it, a blow there)
     if (this.weighed !== undefined) { this.world.addForceAt(this.weighed, 0, -HERO_MASS * PLAYER.gravity - this.landing, 0, this.wx, this.wy, this.wz, this.weighWake); this.landing = 0; }
+    const l = this.leaning;
+    for (let k = 0; k < l.length; k += 4) this.world.addForceAt(l[k], 0, -HERO_MASS * PLAYER.gravity, 0, l[k + 1], l[k + 2], l[k + 3]);
     // (on a springy thing: pulled down faster than it falls, their weight leaves it, thrown up as it was moving)
     const sp = this.footing;
     if (sp && sp.j >= 0) {
@@ -678,7 +686,8 @@ export class PhysicsSession {
     if (hero && !this.limping) this.stand(hero, floor && hero.y - m!.top <= PUSH.onTop ? floor : null);
     this.riders.length = 0;
     if (foes) for (const f of foes) {
-      // (another player's body, placed by its own game and never walked here, has no record: it is not carried)
+      // (another player's body, placed by its own game, is walked here only as it is made (createHeroState): its record's
+      // floor, cleared below, is never set again, so it is not carried)
       const fm = rockMeet(f), fw = fm ? fm.wall : null, on = fm?.floor && f.y - fm.top <= PUSH.onTop ? fm.floor : null;
       if (fm) { fm.wall = null; fm.floor = null; }
       let p = this.foePush.get(f);
@@ -689,6 +698,17 @@ export class PhysicsSession {
       if (on) this.riders.push([f, on]);
     }
     for (const [f, p] of this.foePush) if (p.seen !== this.clock) this.foePush.delete(f);
+    // (each walker on a rocking stone here, another player or a foe, bears on it as the hero does, where they stand: the
+    // stone under them, found down from their middle (another player's game places them, so nothing here walks them onto
+    // it); kept awake under them, as under the hero)
+    // shortcut: their weight only, the hero's, no blow as they land on it; send their landing if a jump onto a stone should rock it
+    const l = this.leaning;
+    l.length = 0;
+    if (foes) for (const f of foes) {
+      if (!this.rocks.rockerNear(f.x, f.z, 0.5)) continue;
+      const h = w.bodyDown(f.x, f.y + 0.5, f.z, 0.5 + PUSH.onTop, LEANT);
+      if (h >= 0 && this.rocks.rocker(h)) l.push(h, f.x, LEANT[0], f.z);
+    }
     for (const [k, a] of this.actors) if (a.seen !== this.clock) { w.remove(a.h); this.actors.delete(k); }
     // (only where the engine has land: beyond it no object has a body to meet)
     if (horses) for (const H of horses) if (w.windowHolds(H.x, H.z)) this.steed(H);
@@ -701,9 +721,11 @@ export class PhysicsSession {
     if (this.weighed !== undefined) {
       const came = floor !== this.stoodOn, kept = floor!.afloat || isPlank(floor!) || isHoistDeck(floor!);
       if (came && this.heroVy < -LAND) this.landing = -HERO_MASS * this.heroVy / PHYS.dt;
-      // (a floater, a plank or a lift's deck is kept awake under them; anything else is woken as they come onto it or
-      // move WAKE m on it, and may sleep under their weight: a crate on the land is held still by it)
-      this.weighWake = kept || came || Math.hypot(hero!.x - this.wakeX, hero!.z - this.wakeZ) > WAKE;
+      // (a floater, a plank, a lift's deck or a rocking stone is kept awake under them; anything else is woken as they
+      // come onto it or move WAKE m on it, and may sleep under their weight: a crate on the land is held still by it. A
+      // rocking stone tips from rest slower than it may sleep at (ROCKER.calm): woken only so, it slept at 0.16°, where
+      // it tips 1.3° and more, as frames as long as the game's woke it)
+      this.weighWake = kept || came || this.rocks.isRocker(floor!) || Math.hypot(hero!.x - this.wakeX, hero!.z - this.wakeZ) > WAKE;
       if (this.weighWake) { this.wakeX = hero!.x; this.wakeZ = hero!.z; }
       if (kept) floor!.still = 0;
       this.wx = hero!.x; this.wy = m!.top; this.wz = hero!.z;
@@ -936,8 +958,9 @@ export class PhysicsSession {
     const px = b.x, pz = b.z;
     this.passed = null;
     this.broke = null;
-    // (marked to break: by a blade, an arrow, a body it struck, fire)
-    if (this.doomed.delete(b) && this.breakable(b)) { this.shatter(b); return 'ground'; }
+    // (marked to break: by a blade, an arrow, a body it struck, fire; or broken in another player's game, as they told)
+    const heard = this.heardBroke.delete(b);
+    if (this.doomed.delete(b) && (heard || this.breakable(b))) { this.shatter(b, !heard); return 'ground'; }
     // (its velocity is not what this session left it with: the game turned it, off a foe say; that is no blow)
     const p0 = this.peak.get(b);
     if (p0 && (b.vx !== p0[3] || b.vy !== p0[4] || b.vz !== p0[5])) this.peak.delete(b);
@@ -981,8 +1004,12 @@ export class PhysicsSession {
     return what;
   };
 
-  // b is out of the game: what the session held of it ends, and the other players are told it is gone (as one that sank).
-  private shatter(b: RockBody): void {
+  /**
+   * b is out of the game: what the session held of it ends. `tell` (it broke here, not as another player's game told):
+   * the others are told it is gone (as one that sank), and where and how it broke, so that each breaks its own there
+   * (SAY.broke); not when a stroke broke it, which each of them plays itself.
+   */
+  private shatter(b: RockBody, tell = true): void {
     this.weigh(b);
     if (this.forces.now === b) this.forces.drop();
     this.rewinds.forget(b);
@@ -991,7 +1018,9 @@ export class PhysicsSession {
     this.rocks.release(b);
     if (b.ix < CONJURE.from) this.props.sunk(b);
     dropRock(b);
-    this.owned.add(b);
+    if (tell) this.owned.add(b);
+    if (tell && !this.byStroke.has(b) && b.key === b.key) this.notes.push([ROCK_MSG.state, b.tier, b.ix, b.iz, SAY.broke, b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, b.vx, b.vy, b.vz, b.burn, 0, b.rnd]);
+    this.byStroke.delete(b);
     this.broke = b;
     this.doomed.delete(b);
     this.burning.delete(b);
@@ -1018,7 +1047,7 @@ export class PhysicsSession {
   /** The crates a stroke from (x0, y0, z0) to (x1, y1, z1) meets (within r m of their boxes) are to break. True if one is. */
   private smash(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, r: number): boolean {
     let hit = false;
-    for (const b of freeRocks()) if (!this.doomed.has(b) && b.state !== 'carried' && this.breakable(b) && meetsBox(b, x0, y0, z0, x1, y1, z1, r)) { this.doom(b); hit = true; }
+    for (const b of freeRocks()) if (!this.doomed.has(b) && b.state !== 'carried' && this.breakable(b) && meetsBox(b, x0, y0, z0, x1, y1, z1, r)) { this.doom(b); this.byStroke.add(b); hit = true; }
     return hit;
   }
 
@@ -1210,8 +1239,6 @@ export class PhysicsSession {
     for (const o of freeRocks()) if (o.tier === PROP_TIER && !parts.includes(o) && Math.hypot(o.x - cx, o.z - cz) < CART.clear && Math.abs(o.y - base) < 3) return false;
     this.letHaul();
     this.myCart = parts;
-    // (on land it would roll off, its hand brake on: else it runs off before the hero reaches its board)
-    this.stuck.brake(parts[0], !wet && slope(cx, cz, this.seed) > CART.hold);
     const hy = Math.sin(hero.yaw / 2), hw = Math.cos(hero.yaw / 2);
     for (let i = 0; i < CART_PARTS.length; i++) {
       const b = this.myCart[i], p = CART_PARTS[i], [qx, qy, qz, qw] = p.q;
@@ -1235,6 +1262,8 @@ export class PhysicsSession {
       this.stuck.add(deck, b, wheel ? 'wheel' : 'fixed', wheel ? cartWheel(b.iz) : undefined);
       this.notes.push(note(b, wheel ? 6 : 4, deck));
     }
+    // (on land it would roll off, its hand brake on: else it runs off before the hero reaches its board)
+    this.brakeCart(!wet && slope(cx, cz, this.seed) > CART.hold);
     this.cartAt = this.clock;
     return true;
   }
@@ -1253,7 +1282,7 @@ export class PhysicsSession {
       // (on foot by its shafts, held where the hands are; from the saddle by a rope; taken, its hand brake is let off)
       const j = shafts ? this.world.joinHold(a.h, hb, a.x, a.y, a.z, SHAFT.aside) : this.world.joinRope(a.h, hb, a.x, a.y, a.z, board.x, board.y, board.z, len);
       this.hauled = { j, a: hero, hb, len, f: 0, d, wagon: -1, shafts };
-      this.stuck.brake(this.myCart[0], false);
+      if (this.braked) this.brakeCart(false);
       return true;
     }
     // (else a mine cart by its end nearer the hands, half way up: its model's 0.55 along)
@@ -1275,6 +1304,12 @@ export class PhysicsSession {
     return true;
   }
   get hauling(): boolean { return this.hauled !== null; }
+  /** This player's cart's hand brake on or off, and the others told (a lever's thing, by its deck's name). */
+  private brakeCart(on: boolean): void {
+    const deck = this.myCart[0];
+    this.stuck.brake(deck, on);
+    this.tell(LEVER.brake, deck.ix, deck.iz, on ? 1 : 0);
+  }
   /** This player's cart's hand brake is on (the action key by its board: pull). */
   get braked(): boolean { return !!this.myCart[0] && this.stuck.braked(this.myCart[0]); }
   /** The springy thing the hero stands on, their weight joined to it (docs/PHYSICS.md, "Springy things"); null if none. */
@@ -1435,10 +1470,9 @@ export class PhysicsSession {
     const tp = this.trebs.pull(hero);
     if (tp) { this.tellTreb(tp.key, tp.loose); return true; }
     // (this player's cart's hand brake, from beside its board, held or not)
-    // shortcut: the others are not told (their copy is the owner's puppet while it moves; at rest it lies as sent); send it if a peer's engine should hold it
     const deck = this.myCart[0], board = this.myCart[5];
     if (!deck || !board || Math.hypot(board.x - hero.x, board.z - hero.z) > HAUL.reach || Math.abs(board.y - hero.y) > 1.5) return false;
-    this.stuck.brake(deck, !this.stuck.braked(deck));
+    this.brakeCart(!this.braked);
     return true;
   }
 
@@ -1733,6 +1767,8 @@ export class PhysicsSession {
       else if (t.what === LEVER.trebuchet) this.trebs.set(`t${key}`, !on);
       // (a slide's wedge only once it is made here: made now, out of the land's window, it would lie there unheld)
       else if (t.what === LEVER.slide && on) { const w = this.props.met(t.a, t.b) ?? undefined; if (this.isWedge(w)) this.letSlide(w, false); }
+      // (a player's cart's deck, once its parts are heard: this game's own cart's too, so all that sets it tells)
+      else if (t.what === LEVER.brake) { const d = this.named(t.a, t.b, false); if (d && this.stuck.braked(d) !== on) this.stuck.brake(d, on); }
     }
   }
 
@@ -1889,6 +1925,7 @@ export class PhysicsSession {
     this.sentAt = now;
     const hw = this.hauled && this.hauled.wagon >= 0 ? this.hauled.wagon : -1;
     for (const s of this.wagons.states(this.wagonOut, this.clock, hw)) out.push([ROCK_MSG.state, 0, s[0], s[1], SAY.wagon, ...s.slice(2)]);
+    for (const s of this.balls.states(this.ballOut, this.clock)) out.push([ROCK_MSG.state, 0, s[0], s[1], SAY.ball, ...s.slice(2), 0, 0, 0, 0, 0]);
     for (const b of this.owned) {
       const moving = b.state === 'flying' || b.state === 'rolling', gone = !free.includes(b);
       if (moving && !gone && !this.puppets.has(b)) continue;
@@ -1906,10 +1943,11 @@ export class PhysicsSession {
   /**
    * Rock b is one of this game's moving that the others are sent (outgoing): it flies or rolls, and is not another
    * player's (a puppet), nor passive; a rock without a cell has no name the others know, and a water wheel none they
-   * need (each game turns its own, by the same river).
+   * need (each game turns its own, by the same river), nor a rocking stone (each game rocks its own: the other players
+   * bear on it here as they stand on it there).
    */
   private sends(b: RockBody | undefined): boolean {
-    return !!b && (b.state === 'flying' || b.state === 'rolling') && b.key === b.key && !this.puppets.has(b) && !this.rocks.passive(b) && !isWheel(b);
+    return !!b && (b.state === 'flying' || b.state === 'rolling') && b.key === b.key && !this.puppets.has(b) && !this.rocks.passive(b) && !isWheel(b) && !this.rocks.isRocker(b);
   }
 
   /**
@@ -2115,7 +2153,7 @@ export class PhysicsSession {
     if (d.length !== 18 || d[0] !== ROCK_MSG.state) return;
     for (let i = 1; i < 18; i++) if (!Number.isFinite(d[i])) return;
     const [, tier, ix, iz, st] = d;
-    if (!Number.isInteger(tier) || !Number.isInteger(ix) || !Number.isInteger(iz) || !Number.isInteger(st) || st < 0 || st > SAY.last) return;
+    if (!Number.isInteger(tier) || !Number.isInteger(ix) || !Number.isInteger(iz) || !Number.isInteger(st) || st < 0 || st > SAY.last || st === SAY.ask) return;
     if (st === SAY.stroke || st === SAY.struck) {
       // a stroke that cut, tore, struck or broke there: d[5..10] its ends; the rest is 0
       if (tier || ix || iz) return;
@@ -2134,7 +2172,9 @@ export class PhysicsSession {
     if (st === SAY.set) {
       // a lever's thing set: (ix, iz) its name, d[5] which (LEVER), d[6] 0 or 1; the rest is 0
       const what = d[5], v = d[6];
-      if (tier || !Number.isInteger(what) || what < LEVER.bridge || what > LEVER.slide || (v !== 0 && v !== 1)) return;
+      if (tier || !Number.isInteger(what) || what < LEVER.bridge || what > LEVER.brake || (v !== 0 && v !== 1)) return;
+      // (a hand brake is a cart's deck's: a player's name, its part 1)
+      if (what === LEVER.brake && (ix < CONJURE.from || iz !== 1)) return;
       for (let i = 7; i < 18; i++) if (d[i] !== 0) return;
       this.hold(what, ix, iz, v);
       return;
@@ -2157,6 +2197,32 @@ export class PhysicsSession {
       if (o && o.len !== len && o.rope >= 0) { this.world.removeRope(o.rope); o.rope = -1; }
       if (o) { o.a = [d[5], d[6], d[7]]; o.t = [d[8], d[9], d[10]]; o.len = len; o.shafts = shafts === 1; o.at = this.clock; }
       else if (this.ropesHeard.size < SAY.ropes) this.ropesHeard.set(k, { ix, iz, a: [d[5], d[6], d[7]], t: [d[8], d[9], d[10]], len, shafts: shafts === 1, at: this.clock, rope: -1 });
+      return;
+    }
+    if (st === SAY.broke) {
+      // a crate broken in their game: (tier, ix, iz) its name, d[5..7] where, d[8..11] its turn, d[12..14] its velocity,
+      // d[15] how burnt (0 to 1), d[16] 1 if it broke long ago (as the relay keeps it: here it goes quietly), d[17] its
+      // turning hash (rnd: its boards turn as theirs did)
+      if (tier !== PROP_TIER || !(d[15] >= 0 && d[15] <= 1) || (d[16] !== 0 && d[16] !== 1) || !Number.isInteger(d[17]) || d[17] < 0 || d[17] >= 2 ** 32) return;
+      if (Math.abs(Math.hypot(d[8], d[9], d[10], d[11]) - 1) > 0.01 || Math.hypot(d[12], d[13], d[14]) > 100) return;
+      // (a camp's crate this game has not met is made gone, never put in play; another player's conjured one, if heard of)
+      const b = ix < CONJURE.from ? this.props.byName(ix, iz) : this.named(ix, iz, false);
+      if (!b || b.kind !== ROCK_PROP_KIND || b.size > BREAK.size || (ix >= CONJURE.from && iz !== 0) || b.state === 'carried') return;
+      if (d[16] === 1 || !freeRocks().includes(b)) { this.vanish(b); return; }
+      b.x = d[5]; b.y = d[6]; b.z = d[7]; b.qx = d[8]; b.qy = d[9]; b.qz = d[10]; b.qw = d[11];
+      b.vx = d[12]; b.vy = d[13]; b.vz = d[14]; b.burn = d[15]; b.rnd = d[17];
+      movedRock(b);
+      this.puppets.delete(b);
+      this.heardBroke.add(b);
+      this.doom(b);
+      return;
+    }
+    if (st === SAY.ball) {
+      // a camp's ball their game moves: (ix, iz) its camp's x and z rounded, d[5..7] its middle, d[8..10] its points'
+      // mean velocity, d[11] how far their player is from it, d[12] 1 at rest; the rest is 0
+      if (tier) return;
+      for (let i = 13; i < 18; i++) if (d[i] !== 0) return;
+      this.balls.follow(ix, iz, d.slice(5, 13), this.clock);
       return;
     }
     if (st === SAY.wagon) {
@@ -2204,12 +2270,13 @@ export class PhysicsSession {
     }
     if (Math.abs(Math.hypot(d[8], d[9], d[10], d[11]) - 1) > 0.01) return;
     const b = tier === PROP_TIER ? this.named(ix, iz, st !== 3) : rockOfCell(tier, ix, iz, this.seed);
-    if (!b) return;
+    // (one told broken breaks as told at its next step: that it is gone, sent after, is no more news)
+    if (!b || this.heardBroke.has(b)) return;
     // (just conjured: another player who was moving it where it lay has not heard yet, and would take it back there)
     if ((b === this.mine && this.clock - this.conjuredAt < 1) || (this.clock - this.cartAt < 1 && this.myCart.includes(b))) return;
     if (b.state === 'ground') takeRock(b);
     if (b.state === 'carried') return;
-    if (st === 3) { this.light.delete(b); this.puppets.delete(b); this.stuck.forget(b); if (tier === PROP_TIER && ix < CONJURE.from) this.props.sunk(b); this.rocks.release(b); dropRock(b); return; }
+    if (st === 3) { this.vanish(b); return; }
     // (the wake box goes where this game's body is, before it is moved to the sender's)
     if (st === 2) { this.light.delete(b); this.rocks.release(b); }
     // (rolling with no rise or fall in two messages running: it hangs, or lies on something; with a fall it has its weight)
@@ -2232,6 +2299,13 @@ export class PhysicsSession {
     b.struck = 0xffffffff;
     movedRock(b);
     this.puppets.set(b, this.clock);
+  }
+
+  /** b is gone for good, as another player's game says (it sank, or broke long ago): taken out quietly. */
+  private vanish(b: RockBody): void {
+    this.light.delete(b); this.puppets.delete(b); this.stuck.forget(b);
+    if (b.tier === PROP_TIER && b.ix < CONJURE.from) this.props.sunk(b);
+    this.rocks.release(b); dropRock(b);
   }
 
   dispose(): void {

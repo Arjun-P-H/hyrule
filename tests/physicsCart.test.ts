@@ -237,7 +237,7 @@ test('it is sent part by part and then its joints; a player who hears that has a
   // another player's game: the same cart under another name
   const { ses } = await scene();
   const n = freeRocks().length;
-  for (const d of heard) { const e = [...d]; e[2] += 1; if (e[4] >= 4) e[6] += 1; ses.receive(e); }
+  for (const d of heard) { const e = [...d]; e[2] += 1; if (e[4] === 4 || e[4] === 6) e[6] += 1; ses.receive(e); }
   expect(freeRocks().length).toBe(n + 6);
   for (const d of rest) ses.receive(d);
   await step(ses, 90);
@@ -286,7 +286,7 @@ test("another player's cart beyond this player's play goes where its owner's wor
     }
   };
   await away(60);
-  for (const d of heard) { const e = [...d]; e[2] += 1; if (e[4] >= 4) e[6] += 1; ses.receive(e); }
+  for (const d of heard) { const e = [...d]; e[2] += 1; if (e[4] === 4 || e[4] === 6) e[6] += 1; ses.receive(e); }
   for (const d of rest) ses.receive(d);
   await away(10);
   const theirs = freeRocks().filter((b) => b.tier === PROP_TIER && b.ix === rest[0][2]), deck = theirs.find((b) => b.iz === 1)!, wheels = theirs.filter((b) => b.iz >= 2 && b.iz <= 5);
@@ -723,6 +723,67 @@ test('made on a slope of 0.15 facing down it, its hand brake is on and it stays;
   expect(ran).toBeGreaterThan(10);
   expect(after).toBeLessThan(0.01);
   ses.dispose();
+}, 60000);
+
+test('its hand brake is told the others as a lever\'s thing by its deck\'s name, as it is made, let off, set and taken in hand; the other game\'s deck is held and let go as told', async () => {
+  const ses = await sloped();
+  const down = Math.atan2(SL.fx, SL.fz);
+  ses.outgoing(1e6);
+  expect(ses.cart(onSL(-2.4, down))).toBe(true);
+  const deck = ses.carted[0], board = ses.carted[5];
+  const heard = ses.outgoing(2e6).map((d) => [...d]);
+  const brakes = (ds: readonly (readonly number[])[]) => ds.filter((d) => d[4] === 12).map((d) => [...d]);
+  const said = (v: number) => [ROCK_MSG.state, 0, deck.ix, deck.iz, 12, 7, v, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  // (made on the slope its brake is on: told with the cart, after its parts)
+  expect(brakes(heard)).toEqual([said(1)]);
+  expect(heard.findIndex((d) => d[4] === 12)).toBeGreaterThan(heard.findIndex((d) => d[4] === 0));
+  const by = (d: number): Walker => { const x = board.x - SL.fx * d, z = board.z - SL.fz * d; return { x, y: E(x, z) + PLAYER.groundBias, z, vx: 0, vz: 0, yaw: down + Math.PI }; };
+  await stepOn(ses, deck, 60);
+  expect(ses.pull(by(0.9))).toBe(true);
+  const off = brakes(ses.outgoing(3e6));
+  expect(ses.pull(by(0.9))).toBe(true);
+  const on = brakes(ses.outgoing(4e6));
+  expect(off).toEqual([said(0)]);
+  expect(on).toEqual([said(1)]);
+  // (taken in hand by its shafts, it is let off)
+  const h = by(0.9);
+  walk(ses, h, board, 1);
+  expect(ses.haul(h)).toBe(true);
+  expect(brakes(ses.outgoing(5e6))).toEqual([said(0)]);
+  // (what sets it nothing told is not told again: nothing more of it)
+  walk(ses, h, board, 30);
+  expect(brakes(ses.outgoing(6e6))).toEqual([]);
+  ses.dispose();
+
+  // another player's game: the same cart under another name, told as above
+  const B = await sloped();
+  const theirs = (d: readonly number[]) => { const e = [...d]; e[2] += 1; if (e[4] === 4 || e[4] === 6) e[6] += 1; return e; };
+  for (const d of heard) B.receive(theirs(d));
+  const deckB = freeRocks().find((b) => b.tier === PROP_TIER && b.ix === deck.ix + 1 && b.iz === 1)!;
+  const braked = () => (B as unknown as { stuck: { braked(b: RockBody): boolean } }).stuck.braked(deckB);
+  // (its parts lapse from the told states to this game's own engine within 1 s; then 3 s held)
+  await stepOn(B, deckB, 90);
+  expect(braked()).toBe(true);
+  let x0 = deckB.x, z0 = deckB.z;
+  await stepOn(B, deckB, 180);
+  const held = Math.hypot(deckB.x - x0, deckB.z - z0);
+  B.receive(theirs(said(0)));
+  await stepOn(B, deckB, 1);
+  expect(braked()).toBe(false);
+  x0 = deckB.x; z0 = deckB.z;
+  await stepOn(B, deckB, 180);
+  const ran = Math.hypot(deckB.x - x0, deckB.z - z0);
+  B.receive(theirs(said(1)));
+  await stepOn(B, deckB, 1);
+  expect(braked()).toBe(true);
+  console.log(`the other game's cart, told its brake: held ${held.toFixed(4)} m in 3 s; told off, ${ran.toFixed(2)} m in 3 s`);
+  expect(held).toBeLessThan(0.01);
+  expect(ran).toBeGreaterThan(2);
+  // (a brake told of a name no cart has here, or a deck of no cart, changes nothing and is no fault)
+  B.receive([ROCK_MSG.state, 0, deck.ix + 7, 1, 12, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  await stepOn(B, deckB, 1);
+  expect(braked()).toBe(true);
+  B.dispose();
 }, 60000);
 
 test('held by its shafts down a slope of 0.15, it comes on at the walker\'s pace and stops when they stop, never nearer the hands', async () => {

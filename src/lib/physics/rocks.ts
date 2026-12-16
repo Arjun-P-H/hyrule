@@ -123,6 +123,15 @@ export class RockBodies {
   has(b: RockBody): boolean { return this.of.has(b); }
   /** Its engine body, if it has one. */
   handle(b: RockBody): number | undefined { return this.of.get(b); }
+  /** Whether engine body h is a rocking stone's. */
+  rocker(h: number): boolean { return this.at[h]?.kind === LOGAN; }
+  /** Whether a rocking stone with a body reaches within r m (level) of (x, z). */
+  rockerNear(x: number, z: number, r: number): boolean {
+    for (const b of this.stones) if (Math.hypot(b.x - x, b.z - z) < b.reach + r) return true;
+    return false;
+  }
+  /** Whether b is a rocking stone. */
+  isRocker(b: RockBody): boolean { return b.kind === LOGAN; }
   /** Its engine body, made now if it has none and the window holds it (as its next step would make it). */
   body(b: RockBody): number | undefined {
     if (!this.of.has(b) && this.holds(b)) this.make(b);
@@ -131,6 +140,7 @@ export class RockBodies {
   /** The rock an engine body is, if it is one. */
   rock(h: number): RockBody | undefined { return this.at[h]; }
   private at: (RockBody | undefined)[] = [];
+  private stones = new Set<RockBody>();
   /** Floaters that fell into water since the last clear: four numbers each (x, the water line, z, downward speed). */
   readonly splashes: number[] = [];
 
@@ -308,6 +318,7 @@ export class RockBodies {
     w.setVelocity(h, b.vx, b.vy, b.vz, b.wx, b.wy, b.wz);
     this.of.set(b, h);
     this.at[h] = b;
+    if (b.kind === LOGAN) this.stones.add(b);
     this.remember(h, b);
     this.wrote[h * KEPT + 6] = -1;
   }
@@ -342,6 +353,7 @@ export class RockBodies {
     this.of.delete(b);
     this.surf.delete(b);
     this.rocked.delete(b);
+    this.stones.delete(b);
     this.at[h] = undefined;
   }
 

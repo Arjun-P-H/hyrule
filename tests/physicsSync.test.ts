@@ -22,6 +22,7 @@ import { BANNER, bannerSites, type BannerSite } from '../src/lib/physics/banners
 import { FELL } from '../src/lib/physics/felling';
 import { TREB, trebuchetOf } from '../src/lib/physics/trebuchets';
 import { WAGON, wagonOf } from '../src/lib/physics/wagons';
+import { ballSite } from '../src/lib/physics/balls';
 import { pieces, turned } from '../src/lib/physics/joints';
 import { EARTH, MATTER, WOOD } from '../src/lib/physics/ground';
 
@@ -452,6 +453,227 @@ describe('a rope bridge', () => {
     // (its two halves hang from their banks: the planks by the cut far under where a whole bridge holds them)
     const y = ps.map((p) => p.y), sag = Math.max(...y) - Math.min(y[k - 1], y[k]);
     expect(sag).toBeGreaterThan(2);
+  }, 30000);
+});
+
+describe('a camp\'s ball', () => {
+  const NAME = [Math.round(camp.x), Math.round(camp.z)], site = ballSite(camp, SEED)!;
+  /** The ball drawn (a closed skin of 80 faces): its points' middle, or null. */
+  const ball = () => {
+    const d = clothDrawn.find((c) => c.faces.length === 240);
+    if (!d) return null;
+    let x = 0, y = 0, z = 0;
+    const n = d.pts.length / 3;
+    for (let i = 0; i < d.pts.length; i += 3) { x += d.pts[i]; y += d.pts[i + 1]; z += d.pts[i + 2]; }
+    return { x: x / n, y: y / n, z: z / n };
+  };
+  const on = (x: number, z: number, yaw = 0): Hero => ({ x, y: E(x, z) + PLAYER.groundBias, z, yaw, vx: 0, vz: 0 });
+  const told = (x: number, y: number, z: number, vx: number, vy: number, vz: number, dist: number, rest: number) => [30, 0, NAME[0], NAME[1], 18, x, y, z, vx, vy, vz, dist, rest, 0, 0, 0, 0, 0];
+
+  test('kicked, it is sent as it moves and once at rest; the other game, its player farther off, follows it a moment behind, comes to rest where it did, and sends nothing once it is told', async () => {
+    const A = await game(camp.x, camp.z, undefined, 0);
+    const heard: number[][] = [];
+    // (settling as it is made it is not sent)
+    await A.run(180, undefined, undefined, () => heard.push(...sent(A.ses, 18)));
+    expect(heard).toEqual([]);
+    const b0 = ball()!, l = Math.hypot(b0.x - camp.x, b0.z - camp.z), ux = (b0.x - camp.x) / l, uz = (b0.z - camp.z) / l;
+    // (from 2 m on the fire's side, walking out through it at 4 m/s for 1.5 s, then standing)
+    const h = on(b0.x - ux * 2, b0.z - uz * 2, Math.atan2(ux, uz));
+    const each: number[][][] = [], path: Hero[] = [], at: { x: number; y: number; z: number }[] = [];
+    for (let i = 0; i < 480; i++) {
+      const v = i < 90 ? 4 : 0;
+      h.x += ux * v * DT; h.z += uz * v * DT; h.vx = ux * v; h.vz = uz * v; h.y = E(h.x, h.z) + PLAYER.groundBias;
+      await A.run(1, h);
+      const s = sent(A.ses, 18);
+      each.push(s); heard.push(...s); path.push({ ...h }); at.push(ball()!);
+    }
+    const end = at.at(-1)!, last = heard.at(-1)!;
+    console.log(`kicked: ${heard.length} ball states sent, it came to rest ${Math.hypot(end.x - b0.x, end.z - b0.z).toFixed(2)} m on`);
+    expect(heard.length).toBeGreaterThan(10);
+    expect(heard.every((d) => d[1] === 0 && d[2] === NAME[0] && d[3] === NAME[1] && d.slice(13).every((v) => v === 0))).toBe(true);
+    expect(heard.slice(0, -1).every((d) => d[12] === 0)).toBe(true);
+    expect(last[12]).toBe(1);
+    expect(Math.hypot(last[5] - end.x, last[6] - end.y, last[7] - end.z)).toBeLessThan(0.02);
+    expect(sent(A.ses, 18)).toEqual([]);
+    // (each said how far the sender's player was from it)
+    const k = each.findIndex((s) => s.length > 0);
+    expect(Math.abs(each[k][0][11] - Math.hypot(path[k].x - each[k][0][5], path[k].z - each[k][0][7]))).toBeLessThan(0.01);
+
+    // another player's game, its player 20 m off on the fire's side: A's player there as a walker, each word 100 ms late
+    const B = await game(camp.x, camp.z, undefined, 180);
+    const far = on(b0.x - ux * 20, b0.z - uz * 20), LATE = 6, sentB: number[][] = [], sentAt: number[] = [];
+    let worst = 0;
+    for (let i = 0; i < 480 + LATE; i++) {
+      for (const d of each[i - LATE] ?? []) B.ses.receive(d);
+      await B.run(1, far, [path[Math.min(i, 479)]]);
+      for (const d of sent(B.ses, 18)) { sentB.push(d); sentAt.push(i); }
+      const b = ball()!, a = at[Math.max(0, i - LATE)];
+      if (i >= LATE) worst = Math.max(worst, Math.hypot(b.x - a.x, b.z - a.z));
+    }
+    await B.run(60, far);
+    const there = ball()!;
+    console.log(`the other game's ball, 100 ms behind: at most ${worst.toFixed(3)} m from where it was then; at rest ${Math.hypot(there.x - end.x, there.z - end.z).toFixed(3)} m from where it lies`);
+    expect(Math.hypot(there.x - end.x, there.z - end.z)).toBeLessThan(0.05);
+    expect(worst).toBeLessThan(0.3);
+    // (only its own copy of the kick, A's player a walker here, till A's first word reaches it: told with its player's
+    // distance, which A, nearer, takes no word of)
+    const heardAt = k + LATE;
+    console.log(`the other game sent ${sentB.length} states, all before A's first word reached it (${(heardAt / 60).toFixed(2)} s)`);
+    expect(sentAt.every((i) => i <= heardAt)).toBe(true);
+    expect(sentB.every((d) => d[11] > 15)).toBe(true);
+  }, 30000);
+
+  test('a game whose player is nearer than the sender\'s takes no word of it, and tells its own', async () => {
+    const A = await game(camp.x, camp.z, undefined, 180);
+    const b0 = ball()!, l = Math.hypot(b0.x - camp.x, b0.z - camp.z), ux = (b0.x - camp.x) / l, uz = (b0.z - camp.z) / l;
+    const h = on(b0.x - ux * 2, b0.z - uz * 2, Math.atan2(ux, uz));
+    for (let i = 0; i < 40; i++) { h.x += ux * 4 * DT; h.z += uz * 4 * DT; h.vx = ux * 4; h.vz = uz * 4; h.y = E(h.x, h.z) + PLAYER.groundBias; await A.run(1, h); }
+    sent(A.ses);
+    // (told by a game whose player is 30 m off that it is 5 m aside, still)
+    A.ses.receive(told(b0.x + uz * 5, b0.y, b0.z - ux * 5, 0, 0, 0, 30, 0));
+    await A.run(1, h);
+    const b1 = ball()!, s = sent(A.ses, 18);
+    expect(Math.hypot(b1.x - (b0.x + uz * 5), b1.z - (b0.z - ux * 5))).toBeGreaterThan(3);
+    expect(s.length).toBe(1);
+    expect(s[0][11]).toBeLessThan(30);
+  }, 30000);
+
+  test('told while not in play here, it is put there as it comes into play', async () => {
+    // (the flattest place 2.5 m from its own)
+    const g = (x: number, z: number) => Math.hypot(E(x + 0.5, z) - E(x - 0.5, z), E(x, z + 0.5) - E(x, z - 0.5));
+    let px = 0, pz = 0, best = Infinity;
+    for (let k = 0; k < 16; k++) { const x = site.x + 2.5 * Math.sin(k * Math.PI / 8), z = site.z + 2.5 * Math.cos(k * Math.PI / 8); if (g(x, z) < best) { best = g(x, z); px = x; pz = z; } }
+    const B = await game(camp.x + 1000, camp.z, undefined, 60);
+    expect(ball()).toBeNull();
+    B.ses.receive(told(px, E(px, pz) + 0.29, pz, 0, 0, 0, 2, 1));
+    await B.run(60);
+    await B.run(240, on(camp.x, camp.z));
+    const b = ball()!;
+    console.log(`told 2.5 m from its own place (the land there ${best.toFixed(2)} steep): it came into play ${Math.hypot(b.x - px, b.z - pz).toFixed(3)} m from where it was told`);
+    expect(Math.hypot(b.x - px, b.z - pz)).toBeLessThan(0.2);
+  }, 30000);
+
+  test('a message of a ball that is not one changes nothing', async () => {
+    const B = await game(camp.x, camp.z, undefined, 180);
+    const b0 = ball()!, ok = told(b0.x + 2, b0.y, b0.z, 0, 0, 0, 1, 0);
+    const bad = (i: number, v: number) => { const d = [...ok]; d[i] = v; return d; };
+    // (a name no camp's ball has; a tier; faster than 50 m/s; a distance under 0; at rest neither 0 nor 1; more than said)
+    for (const d of [bad(2, NAME[0] + 1), bad(1, 1), bad(8, 60), bad(11, -1), bad(12, 2), bad(13, 1)]) B.ses.receive(d);
+    await B.run(10);
+    const b1 = ball()!;
+    expect(Math.hypot(b1.x - b0.x, b1.z - b0.z)).toBeLessThan(0.05);
+    B.ses.receive(ok);
+    await B.run(1);
+    const b2 = ball()!;
+    expect(Math.hypot(b2.x - (b0.x + 2), b2.z - b0.z)).toBeLessThan(0.1);
+  }, 30000);
+});
+
+describe('a crate broken', () => {
+  /** The camp's first 0.8 m crate (one that breaks), at rest. */
+  const crate = () => freeRocks().filter((r) => r.tier === PROP_TIER && r.kind === ROCK_PROP_KIND && Math.abs(r.size - 0.8) < 0.01)[0];
+  /** Its boards lying now (the engine's boxes), each where it is. */
+  const boards = (ses: PhysicsSession) => (ses as unknown as { splinters: { list: { h: number }[] } }).splinters.list.map((p) => [...ses.world.read(p.h, new Float64Array(13)).subarray(0, 3)]);
+  /** n frames of a game, as combat's stepStones steps the rocks; the crates the session named broken. */
+  async function step(ses: PhysicsSession, n: number, broke: RockBody[] = []): Promise<RockBody[]> {
+    for (let i = 0; i < n; i++) {
+      ses.frame(DT, camp.x, E(camp.x, camp.z), camp.z);
+      const free = freeRocks();
+      for (let k = free.length - 1; k >= 0; k--) {
+        const r = free[k];
+        if (r.state !== 'flying' && r.state !== 'rolling') continue;
+        ses.stepRock(r, DT);
+        if (ses.broke) broke.push(ses.broke);
+      }
+      await Promise.resolve();
+    }
+    return broke;
+  }
+  const of = (b: RockBody) => (d: readonly number[]) => d[1] === b.tier && d[2] === b.ix && d[3] === b.iz;
+  /** All a game sends now (copies). */
+  const all = (ses: PhysicsSession) => ses.outgoing(now += 1000).map((d) => [...d]);
+
+  test('thrown down hard it breaks: where and how is sent (19), and that it is gone (3); the other game breaks its own there, its boards flying as these did, heard, and sends nothing of it', async () => {
+    const A = await game(camp.x, camp.z, undefined, 180);
+    const a = crate(), l = Math.hypot(a.x - camp.x, a.z - camp.z), ux = -(a.z - camp.z) / l, uz = (a.x - camp.x) / l, rnd = a.rnd;
+    all(A.ses);
+    // (as physicsBreak.test.ts throws it)
+    a.y += 1; a.state = 'flying'; a.vx = -ux * 16; a.vz = -uz * 16; a.vy = -32; a.wx = 0; a.wy = 0; a.wz = 0; a.still = 0; a.struck = 0;
+    const each: number[][][] = [], broke: RockBody[] = [];
+    let at = -1, seen: number[][] = [];
+    for (let i = 0; i < 120; i++) {
+      await step(A.ses, 1, broke);
+      each.push(all(A.ses).filter(of(a)));
+      if (at < 0 && broke.length) at = i;
+      if (i === at + 60) seen = boards(A.ses);
+    }
+    const told = each.flat(), said = told.filter((d) => d[4] === 19);
+    expect(broke).toEqual([a]);
+    expect(said.length).toBe(1);
+    expect(told.filter((d) => d[4] === 3).length).toBe(1);
+    const d = said[0];
+    expect(Math.abs(Math.hypot(d[8], d[9], d[10], d[11]) - 1)).toBeLessThan(1e-6);
+    expect([d[15], d[16], d[17]]).toEqual([0, 0, rnd]);
+    expect(seen.length).toBe(8);
+
+    // the other game: its copy of the crate followed as A told it, each word a frame late
+    const B = await game(camp.x, camp.z, undefined, 180);
+    const b = crate(), brokeB: RockBody[] = [], sentB: number[][] = [];
+    let atB = -1, seenB: number[][] = [];
+    for (let i = 0; i < 121; i++) {
+      for (const m of each[i - 1] ?? []) B.ses.receive(m);
+      await step(B.ses, 1, brokeB);
+      sentB.push(...all(B.ses).filter(of(b)));
+      if (atB < 0 && brokeB.length) atB = i;
+      if (atB >= 0 && i === atB + 60) seenB = boards(B.ses);
+    }
+    const apart = seen.map((p, k) => Math.hypot(p[0] - seenB[k][0], p[1] - seenB[k][1], p[2] - seenB[k][2]));
+    console.log(`broken here ${atB - at} frames after there; its 8 boards 1 s on ${(apart.reduce((s, v) => s + v, 0) / 8).toFixed(3)} m from theirs on average (at most ${Math.max(...apart).toFixed(3)})`);
+    expect(brokeB).toEqual([b]);
+    expect(freeRocks()).not.toContain(b);
+    expect(seenB.length).toBe(8);
+    expect(Math.max(...apart)).toBeLessThan(0.5);
+    expect(sentB).toEqual([]);
+  }, 30000);
+
+  test('told broken while it is not in play here, it is gone when it comes into play; told by the relay (broken long ago) while in play, it goes quietly', async () => {
+    const A = await game(camp.x, camp.z, undefined, 180);
+    const a = crate(), n = freeRocks().filter((r) => r.tier === PROP_TIER).length;
+    const word = [30, a.tier, a.ix, a.iz, 19, a.x, a.y, a.z, a.qx, a.qy, a.qz, a.qw, 0, 0, 0, 0, 0, a.rnd];
+    const B = await game(camp.x + 1000, camp.z, undefined, 60);
+    B.ses.receive(word);
+    await B.run(60);
+    await B.run(240, { x: camp.x, y: E(camp.x, camp.z), z: camp.z, yaw: 0 });
+    expect(freeRocks().filter((r) => r.tier === PROP_TIER).length).toBe(n - 1);
+    expect(freeRocks().some((r) => r.tier === a.tier && r.ix === a.ix && r.iz === a.iz)).toBe(false);
+    // (in play: no boards, not heard broken)
+    const C = await game(camp.x, camp.z, undefined, 180);
+    const c = crate(), late = [...word];
+    late[16] = 1;
+    C.ses.receive(late);
+    const brokeC = await step(C.ses, 30);
+    expect(freeRocks()).not.toContain(c);
+    expect(brokeC).toEqual([]);
+    expect(boards(C.ses)).toEqual([]);
+    void A;
+  }, 30000);
+
+  test('a message of a crate broken that is not one changes nothing', async () => {
+    const B = await game(camp.x, camp.z, undefined, 180);
+    const b = crate(), big = freeRocks().find((r) => r.tier === PROP_TIER && r.size > 1.2)!;
+    const ok = [30, b.tier, b.ix, b.iz, 19, b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 0, 0, 0, 0, 0, b.rnd];
+    const bad = (i: number, v: number) => { const d = [...ok]; d[i] = v; return d; };
+    // (another tier; the big crate, which does not break; a turn not whole; faster than 100 m/s; burnt past through; long
+    // ago neither 0 nor 1; a turning hash not whole)
+    const bigOne = bad(2, big.ix);
+    bigOne[3] = big.iz;
+    for (const d of [bad(1, 0), bigOne, bad(8, 0.5), bad(12, 120), bad(15, 1.5), bad(16, 2), bad(17, 0.5)]) B.ses.receive(d);
+    const broke = await step(B.ses, 10);
+    expect(broke).toEqual([]);
+    expect(freeRocks()).toContain(b);
+    expect(freeRocks()).toContain(big);
+    B.ses.receive(ok);
+    expect(await step(B.ses, 2)).toEqual([b]);
   }, 30000);
 });
 

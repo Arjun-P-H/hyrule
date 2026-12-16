@@ -14,6 +14,7 @@ import { collideRocks, dropRock, freeRocks, looseBody, resetRocks, type RockBody
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
 import { LOGAN, Props, cellName, loganAt, type LoganSite } from '../src/lib/physics/props';
+import { createHeroState } from '../src/lib/hero/locomotion';
 
 const G = 22, DT = PHYS.dt, E = (x: number, z: number) => elevation(x, z, SEED, 0), KIND = ROCK_KINDS.indexOf('logan'), S: [number, number] = [0, 0];
 let J: JoltModule;
@@ -152,19 +153,23 @@ describe('rocking stones on hilltops', () => {
   }, 120000);
 });
 
+type Walked = { x: number; y: number; z: number; yaw: number; vx: number; vy: number; vz: number };
 describe('a rocking stone in play', () => {
   /** A session about the stone nearest the spawn, the hero `off` m from it (or on it); run(n) steps it n frames. */
-  const at = async (off: number, onTop = false) => {
+  // (jitter: frames as long as the game's, 0.5 to 3 engine steps, some taking none; a fixed step hid a wake decided in a
+  // frame that took none)
+  const at = async (off: number, onTop = false, jitter = false) => {
     resetRocks();
     const { cx, cz, s } = SITES[0], h = { x: s.x + off, y: E(s.x + off, s.z), z: s.z, yaw: 0, vx: 0, vy: 0, vz: 0 };
     const ses = new PhysicsSession(J, SEED, async (x0, z0, n, ss, oy) => sampleWindow(E, x0, z0, n, ss, oy), h.x, h.y, h.z);
-    let on = false;
-    const run = async (n: number, each?: () => void) => {
+    let on = false, f = 0;
+    const run = async (n: number, each?: () => void, others?: Walked[]) => {
       for (let i = 0; i < n; i++) {
+        const dt = jitter ? DT * (0.5 + 2.5 * ((f++ * 0.6180339887) % 1)) : DT;
         if (on) { const top = collideRocks(h, h.y, SEED, 0.35, 0.5, 1.7, HERO.walkSlope); if (top > -Infinity) h.y = top + PLAYER.groundBias; }
         each?.();
-        ses.frame(DT, h.x, h.y, h.z, h);
-        for (const r of freeRocks()) if ((r.state === 'flying' || r.state === 'rolling') && ses.stepRock(r, DT) === 'water') dropRock(r);
+        ses.frame(dt, h.x, h.y, h.z, h, others as never);
+        for (const r of freeRocks()) if ((r.state === 'flying' || r.state === 'rolling') && ses.stepRock(r, dt) === 'water') dropRock(r);
         await Promise.resolve();
       }
     };
@@ -209,12 +214,33 @@ describe('a rocking stone in play', () => {
     ses.dispose();
   }, 120000);
 
-  test('the hero standing on it off its middle tips it toward them', async () => {
-    const { ses, run, b, h } = await at(0.8, true);
+  test('the hero standing on it off its middle tips it toward them (frames as long as the game\'s)', async () => {
+    const { ses, run, b, h } = await at(0.8, true, true);
     await run(180);
     const [t, lx] = lean(b);
     console.log(`the hero standing 0.8 m from its middle: tipped ${(t * 180 / Math.PI).toFixed(2)}° toward them (lean ${lx.toFixed(3)}), the hero ${(h.y - b.y).toFixed(2)} m over its origin`);
     expect(lx).toBeGreaterThan(Math.sin(0.8 * Math.PI / 180));
+    ses.dispose();
+  }, 60000);
+
+  test('another player standing on it off its middle (a walker this game never walked: their game places them) tips it toward them as the hero does; nothing of it is sent', async () => {
+    const { ses, run, b } = await at(6, false, true);
+    // (walking in to it from 0.3 m beyond, as the hero does: where their game has them, on its top under them; their body
+    // made as the game makes another player's (net/remoteHeroes.ts: createHeroState, which stands it on the ground once))
+    const r: Walked = createHeroState(b.x + 0.8 + 0.3, b.z, 0, SEED), top = new Float64Array(1);
+    const place = () => { if (ses.world.bodyDown(r.x, b.y + b.height + 1, r.z, b.height + 3, top) >= 0) r.y = top[0] + PLAYER.groundBias; };
+    const name = (d: readonly number[]) => d[1] === b.tier && d[2] === b.ix && d[3] === b.iz;
+    const sentOf: number[][] = [];
+    let t0 = 0;
+    await run(30, () => { r.x -= 0.01; place(); sentOf.push(...ses.outgoing(t0 += 100).filter(name)); }, [r]);
+    await run(180, () => { place(); sentOf.push(...ses.outgoing(t0 += 100).filter(name)); }, [r]);
+    const [t, lx] = lean(b);
+    console.log(`another player standing 0.8 m from its middle: tipped ${(t * 180 / Math.PI).toFixed(2)}° toward them (lean ${lx.toFixed(3)}), ${(r.y - b.y).toFixed(2)} m over its origin`);
+    expect(lx).toBeGreaterThan(Math.sin(0.8 * Math.PI / 180));
+    expect(sentOf).toEqual([]);
+    // (gone off it, it rocks back upright)
+    await run(600);
+    expect(lean(b)[0]).toBeLessThan(0.5 * Math.PI / 180);
     ses.dispose();
   }, 60000);
 

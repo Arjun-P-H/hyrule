@@ -732,7 +732,8 @@ Rulings (2026-12-15):
   goes under it: thinner boards, or all its velocity, went under the land (3.2 cm: 1 to 6 of 8 in a throw down; 4.8 cm
   at half: 1 of 80; 6.4 cm at all: 3 of 80, one flying 17 m; this layout without the putting back: 2 of 80, with
   it: 0, in 10 throws, blows and strokes). Cost: thick boards, and a board under the land jumps onto it.
-- Boards silent, harmless, not kept and not told. Cost: the others see the crate gone, without boards.
+- Boards silent, harmless and not kept. The others are told the crate broke and break their own where it broke, its
+  boards flying as these did ("Others see it", 19).
 - Fire through `ignite`, which the game calls where something burns. Cost: nothing in the game sets a crate alight
   until the game's lines are in.
 - Loot is the game's (`spoils` says which crate held some). Cost: a broken crate leaves nothing until the game's
@@ -903,9 +904,8 @@ Rulings (2026-12-04, the hand brake and the shafts):
 - The brake is the action key by the board, after every other thing the key works there. Cost: by a lever, a millstone
   or a raft, the key works those first.
 
-Not built: other players told of the rope, the shafts or the hand brake (they see the cart move, as they see it pushed;
-nor do they see the rope or the shafts, drawn only in the hauler's game: see "Ropes drawn"); the horse's pace slowed by
-the load.
+Not built: the horse's pace slowed by the load. (The others are told of the rope and the shafts, and of the hand brake:
+"Others see it".)
 
 ## Wagons
 
@@ -2256,7 +2256,6 @@ the rules say.
 Not seen in the game: it has been tested and measured, not looked at in headless Chrome.
 
 Not built:
-- the others seeing it: a knocked ball is not sent, so each game's ball lies where its own was knocked;
 - kicking or throwing it: it is only walked into (and hit by what the engine moves);
 - arrows or blades popping it, or the gas leaking;
 - a leather look: it is drawn as the banners' red wool, its gold band at one pole;
@@ -2570,13 +2569,14 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
 - Measured, the tests (`tests/physicsLogan.test.ts`): the engine puts a hull's centre of mass where asked (5.250 m, its
   origin staying at 5.000 m). A stone hung by a point 0.05 m over its centre of mass and tipped 0.15 rad swings back
   through upright (within 0.000 rad) and is 0.001 rad off after 20 s; hung 0.05 m under it, it turns over (3.01 rad).
-  The finest mesh has 6 vertices on the foot's cap. The stone nearest the spawn: at rest 6 s, 0.00° from upright,
-  where it was put, asleep. Pushed at a walker's chest (1.2 m over the summit) with 9 kN for 1 s, it rocked to 3.1°,
-  back through upright, and after 40 s was 0.23° off and asleep. The hero standing on it 0.8 m from its middle tipped
-  it 1.29° toward them. Struck by a trebuchet's stone (170 kg at 22 m/s), it rocked to 2.0°, and after 30 s was 0.18°
-  off, asleep, on its summit. In the game (the same stone): in play, upright, asleep. The hero dropped onto its top
-  1.2 m off its middle: it rocked to 2.28° and stood 2.13° toward them. Walked across to 0.33 m the other side: 1.15°
-  toward them, 0.025 m from its summit. No page errors.
+  The finest mesh has 6 vertices on the foot's cap. The stone nearest the spawn: at rest 6 s, 0.00° from upright, where
+  it was put, asleep. Pushed at a walker's chest (1.2 m over the summit) with 9 kN for 1 s, it rocked to 3.1°, back
+  through upright, and after 40 s was 0.23° off and asleep. The hero standing on it 0.8 m from its middle, in frames as
+  long as the game's (0.5 to 3 steps), tipped it 1.45° toward them, and another player there as much. Struck by a
+  trebuchet's stone (170 kg at 22 m/s), it rocked to 2.0°, and after 30 s was 0.18° off, asleep, on its summit. In the
+  game (the same stone): in play, upright, asleep. The hero dropped onto its top 1.2 m off its middle: it rocked to
+  2.28° and stood 2.13° toward them. Walked across to 0.33 m the other side: 1.15° toward them, 0.025 m from its summit.
+  No page errors.
 - Rulings:
   - Ruling: hung from a pin, not rocked on its foot. The engine has no rolling resistance, and a stone rocking on a ball
     (its hull and a ball in one body, its centre of mass under the ball's middle) never settled. Soft enough for the
@@ -2592,7 +2592,13 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
     real one would (inferred, not measured against one).
   - Ruling: it may sleep only once it has turned slower than 0.005 rad/s for 3 s. The engine put it to sleep at the end
     of a slow swing, 0.7° off upright; at 0.02 rad/s a slow return counted as still and it slept 1° off. Cost: awake 3 s
-    after it stops, and while someone stands on it (in the game, still awake 6 s after the hero landed).
+    after it stops.
+  - Ruling (2026-12-16): kept awake while someone stands on it (the hero, another player, a foe), as a floater is. A
+    weight tips it from rest slower than 0.005 rad/s at first, so woken only as they came onto it and moved 0.25 m, it
+    slept under them: in frames as long as the game's at 0.16° (the hero) and 0.11° (another player), where it tips
+    1.45°; in the game another player's weight tipped it 0.11° where theirs tipped it 1.65°. The tests stepped one
+    engine step a frame, and the stone happened to pass 0.005 rad/s before it slept (1.29°). Cost: +26 µs a frame (as
+    rocking, above) for as long as someone stands on it.
   - Ruling: its turning is eased at 0.3 /s, a calibration. Pushed, it swings back through upright 3 times and sleeps in
     about 18 s; at 0.6 /s it went through once. Cost: none seen.
   - Ruling: the climb to the summit in strides (4 m, 1 m, 0.5 m). A cell is looked over in 1.79 ms on average and 11 ms
@@ -2601,9 +2607,9 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
 - Cost: +3 µs a frame while a rocking stone at rest is in the window (10 vs 7), +26 µs while it rocks (33 vs 7, pushed).
   Measured on the stone nearest the spawn, the hero 6 m from it, the same session with and without it, warm medians of
   6 runs each, both orders.
-- Limits: the hero cannot push it (they climb it), and hanging on its side while climbing puts no weight on it. The
-  others are not told of its rocking, and their heroes' weight does not tip it. It cannot topple or be knocked off its
-  hill: its pin holds.
+- Limits: the hero cannot push it (they climb it), and hanging on its side while climbing puts no weight on it. Each
+  game tips its own under the others' heroes' and the foes' weight too ("Others see it"); its rocking is not sent. It
+  cannot topple or be knocked off its hill: its pin holds.
 
 ## Tents
 
@@ -3809,11 +3815,13 @@ with any other there is dropped.
   and chopping no tree. A rope bridge's cut is still told by its plank (7), and a log trap let go by its log (9).
 - 11, a tree felled: `d[2..3]` its forest cell, `d[5..6]` where the blade came from. The game told fells the same tree
   (`Felling.fellNamed`: the cell's trunk, and only if the blade came from within 10 m of it). Its log falls on its own.
-- 12, a lever's thing set: `d[2..3]` its name, `d[5]` which (`LEVER`: 1 a drawbridge, also by its plate; 2 a sluice; 3
-  a lift's clutch; 4 a counterweight lift; 5 a trebuchet; 6 a rockslide), `d[6]` its state. It is kept to each frame
-  (`keepTold`): a drawbridge down or up, a gate open or shut, a clutch in or out, a lift sent up or down, a trebuchet
-  let go or wound back, a rockslide let go. A thing not in play is set when it comes into play; a trebuchet let go
-  then has its stone taken off first, so it throws nothing as it comes into play.
+- 12, a lever's thing set: `d[2..3]` its name, `d[5]` which (`LEVER`: 1 a drawbridge, also by its plate; 2 a sluice; 3 a
+  lift's clutch; 4 a counterweight lift; 5 a trebuchet; 6 a rockslide; 7 a player's cart's hand brake, by its deck),
+  `d[6]` its state. It is kept to each frame (`keepTold`): a drawbridge down or up, a gate open or shut, a clutch in or
+  out, a lift sent up or down, a trebuchet let go or wound back, a rockslide let go, a brake on or off. A cart's brake
+  is told as the cart is made (on where it would run off), let off, set and taken in hand. A thing not in play is set
+  when it comes into play; a trebuchet let go then has its stone taken off first, so it throws nothing as it comes into
+  play.
 - 14, an impact the others would not make themselves: one of this game's moving objects (a puppet in their games) met
   the land or another of them. `d[5..8]` where it was and how hard, `d[9..10]` what met ("Sounds by matter"). The
   others hear it with their own (`impacts`).
@@ -3826,18 +3834,32 @@ with any other there is dropped.
   unbraked while it is told moving; told it is at rest, it is braked where it was told. One not in play is put where
   it was told as it comes into play.
 - 17, a game asking the relay for what lasts, `d[5]` its seed: sent with the first messages a game sends, and with the
-  first after a second without any. No game takes it (it is past the last kind a game takes).
+  first after a second without any. No game takes it.
+- 18, a camp's ball moving, ten times a second, and once at rest: `d[2..3]` its camp's x and z (rounded), `d[5..7]` its
+  points' middle, `d[8..10]` their mean velocity, `d[11]` how far the sender's hero is from it, `d[12]` 1 at rest. It
+  goes to whichever player is nearest: a game whose hero is nearer than the sender's takes no word and tells its own.
+  The game told shifts its ball's points there (`setBall`), keeping its shape. A ball not in play is put where it was
+  told as it comes into play.
+- 19, a crate broken by a throw, a fall, a blow or fire (a stroke's break is told by the stroke, 13): `d[1..3]` its
+  name, `d[5..14]` where it was, its turn and its velocity as it broke, `d[15]` how burnt, `d[16]` 1 when it broke long
+  ago (the relay's), `d[17]` its own number that spins its boards. The game told puts its crate there and breaks it at
+  its next step, its boards as the breaker's; told it broke long ago, or while it is not in play, it is gone quietly.
+  The breaker's "gone" (3) after it is no more news.
 
 A portcullis needs no message: the others' heroes are walkers in each game (`combat/world.ts`), so each game's plates
-feel them (another player on the plate held the portcullis 2.45 m up, measured below).
+feel them (another player on the plate held the portcullis 2.45 m up, measured below). Nor does a rocking stone: each
+game presses the weight of each walker on it, another player or a foe, where they stand (`bodyDown`, a ray down from
+their middle), as it does its own hero's; the ray only for a walker within 0.5 m of a rocking stone's reach. A rocking
+stone is never sent as a moving object.
 
-What lasts is kept for a player who joins later. The relay (`server.mjs`, `src/lib/net/relayKept.mjs`) keeps each
-bridge cut (7), trap let go (9), lasting stroke (10) and felled tree (11) as it came, and the latest of each lever's
-thing (12) and wagon (16) by name: at most 384, the oldest going first (a joiner's game holds 512 combat messages a
-frame). It tells them to a game that asks with the world's seed, and forgets them when the world empties or its seed
-changes. A lasting change told that finds nothing here (a stroke whose banner does not hang here, a bridge or trap
-not made here yet) is owed: tried again every 0.5 s, at most 256 kept (the oldest go). A stroke is tried only within
-100 m of the hero (a banner hangs within 96 m) and at most 16 a time, and does only what lasts.
+What lasts is kept for a player who joins later. The relay (`server.mjs`, `src/lib/net/relayKept.mjs`) keeps each bridge
+cut (7), trap let go (9), lasting stroke (10), felled tree (11) and broken crate (19, marked as long ago) as it came,
+and the latest of each lever's thing (12), wagon (16) and ball (18) by name: at most 384, the oldest going first (a
+joiner's game holds 512 combat messages a frame). It tells them to a game that asks with the world's seed, and forgets
+them when the world empties or its seed changes. A lasting change told that finds nothing here (a stroke whose banner
+does not hang here, a bridge or trap not made here yet) is owed: tried again every 0.5 s, at most 256 kept (the oldest
+go). A stroke is tried only within 100 m of the hero (a banner hangs within 96 m) and at most 16 a time, and does only
+what lasts.
 
 Rulings:
 
@@ -3867,11 +3889,38 @@ Rulings:
   them, so another game's deck can be driven by its own motor and by the puller's messages at once — cost: none seen
   (the deck, read every 0.1 s in the other game, never turned back); it would show as a deck stopping and going on.
 
-Not told (each player's own, as before): rides (a rope swing, a zipline's trolley, a raft, a sail raft, a cable
-ferry), a camp's ball (the others' heroes kick it in each game), rocking stones, splinters, a cart's brake, a
-player's cart's joints to a player who joins later, and what a player changed before joining a world.
+Rulings (2026-12-16, the rest: a camp's ball, a crate broken, a rocking stone, a cart's brake):
 
-Measured, `tests/physicsSync.test.ts` (19; the acting game and then another game at the same place, a new session
+- A ball goes to whichever player is nearest it: each game sends its ball while it moves, with its hero's distance,
+  and a game whose hero is nearer takes no word — cost: two players as near as each other each keep their own ball
+  until one is nearer; a game reading its hero's distance wrongly would take the ball from the nearer one.
+- The others' games push their own ball too (the kicker is a walker there), and send that until the kicker's first
+  word comes (7 states in 0.40 s, measured below); the kicker's game, nearer, takes none of it — cost: none seen; on
+  a slow link the follower's ball moves on its own a little longer.
+- A ball's points are shifted as one to the told middle and velocity, keeping the follower's own shape and turn —
+  cost: its gold band may face another way in each game.
+- A crate's break is told as the breaker had it (its place, turn, velocity, how burnt, and the number that spins its
+  boards), and the game told breaks its own at its next step — cost: none seen in the engine (the boards 0.000 m
+  apart); a game a frame behind breaks it a frame later.
+- A crate told broken drops its spoils in each game, as one broken by a stroke does — cost: each player can take its
+  loot.
+- A player who joins later is told a break as long ago: the crate is gone, no boards — cost: one who joins as it
+  breaks sees it vanish rather than burst.
+- A rocking stone is never sent: each game presses each walker's weight (another player's or a foe's, the hero's weight
+  for each) on the stone under them (a ray down from their middle, cast only by a stone in play), keeping it awake under
+  them as under the hero (see "Rocking stones") — cost: their landing's blow is not felt (only their weight); a stone
+  struck by something one game alone moves (a foe on it, a thing thrown there) rocks only there. (The first build left
+  out every walker this game walks, meaning the foes; but another player's body is walked once as the game makes it, so
+  it was left out too: in the game their stone stayed at 0.00° while it tipped 1.68° in their own. The test's walker,
+  made without that, tipped it; it is now made as the game makes one.)
+- A cart's hand brake is a lever's thing by its deck's name: told as the cart is made, let off, set and taken in
+  hand, and kept each frame — cost: a player who joins later is told the brake but not the cart (its joints are not
+  kept), so the brake waits for a deck that never comes.
+
+Not told (each player's own, as before): rides (a rope swing, a zipline's trolley, a raft, a sail raft, a cable
+ferry), a player's cart's joints to a player who joins later, and what a player changed before joining a world.
+
+Measured, `tests/physicsSync.test.ts` (26; the acting game and then another game at the same place, a new session
 with the shared state cleared, as on another machine):
 
 - a stroke through the spawn camp's banner: sent once as 10 with its ends; the other game's banner tore to 56 of 64
@@ -3890,7 +3939,22 @@ with the shared state cleared, as on another machine):
   settling as it is made, or walked past, sent nothing; its haul rope drawn in the other game between the told ends
   (as many pieces as the rope has), and gone 40 frames after the last message;
 - a rope bridge cut while 1000 m off: cut when it came into play, all 21 planks there;
-- the relay asked with the seed on the first message and after a gap of over a second, not within one.
+- the relay asked with the seed on the first message and after a gap of over a second, not within one;
+- the spawn camp's ball kicked (the hero run through it): 64 states sent while it rolled and one at rest, 1.57 m on;
+  the other game's ball, its player farther off, at most 0.088 m from it 100 ms behind, and at rest 0.012 m from it;
+  that game sent 7 states of its own, all in the 0.40 s before the first word, and none after; a game whose player was
+  nearer took no word and sent its own; told while 1000 m off, it was put there (0.011 m) as it came into play;
+  malformed balls changed nothing;
+- a 0.8 m crate thrown down hard: sent as 19 and then as gone (3), both in one frame's messages; the other game broke
+  its own 1 frame later, its 8 boards 1 s on 0.000 m from these on average and at most, heard there (the game's
+  shatter), and sent nothing of it; told while not in play, it was gone as it came into play; told by the relay as
+  long ago while in play, it went quietly; malformed breaks changed nothing.
+
+`tests/physicsCart.test.ts`: a cart's brake told at its making (on, on a slope of 0.15), let off, set and taken in
+hand; the other game's deck held 0.0000 m in 3 s while told on, and went 7.43 m in 3 s once told off.
+`tests/physicsLogan.test.ts`: another player walked onto a rocking stone 0.8 m from its middle, their body made as the
+game makes one and frames as long as the game's, tipped it 1.45° toward them (lean 0.025), as the hero does; nothing of
+it was sent; gone off it, it rocked back upright.
 
 In the game (`bench/physicsSync.ts --world`: the dev server and a headless Chrome for each player, three runs): the
 banner torn to 56 of 64 faces in both games; one log by the birch in each; the haul rope drawn in the other game in 15
@@ -3901,11 +3965,24 @@ upright −0.338 here and −0.339 there, lowered within 0.5 s there and never t
 In the first run the third player's physics session did not start within 60 s (its page's errors were not captured
 then; the bench prints them now); it did in the next two.
 
-`tests/relayKept.test.ts` (5): what the relay keeps, by name, its bound, and the ask. Cost, `bench/physicsSyncCost.ts`
+In the game (`bench/physicsSync.ts --rest`: the dev server and a headless Chrome for each player, three runs): the spawn
+camp's ball, kicked 1.40 to 1.56 m, lay 0.011 to 0.016 m from the kicker's in the other game (at most 0.01 to 0.02 m as
+it rolled, the two read 150 ms apart); a crate let fall 6 m was gone in both games and heard breaking once in the other,
+its 8 boards there 0.004 m from the breaker's on average (0.013 at most); a cart's brake, on in both as made, was let
+off in both and set again in both; the first player, on a rocking stone 0.76 m from its middle, tipped it 0.72 to 0.75°
+toward them in their game and 0.73 to 0.76° in the other (each the mean of 2 s, 6 s on); a third player who joined after
+found the ball 0.037 to 0.041 m from where the kicker's lies and the crate gone. In three runs before, the first player
+was put 1.7 m over the stone and fell onto it, a blow only their own game feels (the ruling's cost, above), and the
+stone was read at one moment: 1.40 to 1.69° there, 0.81 to 1.60° in the other game, the third run 0.59° apart.
+
+`tests/relayKept.test.ts` (6): what the relay keeps, by name, its bound, and the ask. Cost, `bench/physicsSyncCost.ts`
 (the engine alone, M1): levers kept to 0.47 µs a frame with 16 told and 2.89 µs with 256 (`SAY.most`); owed changes
 tried again 20.0 µs with 16 owed strokes by the hero that meet nothing and 43.8 µs with 256 (twice a second); a stroke
-told played here 4.0 to 5.8 µs. Before the lever's key was kept with it, 256 told cost 14.1 µs a frame and 1024
-cost 59.8.
+told played here 4.0 to 5.8 µs. Before the lever's key was kept with it, 256 told cost 14.1 µs a frame and 1024 cost
+59.8. A walker by a rocking stone (a scratch script, not kept, warm medians, both orders): a ray down of 0.7 m 0.92 to
+1.00 µs; 20 walkers 3 m from a stone's middle, cast for each, a frame 59 to 66 µs against 18 to 28 without the loop
+(about 2 µs a walker), so only those within 0.5 m of a stone's reach (2.16 m for this one) are cast for: the same 20,
+then 0.34 m past that, cost 22 to 30 µs against 18 to 25, and 20 m off 22 to 24 against 18 to 22 (within the noise).
 
 ## Names
 
@@ -4001,6 +4078,7 @@ bun bench/physicsSync.ts        # two players, three throws (needs `node server.
 bun bench/physicsSync.ts --prop # the same with the spawn camp's crates and barrel; saves bench/out/props.png
 bun bench/physicsSync.ts --knock  # a camp barrel hurled at the hero 3 m off at 9 m/s throws it limp (2 quarters)
 bun bench/physicsSync.ts --world  # others see it: a banner, a felled tree, a hauled wagon, a drawbridge; a late joiner
+bun bench/physicsSync.ts --rest   # others see the rest: a camp's ball, a crate broken, a cart's brake, a rocking stone
 bun bench/physicsSync.ts --sound  # objects let fall by the camp: heard as what met, the game's sound nodes made
 bun bench/impactSounds.ts        # each matter's impact sound measured (peak, ring, brightness); writes a WAV to hear
 bun bench/physicsSyncCost.ts     # what keeping to the others' word costs a frame (the engine alone)

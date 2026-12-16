@@ -507,6 +507,7 @@ export class PhysicsWorld {
     for (let r = 0; r < this.strands.length; r++) this.removeRope(r);
     for (let c = 0; c < this.skins.length; c++) this.removeSkinned(c);
     if (this.c4) J.destroy(this.c4);
+    if (this.solid) J.destroy(this.solid);
     for (const k of this.walkers) { J.destroy(k.ch); J.destroy(k.only); }
     if (this.walkBp) for (const o of [this.walkBp, this.walkOl!, ...this.walkV]) J.destroy(o);
     for (const k of [...this.tables.keys()]) this.dropTable(k);
@@ -994,6 +995,28 @@ export class PhysicsWorld {
     this.rayHit.Reset();
     this.sys.GetNarrowPhaseQuery().CastRay(this.ray, this.raySet, this.rayHit, this.bpMoving, this.olMoving, this.anyBody, this.anyShape);
     return this.rayHit.HadHit() ? y - max * this.rayHit.mHit.mFraction : NaN;
+  }
+
+  /** Bodies that hold things up: not sensors nor actors (bodyDown). */
+  private solid: Jolt.BodyFilterJS | null = null;
+  /**
+   * The body under (x, y, z) within `max` m that could hold something up (not a sensor nor an actor), and the height
+   * met on it into out[0]; −1 if the first such thing is the land, or there is none.
+   */
+  bodyDown(x: number, y: number, z: number, max: number, out: Float64Array): number {
+    const J = this.J;
+    if (!this.solid) {
+      const f = this.solid = new J.BodyFilterJS();
+      f.ShouldCollide = () => true;
+      f.ShouldCollideLocked = (p: number) => { const o = J.wrapPointer(p, J.Body).GetUserData() - 1; return this.kinds[o] !== 'sensor' && this.kinds[o] !== 'actor'; };
+    }
+    this.ray.mOrigin.Set(x - this.ox, y - this.oy, z - this.oz);
+    this.ray.mDirection.Set(0, -max, 0);
+    this.rayHit.Reset();
+    this.sys.GetNarrowPhaseQuery().CastRay(this.ray, this.raySet, this.rayHit, this.bpMoving, this.olMoving, this.solid, this.anyShape);
+    if (!this.rayHit.HadHit()) return -1;
+    out[0] = y - max * this.rayHit.mHit.mFraction;
+    return this.byId.get(this.rayHit.mHit.mBodyID.GetIndexAndSequenceNumber()) ?? -1;
   }
 
   /** How much of the segment from (x0, y0, z0) to (x1, y1, z1) is free of solids: 1 all of it, else the share up to the first met. (A solid the segment starts in is not seen.) */
@@ -2154,6 +2177,39 @@ export class PhysicsWorld {
     this.bi.DestroyBody(o.body.GetID());
     this.balls[b] = null;
     this.ballSpare.push(b);
+  }
+
+  /** Ball `b`'s middle (its points' mean, world m) into out[0..2] and their mean velocity (m/s) into out[3..5], as the engine holds them. */
+  ballState(b: number, out: Float64Array): Float64Array {
+    const o = this.balls[b];
+    if (!o) return out;
+    const F = this.J.HEAPF32;
+    out.fill(0, 0, 6);
+    for (let m = 0; m < o.n; m++) for (let e = 0; e < 3; e++) { out[e] += F[o.base + VTX * m + VPOS + e]; out[3 + e] += F[o.base + VTX * m + VVEL + e]; }
+    for (let e = 0; e < 6; e++) out[e] /= o.n;
+    out[0] += o.ax; out[1] += o.ay; out[2] += o.az;
+    return out;
+  }
+
+  /**
+   * Ball `b` moved whole, its shape and turning kept, so that its middle is (x, y, z) (world m) and its points' mean
+   * velocity (vx, vy, vz) m/s; `rest`: still there instead (it sleeps once its own steps find it so). Woken either way.
+   * Drawn from where it was to there over the next step.
+   */
+  setBall(b: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, rest: boolean): void {
+    const o = this.balls[b];
+    if (!o) return;
+    const F = this.J.HEAPF32, s = this.ballState(b, new Float64Array(6)), d = [x - s[0], y - s[1], z - s[2], vx - s[3], vy - s[4], vz - s[5]];
+    for (let m = 0; m < o.n; m++) {
+      const q = o.base + VTX * m;
+      for (let e = 0; e < 3; e++) {
+        F[q + VPOS + e] += d[e];
+        F[q + VVEL + e] = rest ? 0 : F[q + VVEL + e] + d[3 + e];
+      }
+      o.cur[3 * m] = F[q + VPOS] + o.ax; o.cur[3 * m + 1] = F[q + VPOS + 1] + o.ay; o.cur[3 * m + 2] = F[q + VPOS + 2] + o.az;
+    }
+    o.still = 0;
+    this.bi.ActivateBody(o.body.GetID());
   }
 
   /** Adds (vx, vy, vz) m/s to every point of ball `b` (a kick), waking it. */

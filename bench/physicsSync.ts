@@ -33,6 +33,10 @@
  *                                                                   fells a birch and hauls the camp's wagon 3 s; the second sees each, and the haul
  *                                                                   rope; then a third player joins and finds them as they were left. Last, both go to
  *                                                                   a ruin's drawbridge: the first pulls its lever, down and up, the second watching.
+ *   bun bench/physicsSync.ts --base=http://localhost:3100 --rest    others see the rest (docs/PHYSICS.md, "Others see it"): the first player kicks the
+ *                                                                   spawn camp's ball, breaks a crate (let fall), lets off and sets their cart's brake
+ *                                                                   and walks onto a rocking stone; the second, near, sees each; a third who joins finds
+ *                                                                   the ball where it lies and the crate gone.
  */
 import { launchChrome, connectToPage, type CDPSession, type ChromeHandle } from './lib/chrome';
 import { CHARACTERS } from '../src/lib/hero/characters';
@@ -40,7 +44,7 @@ import { PLAYER } from '../src/lib/constants';
 import { elevation, slope, waterLevel } from '../src/lib/terrainMath';
 import { stoneClass } from '../src/lib/combat/stones';
 import { spawnCamp } from '../src/lib/combat/foes';
-import { PROP_TIER } from '../src/lib/rocks/tiers';
+import { PROP_TIER, ROCK_PROP_KIND } from '../src/lib/rocks/tiers';
 import { ruinSiteAt, ruinSitesNear, toBoxLocal } from '../src/lib/ruins';
 import { mkdirSync } from 'node:fs';
 import { trunksNear, type Trunk } from '../src/lib/forest/collision';
@@ -48,7 +52,8 @@ import { rockBodiesNear, type RockBody } from '../src/lib/rocks/field';
 import { ROCK_KINDS } from '../src/lib/rocks/models';
 import { GROUND, MATTER, WOOD, groundKind } from '../src/lib/physics/ground';
 import { BANNER, bannerSites, type BannerSite } from '../src/lib/physics/banners';
-import { DRAW, PLATE, standardOf } from '../src/lib/physics/props';
+import { DRAW, LOGAN, PLATE, cellName, loganAt, standardOf } from '../src/lib/physics/props';
+import { ballSite } from '../src/lib/physics/balls';
 import { WIND } from '../src/lib/physics/forces';
 import { WAGON, wagonOf } from '../src/lib/physics/wagons';
 import { FELL } from '../src/lib/physics/felling';
@@ -70,6 +75,7 @@ const KNOCK = process.argv.includes('--knock');
 /** --ruin: a crate conjured on the nearest ruin's platform rests on the stone; thrown at a pillar it does not pass. */
 const RUIN = process.argv.includes('--ruin');
 const WORLD = process.argv.includes('--world');
+const REST = process.argv.includes('--rest');
 /**
  * --sound: the spawn camp's objects let fall by the hero (a crate, a barrel): the game's impact events name what met
  * (physics/ground.ts MATTER), and its sounds are made (Web Audio nodes, the context running), with no page errors.
@@ -294,6 +300,124 @@ try {
       await Bun.sleep(3000);
       const fc = await faces(c.cdp);
       check('late joiner', gap(wa, wc) < 0.3 && lc === 1 && fc < 64, `its wagon ${gap(wa, wc).toFixed(3)} m from the hauler's, ${lc} log by the birch, the banner ${fc} of 64 faces`);
+    } finally {
+      await c.chrome.close();
+    }
+  } else if (REST) {
+    stones = [];
+    const camp = spawnCamp(seed);
+    if (!camp) throw new Error('no spawn camp');
+    const E = (x: number, z: number) => elevation(x, z, seed, 0);
+    const SES = 'window.__hyrule.combat.rockPhysics';
+    const stand = (cdp: CDPSession, x: number, z: number, yaw: number, y = E(x, z) + PLAYER.groundBias) => evalIn(cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${x}; h.y = ${y}; h.z = ${z}; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = ${yaw}; c.yaw = ${yaw}; c.pitch = 0.1; })()`);
+    const gap = (p: number[] | null, q: number[] | null) => p && q ? Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) : Infinity;
+    const check = (what: string, good: boolean, how: string) => { console.log(`${what}: ${good ? 'ok' : 'FAILED'}: ${how}`); if (!good) ok = false; };
+    const hold = async (cdp: CDPSession, ms: number) => {
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+      await Bun.sleep(ms);
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+    };
+
+    // (the camp's ball: the first player runs through it from 2 m on the fire's side, the second watches from 20 m)
+    const site = ballSite(camp, seed)!, bl = Math.hypot(site.x - camp.x, site.z - camp.z), ux = (site.x - camp.x) / bl, uz = (site.z - camp.z) / bl;
+    const ballAt = (cdp: CDPSession) => evalIn<number[] | null>(cdp, `(() => { const s = ${SES}, o = s?.balls.out.get(${JSON.stringify(site.key)}); return o ? [...s.world.ballState(o.b, new Float64Array(6)).subarray(0, 3)] : null; })()`);
+    await stand(a.cdp, site.x - ux * 2, site.z - uz * 2, Math.atan2(ux, uz));
+    await stand(b.cdp, site.x - ux * 20, site.z - uz * 20, Math.atan2(ux, uz));
+    await waitFor(a.cdp, `${SES}?.balls.out.has(${JSON.stringify(site.key)})`, "the first player's ball", 30_000);
+    await waitFor(b.cdp, `${SES}?.balls.out.has(${JSON.stringify(site.key)})`, "the second player's ball", 30_000);
+    await Bun.sleep(3000);
+    const b0 = await ballAt(a.cdp);
+    await hold(a.cdp, 900);
+    let worst = 0;
+    for (let i = 0; i < 40; i++) { await Bun.sleep(150); worst = Math.max(worst, gap(await ballAt(a.cdp), await ballAt(b.cdp))); }
+    const [ba, bb] = [await ballAt(a.cdp), await ballAt(b.cdp)];
+    check('ball', gap(b0, ba) > 1 && gap(ba, bb) < 0.1, `kicked ${gap(b0, ba).toFixed(2)} m; at rest the other game's ${gap(ba, bb).toFixed(3)} m from the kicker's (as it rolled, read 150 ms apart one after the other, at most ${worst.toFixed(2)} m)`);
+
+    // (a crate of the camp thrown down hard by the first player's game: the second sees it break where it broke)
+    await stand(a.cdp, camp.x, camp.z + 5, 0);
+    await stand(b.cdp, camp.x + 5, camp.z, 0);
+    await waitFor(a.cdp, `window.__hyrule.freeRocks().some((r) => r.tier === ${PROP_TIER} && r.kind === ${ROCK_PROP_KIND})`, "the first player's crates", 30_000);
+    await Bun.sleep(3000);
+    await evalIn(b.cdp, `(() => { const c = window.__hyrule.combat, step = c.step, w = window; w.__shatter = 0; c.step = function (dt, i) { const r = step.call(this, dt, i); for (let k = 0; k < this.eventCount; k++) if (this.events[k].type === 'shatter') w.__shatter++; return r; }; })()`);
+    // (let go 6 m up, as --break does)
+    const cr = await evalIn<{ ix: number; iz: number } | null>(a.cdp, `(() => { const r = window.__hyrule.freeRocks().filter((r) => r.tier === ${PROP_TIER} && r.kind === ${ROCK_PROP_KIND} && Math.abs(r.size - 0.8) < 0.01 && r.state === 'loose' && Math.hypot(r.x - ${camp.x}, r.z - ${camp.z}) < 15 && ${SES}.breakable(r))[0]; if (!r) return null; r.y += 6; r.vx = 0; r.vy = 0; r.vz = 0; r.still = 0; r.state = 'flying'; return { ix: r.ix, iz: r.iz }; })()`);
+    if (!cr) throw new Error('no crate at rest by the camp with a body that breaks');
+    const CR = `window.__hyrule.freeRocks().some((r) => r.tier === ${PROP_TIER} && r.ix === ${cr.ix} && r.iz === ${cr.iz})`;
+    const boards = (cdp: CDPSession) => evalIn<number[][]>(cdp, `${SES}.splinters.list.slice(-8).map((p) => { const o = new Float64Array(13); ${SES}.world.read(p.h, o); return [o[0], o[1], o[2]]; })`);
+    await Bun.sleep(4000);
+    const [pa, pb] = [await boards(a.cdp), await boards(b.cdp)], [ga, gb] = [await evalIn<boolean>(a.cdp, CR), await evalIn<boolean>(b.cdp, CR)];
+    const apart = pa.length === 8 && pb.length === 8 ? pa.map((p, k) => gap(p, pb[k])) : [Infinity], heard = await evalIn<number>(b.cdp, 'window.__shatter');
+    check('crate broken', !ga && !gb && heard === 1 && Math.max(...apart) < 0.5, `gone here ${!ga}, there ${!gb}; heard breaking there ${heard} time(s); ${pb.length} boards there, on average ${(apart.reduce((s, v) => s + v, 0) / apart.length).toFixed(3)} m from these (at most ${Math.max(...apart).toFixed(3)})`);
+
+    // (the first player's cart made by them on the level ground by the camp; its brake set and let off from by its board)
+    const deck = async (cdp: CDPSession, ix: number) => evalIn<boolean | null>(cdp, `(() => { const d = window.__hyrule.freeRocks().find((r) => r.tier === ${PROP_TIER} && r.ix === ${ix} && r.iz === 1); return d ? ${SES}.stuck.braked(d) : null; })()`);
+    let made = false;
+    for (let k = 0; k < 16 && !made; k++) {
+      const yaw = k * Math.PI / 8, x = camp.x + Math.sin(yaw) * 9, z = camp.z + Math.cos(yaw) * 9;
+      await stand(a.cdp, x, z, yaw);
+      await Bun.sleep(300);
+      made = await evalIn<boolean>(a.cdp, `${SES}.cart(window.__hyrule.cam.hero)`);
+    }
+    if (!made) throw new Error('no cart made by the camp');
+    const ix = await evalIn<number>(a.cdp, `${SES}.carted[0].ix`);
+    await Bun.sleep(3000);
+    // (0.9 m behind its board, away from its deck)
+    await evalIn(a.cdp, `(() => { const s = ${SES}, d = s.carted[0], q = s.carted[5], l = Math.hypot(q.x - d.x, q.z - d.z), h = window.__hyrule.cam.hero; h.x = q.x + (q.x - d.x) / l * 0.9; h.z = q.z + (q.z - d.z) / l * 0.9; h.y = q.y; h.vx = 0; h.vy = 0; h.vz = 0; })()`);
+    await Bun.sleep(500);
+    // (as made, braked or not by the land's slope; then each pull turns it over, in both games)
+    const seen: (boolean | null)[][] = [[true, await deck(a.cdp, ix), await deck(b.cdp, ix)]];
+    for (let k = 0; k < 2; k++) {
+      const pulled = await evalIn<boolean>(a.cdp, `${SES}.pull(window.__hyrule.cam.hero)`);
+      await Bun.sleep(1000);
+      seen.push([pulled, await deck(a.cdp, ix), await deck(b.cdp, ix)]);
+    }
+    const turned = seen.every(([p, h, t], k) => p === true && typeof h === 'boolean' && t === h && (k === 0 || h !== seen[k - 1][1]));
+    check('cart brake', turned, `braked here and there as made: ${seen[0].slice(1).join(', ')}; pulled: ${seen[1].slice(1).join(', ')}; pulled again: ${seen[2].slice(1).join(', ')}`);
+
+    // (the rocking stone nearest the spawn: the first player walks onto it, 0.8 m from its middle; the second 6 m off)
+    let st: { cx: number; cz: number; x: number; z: number } | null = null;
+    const x0 = Math.floor(camp.x / LOGAN.cell), z0 = Math.floor(camp.z / LOGAN.cell);
+    for (let r = 0; r <= 12 && !st; r++) for (let cx = x0 - r; cx <= x0 + r; cx++) for (let cz = z0 - r; cz <= z0 + r; cz++) {
+      const s = Math.max(Math.abs(cx - x0), Math.abs(cz - z0)) === r ? loganAt(cx, cz, seed) : null;
+      if (s && (!st || Math.hypot(s.x - camp.x, s.z - camp.z) < Math.hypot(st.x - camp.x, st.z - camp.z))) st = { cx, cz, x: s.x, z: s.z };
+    }
+    if (!st) throw new Error('no rocking stone near the spawn');
+    const SN = `window.__hyrule.freeRocks().find((r) => r.tier === ${PROP_TIER} && r.ix === ${cellName(LOGAN, st.cx)} && r.iz === ${st.cz})`;
+    // (its lean toward +x: its own up's x, as tests/physicsLogan.test.ts reads it)
+    const lean = (cdp: CDPSession) => evalIn<number | null>(cdp, `(() => { const r = ${SN}; return r ? 2 * (r.qx * r.qy - r.qw * r.qz) : null; })()`);
+    await stand(b.cdp, st.x - 6, st.z, Math.PI / 2);
+    await stand(a.cdp, st.x - 6, st.z + 3, Math.PI / 2);
+    await waitFor(a.cdp, SN, "the first player's rocking stone", 30_000);
+    await waitFor(b.cdp, SN, "the second player's rocking stone", 30_000);
+    await Bun.sleep(3000);
+    // (on its top 1.1 m from its middle, as the test puts the hero (its top there as the first game's engine has it: no
+    // fall onto it, whose blow only that game would feel), then walked in toward it at the walk's pace, about 0.3 m)
+    const top = await evalIn<number[]>(a.cdp, `(() => { const r = ${SN}, o = new Float64Array(1); ${SES}.world.bodyDown(r.x + 1.1, r.y + r.height + 1, r.z, r.height + 3, o); return [r.x, o[0], r.z]; })()`);
+    await stand(a.cdp, top[0] + 1.1, top[2], -Math.PI / 2, top[1] + PLAYER.groundBias);
+    await Bun.sleep(1500);
+    const [la0, lb0] = [await lean(a.cdp), await lean(b.cdp)];
+    await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'ControlLeft', key: 'Control', windowsVirtualKeyCode: 17 });
+    await hold(a.cdp, 200);
+    await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'ControlLeft', key: 'Control', windowsVirtualKeyCode: 17 });
+    // (its lean as it settles: the mean of 2 s, 6 s on, in each game: a swing's moment is not its lean)
+    await Bun.sleep(6000);
+    let sa = 0, sb = 0;
+    for (let i = 0; i < 20; i++) { sa += (await lean(a.cdp)) ?? NaN; sb += (await lean(b.cdp)) ?? NaN; await Bun.sleep(100); }
+    const [la, lb] = [sa / 20, sb / 20], ha = await evalIn<number[]>(a.cdp, `(() => { const h = window.__hyrule.cam.hero; return [h.x - ${top[0]}, h.y - ${top[1]} - ${PLAYER.groundBias}, h.z - ${top[2]}]; })()`);
+    const deg = (v: number | null) => v === null ? 'none' : (Math.asin(v) * 180 / Math.PI).toFixed(2) + '°';
+    check('rocking stone', la > Math.sin(0.4 * Math.PI / 180) && lb > Math.sin(0.4 * Math.PI / 180) && Math.abs(la - lb) < Math.sin(0.3 * Math.PI / 180), `the first player ${ha.map((v) => v.toFixed(2)).join(', ')} m from its middle, over its top: it leans ${deg(la)} toward +x here (${deg(la0)} as they stood on it), ${deg(lb)} in the other game (${deg(lb0)}), each the mean of 2 s from 6 s on`);
+    await stand(a.cdp, st.x - 6, st.z + 3, Math.PI / 2);
+
+    // (a third player joins now, at the camp: the ball where it lies, the crate gone)
+    const c = await join('Charlie', 2);
+    try {
+      await waitFor(c.cdp, `window.__hyrule.seed === ${seed}`, 'the joiner in the seed', 40_000);
+      await stand(c.cdp, camp.x + 5, camp.z, 0);
+      await waitFor(c.cdp, `${SES}?.balls.out.has(${JSON.stringify(site.key)})`, "the joiner's ball", 30_000);
+      await waitFor(c.cdp, `window.__hyrule.freeRocks().some((r) => r.tier === ${PROP_TIER} && r.kind === ${ROCK_PROP_KIND} && Math.hypot(r.x - ${camp.x}, r.z - ${camp.z}) < 15)`, "the joiner's crates", 30_000);
+      await Bun.sleep(3000);
+      const [bc, gc] = [await ballAt(c.cdp), await evalIn<boolean>(c.cdp, CR)];
+      check('late joiner', gap(ba, bc) < 0.1 && !gc, `its ball ${gap(ba, bc).toFixed(3)} m from where the kicker's lies; the crate ${gc ? 'still there' : 'gone'}`);
     } finally {
       await c.chrome.close();
     }

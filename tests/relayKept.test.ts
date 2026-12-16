@@ -32,6 +32,20 @@ test('keeps a lever\'s thing and a wagon by name: only the latest of each, last 
   expect([...k.all()]).toEqual([msg(12, 5, 6, 2, 1), msg(12, 5, 6, 1, 0), msg(16, 7, 8, 4, 5, 6)]);
 });
 
+test('keeps a camp\'s ball by name (18), its latest only; a crate broken (19) as it came, marked as told long ago (d[16] 1)', () => {
+  const k = new WorldKept();
+  expect(k.take(msg(18, 7, 8, 1, 2, 3, 4, 5, 6, 0, 0, 0, 1))).toBe(true);
+  k.take(msg(18, 7, 8, 9, 9, 9, 0, 0, 0, 0, 0, 0, 2));
+  const broke = msg(19, 901, 4, 1, 2, 3, 0, 0, 0, 1, 4, 5, 6, 0.5);
+  expect(k.take(broke)).toBe(true);
+  // (told twice, kept once; what was told is not changed)
+  k.take(broke);
+  expect(broke[16]).toBe(0);
+  const late = [...broke];
+  late[16] = 1;
+  expect([...k.all()]).toEqual([msg(18, 7, 8, 9, 9, 9, 0, 0, 0, 0, 0, 0, 2), late]);
+});
+
 test('keeps at most its bound, the oldest going first; cleared, keeps nothing', () => {
   const k = new WorldKept(3);
   for (let i = 0; i < 5; i++) k.take(msg(11, i, 0));
