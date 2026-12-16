@@ -797,7 +797,9 @@ held on 0.2 (0.35 m) and went 2.66 m in 30 s on 0.25 (measured). The tests: made
 braked, it settled 0.036 m in 1 s, then went 0.0003 m in 10 s; the key 2.5 m off does nothing; let off, 21.02 m in 5 s
 (8.44 m/s); braked again rolling, 0.0000 m in 5 s from 4 s on. In the game (headless Chrome, a steady slope of 0.15 210
 m from the hero's start): made facing down it, braked, 0.0000 m in 3 s; the action key by its board let it off and it
-rolled 7.94 m in 3 s (4.49 m/s); no page errors.
+rolled 7.94 m in 3 s (4.49 m/s); no page errors. On a slope of 0.225 (the seat's bench, 12 m from the spawn camp; three
+runs, 2026-12-16): braked and awake, it crept 0.045 m/s, steady for 3 s and more; it slept in one run at 0.9 s, and
+asleep it held.
 
 Rulings (2026-11-30, the cart moved onto the engine's wheels):
 - The four wheel objects stay (named, drawn, sent, lifted) and ride on the deck's engine wheels with no bodies. Cost: a
@@ -960,8 +962,21 @@ and the cart rolled to a stop as the hauler walked on: the haul's judging of a l
 rulings of 2026-12-16), not run in the game since. In the owner's game they went with the deck frame for frame (a median
 of 44.9 mm a frame, at most 46.3, in run 3); in their own game their copy of the cart snapped to its owner's word as it
 came, by up to 0.25 m (run 3) and 0.31 m (run 4) in a frame, and they with it. Braked (runs 3 and 4), the cart crept
-under the rider, 180 and 181 mm while it was weighed (run 2's 113 mm was unbraked, on a slope), which the deck's sleep
-since stops in the tests (not run in the game since). No page errors.
+under the rider, 180 and 181 mm while it was weighed (run 2's 113 mm was unbraked, on a slope): the rider's game taking
+it over and the hand brake's creep, both below. No page errors.
+
+Runs 6 and 7 (the deck let sleep, the haul's long frames mended): the owner's braked cart jumped up to 238 mm in a
+frame, and the shafts let go 0.6 s into the haul. The rider's game had taken the cart over: its copy there had slept out
+of its owner's word (so was no puppet), woke as they sat, and was told to the others as moving, as a game's own rock is;
+the owner's game put its own cart back to that word ten times a second. Mended (`sends`: a game never tells of another
+player's cart its hero sits on). Runs 8 to 10: the owner's game heard nothing of its cart from the rider but their two
+seat words. The rider sat, 0.0000 m off in both games (run 8: 0.0125 m in their own, read between a word that moved
+their copy and the frame that holds them on it); hauled 3 s, the cart went 9.02, 10.93 and 9.71 m, the rider 0.0000 m
+off the seat in both games; stood up, the owner's game let them be. Weighed braked, the deck sat 16.2 mm lower and moved
+15 mm in run 9, where it had slept before they sat. In runs 8 and 10 it never slept: on the bench's ground, a slope of
+0.225, the hand brake holds only asleep, and awake the cart crept 0.045 m/s, as much before they sat as after (run 10),
+408 and 331 mm in the second it was weighed. In run 9 the bench's brake after the haul did not take (cause not found).
+No page errors.
 
 Measured, the cost (`frame()` and the game's step of its rocks, a cart at rest on level ground, the median of 300
 frames, three runs in turn, the first of all warming up): no rider 47.5, 33.1, 31.9 µs; the hero sat 41.6, 34.9, 32.2;
@@ -983,12 +998,14 @@ Rulings (2026-12-16, the seat):
 - A told rider is found by where they sat (the word has no sender): the nearest walker within 0.5 m, within 3 s. Cost:
   two players who sit on one seat within a word's way of each other both sit there; one who joins later is not told
   (the relay keeps no seats) and sees a rider as their own game places them, a moment behind the cart.
+- A game never tells of another player's cart its hero sits on, though its copy moves there (`sends`). Cost: a copy
+  knocked by what only the rider's game has (a stone they threw) goes where the owner's does not, till the next word.
 - The rider is drawn standing on the seat: the rig has no sitting pose (`hero/rig.ts`, the owner's to change). Cost:
   until it has one, a rider stands.
 
 Not built: a sitting pose and a word to the others that a rider sits (they are drawn standing); a rock's strike on a
 seated rider; the seat kept for a player who joins later; a hint by the action key; a puppet's corrections eased in
-(a rider on another's cart is snapped with it).
+(a rider on another's cart is snapped with it); a braked cart that holds awake on a slope of 0.225 ("Carts").
 
 ## Wagons
 

@@ -1224,3 +1224,36 @@ test('held by its shafts, a cart wedged fast lets go of the walker in a moment, 
   expect(n * DT).toBeLessThan(0.5);
   ses.dispose();
 });
+
+test("sat on another player's cart, this game never tells the others it moves (its owner's to move): woken here as the rider sits, as in the game, it is not sent", async () => {
+  // the owner's game: their cart, all they tell of it
+  const { ses: A } = await scene();
+  A.outgoing(1e6);
+  expect(A.cart(hero())).toBe(true);
+  const name = A.carted[0].ix, heard = A.outgoing(2e6).map((d) => [...d]);
+  A.dispose();
+  // this game: the same cart under another name, its owner's word over a second old (asleep there): this game's here
+  const { ses: B } = await scene();
+  const theirs = (d: readonly number[]) => { const e = [...d]; e[2] += 1; if (e[4] === 4 || e[4] === 6) e[6] += 1; return e; };
+  for (const d of heard) B.receive(theirs(d));
+  const deck = freeRocks().find((b) => b.tier === PROP_TIER && b.ix === name + 1 && b.iz === 1)!;
+  const h = beside(deck);
+  await sat(B, h, 120);
+  B.outgoing(3e6);
+  expect(B.pull(h)).toBe(true);
+  // (woken here and moving a little: in the game the rider's body coming onto it woke it, and its copy here, out of its
+  // owner's word, was 0.23 m from theirs when they next heard of it)
+  const parts = freeRocks().filter((b) => b.tier === PROP_TIER && b.ix === deck.ix && b.iz > 0);
+  for (const b of parts) { const k = body(B, b); if (k !== undefined) B.world.wake(k); }
+  await sat(B, h, 1);
+  for (const b of parts) { b.vx += 0.5; b.still = 0; }
+  const x0 = deck.x;
+  let told = 0;
+  for (let i = 0; i < 30; i++) { await sat(B, h, 1); told += B.outgoing(4e6 + i * 200).filter((d) => d[2] === deck.ix && d[4] <= 3).length; }
+  const moved = Math.abs(deck.x - x0);
+  console.log(`sat on another's cart, woken and moving: ${(moved * 1000).toFixed(0)} mm, ${deck.state}, its state told ${told} times`);
+  expect(moved).toBeGreaterThan(0.05);
+  expect(B.seated).toBe(true);
+  expect(told).toBe(0);
+  B.dispose();
+}, 60000);

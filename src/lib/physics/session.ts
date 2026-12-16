@@ -2135,9 +2135,13 @@ export class PhysicsSession {
    * Rock b is one of this game's moving that the others are sent (outgoing): it flies or rolls, and is not another
    * player's (a puppet), nor passive; a rock without a cell has no name the others know, and a water wheel none they
    * need (each game turns its own, by the same river), nor a rocking stone (each game rocks its own: the other players
-   * bear on it here as they stand on it there).
+   * bear on it here as they stand on it there), nor another player's cart this hero sits on: its owner moves it, and
+   * its copy here, out of their word while it slept there, was woken as the rider sat; told as moving, it took the
+   * owner's own cart over in the game, putting it back 0.2 m ten times a second as they hauled it.
    */
   private sends(b: RockBody | undefined): boolean {
+    const d = this.seat?.deck;
+    if (d && !this.myCart.includes(d) && b && b.tier === PROP_TIER && b.iz > 0 && b.ix === d.ix) return false;
     return !!b && (b.state === 'flying' || b.state === 'rolling') && b.key === b.key && !this.puppets.has(b) && !this.rocks.passive(b) && !isWheel(b) && !this.rocks.isRocker(b);
   }
 
