@@ -3163,8 +3163,8 @@ has moved (as any object woken by a neighbour), and another player's object pass
 walking into a crate was not seen in the real game. The `combat/world.ts` lines that pass horses and other players
 are in the game's wiring.
 
-Not built: impacts from other players' objects (each browser sounds its own); sounds by material (wood, stone, metal: one sound
-for all). Changed with a session: a body rolling into the hero at 1.4 to 2.5 m/s no longer hurts (under `BODY.min`).
+Built since: impacts from other players' objects ("Others see it"); sounds by matter (the next section). Changed with
+a session: a body rolling into the hero at 1.4 to 2.5 m/s no longer hurts (under `BODY.min`).
 
 ## Sounds by matter
 
