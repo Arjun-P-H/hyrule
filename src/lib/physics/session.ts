@@ -32,7 +32,7 @@ import { PROP_TIER, ROCK_PROP_KIND } from '../rocks/tiers';
 import { worldOf } from '../world';
 import { ruinSiteAt, toBoxLocal } from '../ruins';
 import { CART, CART_PARTS, cartWheel, isCartWheel } from './cart';
-import { groundKind } from './ground';
+import { MATTER, WOOD, groundKind, kindMatter } from './ground';
 import { Wagons } from './wagons';
 import { Splinters } from './splinters';
 import { FELL, Felling, isFelledLog } from './felling';
@@ -53,7 +53,12 @@ const O: [number, number] = [0, 0];
 /** The hero's push on what it walks into (N, eased to nothing over the last `ease` m/s under `speed`), and how far over a top (m) still rides it. */
 /** A contact is an impact at over `min` m/s, each rock once in `every` s, at most `max` a frame. */
 const IMPACT = { min: 1.5, every: 0.2, max: 8 };
-export type Impact = { x: number; y: number; z: number; speed: number; water: boolean };
+/**
+ * An impact: where, how fast the two things closed (m/s), whether it was a fall into water (a splash), and what met
+ * (ground.ts MATTER, for its sound): `m` what struck (this game's object that made it), `n` what it met (the ground
+ * there, a tree, a ruin's stone, another object); 0 and 0 for a splash.
+ */
+export type Impact = { x: number; y: number; z: number; speed: number; water: boolean; m: number; n: number };
 /** A blow on the hero's or a foe's body (`on`, as passed to frame): what struck them, where, how fast its point there was coming at them (m/s). */
 export type Blow = { on: HeroBody; b: RockBody; x: number; y: number; z: number; speed: number };
 const PUSH = { force: 9000, speed: 1.6, ease: 0.4, onTop: 0.2 };
@@ -344,7 +349,7 @@ export class PhysicsSession {
   private owedAt = 0;
   /** When outgoing was last called (ms): the relay is asked anew after SAY.gap without. */
   private outAt = -Infinity;
-  /** The impacts this frame of this game's own moving objects that the others see as puppets (x, y, z, speed each): for outgoing. */
+  /** The impacts this frame of this game's own moving objects that the others see as puppets (x, y, z, speed, m, n each): for outgoing. */
   private impactsOut: number[] = [];
   /** Impacts the others' games told of since the last frame: heard here with this frame's (impacts). */
   private heard: Impact[] = [];
@@ -730,12 +735,14 @@ export class PhysicsSession {
       // (both looked at: two rocks meeting is one blow for each)
       const f1 = this.fresh(r1), f2 = this.fresh(r2);
       if (!f1 && !f2) continue;
-      this.impacts.push({ x: c[k + 2], y: c[k + 3], z: c[k + 4], speed: c[k + 5], water: false });
+      // (what struck first: the one that made the impact, the other if only it did)
+      const one = f1 || !f2, m = this.matter(c[one ? k : k + 1], one ? r1 : r2, c[k + 2], c[k + 4]), n = this.matter(c[one ? k + 1 : k], one ? r2 : r1, c[k + 2], c[k + 4]);
+      this.impacts.push({ x: c[k + 2], y: c[k + 3], z: c[k + 4], speed: c[k + 5], water: false, m, n });
       // (the others hear it where they would not on their own: one of this game's moving objects, a puppet there, met
       // the land or another such; one of their own it met makes its own impact there)
-      if ((f1 && this.sends(r1) && (!r2 || this.sends(r2))) || (f2 && this.sends(r2) && (!r1 || this.sends(r1)))) this.impactsOut.push(c[k + 2], c[k + 3], c[k + 4], c[k + 5]);
+      if ((f1 && this.sends(r1) && (!r2 || this.sends(r2))) || (f2 && this.sends(r2) && (!r1 || this.sends(r1)))) this.impactsOut.push(c[k + 2], c[k + 3], c[k + 4], c[k + 5], m, n);
     }
-    for (let k = 0; k < sp.length && this.impacts.length < IMPACT.max; k += 4) this.impacts.push({ x: sp[k], y: sp[k + 1], z: sp[k + 2], speed: sp[k + 3], water: true });
+    for (let k = 0; k < sp.length && this.impacts.length < IMPACT.max; k += 4) this.impacts.push({ x: sp[k], y: sp[k + 1], z: sp[k + 2], speed: sp[k + 3], water: true, m: 0, n: 0 });
     // (a body striking a rockslide's wedge log hard lets it go)
     for (let k = 0; k < c.length; k += 6) if (c[k + 5] >= SLIDE.knock) for (const h of [c[k], c[k + 1]]) { const b = this.rocks.rock(h); if (this.isWedge(b)) this.letSlide(b); }
     this.blows.length = 0;
@@ -902,6 +909,19 @@ export class PhysicsSession {
       if (d < d0) { d0 = d; best = [a.x, a.y, a.z]; }
     }
     return best;
+  }
+
+  /**
+   * What body h (rock r, if it is one) is made of (ground.ts MATTER) where it was met at (x, z): a rock's kind's; the
+   * land's ground there; a tree's, a boulder's or a ruin's (Obstacles); else wood (a wagon, a trebuchet, a mill's
+   * frame, a cart's parts, splinters: the bodies made of no kind are the camps' woodwork).
+   * shortcut: a pot is wood here (its body has no kind), give pots a matter if they should sound as clay.
+   */
+  private matter(h: number, r: RockBody | undefined, x: number, z: number): number {
+    if (r) return kindMatter(r.kind);
+    if (h === this.world.land) return this.world.ground(x, z);
+    const o = this.obstacles.matterOf(h);
+    return o >= 0 ? o : WOOD;
   }
 
   /** b is a rock of this game that has not made an impact lately (and now has). */
@@ -1861,7 +1881,7 @@ export class PhysicsSession {
     if (this.notes.length) { out.push(...this.notes); this.notes.length = 0; }
     // (this frame's impacts the others would not hear on their own, and the haul rope in hand twenty times a second)
     const io = this.impactsOut;
-    for (let k = 0; k < io.length; k += 4) out.push([ROCK_MSG.state, 0, 0, 0, SAY.impact, io[k], io[k + 1], io[k + 2], io[k + 3], 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    for (let k = 0; k < io.length; k += 6) out.push([ROCK_MSG.state, 0, 0, 0, SAY.impact, io[k], io[k + 1], io[k + 2], io[k + 3], io[k + 4], io[k + 5], 0, 0, 0, 0, 0, 0, 0]);
     io.length = 0;
     const rope = this.hauled && now - this.ropeSentAt >= 50 ? this.haulTold() : null;
     if (rope) { out.push(rope); this.ropeSentAt = now; }
@@ -2120,10 +2140,12 @@ export class PhysicsSession {
       return;
     }
     if (st === SAY.impact) {
-      // an impact one of their objects made, as their game heard it: d[5..7] where, d[8] how hard (m/s); the rest is 0
-      if (tier || ix || iz || !(d[8] >= IMPACT.min && d[8] < 100)) return;
-      for (let i = 9; i < 18; i++) if (d[i] !== 0) return;
-      if (this.heard.length < IMPACT.max) this.heard.push({ x: d[5], y: d[6], z: d[7], speed: d[8], water: false });
+      // an impact one of their objects made, as their game heard it: d[5..7] where, d[8] how hard (m/s), d[9..10] what
+      // met (MATTER); the rest is 0
+      const isMatter = (v: number) => Number.isInteger(v) && v >= 0 && v < MATTER.length;
+      if (tier || ix || iz || !(d[8] >= IMPACT.min && d[8] < 100) || !isMatter(d[9]) || !isMatter(d[10])) return;
+      for (let i = 11; i < 18; i++) if (d[i] !== 0) return;
+      if (this.heard.length < IMPACT.max) this.heard.push({ x: d[5], y: d[6], z: d[7], speed: d[8], water: false, m: d[9], n: d[10] });
       return;
     }
     if (st === SAY.haul) {

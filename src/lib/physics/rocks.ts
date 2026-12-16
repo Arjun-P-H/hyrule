@@ -16,6 +16,7 @@ import { trunksNear, type Trunk } from '../forest/collision';
 import { lastFlow, surfaceAt } from '../terrainMath';
 import { ruinSiteAt, toBoxLocal } from '../ruins';
 import { PHYS, groundSurface, type PhysicsWorld } from './world';
+import { STONE, WOOD, kindMatter } from './ground';
 
 let unit: Float32Array[] | null = null;
 /** Kind k's coarsest mesh, its vertices' positions (unit scale), for the rock's hull. */
@@ -362,6 +363,8 @@ const RUIN_NEAR = 8;
  */
 export class Obstacles {
   private of = new Map<string, { h: number; seen: number; rock?: RockBody }>();
+  /** Each body's matter (ground.ts MATTER), by its handle: a trunk's wood, a boulder's kind's, a ruin's stone. */
+  private matters = new Map<number, number>();
   private now = 0;
   constructor(private world: PhysicsWorld, private seed: number, private keep = 2) {}
 
@@ -371,13 +374,13 @@ export class Obstacles {
     for (const t of trunksNear(x, z, this.seed, TR, false)) {
       const key = `t${t.x},${t.z}`, o = this.of.get(key);
       if (o) o.seen = this.now;
-      else this.of.set(key, { h: this.world.addCylinder(t.top / 2, t.r, t.x, t.y + t.top / 2, t.z), seen: this.now });
+      else { const h = this.world.addCylinder(t.top / 2, t.r, t.x, t.y + t.top / 2, t.z); this.of.set(key, { h, seen: this.now }); this.matters.set(h, WOOD); }
     }
     for (const b of rockBodiesNear(x, z, this.seed, 8, RB)) {
       if (b.state !== 'ground' || b.tier < 2) continue;
       const key = `r${b.key}`, o = this.of.get(key);
       if (o) o.seen = this.now;
-      else this.of.set(key, { h: this.world.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'static'), seen: this.now, rock: b });
+      else { const h = this.world.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'static'); this.of.set(key, { h, seen: this.now, rock: b }); this.matters.set(h, kindMatter(b.kind)); }
     }
     // a ruin's stone (the boxes the hero's collideRuins() meets), those within RUIN_NEAR of (x, z)
     const site = ruinSiteAt(x, z, this.seed);
@@ -387,21 +390,26 @@ export class Obstacles {
       const key = `u${site.x},${site.z},${i}`, o = this.of.get(key);
       if (o) o.seen = this.now;
       // (toBoxLocal's turn: local (u, v) is world (u cos + v sin, −u sin + v cos), a turn of `yaw` about the vertical)
-      else this.of.set(key, { h: this.world.addBox(b.hx, b.hy, b.hz, b.x, b.y, b.z, 'static', 0, Math.sin(b.yaw / 2), 0, Math.cos(b.yaw / 2)), seen: this.now });
+      else { const h = this.world.addBox(b.hx, b.hy, b.hz, b.x, b.y, b.z, 'static', 0, Math.sin(b.yaw / 2), 0, Math.cos(b.yaw / 2)); this.of.set(key, { h, seen: this.now }); this.matters.set(h, STONE); }
     }
   }
 
   /** Trunk t's body goes now (its tree felled: forest/felled.ts; near() makes its stump's when asked). */
   drop(t: Trunk): void {
     const key = `t${t.x},${t.z}`, o = this.of.get(key);
-    if (o) { this.world.remove(o.h); this.of.delete(key); }
+    if (o) { this.world.remove(o.h); this.of.delete(key); this.matters.delete(o.h); }
+  }
+
+  /** The matter (ground.ts MATTER) of obstacle body h, or −1 if h is none of these. */
+  matterOf(h: number): number {
+    return this.matters.get(h) ?? -1;
   }
 
   /** Once a frame. A boulder that left its cell (pushed, lifted) goes at once: it is a moving body now. */
   sweep(dt: number): void {
     this.now += dt;
     for (const [key, o] of this.of) {
-      if (this.now - o.seen > this.keep || (o.rock && o.rock.state !== 'ground')) { this.world.remove(o.h); this.of.delete(key); }
+      if (this.now - o.seen > this.keep || (o.rock && o.rock.state !== 'ground')) { this.world.remove(o.h); this.of.delete(key); this.matters.delete(o.h); }
     }
   }
 }

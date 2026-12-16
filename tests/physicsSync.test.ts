@@ -23,6 +23,7 @@ import { FELL } from '../src/lib/physics/felling';
 import { TREB, trebuchetOf } from '../src/lib/physics/trebuchets';
 import { WAGON, wagonOf } from '../src/lib/physics/wagons';
 import { pieces, turned } from '../src/lib/physics/joints';
+import { EARTH, MATTER, WOOD } from '../src/lib/physics/ground';
 
 const DT = PHYS.dt, E = (x: number, z: number) => elevation(x, z, SEED, 0);
 let J: JoltModule;
@@ -318,17 +319,19 @@ describe('an impact', () => {
     const A = await game(DX, DZ, undefined, 30);
     sent(A.ses);
     crate(3);
-    const heard: { x: number; y: number; z: number; speed: number }[] = [], told: number[][] = [];
+    const heard: { x: number; y: number; z: number; speed: number; m: number; n: number }[] = [], told: number[][] = [];
     await A.run(120, undefined, undefined, () => { heard.push(...A.ses.impacts); told.push(...sent(A.ses, 14)); });
     expect(heard.length).toBeGreaterThan(0);
     expect(told.length).toBe(heard.length);
-    expect(told.map((d) => d.slice(5, 9))).toEqual(heard.map((i) => [i.x, i.y, i.z, i.speed]));
-    expect(told.every((d) => d.slice(1, 4).concat(d.slice(9)).every((v) => v === 0))).toBe(true);
+    // (what met, for its sound: the crate's wood on the earth)
+    expect(told.map((d) => d.slice(5, 11))).toEqual(heard.map((i) => [i.x, i.y, i.z, i.speed, i.m, i.n]));
+    expect([told[0][9], told[0][10]]).toEqual([WOOD, EARTH]);
+    expect(told.every((d) => d.slice(1, 4).concat(d.slice(11)).every((v) => v === 0))).toBe(true);
     const B = await game(DX, DZ, undefined, 30);
     for (const d of told) B.ses.receive(d);
     await B.run(1);
     console.log(`the crate's landing, heard in the other game: ${B.ses.impacts.map((i) => i.speed.toFixed(2)).join(', ')} m/s`);
-    expect(B.ses.impacts.map((i) => [i.x, i.y, i.z, i.speed, i.water])).toEqual(heard.map((i) => [i.x, i.y, i.z, i.speed, false]));
+    expect(B.ses.impacts.map((i) => [i.x, i.y, i.z, i.speed, i.water, i.m, i.n])).toEqual(heard.map((i) => [i.x, i.y, i.z, i.speed, false, i.m, i.n]));
     await B.run(1);
     expect(B.ses.impacts).toEqual([]);
     expect(sent(B.ses, 14)).toEqual([]);
@@ -337,7 +340,7 @@ describe('an impact', () => {
   test('a message of an impact that is not one changes nothing', async () => {
     const B = await game(DX, DZ, undefined, 30);
     const d = [30, 0, 0, 0, 14, DX, E(DX, DZ), DZ, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    for (const [i, v] of [[8, 0], [8, -1], [8, 1e6], [1, 1], [9, 1]] as const) { const e = [...d]; e[i] = v; B.ses.receive(e); }
+    for (const [i, v] of [[8, 0], [8, -1], [8, 1e6], [1, 1], [9, -1], [9, 2.5], [10, MATTER.length], [11, 1]] as const) { const e = [...d]; e[i] = v; B.ses.receive(e); }
     await B.run(1);
     expect(B.ses.impacts).toEqual([]);
   });

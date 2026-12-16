@@ -280,6 +280,8 @@ export class PhysicsWorld {
   private win = -1;
   private winX = 0; private winZ = 0; private winN = 0; private winS = 0;
   private winH: Float32Array | null = null;
+  /** The land's window's body (−1: none yet): what a contact with it met is the ground there (ground()). */
+  get land(): number { return this.win; }
   /** The kind of ground at (x, z), where the window's land has slope `slope`, an index into GROUND (the session's; null: all earth), and its answer for each of the window's samples (−1: not asked yet). */
   groundOf: ((x: number, z: number, slope: number) => number) | null = null;
   private grounds = new Int8Array(0);

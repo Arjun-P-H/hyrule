@@ -2894,7 +2894,8 @@ What the land is made of where a body touches it changes how it grips and drags.
 drawn, by the terrain shader's own rules (`groundKind`, ground.ts): snow where the shader lays it over half the ground
 (over the snow line, broken into drifts, none on cliffs); ice on frozen water ("Ice"); elsewhere the regions' bare
 ground: sand where the regions that build dunes hold sway (the desert), mud where the ground is drawn wet (`LOOK.wet`
-0.75 or more: the wetland), and earth the rest, rock on the steep and the beds of lakes and rivers included.
+0.75 or more: the wetland), stone on the steep where the shader lays rock (it grips and drags as earth: it differs in
+its sound, "Sounds by matter"), and earth the rest, the beds of lakes and rivers included.
 
 | Kind | Friction | Rolling resistance | A cart's axles | A cart's tyres | Where |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -2903,6 +2904,7 @@ ground: sand where the regions that build dunes hold sway (the desert), mud wher
 | sand | 0.6 | 0.2 × g | × 3 | × 1.2 | the desert |
 | snow | 0.2 | the engine's alone | × 1 | × 0.4 | over the snow line |
 | ice | 0.05 | the engine's alone | × 1 | × 0.1 | frozen water |
+| stone | 0.5 | the engine's alone | × 1 | × 1 | rock on the steep |
 
 The session gives the world its hook (`PhysicsWorld.groundOf`: `groundKind` with the seed). The world asks it once per
 window sample (0.5 m apart), the first time that sample is needed, with the land's slope there from the window's own
@@ -3070,10 +3072,10 @@ another player's puppet), at over `IMPACT.min` (1.5 m/s), each object once in `I
 rattling to rest is one sound), at most `IMPACT.max` (8) a frame. A crate or barrel that falls into water at over 1.5
 m/s downward (`SPLASH_FALL`, from `RockBodies.buoy`) is one more, `water: true`, at the water line.
 
-The game emits each as an `impact` event (a = the speed), or a `splash` with its speed. The sound gets louder and lower
-up to 12 m/s (`sfx.ts`), the dust thicker up to 16 m/s (2 puffs at 1.5 m/s, 9 at 16), a splash higher up to
-12.8 m/s. With the engine on, its impact replaces the step's old landing `thud`. Stones falling into water, arrows and
-everything without the engine keep their old fixed sounds.
+The game emits each as an `impact` event (a = the speed; m and n what met, "Sounds by matter"), or a `splash` with its
+speed. The sound gets louder up to 12 m/s and sounds as what met is made of (`sfx.ts`), the dust thicker up to 16 m/s
+(2 puffs at 1.5 m/s, 9 at 16), a splash higher up to 12.8 m/s. With the engine on, its impact replaces the step's
+old landing `thud`. Stones falling into water, arrows and everything without the engine keep their old fixed sounds.
 
 Measured (`tests/physicsImpacts.test.ts`; game gravity 22 m/s²): a box dropped 3 m in a bare engine world closed at
 7.69 m/s (√(2gh) = 7.67 at 9.81 m/s²) and made no more contacts asleep. The big crate dropped from 2 m over flat land
@@ -3163,6 +3165,77 @@ are in the game's wiring.
 
 Not built: impacts from other players' objects (each browser sounds its own); sounds by material (wood, stone, metal: one sound
 for all). Changed with a session: a body rolling into the hero at 1.4 to 2.5 m/s no longer hurts (under `BODY.min`).
+
+## Sounds by matter
+
+An object's impact sounds as what met is made of (backlog item 14). Each impact names two matters, from `MATTER`
+(ground.ts): the ground's kinds first, as `GROUND` indexes them (earth, mud, sand, snow, ice, stone), then wood, iron
+and cloth. `Impact.m` is what struck (this game's object that made the impact); `Impact.n` is what it met.
+
+- An object: its kind's matter, which is what most of its finest mesh is drawn in (`kindMatter`; the rocks' shader's
+  material byte). Stone for the rocks, the ashlar, the rocking stones and the millstone. Wood for crates (and every
+  stretched crate: planks, boards, posts, decks, gates, the portcullis), barrels, logs, the water wheel and the mine
+  cart (75 % wood). Cloth for sails (a tent's bed) and sacks. Iron for cages.
+- The land: the ground's kind there (`PhysicsWorld.ground`, the same the grip reads); rock on the steep is stone.
+- A tree's trunk or stump: wood; a boulder on its cell or a ruin's stone: stone (`Obstacles.matterOf`).
+- Any other body (a wagon, a trebuchet, a mill's frame, a cart's parts, a crate's splinters, a pot): wood.
+
+The game's `impact` event carries them (`CombatEvent.m`, `n`, combat/world.ts). The other players are told them with
+the impact (`d[9..10]`, "Others see it"). `combat/sfx.ts` plays a voice for each of the two, as hard as they closed
+(a thing on its like: one voice). The voices: earth a dull thud (the old impact sound), mud a wet slap, sand a soft
+hiss, snow a muffled crunch, ice a glassy clack, stone a hard click over a low knock, wood a hollow knock (lower the
+harder), iron a clang that rings, cloth a soft flump. What gives (mud, sand, snow, cloth) deadens what strikes it: half
+as loud, and iron's ring 0.4 as long. They are made as the game's other sounds are (noise bursts, tones, partials; no
+sound files).
+
+Rulings:
+
+- One matter a kind, what most of it is drawn in — cost: a barrel's hoops (14 % of it) and a mine cart's bands (25 %)
+  are unheard: the cart knocks as wood.
+- A body of no kind is wood — cost: a pot knocks as wood, not clay.
+- Rock on the steep is a ground kind of its own, gripping and dragging as earth — cost: none in grip (its friction,
+  rolling and axles are earth's; the ground and tyre tests pass). The kind is read from the window's samples, 0.5 m
+  apart, so near a cliff's edge a crate may thud as earth or click as stone a little either side of where rock is drawn.
+- The voices are made by hand, not recorded nor worked out from the bodies' vibration — cost: they are only as true as
+  their recipes; size does not change them (a pebble and a boulder differ only in how hard they close).
+
+Measured:
+
+- `tests/physicsMatter.test.ts` (6): each of the 19 kinds' matter is what most of it is drawn in; the ground's kinds are
+  the first matters, by name; stone ground 60 m from the spawn camp (slope 1.34) grips as earth. A crate let fall 3 m:
+  wood on earth (10.12 m/s); a cage iron on earth (10.48); a sack cloth on earth (10.84); a stone on snow, stone on snow
+  (11.21); a crate on the steep rock, wood on stone (2.89 and 4.29 m/s, then wood on earth, 9.65, at its foot); a crate
+  on a crate, wood on wood (10.49); a stone thrown at a tree 0.23 m round, stone on wood (8.89). In the game, the
+  `impact` event: wood on earth (12.29).
+- `tests/physicsSync.test.ts`: the crate's landing told with wood and earth, and heard so in the other game; an impact
+  told with a matter not in `MATTER` (−1, 2.5, 9) changes nothing.
+- `bench/impactSounds.ts` (`sfx.ts` rendered offline in headless Chrome, as the game plays it at its volume; three runs):
+  at 10 m/s, alone, the peak, how long it rings (to 40 dB under its peak) and its brightness (spectral centroid, first
+  85 ms):
+
+  | Matter | Peak | Rings (s) | Brightness (Hz) |
+  | :--- | :--- | :--- | :--- |
+  | earth | 0.028–0.029 | 0.110 | 525–542 |
+  | mud | 0.028 | 0.110 | 2673–2706 |
+  | sand | 0.017–0.020 | 0.115–0.125 | 3239–3345 |
+  | snow | 0.014 | 0.120 | 3026–3144 |
+  | ice | 0.036–0.049 | 0.130 | 3266–3322 |
+  | stone | 0.044–0.045 | 0.100 | 5343–5498 |
+  | wood | 0.038–0.039 | 0.105 | 599–601 |
+  | iron | 0.070 | 0.365 | 1642–1647 |
+  | cloth | 0.011–0.013 | 0.125 | 223–230 |
+
+  Iron on snow 0.029–0.030 peak and 0.150 s; on stone 0.068–0.074 and 0.330–0.335 s. Each of 15 pairs at 10 m/s
+  1.7 to 3.1 times as loud as at 3 m/s. It writes the voices and pairs one after another to
+  `bench/out/impact-sounds.wav` (not committed) to listen to.
+- In the game (`bench/physicsSync.ts --sound`: the dev server, headless Chrome, a press on the canvas to wake the
+  sound, the hero by the spawn camp; three runs): a barrel let fall 4 m fell freely and was heard as wood on earth at
+  12.72 m/s, the audio running and 17 to 20 sound nodes made; a crate lifted 4 m was back to 0.29 m over where it lay
+  0.1 s later (pulled back, not falling: 0.11 m in 0.1 s free; held to its stack by a joint, inferred) and was heard as
+  wood on earth at 1.88 to 2.00 m/s; no page errors.
+
+Not built: a body's size or weight in its voice; mixed matters (a barrel's iron); the dust by matter (snow throws up
+the same brown puffs as earth); sounds of objects sliding or rolling (only a contact's start sounds); a pot's clay.
 
 ## The limp body
 
@@ -3742,7 +3815,8 @@ with any other there is dropped.
   let go or wound back, a rockslide let go. A thing not in play is set when it comes into play; a trebuchet let go
   then has its stone taken off first, so it throws nothing as it comes into play.
 - 14, an impact the others would not make themselves: one of this game's moving objects (a puppet in their games) met
-  the land or another of them. `d[5..8]` where it was and how hard. The others hear it with their own (`impacts`).
+  the land or another of them. `d[5..8]` where it was and how hard, `d[9..10]` what met ("Sounds by matter"). The
+  others hear it with their own (`impacts`).
 - 15, the haul rope in hand, 20 times a second: `d[1..3]` what it is tied to (a camp's wagon by its camp, the mine
   cart, the board of this player's cart), `d[5..7]` the hauler's middle, `d[8..10]` where it is tied, `d[11]` its
   length, `d[12]` 1 for a cart's shafts. The others draw it for 0.5 s after each message, at most 8 at once, from the
@@ -3927,6 +4001,8 @@ bun bench/physicsSync.ts        # two players, three throws (needs `node server.
 bun bench/physicsSync.ts --prop # the same with the spawn camp's crates and barrel; saves bench/out/props.png
 bun bench/physicsSync.ts --knock  # a camp barrel hurled at the hero 3 m off at 9 m/s throws it limp (2 quarters)
 bun bench/physicsSync.ts --world  # others see it: a banner, a felled tree, a hauled wagon, a drawbridge; a late joiner
+bun bench/physicsSync.ts --sound  # objects let fall by the camp: heard as what met, the game's sound nodes made
+bun bench/impactSounds.ts        # each matter's impact sound measured (peak, ring, brightness); writes a WAV to hear
 bun bench/physicsSyncCost.ts     # what keeping to the others' word costs a frame (the engine alone)
 ```
 

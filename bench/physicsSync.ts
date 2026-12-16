@@ -45,6 +45,8 @@ import { ruinSiteAt, ruinSitesNear, toBoxLocal } from '../src/lib/ruins';
 import { mkdirSync } from 'node:fs';
 import { trunksNear, type Trunk } from '../src/lib/forest/collision';
 import { rockBodiesNear, type RockBody } from '../src/lib/rocks/field';
+import { ROCK_KINDS } from '../src/lib/rocks/models';
+import { GROUND, MATTER, WOOD, groundKind } from '../src/lib/physics/ground';
 import { BANNER, bannerSites, type BannerSite } from '../src/lib/physics/banners';
 import { DRAW, PLATE, standardOf } from '../src/lib/physics/props';
 import { WIND } from '../src/lib/physics/forces';
@@ -68,6 +70,11 @@ const KNOCK = process.argv.includes('--knock');
 /** --ruin: a crate conjured on the nearest ruin's platform rests on the stone; thrown at a pillar it does not pass. */
 const RUIN = process.argv.includes('--ruin');
 const WORLD = process.argv.includes('--world');
+/**
+ * --sound: the spawn camp's objects let fall by the hero (a crate, a barrel): the game's impact events name what met
+ * (physics/ground.ts MATTER), and its sounds are made (Web Audio nodes, the context running), with no page errors.
+ */
+const SOUND = process.argv.includes('--sound');
 const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || PORTAL || RUIN || BREAK || CART_MODE || LIMP || MORE || KNOCK || process.argv.includes('--prop');
 const BASE = process.argv.slice(2).find((a) => a.startsWith('--base='))?.split('=')[1] ?? 'http://localhost:3100';
 
@@ -95,7 +102,7 @@ const LOBBY_ENTER = `${LOBBY_INPUT}?.closest('form')?.querySelector('button[type
 
 /** One client through the lobby into the world, its physics session running. */
 async function join(name: string, char: number): Promise<{ chrome: ChromeHandle; cdp: CDPSession }> {
-  const chrome = await launchChrome({ url: 'about:blank', remoteDebugging: true, width: 1280, height: 720 });
+  const chrome = await launchChrome({ url: 'about:blank', remoteDebugging: true, width: 1280, height: 720, extraArgs: SOUND ? ['--autoplay-policy=no-user-gesture-required'] : [] });
   const cdp = await connectToPage(chrome.wsEndpoint!);
   await cdp.send('Page.enable');
   // (the page's errors, told if it does not get in)
@@ -140,7 +147,46 @@ try {
   const seed = await evalIn<number>(a.cdp, `window.__hyrule.seed`);
   const [hx, hz] = await evalIn<[number, number]>(a.cdp, `[window.__hyrule.cam.hero.x, window.__hyrule.cam.hero.z]`);
   let stones: RockBody[];
-  if (WORLD) {
+  if (SOUND) {
+    stones = [];
+    const errs: string[] = [];
+    a.cdp.on('Runtime.exceptionThrown', (p) => { errs.push((p as { exceptionDetails: { text: string } }).exceptionDetails.text); });
+    // (every impact the game hears, and the sound nodes made; a press on the canvas wakes the sound, as a player's first does)
+    await evalIn(a.cdp, `(() => {
+      const c = window.__hyrule.combat, step = c.step, w = window;
+      w.__heard = []; w.__nodes = 0; w.__audio = null;
+      c.step = function (dt, i) { const r = step.call(this, dt, i); for (let k = 0; k < this.eventCount; k++) { const e = this.events[k]; if (e.type === 'impact') w.__heard.push([e.m, e.n, e.a, e.x, e.z]); } return r; };
+      for (const f of ['createBufferSource', 'createOscillator']) { const g = AudioContext.prototype[f]; AudioContext.prototype[f] = function () { w.__nodes++; w.__audio = this; return g.call(this); }; }
+    })()`);
+    await a.cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 640, y: 360, button: 'left', clickCount: 1 });
+    await a.cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 640, y: 360, button: 'left', clickCount: 1 });
+    // (by the spawn camp, among its crates and barrels; 3 s for them to come into play)
+    const camp = spawnCamp(seed);
+    if (!camp) throw new Error('no spawn camp');
+    await evalIn(a.cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${camp.x + 4}; h.y = ${elevation(camp.x + 4, camp.z, seed, 0) + PLAYER.groundBias}; h.z = ${camp.z}; h.vx = 0; h.vy = 0; h.vz = 0; })()`);
+    await Bun.sleep(3000);
+    type Near = { tier: number; ix: number; iz: number; kind: number; x: number; z: number } | null;
+    // (a camp's sacks are its quintains' bags, held by a joint: not let fall)
+    const KINDS: Array<[string, number[], number]> = [['a crate', [ROCK_KINDS.indexOf('crate')], WOOD], ['a barrel', [ROCK_KINDS.indexOf('barrel')], WOOD]];
+    for (const [what, kinds, want] of KINDS) {
+      const r = await evalIn<Near>(a.cdp, `(() => { const h = window.__hyrule.cam.hero; const r = window.__hyrule.freeRocks().filter((r) => ${JSON.stringify(kinds)}.includes(r.kind) && r.size < 1.4 && (r.state === 'loose' || r.state === 'ground') && Math.hypot(r.x - h.x, r.z - h.z) > 2.5 && Math.hypot(r.x - h.x, r.z - h.z) < 40).sort((p, q) => Math.hypot(p.x - h.x, p.z - h.z) - Math.hypot(q.x - h.x, q.z - h.z))[0]; return r ? { tier: r.tier, ix: r.ix, iz: r.iz, kind: r.kind, x: r.x, z: r.z } : null; })()`);
+      if (!r) { console.log(`${what}: FAILED: none 2.5 to 40 m from the hero`); ok = false; continue; }
+      const n0 = await evalIn<number>(a.cdp, `window.__nodes`);
+      const y0 = await evalIn<number>(a.cdp, `(() => { window.__heard.length = 0; const r = window.__hyrule.freeRocks().find((r) => r.tier === ${r.tier} && r.ix === ${r.ix} && r.iz === ${r.iz}); const y = r.y; r.y += 4; r.vx = 0; r.vy = 0; r.vz = 0; r.still = 0; r.state = 'flying'; return y; })()`);
+      // (its height over where it lay, every 0.1 s, as it falls)
+      const ys: number[] = [];
+      for (let k = 0; k < 30; k++) { ys.push((await evalIn<number | null>(a.cdp, `window.__hyrule.freeRocks().find((r) => r.tier === ${r.tier} && r.ix === ${r.ix} && r.iz === ${r.iz})?.y ?? null`) ?? NaN) - y0); await Bun.sleep(100); }
+      console.log(`${what}: its height over where it lay, every 0.1 s: ${ys.filter((_, k) => k < 12).map((v) => v.toFixed(2)).join(' ')}`);
+      const heard = await evalIn<number[][]>(a.cdp, `window.__heard.slice()`), nodes = (await evalIn<number>(a.cdp, `window.__nodes`)) - n0;
+      const state = await evalIn<string>(a.cdp, `String(window.__audio?.state)`);
+      const near = heard.filter((h) => Math.hypot(h[3] - r.x, h[4] - r.z) < 3);
+      const good = near.length > 0 && near[0][0] === want && near[0][1] < GROUND.length && nodes > 0 && state === 'running';
+      console.log(`${what} let fall 4 m: ${good ? 'ok' : 'FAILED'}: heard ${near.map((h) => `${MATTER[h[0]]} on ${MATTER[h[1]]} ${h[2].toFixed(2)} m/s`).join(', ') || 'nothing'} (the ground there by groundKind: ${MATTER[groundKind(r.x, r.z, seed)]}); ${nodes} sound nodes made, the audio ${state}`);
+      if (!good) ok = false;
+    }
+    console.log(`page errors: ${errs.length ? errs.join(' | ') : 'none'}`);
+    if (errs.length) ok = false;
+  } else if (WORLD) {
     stones = [];
     const camp = spawnCamp(seed);
     if (!camp) throw new Error('no spawn camp');
