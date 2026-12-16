@@ -37,6 +37,10 @@
  *                                                                   spawn camp's ball, breaks a crate (let fall), lets off and sets their cart's brake
  *                                                                   and walks onto a rocking stone; the second, near, sees each; a third who joins finds
  *                                                                   the ball where it lies and the crate gone.
+ *   bun bench/physicsSync.ts --base=http://localhost:3100 --seat    a cart's seat (docs/PHYSICS.md, "The seat"): the first player makes a cart, the
+ *                                                                   second sits on it with the action key; held on the seat in both games, its owner's
+ *                                                                   deck lower for their weight; the first hauls it 3 s, the rider on it; the jump key
+ *                                                                   stands them up, and both games let them be.
  */
 import { launchChrome, connectToPage, type CDPSession, type ChromeHandle } from './lib/chrome';
 import { CHARACTERS } from '../src/lib/hero/characters';
@@ -57,6 +61,7 @@ import { ballSite } from '../src/lib/physics/balls';
 import { WIND } from '../src/lib/physics/forces';
 import { WAGON, wagonOf } from '../src/lib/physics/wagons';
 import { FELL } from '../src/lib/physics/felling';
+import { turned } from '../src/lib/physics/joints';
 
 const PUSH = process.argv.includes('--push');
 const STICK = process.argv.includes('--stick');
@@ -76,6 +81,7 @@ const KNOCK = process.argv.includes('--knock');
 const RUIN = process.argv.includes('--ruin');
 const WORLD = process.argv.includes('--world');
 const REST = process.argv.includes('--rest');
+const SEAT = process.argv.includes('--seat');
 /**
  * --sound: the spawn camp's objects let fall by the hero (a crate, a barrel): the game's impact events name what met
  * (physics/ground.ts MATTER), and its sounds are made (Web Audio nodes, the context running), with no page errors.
@@ -421,6 +427,131 @@ try {
     } finally {
       await c.chrome.close();
     }
+  } else if (SEAT) {
+    stones = [];
+    const camp = spawnCamp(seed);
+    if (!camp) throw new Error('no spawn camp');
+    const E = (x: number, z: number) => elevation(x, z, seed, 0);
+    const SES = 'window.__hyrule.combat.rockPhysics';
+    const stand = (cdp: CDPSession, x: number, z: number, yaw: number, y = E(x, z) + PLAYER.groundBias) => evalIn(cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${x}; h.y = ${y}; h.z = ${z}; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = ${yaw}; c.yaw = ${yaw}; c.pitch = 0.1; })()`);
+    const check = (what: string, good: boolean, how: string) => { console.log(`${what}: ${good ? 'ok' : 'FAILED'}: ${how}`); if (!good) ok = false; };
+    const errs: string[] = [];
+    for (const p of [a, b]) p.cdp.on('Runtime.exceptionThrown', (e) => { errs.push((e as { exceptionDetails: { text: string } }).exceptionDetails.text); });
+    // (the first player's cart, made by them 12 m from the camp facing it: its board toward them, so that hauled it goes
+    // away from the camp, into the open)
+    let made = false;
+    for (let k = 0; k < 16 && !made; k++) {
+      const yaw = k * Math.PI / 8, x = camp.x + Math.sin(yaw) * 12, z = camp.z + Math.cos(yaw) * 12;
+      await stand(a.cdp, x, z, yaw + Math.PI);
+      await Bun.sleep(300);
+      made = await evalIn<boolean>(a.cdp, `${SES}.cart(window.__hyrule.cam.hero)`);
+    }
+    if (!made) throw new Error('no cart made by the camp');
+    const ix = await evalIn<number>(a.cdp, `${SES}.carted[0].ix`);
+    // (0.9 m behind its board, facing away from its deck: from there the action key is its brake, and the cart key takes it)
+    const behind = () => evalIn(a.cdp, `(() => { const s = ${SES}, d = s.carted[0], q = s.carted[5], l = Math.hypot(q.x - d.x, q.z - d.z), c = window.__hyrule.cam, h = c.hero; h.x = q.x + (q.x - d.x) / l * 0.9; h.z = q.z + (q.z - d.z) / l * 0.9; h.y = q.y; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = Math.atan2(q.x - d.x, q.z - d.z); c.yaw = h.yaw; c.pitch = 0.1; })()`);
+    // (held still for the weighing: its brake set, as the slope may have left it off)
+    const brake = async () => { if (!(await evalIn<boolean>(a.cdp, `${SES}.stuck.braked(${SES}.carted[0])`))) await evalIn(a.cdp, `${SES}.pull(window.__hyrule.cam.hero)`); return evalIn<boolean>(a.cdp, `${SES}.stuck.braked(${SES}.carted[0])`); };
+    await behind();
+    await Bun.sleep(500);
+    if (!(await brake())) throw new Error('the cart\'s brake would not set');
+    type Pose = { x: number; y: number; z: number; qx: number; qy: number; qz: number; qw: number; size: number; ay: number };
+    const DECK = `window.__hyrule.freeRocks().find((r) => r.tier === ${PROP_TIER} && r.ix === ${ix} && r.iz === 1)`;
+    const deckIn = (cdp: CDPSession) => evalIn<Pose | null>(cdp, `(() => { const r = ${DECK}; return r ? { x: r.x, y: r.y, z: r.z, qx: r.qx, qy: r.qy, qz: r.qz, qw: r.qw, size: r.size, ay: r.ay } : null; })()`);
+    // (the seat's feet as tests/physicsCart.test.ts has them: its top, 0.3 m from its middle away from its board)
+    const off = (p: number[] | null, d: Pose | null) => {
+      if (!p || !d) return Infinity;
+      const s = turned(d, [0, 0.5 * d.size * d.ay, 0.3]);
+      return Math.hypot(p[0] - s[0], p[1] - PLAYER.groundBias - s[1], p[2] - s[2]);
+    };
+    const heroIn = (cdp: CDPSession) => evalIn<number[]>(cdp, `(() => { const h = window.__hyrule.cam.hero; return [h.x, h.y, h.z, h.yaw, +h.clinging]; })()`);
+    const rivalIn = (cdp: CDPSession) => evalIn<number[] | null>(cdp, `(() => { const r = window.__hyrule.combat.rivals[0]?.body; return r ? [r.x, r.y, r.z, r.yaw] : null; })()`);
+    const deckY = async (cdp: CDPSession) => { let s = 0; for (let i = 0; i < 20; i++) { s += (await deckIn(cdp))?.y ?? NaN; await Bun.sleep(50); } return s / 20; };
+    const away = (d: Pose) => Math.atan2(-2 * (d.qx * d.qz + d.qw * d.qy), 2 * (d.qx * d.qx + d.qy * d.qy) - 1);
+    const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+    // (each game step's place of the one who sits, as their own game has them and as the owner's has them)
+    const track = `(() => { const c = window.__hyrule.combat, step = c.step, w = window; w.__track = null; c.step = function (dt, i) { const r = step.call(this, dt, i); const h = window.__hyrule.cam.hero, o = c.rivals[0]?.body, d = ${DECK}; if (w.__track) w.__track.push([performance.now(), h.x, h.z, o ? o.x : NaN, o ? o.z : NaN, d ? d.x : NaN, d ? d.z : NaN, d ? d.state : '', o ? o.y : NaN, d ? d.y : NaN]); return r; }; })()`;
+    const tracks: Record<string, number[][]> = {};
+    const record = async () => { await evalIn(a.cdp, 'window.__track = []'); await evalIn(b.cdp, 'window.__track = []'); };
+    const keep = async (name: string) => { tracks[name + 'Owner'] = await evalIn<number[][]>(a.cdp, 'window.__track.splice(0)'); tracks[name + 'Rider'] = await evalIn<number[][]>(b.cdp, 'window.__track.splice(0)'); await evalIn(a.cdp, 'window.__track = null'); await evalIn(b.cdp, 'window.__track = null'); };
+    // (the one who sits and a deck, read in one go: one frame's)
+    const both = (cdp: CDPSession, who: 'hero' | 'rival') => evalIn<[number[] | null, Pose | null]>(cdp, `(() => { const h = ${who === 'hero' ? 'window.__hyrule.cam.hero' : 'window.__hyrule.combat.rivals[0]?.body'}, r = ${DECK}; return [h ? [h.x, h.y, h.z, h.yaw] : null, r ? { x: r.x, y: r.y, z: r.z, qx: r.qx, qy: r.qy, qz: r.qz, qw: r.qw, size: r.size, ay: r.ay } : null]; })()`);
+    await evalIn(a.cdp, track);
+    await evalIn(b.cdp, track);
+    // (the second player 3 m beside it; 3 s for their game to have it)
+    const d0 = (await deckIn(a.cdp))!, side = turned(d0, [3, 0, 0]);
+    await stand(b.cdp, side[0], side[2], Math.atan2(d0.x - side[0], d0.z - side[2]));
+    await waitFor(b.cdp, DECK, "the second player's copy of the cart", 30_000);
+    await Bun.sleep(3000);
+    const p0 = (await deckIn(a.cdp))!, y0 = await deckY(a.cdp);
+    // (1 m beside its deck, 0.1 m behind its middle (away from its board), facing it: the action key)
+    const db0 = (await deckIn(b.cdp))!, by = turned(db0, [1, 0, 0.1]);
+    await stand(b.cdp, by[0], by[2], Math.atan2(db0.x - by[0], db0.z - by[2]));
+    await Bun.sleep(800);
+    await record();
+    await tap(b.cdp, 'KeyE', 'e', 69);
+    await Bun.sleep(300);
+    if (!(await evalIn<boolean>(b.cdp, `${SES}.seated`))) {
+      console.log('sat: FAILED: the action key sat no one; ' + await evalIn<string>(b.cdp, `(() => { const h = window.__hyrule.cam.hero, d = ${DECK}; return 'move ' + h.move + ', act ' + window.__hyrule.combat.act + ', clinging ' + h.clinging + ', ' + (d ? Math.hypot(h.x - d.x, h.z - d.z).toFixed(2) + ' m from the deck, feet ' + (h.y - ${PLAYER.groundBias} - d.y).toFixed(2) + ' m over its middle' : 'no deck'); })()`));
+      throw new Error('not seated');
+    }
+    await Bun.sleep(1500);
+    const [hb, rb, da, db] = [await heroIn(b.cdp), await rivalIn(a.cdp), await deckIn(a.cdp), await deckIn(b.cdp)];
+    const told = await evalIn<boolean>(a.cdp, `${SES}.sitters.get(${ix})?.body === window.__hyrule.combat.rivals[0]?.body`);
+    check('sat', hb[4] === 1 && off(hb, db) < 0.01 && Math.abs(wrap(hb[3] - away(db!))) < 0.01 && told && off(rb, da) < 0.02,
+      `their own game holds them ${off(hb, db).toFixed(4)} m off its seat, facing the board ${Math.abs(wrap(hb[3] - away(db!))).toFixed(3)} rad off; the owner's game found their body (${told}) and holds it ${off(rb, da).toFixed(4)} m off its own seat`);
+    const y1 = await deckY(a.cdp), p1 = (await deckIn(a.cdp))!, moved = Math.hypot(p1.x - p0.x, p1.z - p0.z);
+    await keep('sit');
+    check('weight', y0 - y1 > 0.005 && moved < 0.02, `the owner's deck ${((y0 - y1) * 1000).toFixed(1)} mm lower with them on it (the mean of 1 s; it moved ${(moved * 1000).toFixed(0)} mm meanwhile)`);
+    // (the first player takes it by its board, 0.9 m behind it, and walks away 3 s: it goes board first, the rider facing them)
+    await behind();
+    await Bun.sleep(500);
+    const took = await evalIn<boolean>(a.cdp, `${SES}.haul(window.__hyrule.cam.hero)`);
+    const from = (await deckIn(a.cdp))!;
+    await evalIn(a.cdp, 'window.__track = []');
+    await evalIn(b.cdp, 'window.__track = []');
+    await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+    let worstB = 0, worstA = 0, apart = 0;
+    for (let i = 0; i < 30; i++) {
+      await Bun.sleep(100);
+      const [[h, d1], [r, d2]] = [await both(b.cdp, 'hero'), await both(a.cdp, 'rival')];
+      worstB = Math.max(worstB, off(h, d1)); worstA = Math.max(worstA, off(r, d2));
+      if (d1 && d2) apart = Math.max(apart, Math.hypot(d1.x - d2.x, d1.z - d2.z));
+    }
+    await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+    const [ta, tb] = [await evalIn<number[][]>(a.cdp, 'window.__track.splice(0)'), await evalIn<number[][]>(b.cdp, 'window.__track.splice(0)')];
+    await evalIn(a.cdp, 'window.__track = null');
+    await evalIn(b.cdp, 'window.__track = null');
+    const to = (await deckIn(a.cdp))!, went = Math.hypot(to.x - from.x, to.z - from.z);
+    // (stopped, it stops under the hands; braked there, then let go of)
+    await Bun.sleep(1000);
+    const set = await brake();
+    await evalIn(a.cdp, `${SES}.haul(window.__hyrule.cam.hero)`);
+    check('hauled', took && went > 2 && worstB < 0.01 && worstA < 0.02,
+      `taken by its board ${took}; it went ${went.toFixed(2)} m in 3 s; the rider at most ${worstB.toFixed(4)} m off the seat in their game, ${worstA.toFixed(4)} m in the owner's (the two games' decks at most ${apart.toFixed(2)} m apart, read one after the other)`);
+    // (how evenly the rider goes, step by step, in each game: their camera follows them)
+    const even = (t: number[][], k: number) => {
+      const d = t.slice(1).map((p, i) => Math.hypot(p[k] - t[i][k], p[k + 1] - t[i][k + 1])).filter((v) => Number.isFinite(v));
+      const m = [...d].sort((p, q) => p - q)[Math.floor(d.length / 2)] ?? NaN;
+      return `${d.length} steps, the median ${(m * 1000).toFixed(1)} mm, the most ${(Math.max(...d) * 1000).toFixed(1)} mm, still in ${d.filter((v) => v < 0.25 * m).length}`;
+    };
+    console.log(`the rider as they went: in their own game ${even(tb, 1)}; in the owner's ${even(ta, 3)}`);
+    console.log(`the deck as it went: in the rider's game ${even(tb, 5)}; in the owner's ${even(ta, 5)}; the hauler in the owner's ${even(ta, 1)}`);
+    mkdirSync('bench/out', { recursive: true });
+    tracks.haulOwner = ta; tracks.haulRider = tb;
+    await Bun.sleep(1500);
+    const p3 = (await deckIn(a.cdp))!, y3 = await deckY(a.cdp);
+    // (the jump key stands them up)
+    await record();
+    await tap(b.cdp, 'Space', ' ', 32);
+    await Bun.sleep(300);
+    const [still, cl] = await evalIn<[boolean, boolean]>(b.cdp, `[${SES}.seated, window.__hyrule.cam.hero.clinging]`);
+    await Bun.sleep(1500);
+    const left = await evalIn<number>(a.cdp, `${SES}.sitters.size`), y4 = await deckY(a.cdp), p4 = (await deckIn(a.cdp))!, moved4 = Math.hypot(p4.x - p3.x, p4.z - p3.z);
+    await keep('stand');
+    await Bun.write('bench/out/seat-tracks.json', JSON.stringify(tracks));
+    check('stood up', !still && !cl && left === 0 && set && y4 - y3 > 0.005 && moved4 < 0.02, `seated ${still}, clinging ${cl}; the owner's game holds ${left} told rider(s); its deck (braked again: ${set}) ${((y4 - y3) * 1000).toFixed(1)} mm higher, moved ${(moved4 * 1000).toFixed(0)} mm`);
+    check('page errors', errs.length === 0, errs.join(' | ') || 'none');
   } else if (PROP) {
     // stood at the spawn camp, the first client waits for its objects to have bodies, then reads them from the game
     const camp = spawnCamp(seed);

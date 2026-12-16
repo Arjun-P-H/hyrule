@@ -75,6 +75,18 @@ const PUSH = { force: 9000, speed: 1.6, ease: 0.4, onTop: 0.2 };
  */
 const HAUL = { reach: 1.3, ride: 3, least: 0.6, most: 6000, hitch: 40000, slip: 1.5, ease: 0.3, snap: 20, mine: 2, across: 0.7 };
 /**
+ * A cart's seat (docs/PHYSICS.md, "Carts": "The seat"): its rider's feet on the deck's top `z` m from its middle away
+ * from its board, facing the board: the way a hauled cart goes (its board first), the one who hauls it ahead of them.
+ * The action key sits a hero within `reach` m (level) of the
+ * deck's middle and nearer it than the board, their feet at most `up` m under its top or `over` m over it; not again
+ * for `again` s after they stood up. The deck tipped till its up is under `tip`, or put `jump` m off in a frame, lets
+ * its rider go. Another player told sat on one is the body here that comes within `bind` m of where they sat (as drawn
+ * here) within `wait` s of the word.
+ */
+const SEAT = { z: 0.3, reach: 1.4, up: 1.2, over: 0.5, again: 0.5, tip: 0.5, jump: 2, bind: 0.5, wait: 3 } as const;
+/** seatAt()'s out: a seat's feet (x, y, z), the way its rider faces (its board), its velocity (x, y, z). */
+const SEAT_AT = [0, 0, 0, 0, 0, 0, 0];
+/**
  * A cart's shafts: as drawn (m), either side of its board's middle (`apart`), from its back face (`back`), to either side
  * of the hands (`hands`), `thick` square; how far the hauler's body may stand to either side of them (`aside`, m: the arms
  * give); how far ahead of the hauler the cart is aimed to come back under the hands (`look`, m); and the most the hands
@@ -149,7 +161,8 @@ const CUT = { rad: 0.4 };
  * What the others are told past an object's own state (ROCK_MSG.state's st after 0 to 9; docs/PHYSICS.md, "Others see
  * it"): a stroke that cut or tore what stays so (`stroke`) or only struck or broke (`struck`), a tree felled (`felled`),
  * a thing a lever sets (`set`, which one LEVER says), an impact this game's object made (`impact`), a haul rope in hand
- * (`haul`), a camp's wagon's state (`wagon`), a camp's ball's (`ball`), a crate broken (`broke`). A stroke told is at most `reach` m long (a blade's is 1.75 m, an arrow's
+ * (`haul`), a camp's wagon's state (`wagon`), a camp's ball's (`ball`), a crate broken (`broke`), a player sat on a
+ * cart's seat or stood up from it (`seat`). A stroke told is at most `reach` m long (a blade's is 1.75 m, an arrow's
  * step under 1); at most `most` things set are kept to (the oldest go); another player's haul rope is drawn till `rope`
  * s after its last word (it is told twenty times a second), at most `ropes` at once, its hauler's end on the body of
  * whoever else stands within `snap` m of where they are told it is (the body as drawn here). A game asks the relay for
@@ -158,7 +171,7 @@ const CUT = { rad: 0.4 };
  * and tried again every `retry` s: a stroke only within `near` m of the hero (a banner hangs within 96), at most `tries`
  * strokes a time (each played again costs 0.5 to 1.3 µs, measured: bench/physicsSyncCost.ts).
  */
-const SAY = { stroke: 10, felled: 11, set: 12, struck: 13, impact: 14, haul: 15, wagon: 16, ask: 17, ball: 18, broke: 19, last: 19, reach: 20, most: 256, rope: 0.5, ropes: 8, snap: 1, owed: 256, retry: 0.5, near: 100, tries: 16, gap: 1000 } as const;
+const SAY = { stroke: 10, felled: 11, set: 12, struck: 13, impact: 14, haul: 15, wagon: 16, ask: 17, ball: 18, broke: 19, seat: 20, last: 20, reach: 20, most: 256, rope: 0.5, ropes: 8, snap: 1, owed: 256, retry: 0.5, near: 100, tries: 16, gap: 1000 } as const;
 /** The things SAY.set names (each by its key's two numbers, or its part's (ix, iz)), and what its 1 is: down, open, in, up, wound back, let go, on. */
 const LEVER = { bridge: 1, sluice: 2, clutch: 3, hoist: 4, trebuchet: 5, slide: 6, brake: 7 } as const;
 /** A key "a,b" (a lever's thing's) as its two numbers. */
@@ -276,10 +289,19 @@ export class PhysicsSession {
   /** This player's cart: its parts in CART_PARTS' order (none until it is first made), and when it was last made. */
   private myCart: RockBody[] = [];
   private cartAt = -Infinity;
+  /** This game's hero on a cart's seat: who, its deck, and where the seat was last frame. */
+  private seat: { hero: HeroBody; deck: RockBody; x: number; y: number; z: number } | null = null;
+  /** When this game's hero last stood up from a seat (the session's clock). */
+  private seatLeftAt = -Infinity;
+  /**
+   * The others told they sit on a cart's seat, by its deck's name: where they sat, when told, their body here once
+   * found.
+   */
+  private sitters = new Map<number, { x: number; y: number; z: number; at: number; body: HeroBody | null }>();
   /** The hero on this player's cart's deck last frame. */
   private onDeck = false;
   /** The rope in hand: its joint, its hauler, the body it is tied to (the cart's board, or a wagon's bed: `wagon`, else −1), its length, its pull, and how far apart its ends were last frame; `shafts`: the cart held by its shafts, no rope. */
-  private hauled: { j: number; a: HeroBody; hb: number; len: number; f: number; d: number; wagon: number; mine?: { b: RockBody; p: readonly [number, number, number] }; shafts?: boolean } | null = null;
+  private hauled: { j: number; a: HeroBody; hb: number; len: number; f: number; hx: number; hy: number; hz: number; wagon: number; mine?: { b: RockBody; p: readonly [number, number, number] }; shafts?: boolean } | null = null;
   /** Each mine cart made, and its track (docs/PHYSICS.md, "Mine carts"). */
   private mines = new Map<RockBody, Rail>();
   /** The rope in hand as it is seen: the engine's rope (world.addRope) while it is held, else −1. */
@@ -383,6 +405,10 @@ export class PhysicsSession {
   private weighed: number | undefined = undefined;
   /** The rocking stones other walkers stand on, as the hero is weighed: each stone's body, and where (x, y, z). */
   private leaning: number[] = [];
+  /** The riders on this player's own cart's seat (this hero, another player told): its deck's body and the seat. */
+  private seatLeaning: number[] = [];
+  /** How many rode it last frame: its deck is woken as that changes. */
+  private seatLoad = 0;
   /**
    * The hero on a springy thing: their weight (`g`, a 70 kg body that meets nothing) joined (`j`; −1 once a step let it
    * go) at their feet on it (`b`, its body `hb`); `vy` the weight's speed up after the last step.
@@ -416,6 +442,8 @@ export class PhysicsSession {
     if (this.weighed !== undefined) { this.world.addForceAt(this.weighed, 0, -HERO_MASS * PLAYER.gravity - this.landing, 0, this.wx, this.wy, this.wz, this.weighWake); this.landing = 0; }
     const l = this.leaning;
     for (let k = 0; k < l.length; k += 4) this.world.addForceAt(l[k], 0, -HERO_MASS * PLAYER.gravity, 0, l[k + 1], l[k + 2], l[k + 3]);
+    const sl = this.seatLeaning;
+    for (let k = 0; k < sl.length; k += 4) this.world.addForceAt(sl[k], 0, -HERO_MASS * PLAYER.gravity, 0, sl[k + 1], sl[k + 2], sl[k + 3], false);
     // (on a springy thing: pulled down faster than it falls, their weight leaves it, thrown up as it was moving)
     const sp = this.footing;
     if (sp && sp.j >= 0) {
@@ -594,7 +622,8 @@ export class PhysicsSession {
       if (this.puppets.has(b)) return false;
       for (const a of this.steeds.values()) if (a.h === ah) return true;
       if (speed < BODY.min) return false;
-      for (const a of this.actors.values()) if (a.h === ah) return b !== a.ride;
+      // (nor the rest of a cart they stand or sit on: its board, which moves on under them between their frames' moves)
+      for (const a of this.actors.values()) if (a.h === ah) return b !== a.ride && !(a.ride && a.ride.iz > 0 && b.iz > 0 && b.ix === a.ride.ix && a.ride.ix >= CONJURE.from);
       return true;
     };
   }
@@ -652,7 +681,9 @@ export class PhysicsSession {
     // (each names a rock for one step of it only)
     this.passed = null; this.broke = null;
     const m = hero && rockMeet(hero);
-    const wall = m ? m.wall : null, floor = m ? m.floor : null;
+    // (sat on a cart's seat the hero stands on nothing and pushes nothing: the seat holds them, driveSeats)
+    const sitting = !!hero && this.seat?.hero === hero;
+    const wall = m && !sitting ? m.wall : null, floor = m && !sitting ? m.floor : null;
     if (m) { m.wall = null; m.floor = null; }
     if (w.originStale(x, y, z)) w.rebase(near64(x), Math.round(y), near64(z));
     if (!this.pending && w.windowStale(x, z)) {
@@ -683,13 +714,17 @@ export class PhysicsSession {
     this.judge(this.heroPush, hero, wall, m);
     // (a foe's record, like the hero's, is used once; a foe not passed this frame pushes nothing more)
     // (the hero thrown limp is a body of parts: no capsule then)
-    if (hero && !this.limping) this.stand(hero, floor && hero.y - m!.top <= PUSH.onTop ? floor : null);
+    if (hero && !this.limping) this.stand(hero, sitting ? this.seat!.deck : floor && hero.y - m!.top <= PUSH.onTop ? floor : null);
     this.riders.length = 0;
     if (foes) for (const f of foes) {
       // (another player's body, placed by its own game, is walked here only as it is made (createHeroState): its record's
       // floor, cleared below, is never set again, so it is not carried)
       const fm = rockMeet(f), fw = fm ? fm.wall : null, on = fm?.floor && f.y - fm.top <= PUSH.onTop ? fm.floor : null;
       if (fm) { fm.wall = null; fm.floor = null; }
+      // (another player told sat on a cart's seat: their body there before the steps, riding it and pushing nothing;
+      // else their capsule, where their own game shows them a moment behind, is in its way)
+      const sat = this.holdSitter(f);
+      if (sat) { this.stand(f, sat); continue; }
       let p = this.foePush.get(f);
       if (!p) this.foePush.set(f, p = { b: null, px: 0, pz: 0, at: -Infinity, seen: 0 });
       p.seen = this.clock;
@@ -709,6 +744,17 @@ export class PhysicsSession {
       const h = w.bodyDown(f.x, f.y + 0.5, f.z, 0.5 + PUSH.onTop, LEANT);
       if (h >= 0 && this.rocks.rocker(h)) l.push(h, f.x, LEANT[0], f.z);
     }
+    // (whoever sits on this player's own cart's seat, this hero or another player told, bears on it there: its engine
+    // is the one that moves it; another player's cart, moved by its owner's word, is not pressed here. Its deck is
+    // woken as a rider comes or goes and may sleep under them, as a crate under the hero: braked on a slope a cart
+    // holds only asleep, and kept awake by its rider it crept 18.6 mm in 3 s on 0.15)
+    const own = this.myCart[0], oh = own && !this.puppets.has(own) ? this.rocks.handle(own) : undefined;
+    const load = oh === undefined ? 0 : (this.seat?.deck === own ? 1 : 0) + (this.sitters.get(own.ix)?.body ? 1 : 0);
+    if (oh !== undefined && load !== this.seatLoad) w.wake(oh);
+    this.seatLoad = load;
+    const sl = this.seatLeaning;
+    sl.length = 0;
+    if (load && this.seatAt(own, SEAT_AT)) for (let i = 0; i < load; i++) sl.push(oh!, SEAT_AT[0], SEAT_AT[1], SEAT_AT[2]);
     for (const [k, a] of this.actors) if (a.seen !== this.clock) { w.remove(a.h); this.actors.delete(k); }
     // (only where the engine has land: beyond it no object has a body to meet)
     if (horses) for (const H of horses) if (w.windowHolds(H.x, H.z)) this.steed(H);
@@ -804,6 +850,7 @@ export class PhysicsSession {
     this.driveSluices();
     this.driveZips();
     this.driveSwings();
+    this.driveSeats(foes);
     this.driveHoists();
     this.trebs.step();
     // (playing alone nothing takes them)
@@ -965,6 +1012,12 @@ export class PhysicsSession {
     const p0 = this.peak.get(b);
     if (p0 && (b.vx !== p0[3] || b.vy !== p0[4] || b.vz !== p0[5])) this.peak.delete(b);
     const what = this.rocks.step(b, dt);
+    // (a cart's deck: whoever sits on it goes with it, to where it is drawn)
+    if (b.iz === 1 && b.ix >= CONJURE.from) {
+      if (this.seat?.deck === b) this.holdHero();
+      const t = this.sitters.get(b.ix);
+      if (t?.body) this.holdSitter(t.body);
+    }
     const rw = this.rewinds.now;
     // A blow that breaks it: this game's own crate, with a body, not the one rewinding (whose speeds are the record's).
     if (b.tier === PROP_TIER && b.kind === ROCK_PROP_KIND && b.size <= BREAK.size && !(b.ix >= CONJURE.from && b.iz > 0)) {
@@ -1214,7 +1267,7 @@ export class PhysicsSession {
 
   /** The key ': this player's cart appears before the hero, facing as the hero does (it vanishes from where it was). False if it cannot stand there or a part of it is in the hero's hands. */
   cart(hero: HeroBody): boolean {
-    if (worldOf(this.seed) !== 'land' || this.myCart.some((b) => b.state === 'carried')) return false;
+    if (this.seat || worldOf(this.seed) !== 'land' || this.myCart.some((b) => b.state === 'carried')) return false;
     const s = Math.sin(hero.yaw), c = Math.cos(hero.yaw), cx = hero.x + s * CART.ahead, cz = hero.z + c * CART.ahead;
     // (the cart's frame to the world: z the way the hero faces, x to its right)
     const wx = (p: { x: number; z: number }) => cx + c * p.x + s * p.z, wz = (p: { x: number; z: number }) => cz - s * p.x + c * p.z;
@@ -1272,6 +1325,7 @@ export class PhysicsSession {
    * go. False if there is nothing to take: no cart, a part of it in the hands, or the board out of reach.
    */
   haul(hero: HeroBody): boolean {
+    if (this.seat) return false;
     if (this.hauled) { this.letHaul(); return true; }
     // (the board is the cart's last part, CART_PARTS' iz 6)
     const a = this.actors.get(hero), board = this.myCart[5], reach = hero.riding ? HAUL.ride : HAUL.reach;
@@ -1281,7 +1335,7 @@ export class PhysicsSession {
       const d = Math.hypot(a.x - board.x, a.y - board.y, a.z - board.z), len = Math.max(HAUL.least, d), shafts = !hero.riding;
       // (on foot by its shafts, held where the hands are; from the saddle by a rope; taken, its hand brake is let off)
       const j = shafts ? this.world.joinHold(a.h, hb, a.x, a.y, a.z, SHAFT.aside) : this.world.joinRope(a.h, hb, a.x, a.y, a.z, board.x, board.y, board.z, len);
-      this.hauled = { j, a: hero, hb, len, f: 0, d, wagon: -1, shafts };
+      this.hauled = { j, a: hero, hb, len, f: 0, hx: a.x, hy: a.y, hz: a.z, wagon: -1, shafts };
       if (this.braked) this.brakeCart(false);
       return true;
     }
@@ -1293,14 +1347,14 @@ export class PhysicsSession {
       const [x, y, z] = pf ? f : k, d = Math.hypot(a.x - x, a.y - y, a.z - z);
       if (d > reach) continue;
       const len = Math.max(HAUL.mine, d);
-      this.hauled = { j: this.world.joinRope(a.h, h, a.x, a.y, a.z, x, y, z, len), a: hero, hb: h, len, f: 0, d, wagon: -1, mine: { b: m, p: [pf ? e : -e, 0, 0] } };
+      this.hauled = { j: this.world.joinRope(a.h, h, a.x, a.y, a.z, x, y, z, len), a: hero, hb: h, len, f: 0, hx: a.x, hy: a.y, hz: a.z, wagon: -1, mine: { b: m, p: [pf ? e : -e, 0, 0] } };
       return true;
     }
     // (else a camp's wagon by its pole's end)
     const p = this.wagons.pole(a.x, a.y, a.z, reach);
     if (!p) return false;
     const d = Math.hypot(a.x - p.at[0], a.y - p.at[1], a.z - p.at[2]), len = Math.max(HAUL.least, d);
-    this.hauled = { j: this.world.joinRope(a.h, p.h, a.x, a.y, a.z, p.at[0], p.at[1], p.at[2], len), a: hero, hb: p.h, len, f: 0, d, wagon: p.h };
+    this.hauled = { j: this.world.joinRope(a.h, p.h, a.x, a.y, a.z, p.at[0], p.at[1], p.at[2], len), a: hero, hb: p.h, len, f: 0, hx: a.x, hy: a.y, hz: a.z, wagon: p.h };
     return true;
   }
   get hauling(): boolean { return this.hauled !== null; }
@@ -1327,14 +1381,22 @@ export class PhysicsSession {
     const r = this.hauled;
     if (!r) return;
     const a = this.actors.get(r.a), T = TIED;
-    const gone = !a || !this.world.joined(r.j) || !this.tied(r, T), d = gone ? 0 : Math.hypot(a.x - T[0], a.y - T[1], a.z - T[2]), opens = d - r.d;
+    // (how far the hand went from the rope's end this frame, that end where the steps since left it: a long frame's
+    // walk, which its own steps take up, is no rush the next. Measured against the hand's distance the frame before,
+    // frames of 60 to 100 ms let the shafts go so, 0.15 to 0.25 m read in a frame of 7 ms after them)
+    const gone = !a || !this.world.joined(r.j) || !this.tied(r, T), d = gone ? 0 : Math.hypot(a.x - T[0], a.y - T[1], a.z - T[2]);
+    const opens = gone ? 0 : d - Math.hypot(r.hx - T[0], r.hy - T[1], r.hz - T[2]);
     // (a mine cart's rails take the pull's part across them, as a wall would: only its part along them is judged; hauled
     // from beside it, the engine's rope met it as ~20 times its mass going taut, 100 kN for a step, measured)
     let along = 1;
     if (r.mine && !gone && d > 0) { const { qx, qy, qz, qw } = r.mine.b; along = Math.abs(((a!.x - T[0]) * (1 - 2 * (qy * qy + qz * qz)) + (a!.y - T[1]) * 2 * (qx * qy + qw * qz) + (a!.z - T[2]) * 2 * (qx * qz - qw * qy)) / d); }
-    // (the pull judged over HAUL.ease s: setting off jerks the cart to walking pace in one step, tens of kN for a frame)
-    r.f += (this.world.force(r.j) * along - r.f) * Math.min(1, dt / HAUL.ease);
-    r.d = d;
+    // (the pull judged over HAUL.ease s: setting off jerks the cart to walking pace in one step, tens of kN for a frame;
+    // each frame's counted at most twice the most it may be: the step after a long frame, or after one of no step,
+    // carries more than a step's walk and yanks the cart, 8 to 44 kN for it after one of 50 ms, measured; counted whole,
+    // one of 40 ms let the shafts go of an empty cart and a ridden one alike)
+    const most = r.a.riding ? HAUL.hitch : HAUL.most;
+    r.f += (Math.min(this.world.force(r.j) * along, 2 * most) - r.f) * Math.min(1, dt / HAUL.ease);
+    if (a) { r.hx = a.x; r.hy = a.y; r.hz = a.z; }
     // (the hand going from the rope's end faster than any horse runs lets go before the engine's step: the rope holds
     // its length, and would pass the yank on whole)
     // (a mine cart's rope taut and pulling over 45° off its rails slips from the hand: held its length by a hauler who
@@ -1343,7 +1405,7 @@ export class PhysicsSession {
     const across = !!r.mine && d > r.len - 0.1 && along < HAUL.across;
     // (the shafts are let go in the saddle, and on a rush toward the cart as on a yank from it: held, they push as they pull)
     const rush = r.shafts ? Math.abs(opens) : opens;
-    if (gone || across || (r.shafts && r.a.riding) || r.f > (r.a.riding ? HAUL.hitch : HAUL.most) || d > r.len + HAUL.slip || rush > HAUL.snap * dt) { this.letHaul(); return; }
+    if (gone || across || (r.shafts && r.a.riding) || r.f > most || d > r.len + HAUL.slip || rush > HAUL.snap * dt) { this.letHaul(); return; }
     // (the shafts keep the cart's length along the way the hauler faces, either end first, twisted at most SHAFT.grip:
     // free to turn about the hands, a cart pushed from behind its wheels turns away from the push and on round, as a
     // trailer backed does; jostled 0.3 m aside it ended 0.61 rad off and turning; held to it with the hands pinned, a
@@ -1370,8 +1432,11 @@ export class PhysicsSession {
     out[0] = board.x; out[1] = board.y; out[2] = board.z;
     return true;
   }
-  /** b is a part of this player's cart and the hero stands on its deck (riding it). */
-  rides(b: RockBody): boolean { return this.onDeck && this.myCart.includes(b); }
+  /** b is a part of this player's cart and the hero stands on its deck, or of the cart (any player's) they sit on: riding it. */
+  rides(b: RockBody): boolean {
+    const d = this.seat?.deck;
+    return (this.onDeck && this.myCart.includes(b)) || (!!d && b.tier === PROP_TIER && b.iz > 0 && b.ix === d.ix);
+  }
 
   /** This player's cart's parts (the deck, four wheels, the board), or none yet. */
   get carted(): readonly RockBody[] { return this.myCart; }
@@ -1469,6 +1534,8 @@ export class PhysicsSession {
     // (a trebuchet, from beside its foot: let go, or wound back)
     const tp = this.trebs.pull(hero);
     if (tp) { this.tellTreb(tp.key, tp.loose); return true; }
+    // (a cart's seat, from beside its deck nearer its middle than its board)
+    if (this.sit(hero)) return true;
     // (this player's cart's hand brake, from beside its board, held or not)
     const deck = this.myCart[0], board = this.myCart[5];
     if (!deck || !board || Math.hypot(board.x - hero.x, board.z - hero.z) > HAUL.reach || Math.abs(board.y - hero.y) > 1.5) return false;
@@ -1576,13 +1643,137 @@ export class PhysicsSession {
     }
   }
 
-  /** The hero hung from a trolley lets go (a jump, the action key), falling on as it moved. True if it was hung. */
+  /**
+   * The hero hung from a trolley lets go (a jump, the action key), falling on as it moved; sat on a cart's seat, they
+   * stand up where they sat, as its deck moves. True if either.
+   */
   letGo(hero: HeroBody): boolean {
+    if (this.seat?.hero === hero) { this.unseat(this.seatAt(this.seat.deck, SEAT_AT)); return true; }
     if (this.ride?.hero !== hero) return false;
     this.ride = null;
     hero.clinging = false;
     hero.move = 'air';
     return true;
+  }
+
+  /** This game's hero sits on a cart's seat. */
+  get seated(): boolean { return this.seat !== null; }
+
+  /**
+   * The action key beside a cart's deck (this player's or another's), nearer its middle than its board: the hero sits on
+   * its seat, held there each frame (driveSeats; their own steps stand aside, as clinging), and the others are told. False
+   * if no free seat is within reach, or they stood up from one a moment ago.
+   */
+  private sit(hero: HeroBody): boolean {
+    if (this.seat || this.hauled || hero.riding || hero.clinging || this.clock - this.seatLeftAt < SEAT.again) return false;
+    const half = 0.5 * (CART_PARTS[5].z - CART_PARTS[0].z), feet = hero.y - PLAYER.groundBias;
+    let best: RockBody | undefined, bd: number = SEAT.reach;
+    const look = (deck: RockBody | undefined) => {
+      if (!deck || this.sitters.has(deck.ix) || !this.seatAt(deck, SEAT_AT)) return;
+      // (along the deck from its middle away from its board, level (the rider faces the board, SEAT_AT[3]): the board's
+      // end is half its way back)
+      const dx = hero.x - deck.x, dz = hero.z - deck.z, d = Math.hypot(dx, dz), along = -(dx * Math.sin(SEAT_AT[3]) + dz * Math.cos(SEAT_AT[3]));
+      if (d < bd && along > half && feet > SEAT_AT[1] - SEAT.up && feet < SEAT_AT[1] + SEAT.over) { best = deck; bd = d; }
+    };
+    look(this.myCart[0]);
+    for (const [k, b] of this.theirs) if (k % 8 === 1) look(b);
+    if (!best || !this.seatAt(best, SEAT_AT)) return false;
+    this.seat = { hero, deck: best, x: 0, y: 0, z: 0 };
+    this.place(hero);
+    this.notes.push([ROCK_MSG.state, 0, best.ix, best.iz, SAY.seat, 1, hero.x, hero.y, hero.z, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    return true;
+  }
+
+  /**
+   * Where a rider on deck sits, into out (SEAT_AT): their feet's place on its top, the way they face (its board) and its
+   * velocity, as the deck is (as it is drawn: another player's word moves it there before its engine body, at its step).
+   * False if it is not in play, or tipped till its up is under SEAT.tip.
+   */
+  private seatAt(deck: RockBody, out: number[]): boolean {
+    if (deck.state === 'carried' || !freeRocks().includes(deck)) return false;
+    if (1 - 2 * (deck.qx * deck.qx + deck.qz * deck.qz) < SEAT.tip) return false;
+    const [x, y, z] = turned(deck, [0, 0.5 * deck.size * deck.ay, SEAT.z]);
+    out[0] = x; out[1] = y; out[2] = z;
+    out[3] = Math.atan2(-2 * (deck.qx * deck.qz + deck.qw * deck.qy), 2 * (deck.qx * deck.qx + deck.qy * deck.qy) - 1);
+    out[4] = deck.vx; out[5] = deck.vy; out[6] = deck.vz;
+    return true;
+  }
+
+  /**
+   * This game's hero, sat: held on their seat; its deck gone, tipped, or put SEAT.jump m off lets them go, where they
+   * were. Let go by the game (put elsewhere: placeHero lets go of what they held; mounted; thrown limp), the seat lets go
+   * of them as they are.
+   */
+  private holdHero(): void {
+    const s = this.seat!, h = s.hero;
+    if (!h.clinging || h.riding || this.limping) { h.clinging = false; this.unseat(null); return; }
+    if (this.seatAt(s.deck, SEAT_AT) && Math.hypot(SEAT_AT[0] - s.x, SEAT_AT[1] - s.y, SEAT_AT[2] - s.z) <= SEAT.jump) this.place(h);
+    else this.unseat(false);
+  }
+
+  /** Body f, if another player told sat on a cart's seat here: put on it now, and that cart's deck; else null. */
+  private holdSitter(f: HeroBody): RockBody | null {
+    for (const [ix, t] of this.sitters) {
+      if (t.body !== f) continue;
+      const deck = this.named(ix, 1, false);
+      if (!deck || !this.seatAt(deck, SEAT_AT)) return null;
+      f.x = SEAT_AT[0]; f.y = SEAT_AT[1] + PLAYER.groundBias; f.z = SEAT_AT[2]; f.yaw = SEAT_AT[3];
+      return deck;
+    }
+    return null;
+  }
+
+  /** The hero sat: put on their seat (as seatAt left SEAT_AT), facing its board, still (they sit, not walk). */
+  private place(hero: HeroBody): void {
+    const s = this.seat!;
+    hero.x = SEAT_AT[0]; hero.y = SEAT_AT[1] + PLAYER.groundBias; hero.z = SEAT_AT[2]; hero.yaw = SEAT_AT[3];
+    hero.vx = 0; hero.vy = 0; hero.vz = 0;
+    hero.clinging = true;
+    hero.move = 'ground';
+    s.x = SEAT_AT[0]; s.y = SEAT_AT[1]; s.z = SEAT_AT[2];
+  }
+
+  /**
+   * The hero gets up from their seat where they sat, falling on as its deck moved (`carried`: SEAT_AT holds its velocity;
+   * false: as they were, still; null: the game has them, left as they are), and the others are told.
+   */
+  private unseat(carried: boolean | null): void {
+    const s = this.seat!, h = s.hero;
+    this.seat = null;
+    this.seatLeftAt = this.clock;
+    if (carried !== null) {
+      h.clinging = false;
+      h.move = 'air';
+      if (carried) { h.vx = SEAT_AT[4]; h.vy = SEAT_AT[5]; h.vz = SEAT_AT[6]; }
+    }
+    this.notes.push([ROCK_MSG.state, 0, s.deck.ix, s.deck.iz, SAY.seat, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  }
+
+  /**
+   * Each frame: this game's hero on a seat is held there (holdHero). Each other player told sat on a cart here is held on
+   * this game's seat of it, once their body is found where they sat (as drawn here: their own game puts them on its own
+   * copy of the cart, which goes a moment behind this one's, and here they are drawn after); gone from the walkers (they
+   * left, or lie limp), they are forgotten. Both again as the deck is stepped (stepRock), where it is then drawn.
+   * shortcut: the hero stands on the seat (the rig has no sitting pose); give the rig one, and the others a word that they sit, to sit them
+   * shortcut: two players who sit on one seat within a word's way of each other both sit there; give the word the rider's name and let the lower keep it if it is seen
+   * shortcut: the relay does not keep seats, so a player who joins later sees a rider as their own game places them, a moment behind the cart; keep the word if it shows
+   */
+  private driveSeats(foes?: Iterable<HeroBody>): void {
+    if (this.seat) this.holdHero();
+    for (const [ix, t] of this.sitters) {
+      const deck = this.named(ix, 1, false);
+      if (!t.body) {
+        if (this.clock - t.at > SEAT.wait) { this.sitters.delete(ix); continue; }
+        if (!deck || !foes) continue;
+        let bd: number = SEAT.bind;
+        for (const f of foes) {
+          const d = Math.hypot(f.x - t.x, f.y - t.y, f.z - t.z);
+          if (d < bd && ![...this.sitters.values()].some((o) => o.body === f)) { t.body = f; bd = d; }
+        }
+        if (!t.body) continue;
+      } else if (!foes || ![...foes].includes(t.body)) { this.sitters.delete(ix); continue; }
+      this.holdSitter(t.body);
+    }
   }
 
   /** The hero hung under its trolley (or rope swing's bar), moving with it (and facing along a trolley's cable). */
@@ -2215,6 +2406,16 @@ export class PhysicsSession {
       this.puppets.delete(b);
       this.heardBroke.add(b);
       this.doom(b);
+      return;
+    }
+    if (st === SAY.seat) {
+      // a player sat on a cart's seat (d[5] 1; d[6..8] where they sat, their body's place as their game has it) or stood
+      // up from it (0): (ix, iz) its deck's name; the rest is 0
+      const on = d[5];
+      if (tier || ix < CONJURE.from || ix >= 2 * CONJURE.from || iz !== 1 || (on !== 0 && on !== 1)) return;
+      for (let i = on ? 9 : 6; i < 18; i++) if (d[i] !== 0) return;
+      if (!on) this.sitters.delete(ix);
+      else if (this.sitters.has(ix) || this.sitters.size < CONJURE.most) this.sitters.set(ix, { x: d[6], y: d[7], z: d[8], at: this.clock, body: null });
       return;
     }
     if (st === SAY.ball) {

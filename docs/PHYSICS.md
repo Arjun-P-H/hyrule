@@ -831,8 +831,8 @@ camp, the other player at the spawn, 3 runs): 6 parts on both screens, the deck 
 player's parts 0.057 m at most from this one's; walked into for 3 s the deck went 4.23–4.34 m, its parts 0.000 m against
 it, the other player's parts 0.060–0.061 m from this one's. (Hinged, one run: 4.54 m, 0.000 m and 0.000 m.)
 
-Not built: a seat and a harness (a horse draws it by a rope, "Hauling"), parts to build one's own from, the hand brake's
-lever drawn. Design: `docs/superpowers/specs/2026-11-15-carts-design.md`.
+Not built: a harness (a horse draws it by a rope, "Hauling"), parts to build one's own from, the hand brake's lever
+drawn. (Its seat: "The seat".) Design: `docs/superpowers/specs/2026-11-15-carts-design.md`.
 
 ### Hauling
 
@@ -855,9 +855,10 @@ with the key's few lines: "The game's wiring").
 
 It lets go by itself when the hauler or the board is gone (the limp body, a remade cart), a part is in the hands, the
 hands are 1.5 m past the rope's length from the board (put elsewhere), they go from it (by the shafts, to or from it)
-faster than 20 m/s (before the engine's step: the rope holds its length, and would pass a yank on whole), the hauler
-mounts with the shafts in hand, or the pull passes 6000 N on foot, 40000 N hitched to a horse, judged over about 0.3 s
-(`session.haulForce`). The judging is why: setting off jerks the cart to
+faster than 20 m/s (how far they went in the frame from the board as the steps since left it; before the engine's
+step: the rope holds its length, and would pass a yank on whole), the hauler mounts with the shafts in hand, or the
+pull passes 6000 N on foot, 40000 N hitched to a horse, judged over about 0.3 s, each frame's pull counted at most twice
+that (`session.haulForce`). The judging is why: setting off jerks the cart to
 walking pace in one step, 35790 N for that step (measured), and the game's horse setting off into a canter pulls 15–16
 kN for a second; past the limit it is wedged, or yanked faster than anyone walks.
 
@@ -876,7 +877,9 @@ with sprint held for 2 s): the hero at 2.58 m/s, the cart 5.15 m along. By the s
 from the board; W 2 s down the slope, the cart 5.19 m (4.31 m/s at most); stood 2 s, 0.000 m/s and 0.250 m on; S 2 s
 back up it, the cart 4.77 m and the hero 4.78 m, its heading -0.01 to 0.02 rad off with the hero 0.39 m off its line
 after turning to push (free to turn about the hands, before the steering: 0.74 rad in those 2 s); the hands 0.896 to
-0.955 m from the board; no page errors.
+0.955 m from the board; no page errors. Through a frame of 40, 50, 60, 80 or 100 ms (the 17th, the next 7 ms), empty
+and with another player on its seat, it held: 6.28 to 6.43 m in 2.5 s at 2.5 m/s (before 2026-12-16 all but 50 ms let
+go). Wedged fast (its deck made immovable), it let go after 0.25 s, the hands 0.70 m from the board (0.20 s before).
 
 Measured, the cost (`frame()` and the game's step of its rocks, medians of frames, the median of 6 runs alternating): at
 rest 26 µs, braked 26, hauled at 1.25 m/s by the rope 96, by the shafts 97.
@@ -904,8 +907,88 @@ Rulings (2026-12-04, the hand brake and the shafts):
 - The brake is the action key by the board, after every other thing the key works there. Cost: by a lever, a millstone
   or a raft, the key works those first.
 
+Rulings (2026-12-16, a long frame and the haul):
+- A frame's pull counts at most twice the most (12 kN on foot, 80 kN hitched), and the rush is how far the hands went
+  in the frame from the board as the steps since left it, not the change in their distance from frame to frame. Found
+  with the seat in the game ("The seat", run 4): the shafts let go two frames after one of 45.6 ms. In the tests a
+  frame of 40, 60, 80 or 100 ms let them go of an empty cart and a ridden one alike: the step after a long frame, or
+  after one of no step, carries more than a step's walk and yanks the cart (7.8 to 44 kN for the step after one of
+  50 ms, measured; 40 ms let go so), and the long frame's walk, which its own steps take up, was read the next frame as
+  the hands rushing at the cart (0.15 to 0.25 m in a frame of 7 ms; 60 to 100 ms let go so). Cost: wedged fast, a cart
+  lets go of its hauler after 0.25 s, not 0.20; a pull over 12 kN for a moment is not let go for (a yank faster than
+  20 m/s still is, before the step).
+
 Not built: the horse's pace slowed by the load. (The others are told of the rope and the shafts, and of the hand brake:
 "Others see it".)
+
+### The seat
+
+One player hauls, another rides (leftover B). A cart has one seat (`SEAT` in `session.ts`). The action key within 1.4 m
+(level) of a deck's middle and nearer its middle than its board, the feet at most 1.2 m under the deck's top or 0.5 m
+over it, sits the hero on the nearest free one in reach, on their own cart or another player's (`session.pull`, before
+the hand brake; `session.seated`): their feet on the deck's top 0.3 m from its middle away from the board, facing the
+board, the way a hauled cart goes. They are held there each frame (`driveSeats`, and again as the deck is stepped, where
+it is drawn), `clinging` as a zipline's rider is: their own steps stand aside. Their engine capsule rides with the cart
+and passes every part of it. The jump or the action key stands them up where they sat, falling on as the deck moved
+(`letGo`), not again for 0.5 s. The deck gone, tipped till its up is under 0.5, or put 2 m off in a frame lets them go
+where they were; so does the game putting them elsewhere (a respawn, a portal: `placeHero` lets go of what they held),
+a horse mounted, or the hero thrown limp. Sat, the cart key and the haul do nothing.
+
+The owner's game bears each rider's 70 kg on the deck where they sit (`HERO_MASS`, as the hero's on a rocking stone),
+waking it only as a rider comes or goes: it may sleep under them, as a crate under the hero. Another player's cart
+follows its owner's word, which carries its sag; nothing is pressed on it there.
+
+The others are told (`SAY.seat`, 20, "Others see it"). A game told finds the rider's body among its walkers within
+0.5 m of where they sat, waiting up to 3 s, and holds it on its own copy of the seat each frame till told they stood up
+or the body is gone (they left, or lie limp). A seat told of is taken.
+
+Measured, the tests (`tests/physicsCart.test.ts`; the shoves in frames of 0.5 to 3 engine steps, as the game's):
+- sat on and shoved at 3 m/s, the cart went 2.48 m, the rider 0.0000 m off the seat; another player told sat on it,
+  2.46 m and 0.0000 m;
+- the deck 12.7 mm lower sat on, 0.2 mm from where it was after they stood up and went 3 m off;
+- braked on a slope of 0.15 with a rider: 0.0 mm in 3 s after 1 s, asleep, 13.7 mm lower; stood up, 12.6 mm up and
+  1.2 mm on, asleep again. Pressed awake each step, as first built, it crept 18.6 mm in those 3 s;
+- their word first, as in the game, then their body shown coming onto the seat in 4 frames: the cart moved 2.7 mm.
+
+In the game (`bun bench/physicsSync.ts --seat`, two players; runs 1 to 4, before the deck was let sleep under its rider;
+from run 3 the cart made 12 m from the spawn camp facing it, and braked while weighed): the rider sat with the action
+key in every run, 0.0000 m off the seat in their own game, facing the board 0.000 rad off, and the owner's game found
+their body and held it 0.0000 m off its seat; the jump key stood them up, and the owner's game let them be. Hauled 3 s,
+the cart went 8.20 m (run 3) and 5.09 m (run 4), the rider 0.0000 m off the seat in both games, read in one go (read one
+after the other, frames apart, it showed 0.05 m). In run 4 the shafts let go 0.3 s in, two frames after one of 45.6 ms,
+and the cart rolled to a stop as the hauler walked on: the haul's judging of a long frame, mended since ("Hauling", the
+rulings of 2026-12-16), not run in the game since. In the owner's game they went with the deck frame for frame (a median
+of 44.9 mm a frame, at most 46.3, in run 3); in their own game their copy of the cart snapped to its owner's word as it
+came, by up to 0.25 m (run 3) and 0.31 m (run 4) in a frame, and they with it. Braked (runs 3 and 4), the cart crept
+under the rider, 180 and 181 mm while it was weighed (run 2's 113 mm was unbraked, on a slope), which the deck's sleep
+since stops in the tests (not run in the game since). No page errors.
+
+Measured, the cost (`frame()` and the game's step of its rocks, a cart at rest on level ground, the median of 300
+frames, three runs in turn, the first of all warming up): no rider 47.5, 33.1, 31.9 µs; the hero sat 41.6, 34.9, 32.2;
+another player told 37.6, 35.6, 31.9: within the noise.
+
+Rulings (2026-12-16, the seat):
+- The rider faces the board, in the deck's back half: a hauled cart goes board first, the hauler ahead of them. Cost:
+  pushed, they ride backward; the board as a backrest (the first design) is one constant and a sign away.
+- Held as a zipline's rider (`clinging`), which the game's pieces already stand aside for. Cost: no rolling rock strikes
+  a seated rider (combat/world.ts lets none strike a clinging hero), and standing up sounds as letting go of a trolley
+  does; both are the game's lines.
+- The key beside the deck, nearer its middle than its board, sits; by the board it is the brake. Cost: beside the deck's
+  middle the key no longer sets the brake, as it did within 1.3 m of the board.
+- A capsule passes every part of the cart it stands or sits on, not its deck alone: put once a frame and still for the
+  frame's other steps, the rider's was struck by its own board in frames of 2 or 3 steps (shoved at 3 m/s, 0.36 m in
+  place of 2.48). Cost: a walker on a deck is not struck by its board or wheels, however fast.
+- The deck may sleep under its rider: woken as one comes or goes, not each step (braked on a slope a cart holds only
+  asleep). Cost: asleep, a rider who leans or turns does not stir it; it bears their weight again as anything wakes it.
+- A told rider is found by where they sat (the word has no sender): the nearest walker within 0.5 m, within 3 s. Cost:
+  two players who sit on one seat within a word's way of each other both sit there; one who joins later is not told
+  (the relay keeps no seats) and sees a rider as their own game places them, a moment behind the cart.
+- The rider is drawn standing on the seat: the rig has no sitting pose (`hero/rig.ts`, the owner's to change). Cost:
+  until it has one, a rider stands.
+
+Not built: a sitting pose and a word to the others that a rider sits (they are drawn standing); a rock's strike on a
+seated rider; the seat kept for a player who joins later; a hint by the action key; a puppet's corrections eased in
+(a rider on another's cart is snapped with it).
 
 ## Wagons
 
@@ -3845,6 +3928,9 @@ with any other there is dropped.
   ago (the relay's), `d[17]` its own number that spins its boards. The game told puts its crate there and breaks it at
   its next step, its boards as the breaker's; told it broke long ago, or while it is not in play, it is gone quietly.
   The breaker's "gone" (3) after it is no more news.
+- 20, a player sat on a cart's seat or stood up from it ("The seat"): `d[2..3]` its deck's name (a player's, `iz` 1),
+  `d[5]` 1 sat or 0 stood up, `d[6..8]` where they sit as their game has their body (0 standing up). The game told holds
+  that player's body on its own copy of the seat. Not kept by the relay.
 
 A portcullis needs no message: the others' heroes are walkers in each game (`combat/world.ts`), so each game's plates
 feel them (another player on the plate held the portcullis 2.45 m up, measured below). Nor does a rocking stone: each
@@ -4079,6 +4165,7 @@ bun bench/physicsSync.ts --prop # the same with the spawn camp's crates and barr
 bun bench/physicsSync.ts --knock  # a camp barrel hurled at the hero 3 m off at 9 m/s throws it limp (2 quarters)
 bun bench/physicsSync.ts --world  # others see it: a banner, a felled tree, a hauled wagon, a drawbridge; a late joiner
 bun bench/physicsSync.ts --rest   # others see the rest: a camp's ball, a crate broken, a cart's brake, a rocking stone
+bun bench/physicsSync.ts --seat   # a cart's seat: one sits, both games hold them; hauled with them on it; stood up
 bun bench/physicsSync.ts --sound  # objects let fall by the camp: heard as what met, the game's sound nodes made
 bun bench/impactSounds.ts        # each matter's impact sound measured (peak, ring, brightness); writes a WAV to hear
 bun bench/physicsSyncCost.ts     # what keeping to the others' word costs a frame (the engine alone)

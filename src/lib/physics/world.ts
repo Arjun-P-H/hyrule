@@ -856,6 +856,8 @@ export class PhysicsWorld {
 
   /** False once the engine has put the body to sleep (at rest). */
   isActive(h: number): boolean { return this.bodies[h]!.IsActive(); }
+  /** Wakes a body: it moves again under what acts on it, till it lies still long enough to sleep. */
+  wake(h: number): void { this.bi.ActivateBody(this.bodies[h]!.GetID()); }
 
   // ---- stepping ---------------------------------------------------------------------------------------------
   /**

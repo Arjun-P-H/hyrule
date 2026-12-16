@@ -7,12 +7,14 @@ import { COMBAT, DEFAULT_SEED as SEED, HERO, HORSE, PLAYER } from '../src/lib/co
 import { CombatWorld, createCombatInput } from '../src/lib/combat/world';
 import { createHeroState, heroPushes, placeHero } from '../src/lib/hero/locomotion';
 import { createHeroRig, updateHeroRig } from '../src/lib/hero/rig';
+import { RAG_N } from '../src/lib/hero/ragdoll';
 import { spawnCamp } from '../src/lib/combat/foes';
 import { PROP_TIER } from '../src/lib/rocks/tiers';
 import { ROCK_MSG, collideRocks, freeRocks, piecesDrawn, resetRocks, ropeLines, type RockBody } from '../src/lib/rocks/field';
 import { trunksNear } from '../src/lib/forest/collision';
 import { PHYS, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
+import { turned } from '../src/lib/physics/joints';
 
 const DT = PHYS.dt, E = (x: number, z: number) => elevation(x, z, SEED, 0);
 let J: JoltModule;
@@ -894,3 +896,331 @@ test('held on foot, two shafts are drawn from its board to the hands, and no rop
   expect(shafts()).toBe(0);
   ses.dispose();
 }, 30000);
+
+// ---- the seat (docs/PHYSICS.md, "Carts": "The seat") ----
+
+/** Someone who may sit: as the game's hero, held by the session while sat (clinging). */
+type Sitter = Walker & { clinging?: boolean; move?: string };
+/** Where a rider sits on a deck (their feet's level): its top, 0.3 m from its middle away from its board (they face it). */
+const seatOf = (deck: RockBody) => turned(deck, [0, 0.5 * deck.size * deck.ay, 0.3]);
+/** How far h is from deck's seat. */
+const offSeat = (h: { x: number; y: number; z: number }, deck: RockBody) => { const s = seatOf(deck); return Math.hypot(h.x - s[0], h.y - PLAYER.groundBias - s[1], h.z - s[2]); };
+/** Someone on the land `d` m to the right of a deck's middle (`f` m toward its front), facing it. */
+const beside = (deck: RockBody, d = 1, f = 0): Sitter => {
+  const [x, , z] = turned(deck, [d, 0, f]);
+  return { x, y: E(x, z) + PLAYER.groundBias, z, vx: 0, vz: 0, yaw: Math.atan2(deck.x - x, deck.z - z), move: 'ground' };
+};
+/**
+ * n frames with h as this game's hero (and `foes` walking here), the rocks stepped; `jitter`: frames as long as the
+ * game's (0.5 to 3 engine steps), not one step each.
+ */
+let jf = 0;
+async function sat(ses: PhysicsSession, h: Sitter, n: number, foes?: Sitter[], jitter = false): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    const dt = jitter ? DT * (0.5 + 2.5 * ((jf++ * 0.6180339887) % 1)) : DT;
+    ses.frame(dt, h.x, h.y, h.z, h, foes);
+    for (const b of freeRocks()) if (b.state === 'flying' || b.state === 'rolling') ses.stepRock(b, dt);
+    await Promise.resolve();
+  }
+}
+const seatSaid = (ds: readonly (readonly number[])[]) => ds.filter((d) => d[4] === 20).map((d) => [...d]);
+
+test('the action key beside its deck sits the hero on its seat, facing its board (the way it is hauled): held there as it rolls; let go, they stand on the deck', async () => {
+  const { ses, deck, parts } = await carted();
+  const h = beside(deck);
+  await sat(ses, h, 2);
+  expect(ses.pull(h)).toBe(true);
+  expect(h.clinging).toBe(true);
+  expect(ses.seated).toBe(true);
+  await sat(ses, h, 1);
+  expect(offSeat(h, deck)).toBeLessThan(0.01);
+  expect(Math.abs(wrap(h.yaw - heading(deck) - Math.PI))).toBeLessThan(0.01);
+  // (the cart they sit on, any part of it, is no blow to them however fast)
+  for (const b of parts) expect(ses.rides(b)).toBe(true);
+  // (shoved, it rolls with them on it)
+  const a0 = along(deck);
+  shove(parts, 3);
+  let worst = 0;
+  for (let i = 0; i < 120; i++) { await sat(ses, h, 1, undefined, true); worst = Math.max(worst, offSeat(h, deck)); }
+  console.log(`sat on, shoved at 3 m/s (frames as long as the game's): the cart went ${(along(deck) - a0).toFixed(2)} m, the rider at most ${worst.toFixed(4)} m off the seat`);
+  expect(along(deck) - a0).toBeGreaterThan(1.5);
+  expect(worst).toBeLessThan(0.01);
+  // (let go: where they sat, falling on as it moved; the key at once is no seat again)
+  expect(ses.letGo(h)).toBe(true);
+  expect(h.clinging).toBe(false);
+  expect(h.move).toBe('air');
+  expect(ses.seated).toBe(false);
+  ses.pull(h);
+  expect(ses.seated).toBe(false);
+  ses.dispose();
+}, 30000);
+
+test("the owner's key by the board works its hand brake, beside its deck the seat; sat, the cart key does nothing", async () => {
+  const { ses, deck, parts } = await carted();
+  const b0 = ses.braked;
+  const h: Sitter = { ...walker(0.9), move: 'ground' };
+  expect(ses.pull(h)).toBe(true);
+  expect(ses.braked).toBe(!b0);
+  expect(h.clinging ?? false).toBe(false);
+  // (within the seat's reach of the deck's middle but by the board: beside its end, and behind it; each the brake)
+  for (const [d, f] of [[1, -0.6], [0.3, -1.1]]) {
+    const k = ses.braked, o = beside(deck, d, f);
+    expect(ses.pull(o)).toBe(true);
+    expect(ses.braked).toBe(!k);
+    expect(o.clinging ?? false).toBe(false);
+    expect(ses.seated).toBe(false);
+  }
+  const s = beside(deck, 1, -0.2);
+  expect(ses.pull(s)).toBe(true);
+  expect(s.clinging).toBe(true);
+  const at = parts.map((b) => [b.x, b.z]);
+  expect(ses.cart(s)).toBe(false);
+  expect(ses.haul(s)).toBe(false);
+  for (let i = 0; i < 6; i++) expect(Math.hypot(parts[i].x - at[i][0], parts[i].z - at[i][1])).toBeLessThan(1e-9);
+  // (mounted on a horse while sat: let go)
+  s.riding = true;
+  await sat(ses, s, 1);
+  expect(ses.seated).toBe(false);
+  expect(s.clinging).toBe(false);
+  s.riding = false;
+  // (too far from the deck: nothing)
+  await sat(ses, s, 40);
+  expect(ses.pull(beside(deck, 2.2))).toBe(false);
+  ses.dispose();
+}, 30000);
+
+test("sat on, the deck bears the rider's weight: it sits lower on its springs, and rises again once they stand up and step off", async () => {
+  const { ses, deck } = await carted();
+  const h = beside(deck);
+  await sat(ses, h, 60);
+  const y0 = deck.y;
+  expect(ses.pull(h)).toBe(true);
+  await sat(ses, h, 120);
+  const y1 = deck.y;
+  ses.letGo(h);
+  Object.assign(h, beside(deck, 3));
+  await sat(ses, h, 120);
+  const y2 = deck.y;
+  console.log(`the deck ${y0.toFixed(4)} m empty, ${y1.toFixed(4)} m sat on (${((y0 - y1) * 1000).toFixed(1)} mm lower), ${y2.toFixed(4)} m after`);
+  expect(y0 - y1).toBeGreaterThan(0.008);
+  expect(Math.abs(y2 - y0)).toBeLessThan(0.005);
+  ses.dispose();
+}, 30000);
+
+test('sat and stood up again, the others are told: the seat by its deck\'s name and where they sit, then that they stood up', async () => {
+  const { ses, deck } = await carted();
+  ses.outgoing(1e6);
+  const h = beside(deck);
+  expect(ses.pull(h)).toBe(true);
+  const sit = seatSaid(ses.outgoing(2e6));
+  expect(sit.length).toBe(1);
+  expect(sit[0].slice(0, 6)).toEqual([ROCK_MSG.state, 0, deck.ix, 1, 20, 1]);
+  expect(Math.hypot(sit[0][6] - h.x, sit[0][7] - h.y, sit[0][8] - h.z)).toBeLessThan(1e-9);
+  expect(offSeat({ x: sit[0][6], y: sit[0][7], z: sit[0][8] }, deck)).toBeLessThan(0.01);
+  expect(sit[0].slice(9)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  await sat(ses, h, 30);
+  expect(seatSaid(ses.outgoing(3e6))).toEqual([]);
+  ses.letGo(h);
+  expect(seatSaid(ses.outgoing(4e6))).toEqual([[ROCK_MSG.state, 0, deck.ix, 1, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]]);
+  ses.dispose();
+}, 30000);
+
+test('sat, the hero put elsewhere by the game (a respawn, a portal: placeHero) or thrown limp is let go as they are, and the others are told', async () => {
+  const { ses, deck } = await carted();
+  const b = beside(deck), h = createHeroState(b.x, b.z, b.yaw, SEED);
+  expect(ses.pull(h)).toBe(true);
+  await sat(ses, h, 5);
+  ses.outgoing(1e6);
+  const stood = [[ROCK_MSG.state, 0, deck.ix, 1, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]];
+  // (put 30 m off, as a respawn puts them: not brought back to the seat)
+  const x1 = b.x + 30, y1 = E(x1, b.z) + PLAYER.groundBias;
+  placeHero(h, x1, y1, b.z, 0, 0, 0, 0, SEED);
+  await sat(ses, h, 1);
+  expect(ses.seated).toBe(false);
+  expect(h.x).toBe(x1);
+  expect(seatSaid(ses.outgoing(2e6))).toEqual(stood);
+  // (sat again, then thrown limp: the engine's parts have their body now, and the seat lets go of it)
+  placeHero(h, b.x, b.y, b.z, 0, 0, 0, b.yaw, SEED);
+  await sat(ses, h, 40);
+  expect(ses.pull(h)).toBe(true);
+  await sat(ses, h, 5);
+  ses.outgoing(3e6);
+  const pose = (() => { const rig = createHeroRig(); updateHeroRig(rig, createHeroState(0, 0, 0, SEED), 1 / 60); return rig.local; })();
+  const p = new Float64Array(RAG_N * 3), v = new Float64Array(RAG_N * 3);
+  for (let j = 0; j < RAG_N; j++) { p[3 * j] = h.x + pose[3 * j]; p[3 * j + 1] = h.y - PLAYER.groundBias + pose[3 * j + 1] + 0.05; p[3 * j + 2] = h.z + pose[3 * j + 2]; }
+  expect(ses.solids.limp!.begin(p, v)).toBe(true);
+  await sat(ses, h, 1);
+  expect(ses.seated).toBe(false);
+  expect(h.clinging).toBe(false);
+  expect(seatSaid(ses.outgoing(4e6))).toEqual(stood);
+  ses.dispose();
+}, 30000);
+
+test("told another player sits on this game's cart: their body, once where they sat, is held on this seat as it rolls and weighs on it; told they stood up, it is let be", async () => {
+  const { ses, deck, parts } = await carted();
+  const me: Sitter = { ...walker(-3), move: 'ground' };
+  const s = seatOf(deck), there = { x: s[0], y: s[1] + PLAYER.groundBias, z: s[2] };
+  // (made as the game makes another player's body, and put each frame where their own game shows them: 0.2 m off)
+  const r = createHeroState(there.x + 0.2, there.z, 0, SEED) as unknown as Sitter;
+  const shown = () => { r.x = there.x + 0.2; r.y = there.y; r.z = there.z; };
+  shown(); await sat(ses, me, 60, [r]);
+  const y0 = deck.y;
+  // (what is not a seat told of a cart here changes nothing)
+  const said = (ix: number, iz: number, on: number, tail = 0) => [ROCK_MSG.state, 0, ix, iz, 20, on, there.x, there.y, there.z, tail, 0, 0, 0, 0, 0, 0, 0, 0];
+  for (const d of [said(deck.ix, 2, 1), said(5, 1, 1), said(deck.ix, 1, 2), said(deck.ix, 1, 1, 1), said(deck.ix + 3, 1, 1)]) ses.receive(d);
+  shown(); await sat(ses, me, 1, [r]);
+  expect(r.x).toBe(there.x + 0.2);
+  ses.receive(said(deck.ix, 1, 1));
+  shown(); await sat(ses, me, 1, [r]);
+  expect(offSeat(r, deck)).toBeLessThan(0.01);
+  for (let i = 0; i < 120; i++) { shown(); await sat(ses, me, 1, [r]); }
+  const y1 = deck.y;
+  const a0 = along(deck);
+  shove(parts, 3);
+  let worst = 0;
+  for (let i = 0; i < 120; i++) { shown(); await sat(ses, me, 1, [r], true); worst = Math.max(worst, offSeat(r, deck)); }
+  console.log(`another player sat on it: the deck ${((y0 - y1) * 1000).toFixed(1)} mm lower; shoved, it went ${(along(deck) - a0).toFixed(2)} m, their body at most ${worst.toFixed(4)} m off the seat`);
+  expect(y0 - y1).toBeGreaterThan(0.008);
+  expect(along(deck) - a0).toBeGreaterThan(1.5);
+  expect(worst).toBeLessThan(0.01);
+  // (this game's own hero may not sit where they sit: the key there works the owner's brake, as by the board)
+  ses.pull(beside(deck));
+  expect(ses.seated).toBe(false);
+  ses.receive([ROCK_MSG.state, 0, deck.ix, 1, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  shown(); await sat(ses, me, 1, [r]);
+  expect(r.x).toBe(there.x + 0.2);
+  ses.dispose();
+}, 60000);
+
+test("told another player sits on this game's cart while their body is still shown beside it (the word comes first): their body is held on the seat once shown near it, and coming onto it barely moves the cart", async () => {
+  const { ses, deck } = await carted();
+  const me: Sitter = { ...walker(-3), move: 'ground' };
+  const b = beside(deck), r = createHeroState(b.x, b.z, b.yaw, SEED) as unknown as Sitter;
+  await sat(ses, me, 60, [r]);
+  const x0 = deck.x, z0 = deck.z, s = seatOf(deck), there = [s[0], s[1] + PLAYER.groundBias, s[2]];
+  ses.receive([ROCK_MSG.state, 0, deck.ix, 1, 20, 1, there[0], there[1], there[2], 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  // (their body as their snapshots show it: from where they stood to the seat in 4 frames (17 m/s), then there)
+  for (let k = 1; k <= 30; k++) {
+    const f = Math.min(1, k / 4);
+    r.x = b.x + (there[0] - b.x) * f; r.y = b.y + (there[1] - b.y) * f; r.z = b.z + (there[2] - b.z) * f;
+    await sat(ses, me, 1, [r]);
+    if (k >= 4) expect(offSeat(r, deck)).toBeLessThan(0.01);
+  }
+  console.log(`a rider's body shown coming onto the seat: the cart moved ${(Math.hypot(deck.x - x0, deck.z - z0) * 1000).toFixed(1)} mm`);
+  expect(Math.hypot(deck.x - x0, deck.z - z0)).toBeLessThan(0.005);
+  ses.dispose();
+}, 30000);
+
+test("another player's cart: this hero sits on it as on their own, pressing nothing on it, and is let go once it is put far off", async () => {
+  // the owner's game: their cart, all they tell of it
+  const { ses: A } = await scene();
+  A.outgoing(1e6);
+  expect(A.cart(hero())).toBe(true);
+  const name = A.carted[0].ix, heard = A.outgoing(2e6).map((d) => [...d]);
+  A.dispose();
+  // this game: the same cart under another name
+  const { ses: B } = await scene();
+  const theirs = (d: readonly number[]) => { const e = [...d]; e[2] += 1; if (e[4] === 4 || e[4] === 6) e[6] += 1; return e; };
+  for (const d of heard) B.receive(theirs(d));
+  const deck = freeRocks().find((b) => b.tier === PROP_TIER && b.ix === name + 1 && b.iz === 1)!;
+  const h = beside(deck);
+  await sat(B, h, 120);
+  const y0 = deck.y;
+  expect(B.pull(h)).toBe(true);
+  expect(seatSaid(B.outgoing(3e6))[0].slice(0, 6)).toEqual([ROCK_MSG.state, 0, deck.ix, 1, 20, 1]);
+  await sat(B, h, 120);
+  expect(offSeat(h, deck)).toBeLessThan(0.01);
+  expect(Math.abs(deck.y - y0)).toBeLessThan(0.002);
+  expect(B.rides(deck)).toBe(true);
+  expect(freeRocks().filter((b) => b.ix === deck.ix && b.iz > 0 && B.rides(b)).length).toBe(6);
+  // (its owner puts it 20 m off: the rider is let go where they were, not taken with it)
+  const at = [h.x, h.z];
+  B.receive([ROCK_MSG.state, PROP_TIER, deck.ix, 1, 1, deck.x + 20, deck.y, deck.z, deck.qx, deck.qy, deck.qz, deck.qw, 0, 0, 0, 0, 0, 0]);
+  await sat(B, h, 1);
+  expect(h.clinging).toBe(false);
+  expect(Math.hypot(h.x - at[0], h.z - at[1])).toBeLessThan(0.1);
+  expect(seatSaid(B.outgoing(4e6))).toEqual([[ROCK_MSG.state, 0, deck.ix, 1, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]]);
+  B.dispose();
+}, 60000);
+
+test('braked on a slope of 0.15, a rider on its seat: it comes to rest lower under them and sleeps, held as it is empty; stood up, it rises and sleeps again', async () => {
+  const ses = await sloped();
+  const down = Math.atan2(SL.fx, SL.fz);
+  expect(ses.cart(onSL(-2.4, down))).toBe(true);
+  const deck = ses.carted[0];
+  expect(ses.braked).toBe(true);
+  await stepOn(ses, deck, 120);
+  const y0 = deck.y;
+  const h = beside(deck);
+  expect(ses.pull(h)).toBe(true);
+  await stepOn(ses, deck, 60);
+  let x0 = deck.x, z0 = deck.z;
+  await stepOn(ses, deck, 180);
+  // (its body asleep, the rock lies 'loose': woken, the session's sweep sets it rolling)
+  const crept = Math.hypot(deck.x - x0, deck.z - z0), awake = deck.state !== 'loose', y1 = deck.y;
+  // (stood up and gone 3 m off)
+  ses.letGo(h);
+  Object.assign(h, beside(deck, 3));
+  x0 = deck.x; z0 = deck.z;
+  await stepOn(ses, deck, 180);
+  const after = Math.hypot(deck.x - x0, deck.z - z0), awake2 = deck.state !== 'loose', y2 = deck.y;
+  console.log(`braked on 0.15 with a rider: ${(crept * 1000).toFixed(1)} mm in 3 s after 1 s, asleep ${!awake}, ${((y0 - y1) * 1000).toFixed(1)} mm lower; stood up: ${((y2 - y1) * 1000).toFixed(1)} mm up, ${(after * 1000).toFixed(1)} mm on, asleep ${!awake2}`);
+  expect(crept).toBeLessThan(0.003);
+  expect(awake).toBe(false);
+  expect(y0 - y1).toBeGreaterThan(0.005);
+  expect(Math.abs(y2 - y0)).toBeLessThan(0.003);
+  expect(after).toBeLessThan(0.003);
+  expect(awake2).toBe(false);
+  ses.dispose();
+}, 60000);
+
+test('hauled by its shafts, with or without another player on its seat, a frame as long as 100 ms (the game hitching) does not make the hauler let go', async () => {
+  const got: string[] = [];
+  let ok = true;
+  for (const rider of [false, true]) for (const hitch of [0.04, 0.05, 0.06, 0.08, 0.1]) {
+    const { ses, deck } = await carted();
+    const h = walker(0.9);
+    let foes: Sitter[] | undefined;
+    if (rider) {
+      // (another player told sat on it, their body made as the game makes it and held there)
+      const s = seatOf(deck), r = createHeroState(s[0], s[2], 0, SEED) as unknown as Sitter;
+      r.x = s[0]; r.y = s[1] + PLAYER.groundBias; r.z = s[2];
+      foes = [r];
+      ses.receive([ROCK_MSG.state, 0, deck.ix, 1, 20, 1, r.x, r.y, r.z, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    }
+    const frame = (dt: number, vx = 0, vz = 0) => {
+      h.x += vx * dt; h.z += vz * dt; h.vx = vx; h.vz = vz; h.y = E(h.x, h.z) + PLAYER.groundBias;
+      ses.frame(dt, h.x, h.y, h.z, h, foes);
+      for (const b of freeRocks()) if (b.state === 'flying' || b.state === 'rolling') ses.stepRock(b, dt);
+    };
+    for (let i = 0; i < 30; i++) frame(DT);
+    expect(ses.haul(h)).toBe(true);
+    const from = along(deck);
+    // (2.5 s back along the way at 2.5 m/s, its 17th frame `hitch` s long and the next 7 ms: so the shafts let go in the
+    // game two frames after one of 45.6 ms, a rider on the cart)
+    for (let i = 0; i < 150; i++) frame(i === 16 ? hitch : i === 17 ? 0.007 : DT, -SX * 2.5, -CZ * 2.5);
+    const went = from - along(deck), held = !foes || offSeat(foes[0], deck) < 0.01;
+    got.push(`${rider ? 'ridden' : 'empty'} ${hitch * 1000} ms: ${ses.hauling ? 'held' : 'LET GO'} ${went.toFixed(2)} m${foes ? held ? '' : ' RIDER OFF' : ''}`);
+    ok &&= ses.hauling && went > 5 && held;
+    ses.dispose();
+  }
+  console.log(`hauled through a long frame: ${got.join('; ')}`);
+  expect(ok).toBe(true);
+}, 180000);
+
+test('held by its shafts, a cart wedged fast lets go of the walker in a moment, the pull judged past its most', async () => {
+  const { ses, deck, board } = await carted();
+  const h = walker(0.9);
+  walk(ses, h, board, 10);
+  expect(ses.haul(h)).toBe(true);
+  walk(ses, h, board, 30, -SX * 2.5, -CZ * 2.5);
+  expect(ses.hauling).toBe(true);
+  // (its deck held fast, as wedged: made immovable in the engine)
+  ses.world.setKinematic(body(ses, deck)!, true);
+  let n = 0, most = 0, far = 0;
+  for (; n < 60 && ses.hauling; n++) { far = walk(ses, h, board, 1, -SX * 2.5, -CZ * 2.5); most = Math.max(most, ses.haulForce); }
+  console.log(`wedged: let go after ${n} frames (${(n * DT).toFixed(2)} s), the judged pull at most ${most.toFixed(0)} N before, the hand ${far.toFixed(2)} m from the board`);
+  expect(ses.hauling).toBe(false);
+  expect(n * DT).toBeLessThan(0.5);
+  ses.dispose();
+});
