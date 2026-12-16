@@ -1,0 +1,57 @@
+/**
+ * What the multiplayer relay (server.mjs) keeps of the world for a player who joins it later (docs/PHYSICS.md, "Others
+ * see it"): the lasting changes the games tell each other as object messages (src/lib/physics/session.ts:
+ * ROCK_MSG.state, 18 numbers, its kind in d[4]): a rope bridge cut (7), a log trap let go (9), a stroke that cut or
+ * tore (10) and a tree felled (11), each kept as it came; a thing a lever sets (12, named by d[2], d[3] and d[5]) and a
+ * camp's wagon (16, by d[2], d[3]), each kept by name, its latest only. At most `most` (the oldest go): under the 512
+ * combat messages a joiner's game holds till its next frame (src/lib/net/session.ts INBOX_MAX). A game asks for them
+ * (17, its seed in d[5]) when it first sends, so it has them once it can take them, after its world is made anew for
+ * the seed it joined.
+ * Plain JavaScript: server.mjs runs on plain Node.
+ */
+const KEPT = { state: 30, ask: 17, most: 384 };
+
+/**
+ * A combat message is a game asking for what is kept (to be answered, not passed on).
+ * @param {readonly number[]} d
+ */
+export const isAsk = (d) => d.length === 18 && d[0] === KEPT.state && d[4] === KEPT.ask;
+
+export class WorldKept {
+  /** @param {number} most */
+  constructor(most = KEPT.most) {
+    this.most = most;
+    /** @type {Map<string, number[]>} */
+    this.list = new Map();
+  }
+
+  /**
+   * A combat message passing through the relay: kept if it is a lasting change. True if it was.
+   * @param {readonly number[]} d
+   */
+  take(d) {
+    if (d.length !== 18 || d[0] !== KEPT.state) return false;
+    const st = d[4];
+    const key = st === 7 || st === 9 || st === 10 || st === 11 ? d.join(',')
+      : st === 12 ? `12,${d[2]},${d[3]},${d[5]}`
+        : st === 16 ? `16,${d[2]},${d[3]}` : null;
+    if (key === null) return false;
+    this.list.delete(key);
+    this.list.set(key, d.slice());
+    if (this.list.size > this.most) this.list.delete(/** @type {string} */ (this.list.keys().next().value));
+    return true;
+  }
+
+  /** Each kept, the oldest first. */
+  all() {
+    return this.list.values();
+  }
+
+  get size() {
+    return this.list.size;
+  }
+
+  clear() {
+    this.list.clear();
+  }
+}

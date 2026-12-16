@@ -81,6 +81,12 @@ export class Wagons {
   private kept = new Map<string, { site: WagonSite; k: KeptBody; p: number[] }>();
   private sites: WagonSite[] = [];
   private looked = [NaN, NaN];
+  /** Each wagon another player's game moves (follow), by name: when it was last told (the session's clock, s), and whether it was told moving. */
+  private theirs = new Map<string, { at: number; rolls: boolean }>();
+  /** Where each wagon not in play here was last told to be (follow): put there as it comes into play. */
+  private toldAt = new Map<string, number[]>();
+  /** The wagons this game is telling the others of (states): hauled here, and not yet at rest since. */
+  private told = new Set<string>();
   constructor(private world: PhysicsWorld, private seed: number) {}
 
   /**
@@ -101,6 +107,16 @@ export class Wagons {
       this.kept.set(key, { site: o.site, k: w.saveBody(o.h), p: Array.from(B.subarray(0, 7)) });
       w.remove(o.h); this.out.delete(key);
     }
+    // (one another player's game put elsewhere while it was not in play here: made there, moving as they had it)
+    for (const [key, t] of this.toldAt) {
+      if (this.out.has(key) || Math.hypot(t[0] - x, t[2] - z) > W.look || !w.windowHolds(t[0], t[2], W.tip + 1)) continue;
+      const h = w.addCompound(PARTS, t[0], t[1], t[2], t[3], t[4], t[5], t[6], 'dynamic');
+      w.addWheels(h, WHEELS);
+      w.drive(h, 0, 0, 1);
+      w.setVelocity(h, t[7], t[8], t[9], t[10], t[11], t[12]);
+      this.out.set(key, { site: { key, x: t[0], z: t[2], yaw: 0 }, h });
+      this.toldAt.delete(key);
+    }
     for (const [key, k] of this.kept) {
       const [px, py, pz, qx, qy, qz, qw] = k.p;
       if (Math.hypot(px - x, pz - z) > W.look || !w.windowHolds(px, pz, W.tip + 1)) continue;
@@ -113,7 +129,7 @@ export class Wagons {
       this.kept.delete(key);
     }
     for (const s of this.sites) {
-      if (this.out.has(s.key) || this.kept.has(s.key) || Math.hypot(s.x - x, s.z - z) > W.look || !w.windowHolds(s.x, s.z, W.tip + 1)) continue;
+      if (this.out.has(s.key) || this.kept.has(s.key) || this.toldAt.has(s.key) || Math.hypot(s.x - x, s.z - z) > W.look || !w.windowHolds(s.x, s.z, W.tip + 1)) continue;
       // (leaning on the land under its wheels, pitched and rolled to it, its springs nearly stretched: it does not
       // lurch onto a slope as it appears)
       const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), { x: ax, z: az } = W.wheel;
@@ -164,11 +180,15 @@ export class Wagons {
   }
 
   /**
-   * Once a frame, before the engine's steps: the wagon whose bed is body h (−1 none) hauled from (x, z): its brakes
-   * off, its front wheels turned toward the hauler from its front axle; every other wagon held by its hand brake.
+   * Once a frame, before the engine's steps (the session's clock at `clock` s): the wagon whose bed is body h (−1 none)
+   * hauled from (x, z): its brakes off, its front wheels turned toward the hauler from its front axle; one another
+   * player's game moves, told it is moving within the last second, unbraked (it rolls on as they had it); every other
+   * wagon held by its hand brake (one told it stopped at once: let roll, it ran 2.2 m down a gentle slope, measured).
    */
-  pull(h: number, x: number, z: number): void {
-    for (const o of this.out.values()) {
+  pull(h: number, x: number, z: number, clock: number): void {
+    for (const [key, o] of this.out) {
+      const t = this.theirs.get(key);
+      if (t && t.rolls && clock - t.at < 1) { this.world.drive(o.h, 0, 0, 0); continue; }
       if (o.h !== h) { this.world.drive(o.h, 0, 0, 1); continue; }
       this.world.read(h, B);
       const [qx, qy, qz, qw] = [B[3], B[4], B[5], B[6]], yaw = Math.atan2(2 * (qx * qz + qw * qy), 1 - 2 * (qx * qx + qy * qy));
@@ -176,6 +196,59 @@ export class Wagons {
       const a = Math.atan2(lx, lz - W.wheel.z);
       this.world.drive(h, Math.max(-1, Math.min(1, a / W.wheel.steer)), 0, 0);
     }
+  }
+
+  /**
+   * For the others (session.outgoing, every 100 ms; the session's clock at `clock` s): the wagon whose bed is body h
+   * (hauled here; −1 none), and each hauled here before till it comes to rest (awake, its speed and turning over 0.05 m/s
+   * and rad/s together: then once more): its camp's name (two numbers), then its place, quaternion, velocity and
+   * turning (docs/PHYSICS.md, "Others see it"). Not one settling as it is made, nor one pushed here (each game's
+   * own: the others' heroes push it in their games too), nor one another player's game moved in the last 3 s that is not
+   * hauled here (it settles here as told).
+   */
+  states(out: number[][], clock: number, h: number): number[][] {
+    out.length = 0;
+    for (const [key, o] of this.out) {
+      if (o.h === h) this.told.add(key);
+      else if (!this.told.has(key) || clock - (this.theirs.get(key)?.at ?? -Infinity) < 3) continue;
+      this.world.read(o.h, B);
+      const moving = this.world.isActive(o.h) && Math.hypot(B[7], B[8], B[9]) + Math.hypot(B[10], B[11], B[12]) > 0.05;
+      if (!moving && o.h !== h) this.told.delete(key);
+      const i = key.indexOf(',');
+      out.push([Number(key.slice(1, i)), Number(key.slice(i + 1)), ...B.subarray(0, 13)]);
+    }
+    return out;
+  }
+
+  /**
+   * Another player's game moves the wagon of the camp at (cx, cz) (rounded, as its name has them): put where they have
+   * it (s: place, quaternion, velocity, turning), it rolls on here unbraked as they had it till told again (pull); one
+   * not in play here is put there as it comes into play (near). False (and nothing done) for a name no camp's wagon has,
+   * or s no pose (a quaternion not whole, faster than 50 m/s or rad/s).
+   */
+  follow(cx: number, cz: number, s: readonly number[], clock: number): boolean {
+    if (Math.abs(Math.hypot(s[3], s[4], s[5], s[6]) - 1) > 0.01 || Math.hypot(s[7], s[8], s[9]) > 50 || Math.hypot(s[10], s[11], s[12]) > 50) return false;
+    const key = `w${cx},${cz}`, o = this.out.get(key);
+    if (!o && !campsNear(cx, cz, 1, this.seed, CAMPS).some((c) => Math.round(c.x) === cx && Math.round(c.z) === cz && wagonOf(c, this.seed))) return false;
+    this.told.delete(key);
+    this.theirs.set(key, { at: clock, rolls: Math.hypot(s[7], s[8], s[9]) + Math.hypot(s[10], s[11], s[12]) > 0.05 });
+    if (!o) {
+      this.kept.delete(key);
+      this.toldAt.delete(key);
+      this.toldAt.set(key, s.slice(0, 13));
+      // (a bound on what another player's game can have this one keep)
+      if (this.toldAt.size > 64) this.toldAt.delete(this.toldAt.keys().next().value!);
+      return true;
+    }
+    this.world.teleport(o.h, s[0], s[1], s[2], s[3], s[4], s[5], s[6]);
+    this.world.setVelocity(o.h, s[7], s[8], s[9], s[10], s[11], s[12]);
+    return true;
+  }
+
+  /** The name (its camp's rounded x and z) of the wagon whose bed is body h, or null if h is none in play. */
+  nameOf(h: number): [number, number] | null {
+    for (const [key, o] of this.out) if (o.h === h) { const i = key.indexOf(','); return [Number(key.slice(1, i)), Number(key.slice(i + 1))]; }
+    return null;
   }
 
   /** Once a frame, after the trebuchets (which clear piecesDrawn): each wagon's boards and pole (stretched crates) and wheels (barrels) into piecesDrawn. */
@@ -200,5 +273,6 @@ export class Wagons {
     for (const o of this.out.values()) this.world.remove(o.h);
     this.out.clear();
     this.kept.clear();
+    this.toldAt.clear();
   }
 }

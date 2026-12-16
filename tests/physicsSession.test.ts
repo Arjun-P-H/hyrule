@@ -193,7 +193,7 @@ test('another player’s rock: a message takes the rock from its cell and puts i
   expect([b.qy, b.qw, b.vx, b.vy, b.vz, b.wx]).toEqual([0.6, 0.8, 3, 4, 1, 2]);
   expect(b.struck).toBe(0xffffffff);
   // (a puppet is not sent back)
-  expect(ses.outgoing(0)).toHaveLength(0);
+  expect(rocksSent(ses, 0)).toHaveLength(0);
   // at rest where its owner says, then sunk
   ses.receive(msg(b, 2, b.x + 5, b.y, b.z));
   expect(b.state).toBe('loose');
@@ -208,11 +208,11 @@ test('a rock’s own message applied to it changes nothing; one that stopped is 
   const { ses, b } = await sessionAndRock();
   takeRock(b);
   b.state = 'flying'; b.y += 2; b.vx = 5; b.vy = 6; b.vz = -2; b.wx = 3;
-  const sent = ses.outgoing(1000);
+  const sent = rocksSent(ses, 1000);
   expect(sent).toHaveLength(1);
   const m = [...sent[0]];
   expect(m).toHaveLength(18);
-  expect(ses.outgoing(1050)).toHaveLength(0); // (ten times a second)
+  expect(rocksSent(ses, 1050)).toHaveLength(0); // (ten times a second)
   const was = [b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, b.vx, b.vy, b.vz, b.wx, b.wy, b.wz];
   // malformed: short, not a cell, no such state, not a turn, not a number
   for (const bad of [m.slice(0, 17), m.with(2, 0.5), m.with(4, 4), m.with(11, 3), m.with(5, NaN)]) {
@@ -220,10 +220,10 @@ test('a rock’s own message applied to it changes nothing; one that stopped is 
     expect(b.y).toBe(was[1]);
   }
   b.state = 'loose';
-  const last = ses.outgoing(1200);
+  const last = rocksSent(ses, 1200);
   expect(last).toHaveLength(1);
   expect(last[0][4]).toBe(2);
-  expect(ses.outgoing(1400)).toHaveLength(0);
+  expect(rocksSent(ses, 1400)).toHaveLength(0);
   ses.receive(m);
   const now = [b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, b.vx, b.vy, b.vz, b.wx, b.wy, b.wz];
   for (let i = 0; i < 13; i++) expect(Math.abs(now[i] - was[i])).toBeLessThan(1e-6);
@@ -236,14 +236,17 @@ test('a puppet not heard of for a second is this game’s own rock again', async
   ses.receive(msg(b, 1, b.x, b.y, b.z, [0, 0, 0, 0, 0, 0]));
   for (let f = 0; f < 30; f++) ses.frame(DT, SPAWN.x, y, SPAWN.z);
   b.state = 'rolling';
-  expect(ses.outgoing(0)).toHaveLength(0);
+  expect(rocksSent(ses, 0)).toHaveLength(0);
   for (let f = 0; f < 32; f++) ses.frame(DT, SPAWN.x, y, SPAWN.z);
   b.state = 'rolling';
-  const sent = ses.outgoing(200);
+  const sent = rocksSent(ses, 200);
   expect(sent).toHaveLength(1);
   expect(sent[0].slice(1, 4)).toEqual([b.tier, b.ix, b.iz]);
   ses.dispose();
 });
+
+/** What the session sends now, its ask of the relay for what lasts (kind 17: docs/PHYSICS.md "Others see it") left out. */
+const rocksSent = (ses: PhysicsSession, now: number) => ses.outgoing(now).filter((d) => d[4] !== 17);
 
 /** A session at the spawn camp, its window there, stepped as combat does for 'frames' frames. */
 async function campSession(frames: number): Promise<{ ses: PhysicsSession; camp: { x: number; z: number }; y: number }> {

@@ -29,6 +29,10 @@
  *   bun bench/physicsSync.ts --base=http://localhost:3100 --more    what the other modes leave out: the barrel pushed, a crate stacked on another, the hero
  *                                                                   riding a crate that moves, a thrown crate rewound. (Rocks are set moving in the page.)
  *   bun bench/physicsSync.ts --base=http://localhost:3100 --knock   a camp barrel hurled at the hero 3 m off at 9 m/s throws it limp (2 quarters)
+ *   bun bench/physicsSync.ts --base=http://localhost:3100 --world   others see it (docs/PHYSICS.md): the first player tears the spawn camp's banner,
+ *                                                                   fells a birch and hauls the camp's wagon 3 s; the second sees each, and the haul
+ *                                                                   rope; then a third player joins and finds them as they were left. Last, both go to
+ *                                                                   a ruin's drawbridge: the first pulls its lever, down and up, the second watching.
  */
 import { launchChrome, connectToPage, type CDPSession, type ChromeHandle } from './lib/chrome';
 import { CHARACTERS } from '../src/lib/hero/characters';
@@ -37,10 +41,15 @@ import { elevation, slope, waterLevel } from '../src/lib/terrainMath';
 import { stoneClass } from '../src/lib/combat/stones';
 import { spawnCamp } from '../src/lib/combat/foes';
 import { PROP_TIER } from '../src/lib/rocks/tiers';
-import { ruinSitesNear, toBoxLocal } from '../src/lib/ruins';
+import { ruinSiteAt, ruinSitesNear, toBoxLocal } from '../src/lib/ruins';
 import { mkdirSync } from 'node:fs';
 import { trunksNear, type Trunk } from '../src/lib/forest/collision';
 import { rockBodiesNear, type RockBody } from '../src/lib/rocks/field';
+import { BANNER, bannerSites, type BannerSite } from '../src/lib/physics/banners';
+import { DRAW, PLATE, standardOf } from '../src/lib/physics/props';
+import { WIND } from '../src/lib/physics/forces';
+import { WAGON, wagonOf } from '../src/lib/physics/wagons';
+import { FELL } from '../src/lib/physics/felling';
 
 const PUSH = process.argv.includes('--push');
 const STICK = process.argv.includes('--stick');
@@ -58,6 +67,7 @@ const MORE = process.argv.includes('--more');
 const KNOCK = process.argv.includes('--knock');
 /** --ruin: a crate conjured on the nearest ruin's platform rests on the stone; thrown at a pillar it does not pass. */
 const RUIN = process.argv.includes('--ruin');
+const WORLD = process.argv.includes('--world');
 const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || PORTAL || RUIN || BREAK || CART_MODE || LIMP || MORE || KNOCK || process.argv.includes('--prop');
 const BASE = process.argv.slice(2).find((a) => a.startsWith('--base='))?.split('=')[1] ?? 'http://localhost:3100';
 
@@ -88,6 +98,11 @@ async function join(name: string, char: number): Promise<{ chrome: ChromeHandle;
   const chrome = await launchChrome({ url: 'about:blank', remoteDebugging: true, width: 1280, height: 720 });
   const cdp = await connectToPage(chrome.wsEndpoint!);
   await cdp.send('Page.enable');
+  // (the page's errors, told if it does not get in)
+  const errors: string[] = [];
+  await cdp.send('Runtime.enable');
+  cdp.on('Runtime.exceptionThrown', (p) => { const e = (p as { exceptionDetails: { text: string; exception?: { description?: string } } }).exceptionDetails; errors.push(e.exception?.description ?? e.text); });
+  cdp.on('Runtime.consoleAPICalled', (p) => { const e = p as { type: string; args: { value?: unknown; description?: string }[] }; if (e.type === 'error' || e.type === 'warning') errors.push(e.args.map((a) => a.value ?? a.description).join(' ')); });
   const loaded = new Promise<void>((r) => cdp.on('Page.loadEventFired', () => r()));
   await cdp.send('Page.navigate', { url: `${BASE}/game?renderer=webgpu&foes=0&physics=jolt` });
   await loaded;
@@ -101,7 +116,13 @@ async function join(name: string, char: number): Promise<{ chrome: ChromeHandle;
   await waitFor(cdp, `${LOBBY_ENTER} && !${LOBBY_ENTER}.disabled`, 'the enter button', 30_000);
   await evalIn(cdp, `${LOBBY_ENTER}.click()`);
   await waitFor(cdp, `!${LOBBY_INPUT}`, `${name} entering the world`, 60_000);
-  await waitFor(cdp, `document.querySelector('canvas')?.dataset.physics === 'jolt'`, `${name}'s physics session`, 60_000);
+  try {
+    await waitFor(cdp, `document.querySelector('canvas')?.dataset.physics === 'jolt'`, `${name}'s physics session`, 60_000);
+  } catch (e) {
+    console.log(`${name}: physics ${await evalIn<string>(cdp, `String(document.querySelector('canvas')?.dataset.physics)`)}; the page said:\n  ${errors.slice(-12).join('\n  ') || '(nothing)'}`);
+    await chrome.close();
+    throw e;
+  }
   return { chrome, cdp };
 }
 
@@ -119,7 +140,118 @@ try {
   const seed = await evalIn<number>(a.cdp, `window.__hyrule.seed`);
   const [hx, hz] = await evalIn<[number, number]>(a.cdp, `[window.__hyrule.cam.hero.x, window.__hyrule.cam.hero.z]`);
   let stones: RockBody[];
-  if (PROP) {
+  if (WORLD) {
+    stones = [];
+    const camp = spawnCamp(seed);
+    if (!camp) throw new Error('no spawn camp');
+    const E = (x: number, z: number) => elevation(x, z, seed, 0);
+    const stand = (cdp: CDPSession, x: number, z: number, yaw: number) => evalIn(cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${x}; h.y = ${E(x, z) + PLAYER.groundBias}; h.z = ${z}; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = ${yaw}; c.yaw = ${yaw}; c.pitch = 0.1; })()`);
+    const SES = 'window.__hyrule.combat.rockPhysics';
+    // (the camp's banner, as tests/physicsSync.test.ts finds it, and a blade through it from its downwind side)
+    const HALF = (BANNER.nx - 1) * BANNER.s / 2, sd = standardOf(camp, seed)!;
+    const bn = bannerSites(camp.x, camp.z, 10, seed, []).find((o) => Math.hypot(o.x + o.ux * HALF - sd.x, o.y - (sd.y - 0.03), o.z + o.uz * HALF - sd.z) < 0.01) as BannerSite;
+    const wl = Math.hypot(WIND.x, WIND.z), sg = -bn.uz * WIND.x / wl + bn.ux * WIND.z / wl >= 0 ? 1 : -1, nx = -bn.uz * sg, nz = bn.ux * sg;
+    const hx = bn.x + bn.ux * HALF + 1.5 * nx, hz = bn.z + bn.uz * HALF + 1.5 * nz, hy = E(hx, hz) + PLAYER.groundBias;
+    const blade = [hx - nx * 0.5, hy + 0.3, hz - nz * 0.5, hx - nx * 2.25, hy + 0.3, hz - nz * 2.25];
+    const faces = (cdp: CDPSession) => evalIn<number>(cdp, `(() => { const h = ${SES}?.banners.hung.get(${JSON.stringify(bn.key)}); return h ? h.drawn.faces.length / 3 : -1; })()`);
+    // (a birch by the camp, as the test fells it: two slashes of eight strokes, a frame apart)
+    const T: Trunk[] = [], [BX, BZ] = [19093.6, 21194.9];
+    const birch = trunksNear(BX, BZ, seed, T, false).filter((u) => u.prof && !u.sky).sort((p, q) => Math.hypot(p.x - BX, p.z - BZ) - Math.hypot(q.x - BX, q.z - BZ))[0];
+    const logs = (cdp: CDPSession) => evalIn<number>(cdp, `window.__hyrule.freeRocks().filter((r) => r.tier === ${PROP_TIER} && r.ix >= ${FELL.from} && r.ix < ${FELL.to} && Math.hypot(r.x - ${birch.x}, r.z - ${birch.z}) < 8).length`);
+    // (the camp's wagon: its bed's place, as each game has it)
+    const site = wagonOf(camp, seed)!, FX = Math.sin(site.yaw), FZ = Math.cos(site.yaw);
+    const bed = (cdp: CDPSession) => evalIn<number[] | null>(cdp, `(() => { const s = ${SES}, o = s?.wagons.out.get(${JSON.stringify(site.key)}); if (!o) return null; const b = new Float64Array(13); s.world.read(o.h, b); return [b[0], b[1], b[2]]; })()`);
+    const gap = (p: number[] | null, q: number[] | null) => p && q ? Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) : Infinity;
+    const check = (what: string, good: boolean, how: string) => { console.log(`${what}: ${good ? 'ok' : 'FAILED'}: ${how}`); if (!good) ok = false; };
+
+    await stand(a.cdp, hx, hz, Math.atan2(-nx, -nz));
+    await stand(b.cdp, camp.x, camp.z + 5, 0);
+    await waitFor(a.cdp, `${SES}?.banners.hung.has(${JSON.stringify(bn.key)})`, "the first player's banner", 30_000);
+    await waitFor(b.cdp, `${SES}?.banners.hung.has(${JSON.stringify(bn.key)})`, "the second player's banner", 30_000);
+    await Bun.sleep(3000);
+    const cut = await evalIn<boolean>(a.cdp, `${SES}.cut(${blade.join(', ')})`);
+    await Bun.sleep(1500);
+    const [fa, fb] = [await faces(a.cdp), await faces(b.cdp)];
+    check('banner', cut && fa < 64 && fb < 64, `the stroke tore it to ${fa} of 64 faces here, ${fb} in the other game`);
+
+    const fy = 0.6, ffx = Math.sin(fy), ffz = Math.cos(fy), fd = birch.r + 0.4, sx = birch.x - ffx * fd, sz = birch.z - ffz * fd, sy = E(sx, sz) + PLAYER.groundBias + 0.3;
+    await stand(a.cdp, sx, sz, fy);
+    await stand(b.cdp, birch.x + 6, birch.z, 0);
+    await Bun.sleep(2000);
+    for (let k = 0; k < 2; k++) {
+      for (let i = 0; i < 8; i++) { await evalIn(a.cdp, `${SES}.cut(${sx + ffx * 0.5}, ${sy}, ${sz + ffz * 0.5}, ${sx + ffx * 2.25}, ${sy}, ${sz + ffz * 2.25})`); await Bun.sleep(20); }
+      await Bun.sleep(100);
+    }
+    await Bun.sleep(2500);
+    const [la, lb] = [await logs(a.cdp), await logs(b.cdp)];
+    check('felled', la === 1 && lb === 1, `a log by the birch here: ${la}, in the other game: ${lb}`);
+
+    const d0 = WAGON.tip + 0.6, px = site.x + FX * d0, pz = site.z + FZ * d0;
+    await stand(a.cdp, px, pz, site.yaw);
+    await stand(b.cdp, site.x - FX * 8, site.z - FZ * 8, site.yaw);
+    await waitFor(a.cdp, `${SES}?.wagons.out.has(${JSON.stringify(site.key)})`, "the first player's wagon", 30_000);
+    await waitFor(b.cdp, `${SES}?.wagons.out.has(${JSON.stringify(site.key)})`, "the second player's wagon", 30_000);
+    await Bun.sleep(1500);
+    const start = await bed(a.cdp);
+    const took = await evalIn<boolean>(a.cdp, `${SES}.haul(window.__hyrule.cam.hero)`);
+    await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+    let rope = 0;
+    for (let i = 0; i < 15; i++) { await Bun.sleep(200); if (await evalIn<boolean>(b.cdp, `${SES}.ropesHeard.size === 1`)) rope++; }
+    await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+    await evalIn(a.cdp, `${SES}.haul(window.__hyrule.cam.hero)`);
+    await Bun.sleep(3000);
+    const [wa, wb] = [await bed(a.cdp), await bed(b.cdp)], went = gap(start, wa);
+    check('haul rope', took && rope >= 10, `the other game drew it in ${rope} of 15 looks while it was hauled`);
+    check('wagon', went > 2 && gap(wa, wb) < 0.3, `hauled ${went.toFixed(2)} m; the other game's ${gap(wa, wb).toFixed(3)} m from the hauler's`);
+
+    // (a ruin's drawbridge, as the test pulls it: the second player's deck, read every 100 ms while the first pulls)
+    const BR: [number, number] = [16014.7, 20969.5], ruin = ruinSiteAt(BR[0], BR[1], seed)!;
+    const deckOf = (cdp: CDPSession) => evalIn<{ up: number; x: number; z: number; lx: number; lz: number } | null>(cdp, `(() => {
+      const ps = window.__hyrule.freeRocks().filter((r) => r.tier === ${PROP_TIER} && r.ix >= ${DRAW.from} && r.ix < ${PLATE.from} && Math.hypot(r.x - ${BR[0]}, r.z - ${BR[1]}) < 40);
+      const d = ps.find((r) => (r.iz & 1) === 0), l = ps.find((r) => (r.iz & 1) === 1);
+      return d && l ? { up: 1 - 2 * (d.qx * d.qx + d.qz * d.qz), x: d.x, z: d.z, lx: l.x, lz: l.z } : null;
+    })()`);
+    await stand(a.cdp, BR[0], BR[1], 0);
+    await stand(b.cdp, BR[0] + 3, BR[1], 0);
+    await waitFor(a.cdp, `window.__hyrule.freeRocks().some((r) => r.ix >= ${DRAW.from} && r.ix < ${PLATE.from})`, "the first player's drawbridge", 30_000);
+    await waitFor(b.cdp, `window.__hyrule.freeRocks().some((r) => r.ix >= ${DRAW.from} && r.ix < ${PLATE.from})`, "the second player's drawbridge", 30_000);
+    await Bun.sleep(3000);
+    const da = (await deckOf(a.cdp))!;
+    await evalIn(a.cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${da.lx + 0.8}; h.y = ${ruin.top + PLAYER.groundBias}; h.z = ${da.lz}; h.vx = 0; h.vy = 0; h.vz = 0; })()`);
+    await Bun.sleep(500);
+    const watch = async (s: number) => { const ups: number[] = []; for (let i = 0; i < s * 10; i++) { ups.push((await deckOf(b.cdp))?.up ?? NaN); await Bun.sleep(100); } return ups; };
+    for (const down of [true, false]) {
+      const pulled = await evalIn<boolean>(a.cdp, `window.__hyrule.combat.rockPhysics.pull(window.__hyrule.cam.hero)`);
+      const ups = await watch(4);
+      await Bun.sleep(3000);
+      const [ea, eb] = [(await deckOf(a.cdp))!, (await deckOf(b.cdp))!];
+      // (each step's change against the way it should go: a deck that is moved back and forth turns back)
+      let back = 0;
+      for (let i = 1; i < ups.length; i++) if ((down ? 1 : -1) * (ups[i] - ups[i - 1]) > 0.02) back++;
+      const good = pulled && (down ? ea.up < 0.5 && eb.up < 0.5 : ea.up > 0.95 && eb.up > 0.95) && back === 0;
+      check(`drawbridge ${down ? 'down' : 'up'}`, good, `the deck's upright here ${ea.up.toFixed(3)}, in the other game ${eb.up.toFixed(3)} 7 s after the pull; there it went ${ups.filter((_, i) => i % 5 === 0).map((u) => u.toFixed(2)).join(' ')} (every 0.5 s), turning back ${back} times`);
+    }
+
+    // (a third player joins now, at the camp: it is told what was left as it was)
+    const c = await join('Charlie', 2);
+    try {
+      await waitFor(c.cdp, `window.__hyrule.seed === ${seed}`, 'the joiner in the seed', 40_000);
+      await stand(c.cdp, site.x - FX * 8, site.z - FZ * 8, site.yaw);
+      await waitFor(c.cdp, `${SES}?.wagons.out.has(${JSON.stringify(site.key)})`, "the joiner's wagon", 30_000);
+      await Bun.sleep(3000);
+      const wc = await bed(c.cdp);
+      await stand(c.cdp, birch.x + 6, birch.z, 0);
+      await Bun.sleep(3000);
+      const lc = await logs(c.cdp);
+      await stand(c.cdp, camp.x, camp.z + 5, 0);
+      await waitFor(c.cdp, `${SES}?.banners.hung.has(${JSON.stringify(bn.key)})`, "the joiner's banner", 30_000);
+      await Bun.sleep(3000);
+      const fc = await faces(c.cdp);
+      check('late joiner', gap(wa, wc) < 0.3 && lc === 1 && fc < 64, `its wagon ${gap(wa, wc).toFixed(3)} m from the hauler's, ${lc} log by the birch, the banner ${fc} of 64 faces`);
+    } finally {
+      await c.chrome.close();
+    }
+  } else if (PROP) {
     // stood at the spawn camp, the first client waits for its objects to have bodies, then reads them from the game
     const camp = spawnCamp(seed);
     if (!camp) throw new Error('no spawn camp');

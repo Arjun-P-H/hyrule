@@ -1237,6 +1237,12 @@ export class Props {
     for (const k of this.known.values()) if (k && k.b === b) k.gone = true;
   }
 
+  /** The object named (ix, iz) if this game has made it (met it near), else null: nothing is made. */
+  met(ix: number, iz: number): RockBody | null {
+    const k = this.known.get(ix + ',' + iz);
+    return k && !k.gone ? k.b : null;
+  }
+
   /** The object named (ix, iz), made if this game has not met it, and in play; null if there is none or it sank. */
   ofCell(ix: number, iz: number): RockBody | null {
     const k = this.make(ix, iz, false);

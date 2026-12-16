@@ -34,7 +34,7 @@ export const TREB = {
 /** Where a trebuchet stands: its name, its foot (x, z, world m) and the land it is built on there, the way it faces (fx, fz, a unit vector to its camp). */
 type TrebuchetSite = { key: string; x: number; z: number; land: number; fx: number; fz: number };
 /** One built: its frame and arm bodies, the axle's hinge and the hold rope (joint handles), the stone in the cup (its part of the arm, −1 when thrown), winding back, where the rope is tied and its length, the way it faces. */
-type Built = { site: TrebuchetSite; frame: number; arm: number; hinge: number; rope: number; stone: number; winding: boolean; anchor: [number, number, number]; len: number; yaw: number; made: number[] };
+type Built = { site: TrebuchetSite; frame: number; arm: number; hinge: number; rope: number; stone: number; winding: boolean; anchor: [number, number, number]; len: number; yaw: number; made: number[]; born: number };
 /** One taken down, kept by name (docs/PHYSICS.md, "Kept as left"): loaded or not, winding back or not, its arm's body and its pose when its hinge was last made, its hinge's and hold rope's (null once untied). */
 type Kept = { loaded: boolean; winding: boolean; arm: KeptBody; made: number[]; hinge: Uint8Array; rope: Uint8Array | null };
 
@@ -115,6 +115,8 @@ export class Trebuchets {
   private looked = [NaN, NaN];
   private thrown: RockBody[] = [];
   private count = 0;
+  /** Steps so far (step): one made in the last two came into play just now (set). */
+  private steps = 0;
   constructor(private world: PhysicsWorld, private seed: number) {}
 
   /** Once a frame, the hero at (x, z): builds each trebuchet within TREB.in not yet built (looking again each TREB.step m), takes down each beyond TREB.out. */
@@ -142,7 +144,7 @@ export class Trebuchets {
     const [ax, ay, az, qx, qy, qz, qw] = k ? k.made : [s.x, py, s.z, sy * sz, sy * cz, cy * sz, cy * cz];
     const frame = w.addCompound(FRAME, s.x, s.land, s.z, 0, sy, 0, cy, 'static');
     const arm = w.addMutable(loaded ? [...ARM, SHOT] : ARM, ax, ay, az, qx, qy, qz, qw);
-    const t: Built = { site: s, frame, arm, hinge: -1, rope: -1, stone: loaded ? ARM.length : -1, winding: false, anchor: [0, 0, 0], len: 0, yaw, made: [] };
+    const t: Built = { site: s, frame, arm, hinge: -1, rope: -1, stone: loaded ? ARM.length : -1, winding: false, anchor: [0, 0, 0], len: 0, yaw, made: [], born: this.steps };
     this.hinge(t);
     const u = T.long * Math.cos(T.cock);
     t.anchor = [s.x + s.fx * u, s.land + 0.3, s.z + s.fz * u];
@@ -201,24 +203,22 @@ export class Trebuchets {
 
   /**
    * The action key at (hero): within TREB.reach of a trebuchet's foot, a cocked one is let go (its hold rope untied),
-   * one that has thrown is wound back. True if one was.
+   * one that has thrown is wound back. Which (its name) and how (let go or wound back), or null if none was.
    */
-  pull(hero: { x: number; y: number; z: number }): boolean {
+  pull(hero: { x: number; y: number; z: number }): { key: string; loose: boolean } | null {
     const w = this.world;
     for (const t of this.built.values()) {
       if (Math.hypot(hero.x - t.site.x, hero.z - t.site.z) > TREB.reach || Math.abs(hero.y - t.site.land) > 2.5) continue;
-      if (w.joined(t.rope)) { w.unjoin(t.rope); return true; }
-      if (t.stone >= 0 || t.winding) return false;
-      // (always the long end up and over, back the way it came or on round: never down through the base)
-      t.winding = true;
-      w.motor(t.hinge, TREB.windSpeed, TREB.wind);
-      return true;
+      if (w.joined(t.rope)) { w.unjoin(t.rope); return { key: t.site.key, loose: true }; }
+      if (t.stone >= 0 || t.winding) return null;
+      this.wind(t);
+      return { key: t.site.key, loose: false };
     }
-    return false;
+    return null;
   }
 
-  /** A stroke from (x0, y0, z0) to (x1, y1, z1) through a hold rope (within `rad` m) unties it: the trebuchet goes off. True if one did. */
-  cut(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, rad: number): boolean {
+  /** A stroke from (x0, y0, z0) to (x1, y1, z1) through a hold rope (within `rad` m) unties it: the trebuchet goes off. Its name if one did, else null. */
+  cut(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, rad: number): string | null {
     const w = this.world;
     for (const t of this.built.values()) {
       if (!w.joined(t.rope)) continue;
@@ -226,18 +226,45 @@ export class Trebuchets {
       const [dx, dy, dz] = turn(B[3], B[4], B[5], B[6], TREB.long, 0, 0), [ax, ay, az] = t.anchor;
       if (segments(x0, y0, z0, x1, y1, z1, ax, ay, az, B[0] + dx, B[1] + dy, B[2] + dz) > rad) continue;
       w.unjoin(t.rope);
+      return t.site.key;
+    }
+    return null;
+  }
+
+  /**
+   * Trebuchet `key` let go (`loose`) or wound back, as another player's game had it (docs/PHYSICS.md, "Others see it"),
+   * if it is in play and not so already: a cocked one is let go; one that has thrown its stone, and is not winding, is
+   * wound back. One let go as it comes into play (made in the last two steps: let go while it was out of play here)
+   * throws nothing: its stone is taken off first. True if it was.
+   */
+  set(key: string, loose: boolean): boolean {
+    const t = this.built.get(key), w = this.world;
+    if (!t || t.winding) return false;
+    if (loose && w.joined(t.rope)) {
+      w.unjoin(t.rope);
+      // (its stone taken off once the rope is untied: the engine keeps the parts of a body a joint holds)
+      if (this.steps - t.born < 2 && t.stone >= 0) this.load(t, false);
       return true;
     }
-    return false;
+    if (loose || w.joined(t.rope) || t.stone >= 0) return false;
+    this.wind(t);
+    return true;
+  }
+
+  /** Trebuchet t winds back: its hinge's motor takes the long end up and over (back the way it came or on round: never down through the base). */
+  private wind(t: Built): void {
+    t.winding = true;
+    this.world.motor(t.hinge, TREB.windSpeed, TREB.wind);
   }
 
   /**
    * Once a frame, after the engine's steps: a loaded arm let go slings its stone once its long end has come over to
    * TREB.loose (from the cup, at the speed the arm gives it there); one winding back is tied again once cocked.
-   * shortcut: the others do not see the shot (the stone is never sent); send it if it shows.
+   * The stone is never sent: each game that lets its trebuchet go (told of it: session.ts SAY.set) throws its own.
    */
   step(): void {
     const T = TREB, w = this.world;
+    this.steps++;
     for (const t of this.built.values()) {
       if (t.winding) {
         // (how far round past cocked, the way it winds)

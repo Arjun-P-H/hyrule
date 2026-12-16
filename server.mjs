@@ -15,7 +15,9 @@
  * the world's seed and clock (the first player's) for those who join later.
  * Players fight each other too: their blows and shots, and what came of them,
  * are passed on as they are (src/lib/combat/pvp.ts) — each browser settles
- * what strikes its own hero.
+ * what strikes its own hero. What they change in the world that lasts (a cut,
+ * a felled tree, a lever's thing, a camp's wagon) is kept too, for a player who
+ * joins later (src/lib/net/relayKept.mjs).
  */
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -25,6 +27,7 @@ import { networkInterfaces } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
+import { WorldKept, isAsk } from './src/lib/net/relayKept.mjs';
 
 const DIR = dirname(fileURLToPath(import.meta.url));
 const args = new Set(process.argv.slice(2));
@@ -74,6 +77,8 @@ function buildIfStale() {
 /** @type {Map<import('ws').WebSocket, Client>} */
 const clients = new Map();
 const world = { seed: /** @type {number | null} */ (null), clock: /** @type {number[] | null} */ (null) };
+/** What the players changed in the world that lasts, for those who join later (src/lib/net/relayKept.mjs). */
+const kept = new WorldKept();
 let nextId = 1;
 let nextSeq = 1;
 /** The public link (the tunnel's), once known: the lobby offers it as the invitation. */
@@ -112,7 +117,10 @@ function onJoin(ws, c, m) {
   if (!c.joined && others.length >= MAX_PLAYERS) return send(ws, { t: 'denied', reason: 'full' });
   // The first player into an empty world brings its seed and clock.
   if (others.length === 0) world.clock = validClock(m.clock) ? m.clock : null;
-  if ((others.length === 0 || world.seed === null) && validSeed(m.seed)) world.seed = m.seed;
+  if ((others.length === 0 || world.seed === null) && validSeed(m.seed)) {
+    if (m.seed !== world.seed) kept.clear();
+    world.seed = m.seed;
+  }
   c.name = cleanName(m.name, c.id);
   c.char = char;
   if (!c.joined) c.seq = nextSeq++;
@@ -136,15 +144,24 @@ function onMessage(ws, c, raw, isBinary) {
       break;
     case 'c': // combat: to one player (`to`), or to everyone else in the world
       if (!c.joined || !finiteList(m.d, MAX_COMBAT)) break;
+      if (typeof m.to !== 'string' && isAsk(m.d)) {
+        // (a game asking for what lasts: told it, if its world is this one's seed; not passed on)
+        if (m.d[5] === world.seed) for (const d of kept.all()) send(ws, { t: 'c', id: 'relay', d });
+        break;
+      }
       if (typeof m.to === 'string') {
         for (const [other, o] of clients) {
           if (o.id === m.to && o.joined && other !== ws) send(other, { t: 'c', id: c.id, d: m.d });
         }
-      } else broadcast({ t: 'c', id: c.id, d: m.d }, { except: ws, inWorld: true });
+      } else {
+        kept.take(m.d);
+        broadcast({ t: 'c', id: c.id, d: m.d }, { except: ws, inWorld: true });
+      }
       break;
     case 'seed':
       if (!c.joined || !validSeed(m.seed) || m.seed === world.seed) break;
       world.seed = m.seed;
+      kept.clear();
       broadcast({ t: 'seed', seed: m.seed, by: c.name }, { except: ws });
       console.log(`[mp] ${c.name} changed the world's seed to ${m.seed}`);
       break;
@@ -263,8 +280,8 @@ wss.on('connection', (ws) => {
     if (!c.joined) return;
     broadcast({ t: 'players', players: roster() });
     console.log(`[mp] ${c.name} left (${joined().length}/${MAX_PLAYERS})`);
-    // An empty world forgets its seed and clock: the next first player brings theirs.
-    if (joined().length === 0) { world.seed = null; world.clock = null; }
+    // An empty world forgets its seed and clock, and what was changed in it: the next first player brings theirs.
+    if (joined().length === 0) { world.seed = null; world.clock = null; kept.clear(); }
   });
 });
 

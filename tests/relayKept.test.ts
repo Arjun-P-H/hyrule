@@ -1,0 +1,58 @@
+/**
+ * What the multiplayer relay (server.mjs) keeps of the world for a player who joins it later (docs/PHYSICS.md, "Others
+ * see it"): the lasting changes the games tell each other, as object messages (ROCK_MSG.state, 18 numbers).
+ */
+import { expect, test } from 'bun:test';
+import { WorldKept, isAsk } from '../src/lib/net/relayKept.mjs';
+
+/** An object message of kind st, its name (tier, ix, iz) and what follows (d[5] on). */
+const msg = (st: number, ix = 0, iz = 0, ...rest: number[]) => { const d = [30, 0, ix, iz, st, ...rest]; while (d.length < 18) d.push(0); return d; };
+
+test('keeps cuts, traps let go, lasting strokes and fellings as they came; a passing stroke, an impact, a rope or a rock\'s state not at all', () => {
+  const k = new WorldKept();
+  const kept = [msg(7, 900, 4, 2), msg(9, 901, 8), msg(10, 0, 0, 1, 2, 3, 4, 5, 6), msg(11, 3170, 3531, 19093, 21194)];
+  for (const d of kept) expect(k.take(d)).toBe(true);
+  for (const d of [msg(13, 0, 0, 1, 2, 3, 4, 5, 6), msg(14, 0, 0, 1, 2, 3, 4), msg(15, 1, 2), msg(0, 5, 6), msg(2, 5, 6), msg(4, 5, 6)]) expect(k.take(d)).toBe(false);
+  // (and nothing that is not an object message: another length, another kind of message)
+  expect(k.take([30, 0, 0, 0, 10])).toBe(false);
+  expect(k.take([1, 0, 0, 0, 10, ...Array(13).fill(0)])).toBe(false);
+  expect([...k.all()]).toEqual(kept);
+  // (one told twice is kept once)
+  k.take(msg(10, 0, 0, 1, 2, 3, 4, 5, 6));
+  expect(k.size).toBe(4);
+});
+
+test('keeps a lever\'s thing and a wagon by name: only the latest of each, last in order', () => {
+  const k = new WorldKept();
+  k.take(msg(12, 5, 6, 1, 1));
+  k.take(msg(12, 5, 6, 2, 1));
+  k.take(msg(16, 7, 8, 1, 2, 3));
+  k.take(msg(12, 5, 6, 1, 0));
+  k.take(msg(16, 7, 8, 4, 5, 6));
+  expect([...k.all()]).toEqual([msg(12, 5, 6, 2, 1), msg(12, 5, 6, 1, 0), msg(16, 7, 8, 4, 5, 6)]);
+});
+
+test('keeps at most its bound, the oldest going first; cleared, keeps nothing', () => {
+  const k = new WorldKept(3);
+  for (let i = 0; i < 5; i++) k.take(msg(11, i, 0));
+  expect([...k.all()].map((d) => d[2])).toEqual([2, 3, 4]);
+  k.clear();
+  expect(k.size).toBe(0);
+  expect([...k.all()]).toEqual([]);
+});
+
+test('its bound leaves room in a joiner\'s inbox (src/lib/net/session.ts holds 512 combat messages a frame)', () => {
+  const k = new WorldKept();
+  for (let i = 0; i < 1000; i++) k.take(msg(11, i, 0));
+  expect(k.size).toBeLessThanOrEqual(384);
+});
+
+test('knows a game asking for what lasts (an object message of kind 17, its seed in d[5]) from all else', () => {
+  expect(isAsk(msg(17, 0, 0, 12345))).toBe(true);
+  expect(isAsk(msg(16, 0, 0, 12345))).toBe(false);
+  expect(isAsk([30, 0, 0, 0, 17])).toBe(false);
+  expect(isAsk([31, 0, 0, 0, 17, ...Array(13).fill(0)])).toBe(false);
+  // (and does not keep one)
+  const k = new WorldKept();
+  expect(k.take(msg(17, 0, 0, 12345))).toBe(false);
+});

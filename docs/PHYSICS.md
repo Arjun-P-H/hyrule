@@ -53,8 +53,9 @@ set it moving. The owner sends its place, turn and speed ten times a second on t
 18 numbers, the rock named by its cell), and once more when it stops or sinks. The others move their rock of that
 cell to it; between messages it is simulated like any rock. A rock not heard of for a second is the local game's
 again. A rock another player owns harms no foe here. A player whose engine has not loaded yet ignores the messages
-(both need it to see the same rocks). `bench/physicsSync.ts` throws three stones with two clients and compares
-where they lie.
+(both need it to see the same rocks). `bench/physicsSync.ts` throws three stones with two clients and compares where
+they lie. What a player does to the world beyond moving a rock (a cut or a tear, a felled tree, a lever pulled, a
+wagon hauled) is told too, and kept for a player who joins later: "Others see it".
 
 ## Crates and barrels
 
@@ -957,7 +958,7 @@ up on the slack rope and is caught: the pull reads 0 at times, about 2 kN while 
 behind at 1.5 m/s for 2 s it went 2.15 m. A throwaway script, the spawn camp, 4 runs alternating with the wagon left
 out: a session frame took 116–138 µs hauling it at 2 m/s against 49–63, and 68–84 µs with it parked against 51–81.
 
-Not built: other players (each game has its own wagon by each camp; a hauled one is not sent); the hero riding in it;
+Not built: a wagon walked into, told to the others (a hauled one is: "Others see it"); the hero riding in it;
 a load (crates on its bed are not checked); shafts and a horse between them (the horse draws it by the rope); the
 pole dropping to the ground unhitched; its wheels drawn as wheels (barrels); the horse slowed by it; water (it rolls
 along the bottom); foes pushing it. Not checked: its wheels meeting a hero's body or a sensor (the cast meets what a
@@ -1061,8 +1062,7 @@ was down (tilt 1.92 rad) by 0.5 s, its far end's middle 0.14 m over the land (ha
 its middle 0.13 m in from the end) by 1 s and asleep by 2 s. The ruin 418 m from the spawn (drop 0.29 m) has none. Not
 run in the real game (no bench).
 
-Not built: other players told of a pull (their deck is moved by the owner's messages like any object; a deck owned
-by no one there stays up); a slower, heavier lowering (the motor brings it down in under 0.5 s); the deck drawn as
+Not built: a slower, heavier lowering (the motor brings it down in under 0.5 s); the deck drawn as
 planks and the lever as a lever (stretched crates, kind 8); drawbridges on the sky ruins; foes using a lowered deck.
 
 ## Pressure plates
@@ -1122,9 +1122,9 @@ ruin: no leaves, the portcullis 0.05 m up, upright; the hero on the plate raised
 and 2.5 m off the plate it was back down (0.05); a 0.8 m crate on the plate held it at 2.44 m, a 0.2 m crate at 0.04.
 Not run in the real game (no bench).
 
-Not built: other players told (each player's plates lift their own portcullis; one stood on by another player
-stays down here); a lever or a wheel to wind it; it dropping onto someone under it untested (it falls under gravity,
-and the engine's contacts strike the hero as a lowered deck does); the portcullis drawn as bars (a stretched crate).
+Not built: a lever or a wheel to wind it (another player on its plate holds it up here too: "Others see it"); it
+dropping onto someone under it untested (it falls under gravity, and the engine's contacts strike the hero as a
+lowered deck does); the portcullis drawn as bars (a stretched crate).
 
 ## Water wheels
 
@@ -1235,9 +1235,8 @@ held there 60 frames; thrown back, it came down to within 0.05 m of the bottom, 
 not timed; not run in the real game (no bench).
 
 Not built: the drum and shafts drawn as such (the drum is a barrel, the platform a crate; the rope is drawn, straight
-from the drum's top to the platform's near edge, with no sheave over it: see "Ropes drawn"); other players told (each
-player's own clutch: two would see a lift apart); a link made again while only one of its joints was (an object
-coming back into play) snaps up to half a turn.
+from the drum's top to the platform's near edge, with no sheave over it: see "Ropes drawn"); a link made again while
+only one of its joints was (an object coming back into play) snaps up to half a turn.
 
 ## Mills
 
@@ -1288,9 +1287,8 @@ coming back into play) snaps up to half a turn.
   the tests' mill with and without them, the posts in both; warm medians of 6 runs each, both orders). A wheel's
   mill is looked for in 1.56 ms on average, 5.90 ms at worst of the 17 wheels (its lift's place worked out again).
 
-Not built: other players told of a shut gate (each player's own sluice: two would see the wheel turn apart); the
-millstone grinding anything; the gate holding back floaters; a drawn axle between the posts and the wheel (the
-wheel's iron hub reaches its faces, the posts stand 0.05 m off them).
+Not built: the millstone grinding anything; the gate holding back floaters; a drawn axle between the posts and the
+wheel (the wheel's iron hub reaches its faces, the posts stand 0.05 m off them).
 
 ## Mine carts
 
@@ -1591,7 +1589,7 @@ Not built:
 
 - the posts and trolley drawn as such (they are crates; the cable is drawn: see "Ropes drawn");
 - the hero's weight on the trolley (it rides as its own 0.4 m box, braked by its motor);
-- other players told of a ride or a cut;
+- other players told of a ride (a cut is told: "Others see it");
 - a cut cable seen or heard.
 
 shortcuts in the code: a clinging hero can't be hurt (as on a colossus), so a rider is safe until let go; a cut cable
@@ -1648,10 +1646,9 @@ Not built:
 
 - the wheels drawn, or the posts they would hang from (the deck, weight and gangway are crates; the rope's three runs
   are drawn: see "Ropes drawn");
-- other players told of a pull or a cut;
 - the gangway's column checked against trees and ruins (only against the land).
 
-shortcuts in the code: the others are not told; a cut rope is whole again in a new session.
+shortcuts in the code: a cut rope is whole again in a new session.
 
 ## Ropes drawn
 
@@ -1869,7 +1866,7 @@ Not built:
 - another dye; sails and capes (tents are built: see Tents);
 - banners moving in fly mode (no physics runs there).
 
-shortcuts in the code: the others are not told of a tear; the wind's clock; a
+shortcuts in the code: the wind's clock; a
 dead-level arrow step is taken for a blade; meeting the land; a torn part is not blown; the rim's points weigh as much
 as the middle's; a new part may miss a body in its first step.
 
@@ -1983,7 +1980,7 @@ Not seen in the game: it has been tested and measured, not looked at in headless
 Not built:
 
 - a sling (real trebuchets throw from one, further);
-- the others seeing it: the shot, the stone and the winding are not sent, so their trebuchet stands cocked;
+- the others seeing the same stone: each game throws its own (the shot and the winding are told: "Others see it");
 - shots kept across sessions: met in a new session, one is cocked and loaded (taken down and back, it is kept: "Kept
   as left");
 - the hero meeting the frame (its capsule does not meet static bodies) or the arm (it passes the hero);
@@ -1992,7 +1989,7 @@ Not built:
 - a mesh of its own (it is drawn as stretched crates), and a prompt for the action key;
 - a slower stop: with 400 N·m of friction the arm swings on for several seconds after a throw.
 
-shortcuts in the code: the others are not told; trees, ruins and rings not kept clear.
+shortcuts in the code: trees, ruins and rings not kept clear.
 
 ## Watchtowers
 
@@ -2100,7 +2097,7 @@ shortcuts in the code: the others are not told; trees, ruins and rings not kept 
     crate rolled into goes off unseen.
 - Cost: +4 to 11 µs a frame held (its sensor), +41 to 54 µs while it swings (about 35 s), at the spawn's nearest trap
   (medians of 3 paired runs: held 20 vs 9, 16 vs 7, 8 vs 4; swinging 62 vs 8, 54 vs 6, 44 vs 4).
-- Limits: a cut hanging rope is gone whole (not left hanging), and the others are not told of it. No stake is drawn
+- Limits: a cut hanging rope is gone whole (not left hanging). No stake is drawn
   where the catch rope meets the platform. None past cell x −32768 to 32767 (its names' range).
 
 ## Felled trees
@@ -2187,7 +2184,7 @@ Rulings (2026-12-16):
   and nearer the view's edges (GPU cost not measured).
 
 Not built: the crown, falling or lying; an island's trees and cacti; trees felled by anything but a stroke (fire, a
-rock, a foe); the others told (backlog item 12: their tree stands); a log that leaves the engine's window while on its
+rock, a foe); a log that leaves the engine's window while on its
 hinge loses its hinge; the log cut into pieces. Other long bodies (a raft's log on mud or sand) are still slowed about
 the level line.
 
@@ -2332,12 +2329,10 @@ Not seen in the game: it has been tested and measured, not looked at in headless
 
 Not built:
 - the hero meeting the tripod (its body does not meet static bodies), or being stopped by the pot;
-- the others seeing it: a swing or a cut is not sent;
+- the others seeing a swing (a cut is told: "Others see it");
 - keeping a cut across sessions: met in a new session, it hangs (taken down and back, it is kept: "Kept as left");
 - the fire doing anything to it, or anything in the pot (stew, a cooking sound), or foes tending it;
 - an iron look: the chain is drawn as hemp rope, the pot as a barrel.
-
-shortcuts in the code: the others are not told.
 
 ## Water
 
@@ -2649,7 +2644,7 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
     a camp (9.83 and 21.0 ms checked first on each try).
 - Cost: +54 µs a frame while a tent is awake, +89 µs once slit (the tent nearest the spawn camp, the hero 5 m from it,
   the same session with and without tents, warm medians of 6 runs each, both orders).
-- Limits: the others are not told of a slit; met in a new session, a tent is whole (taken down and back, it is kept:
+- Limits: met in a new session, a tent is whole (taken down and back, it is kept:
   "Kept as left"); its cloth meets no land
   between its held rows and no ridge pole (it is held over it); the hero walking under its ridge pole (1.68 m up) was
   not tried; no way in, and nothing inside.
@@ -2698,7 +2693,7 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
 - Cost: +9 µs a frame while a quintain at rest is in play (144 vs 135), +65 µs while it turns (200 vs 135, struck
   once). Measured on the quintain nearest the spawn camp, the hero 1.5 m from its shield, the same session with and
   without it, warm medians of 6 runs each, both orders.
-- Limits: the others are not told of a blow (their quintain stands still), nor of a cut rope; heavier moves turn it
+- Limits: heavier moves turn it
   no faster. Not tried: an arrow's turn (1 rad/s), the hero walking into it (props under size 1 are pushed, not
   climbed, so it should turn). A cut rope stays cut once the quintain leaves play and comes back ("Kept as left").
 
@@ -2739,7 +2734,7 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
 - Cost: +1 µs a frame while a cage hangs in play (103 vs 102), +19 µs while it swings (117 vs 98, struck once). Measured
   on the tests' cage, the hero 1.2 m from it, the same session with and without it, warm medians of 6 runs each, both
   orders. `cageOf` takes 25 µs on average and 236 µs at the worst of 300 ruins.
-- Limits: the others are not told of a blow or of a cut chain; one cage a ruin; no lantern on a chain (a light would
+- Limits: one cage a ruin; no lantern on a chain (a light would
   need the renderer's lanterns, the user's files); nothing in the cage, and its door does not open. Not tried: the hero
   walking into it.
 
@@ -2792,7 +2787,7 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
   Measured on the tests' rockslide, the hero 1.2 m past its log's end, the same session with and without it, warm
   medians of 6 runs each, both orders. `slideOf` takes 4.88 ms on average and 22.1 ms at the worst of those 60 camps (their
   tents', quintains' and trebuchets' spots worked out first), once a camp: up to 80 spots, a dozen land heights each.
-- Limits: the others are not told it was let go (their stones stay held). One let go is not set again when its camp
+- Limits: one let go is not set again when its camp
   leaves play and comes back ("Kept as left"). One a camp; its stones do not break; nothing marks the log as the
   thing to strike.
 
@@ -2849,9 +2844,10 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
   warm medians of 6 runs each, both orders. As a moored raft's (+154 µs), most is the engine carrying five floating
   logs that never sleep on a river. A cell is looked over in 1.36 ms on average and 7.7 ms at worst of the 625 about the
   spawn (the faster of two calls; up to 22 ms on the first calls in a fresh process), once, when first met.
-- Limits: the others are not told it moved or that its cable was cut. A cut ferry is not tied again when its cell
-  leaves play and comes back ("Kept as left"). A blade's stroke at the raft's upstream end could cut its rope (inferred
-  from the rope's height, not tested). One a cell; a foe aboard would ride it as on any moving object (not tested).
+- Limits: the others are not told it moved (a cut cable is told: "Others see it"). A cut ferry is not tied again when
+  its cell leaves play and comes back ("Kept as left"). A blade's stroke at the raft's upstream end could cut its rope
+  (inferred from the rope's height, not tested). One a cell; a foe aboard would ride it as on any moving object (not
+  tested).
 
 ## Ice
 
@@ -3714,19 +3710,128 @@ Rulings:
   swaying (beyond 48 m it sleeps anyway).
 - Rewinding is not built on it: a rewind plays an object's path back (as built), and a saved state is one moment of
   that path, not the path — cost: none known.
-- Not sent: what the others get of an object is still its 18 numbers (`ROCK_MSG.state`); a late joiner meets every
-  object as made. Left to backlog item 12 (sync), which may send these records (they carry their origin) — cost: until
-  then another player sees the banners whole and the trebuchets loaded.
+- Not sent: the others are told what was done to an object (a stroke, a lever's state: "Others see it") and play it
+  in their own engines; a record is never sent — cost: a banner torn here and there may hang a little differently.
 - No whole-world save: nothing in the game could use one (each player's world is their own window of the land, and
   what the game keeps of objects, their names, ropes and records, is not in it). A whole-world save and restore ran
   30 steps on 0 off (measured while designing, a throwaway) — cost: none known.
 - What was cut off a banner is put to sleep, not held up, where the window leaves it — cost: one put to sleep in the
   air waits there till the window holds it again, then falls.
 
-Not built: these records told to the others or to a player who joins later (item 12); rocks and props kept by the
+Not built: rocks and props kept by the
 engine's state (they come back at their pose, asleep, and settle again: up to 0.105 m, the rockslide's stones); a
 crate's or barrel's speed kept (one taken out moving waits, then moves on as it was: "Known limits"); anything kept
 across sessions.
+
+## Others see it
+
+What one player does to the world reaches the other players' games (backlog item 12) as the object messages the games
+already trade (`ROCK_MSG.state`, 18 numbers, `d[4]` the kind; `SAY` in `session.ts`). Each says what was done, not
+what came of it: each game plays it in its own engine. Where a kind does not use a number, it is 0, and a message
+with any other there is dropped.
+
+- 10, a stroke that cut or tore something that stays that way (a banner or tent, a hanging rope, a cable or lift rope,
+  a pot's chain): `d[5..10]` its two ends. 13, a stroke that only struck or broke something (a quintain, a cage, a
+  crate, a trebuchet let go): the same. The game told plays the stroke through its own world (`cut`), telling no one
+  and chopping no tree. A rope bridge's cut is still told by its plank (7), and a log trap let go by its log (9).
+- 11, a tree felled: `d[2..3]` its forest cell, `d[5..6]` where the blade came from. The game told fells the same tree
+  (`Felling.fellNamed`: the cell's trunk, and only if the blade came from within 10 m of it). Its log falls on its own.
+- 12, a lever's thing set: `d[2..3]` its name, `d[5]` which (`LEVER`: 1 a drawbridge, also by its plate; 2 a sluice; 3
+  a lift's clutch; 4 a counterweight lift; 5 a trebuchet; 6 a rockslide), `d[6]` its state. It is kept to each frame
+  (`keepTold`): a drawbridge down or up, a gate open or shut, a clutch in or out, a lift sent up or down, a trebuchet
+  let go or wound back, a rockslide let go. A thing not in play is set when it comes into play; a trebuchet let go
+  then has its stone taken off first, so it throws nothing as it comes into play.
+- 14, an impact the others would not make themselves: one of this game's moving objects (a puppet in their games) met
+  the land or another of them. `d[5..8]` where it was and how hard. The others hear it with their own (`impacts`).
+- 15, the haul rope in hand, 20 times a second: `d[1..3]` what it is tied to (a camp's wagon by its camp, the mine
+  cart, the board of this player's cart), `d[5..7]` the hauler's middle, `d[8..10]` where it is tied, `d[11]` its
+  length, `d[12]` 1 for a cart's shafts. The others draw it for 0.5 s after each message, at most 8 at once, from the
+  body of whoever stands within 1 m of where the hauler is said to be.
+- 16, a camp's wagon this game's hero hauls, ten times a second, and on after it is let go till it stops: `d[2..3]` its
+  camp's x and z (rounded), `d[5..17]` its place, turn, speed and turning. The others put theirs there and let it roll
+  unbraked while it is told moving; told it is at rest, it is braked where it was told. One not in play is put where
+  it was told as it comes into play.
+- 17, a game asking the relay for what lasts, `d[5]` its seed: sent with the first messages a game sends, and with the
+  first after a second without any. No game takes it (it is past the last kind a game takes).
+
+A portcullis needs no message: the others' heroes are walkers in each game (`combat/world.ts`), so each game's plates
+feel them (another player on the plate held the portcullis 2.45 m up, measured below).
+
+What lasts is kept for a player who joins later. The relay (`server.mjs`, `src/lib/net/relayKept.mjs`) keeps each
+bridge cut (7), trap let go (9), lasting stroke (10) and felled tree (11) as it came, and the latest of each lever's
+thing (12) and wagon (16) by name: at most 384, the oldest going first (a joiner's game holds 512 combat messages a
+frame). It tells them to a game that asks with the world's seed, and forgets them when the world empties or its seed
+changes. A lasting change told that finds nothing here (a stroke whose banner does not hang here, a bridge or trap
+not made here yet) is owed: tried again every 0.5 s, at most 256 kept (the oldest go). A stroke is tried only within
+100 m of the hero (a banner hangs within 96 m) and at most 16 a time, and does only what lasts.
+
+Rulings:
+
+- Told what was done (a stroke, a felling, a lever's state), not what came of it; each game plays it — cost: a
+  fluttering banner may tear a little differently in each game; a crate broken by a stroke drops its spoils in each
+  game, so each player can pick them up; a trebuchet's stone flies in each game and may land apart (it has no name).
+- A felling is told as a fact, not as its chops: chop time adds up a frame at a time, and another player's strokes
+  come in bunches — cost: a joiner near a tree felled before they came sees it fall again as they arrive.
+- A lever's state: the last message heard wins (there is no shared clock) — cost: two players pulling one lever at
+  the same moment may see it set apart until the next pull.
+- Impacts only of this game's moving objects against the land or each other; each game makes the rest itself (a
+  puppet that hits a local object makes the local object's impact) — cost: splashes are not sent (each game makes its
+  own puppet's splash).
+- Wagons only when hauled, and on until they stop; a wagon settling as it is made or pushed by a hero is each game's
+  own (the others' heroes push it in their games too) — cost: a wagon walked into goes a little differently in each
+  game, and only a haul puts it right. (The first build sent every wagon that moved: each game sent its own wagon
+  settling as it was made, caught by an old session test that counted the messages.)
+- A game asks the relay when it starts sending, rather than the relay telling it on joining: on joining, the game
+  makes its world again for the world's seed, and messages that came before that would land in the old world — cost:
+  a game that never sends (one in the clouds) is told nothing until it does.
+- A change told for something not in play is owed, not made: making a plank of a bridge far off made it and those
+  before it there, outside the land's window, and they fell (the bridge then came into play with 14 of its 21 planks;
+  that was so before this item for a cut told by another player) — cost: an owed stroke that tore a fluttering corner
+  may miss the same banner hanging still here, and stays owed until it hits or newer ones push it out.
+- A relay from before this item passes the ask on to the other players: their games drop it — cost: none known.
+- A lever's thing is set in each game, and its moving parts are still sent as moving objects by the game that moves
+  them, so another game's deck can be driven by its own motor and by the puller's messages at once — cost: none seen
+  (the deck, read every 0.1 s in the other game, never turned back); it would show as a deck stopping and going on.
+
+Not told (each player's own, as before): rides (a rope swing, a zipline's trolley, a raft, a sail raft, a cable
+ferry), a camp's ball (the others' heroes kick it in each game), rocking stones, splinters, a cart's brake, a
+player's cart's joints to a player who joins later, and what a player changed before joining a world.
+
+Measured, `tests/physicsSync.test.ts` (19; the acting game and then another game at the same place, a new session
+with the shared state cleared, as on another machine):
+
+- a stroke through the spawn camp's banner: sent once as 10 with its ends; the other game's banner tore to 56 of 64
+  faces, and that game sent nothing; told 4 times, still 56; told to the game that made it, no change; told while the
+  banner was 1000 m off, it tore to 56 as the banner came into play; a stroke meeting nothing is not sent;
+- a birch felled with two slashes: sent once as 11 (no stroke messages); the other game felled the same tree, its log
+  falling the same way (cos 0.91 between where the two logs' middles went); told twice, or of a cell with no tree
+  there, one log;
+- the drawbridge lever: sent as 12 (1, down) and then (1, up); the other game lowered its deck (upright −0.34) and
+  raised it; told down while 1000 m off, it was lowered as it came into play; malformed sets changed nothing;
+- the spawn camp's trebuchet: let go (12: 5, 0), then wound back (5, 1); the other game threw and wound back; told let
+  go while 1000 m off, it came into play untied and threw nothing (before that was mended it threw a stone there);
+- a portcullis: another player standing on its plate held it 2.45 m up;
+- a big crate landing on the land: each impact sent as 14 as it was heard; the other game heard it (10.50 m/s) once;
+- the camp's wagon hauled 3 s and let go: the other game's wagon came to rest 0.015 m from where it was hauled to; one
+  settling as it is made, or walked past, sent nothing; its haul rope drawn in the other game between the told ends
+  (as many pieces as the rope has), and gone 40 frames after the last message;
+- a rope bridge cut while 1000 m off: cut when it came into play, all 21 planks there;
+- the relay asked with the seed on the first message and after a gap of over a second, not within one.
+
+In the game (`bench/physicsSync.ts --world`: the dev server and a headless Chrome for each player, three runs): the
+banner torn to 56 of 64 faces in both games; one log by the birch in each; the haul rope drawn in the other game in 15
+of 15 looks (every 0.2 s) while it was hauled; the wagon hauled 8.2 to 8.9 m and at rest 0.008 to 0.010 m from the
+hauler's in the other game; a third player joining after all that found the wagon 0.008 to 0.010 m from the hauler's,
+the log by the birch and the banner at 56 of 64 faces; the ruin's drawbridge (the third run) pulled down, its deck's
+upright −0.338 here and −0.339 there, lowered within 0.5 s there and never turning back, and pulled up, 1.000 in both.
+In the first run the third player's physics session did not start within 60 s (its page's errors were not captured
+then; the bench prints them now); it did in the next two.
+
+`tests/relayKept.test.ts` (5): what the relay keeps, by name, its bound, and the ask. Cost, `bench/physicsSyncCost.ts`
+(the engine alone, M1): levers kept to 0.47 µs a frame with 16 told and 2.89 µs with 256 (`SAY.most`); owed changes
+tried again 20.0 µs with 16 owed strokes by the hero that meet nothing and 43.8 µs with 256 (twice a second); a stroke
+told played here 4.0 to 5.8 µs. Before the lever's key was kept with it, 256 told cost 14.1 µs a frame and 1024
+cost 59.8.
 
 ## Names
 
@@ -3821,6 +3926,8 @@ bun bench/physics.ts            # headless Chrome, a production build: the sessi
 bun bench/physicsSync.ts        # two players, three throws (needs `node server.mjs` running)
 bun bench/physicsSync.ts --prop # the same with the spawn camp's crates and barrel; saves bench/out/props.png
 bun bench/physicsSync.ts --knock  # a camp barrel hurled at the hero 3 m off at 9 m/s throws it limp (2 quarters)
+bun bench/physicsSync.ts --world  # others see it: a banner, a felled tree, a hauled wagon, a drawbridge; a late joiner
+bun bench/physicsSyncCost.ts     # what keeping to the others' word costs a frame (the engine alone)
 ```
 
 Measured, the real game (`--knock`, one run): the barrel, hurled from 3 m up the camp's slope at 9 m/s, threw the hero

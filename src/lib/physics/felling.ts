@@ -10,12 +10,14 @@
  * shortcut: the crown goes with the felling (the trunk falls bare), upgrade when a falling tree should be drawn whole.
  * shortcut: any stroke fells, a club's as a blade's (the game's stroke carries no weapon, as for ropes and crates),
  * upgrade when combat/world.ts passes its weapon's edge to cut().
- * shortcut: the others are not told (the log has no name they know, rocks/field.ts key NaN, and their tree stands),
- * upgrade with the felling sent (backlog item 12).
+ * The others are told of the felling, not of the log (it has no name they know, rocks/field.ts key NaN): `told` holds
+ * each tree felled here for the session to send, and fellNamed fells one another player felled (docs/PHYSICS.md,
+ * "Others see it"); each game's log then falls on its own.
  */
 import { PLAYER } from '../constants';
 import { trunkSection, trunksNear, type Trunk } from '../forest/collision';
 import { STUMP, fellTree, stumps, type Stump } from '../forest/felled';
+import { CELL } from '../forest/species';
 import { addFree, looseBody, movedRock, piecesDrawn, type RockBody } from '../rocks/field';
 import { ROCK_KINDS } from '../rocks/models';
 import { PROP_TIER } from '../rocks/tiers';
@@ -29,9 +31,10 @@ import type { PhysicsWorld } from './world';
  * (`per`), how far past the bark a stroke still bites (`edge`, m), how fast the trunk starts to tip (`tip`, rad/s),
  * its rolling resistance on land (`roll`, as a rockslide's stone's: bark and stubs, not a true cylinder), how far off
  * the stumps are drawn (`drawn`, m), how far under its foot a stump is drawn (`sunk`, m: on a slope), and when a log
- * leaves its stump: turning under `still` rad/s for `rest` s, or held `hold` s.
+ * leaves its stump: turning under `still` rad/s for `rest` s, or held `hold` s; another player's felling is taken from a
+ * stroke at most `told` m from the trunk.
  */
-export const FELL = { from: BOARD.to, to: BOARD.to + 2 * CELL0, per: 0.8, edge: 0.1, tip: 0.4, roll: 0.15, drawn: 160, sunk: 0.15, still: 0.3, rest: 0.15, hold: 4 } as const;
+export const FELL = { from: BOARD.to, to: BOARD.to + 2 * CELL0, per: 0.8, edge: 0.1, tip: 0.4, roll: 0.15, drawn: 160, sunk: 0.15, still: 0.3, rest: 0.15, hold: 4, told: 10 } as const;
 const LOG = ROCK_KINDS.indexOf('log');
 const TR: Trunk[] = [], SEC = new Float64Array(3);
 /** The hinge log() found: its point and its level axis (x, z). */
@@ -56,6 +59,8 @@ export class Felling {
   private cuts = new Map<string, number>();
   /** The logs still held at their stumps: the hinge, how long it has held, how long the log has been still. */
   private hinged = new Map<RockBody, { j: number; age: number; still: number }>();
+  /** The trees felled here since the session last took them, for the others: each its cell (ix, iz) and where its stroke came from (x, z). */
+  readonly told: number[] = [];
   constructor(private world: PhysicsWorld, private seed: number, private obstacles: Obstacles, private rocks: RockBodies) {}
 
   /** A blade's level stroke from (x0, y, z0) to (x1, y, z1): each tree it meets takes it this frame. True if one did. */
@@ -91,16 +96,28 @@ export class Felling {
       const had = (this.cuts.get(k) ?? 0) + dt;
       if (had < FELL.per * m.r) { this.cuts.set(k, had); continue; }
       this.cuts.delete(k);
-      this.fell(m.t, m.x, m.z);
+      if (this.fell(m.t, m.x, m.z)) this.told.push(m.t.ix!, m.t.iz!, m.x, m.z);
     }
     this.met.clear();
   }
 
-  /** Tree t falls, the stroke having come from (x, z): its stump stays, its trunk falls away from there. */
-  private fell(t: Trunk, x: number, z: number): void {
+  /**
+   * Another player's game felled the tree of the land in cell (ix, iz), its stroke from (x, z): it falls here too (as
+   * one felled here, though the window may not hold its log). False if no such tree stands here, or (x, z) is not
+   * within FELL.told m of it (a stroke comes from beside it).
+   */
+  fellNamed(ix: number, iz: number, x: number, z: number): boolean {
+    const t = trunksNear((ix + 0.5) * CELL, (iz + 0.5) * CELL, this.seed, TR, false).find((u) => u.ix === ix && u.iz === iz && u.prof && !u.sky);
+    if (!t || Math.hypot(x - t.x, z - t.z) > FELL.told) return false;
+    this.cuts.delete(`${ix},${iz}`);
+    return this.fell(t, x, z);
+  }
+
+  /** Tree t falls, the stroke having come from (x, z): its stump stays, its trunk falls away from there. False if it was felled already. */
+  private fell(t: Trunk, x: number, z: number): boolean {
     trunkSection(t, STUMP, SEC);
     const s: Stump = { x: t.x, z: t.z, y: t.y, r: t.r, top: STUMP, ix: t.ix!, iz: t.iz!, sky: false, cx: SEC[0], cz: SEC[1], cr: SEC[2] };
-    if (!fellTree(this.seed, s)) return;
+    if (!fellTree(this.seed, s)) return false;
     // (the tree's body goes; the stump's is made before the trunk's first step)
     this.obstacles.drop(t);
     this.obstacles.near(t.x, t.z);
@@ -112,6 +129,7 @@ export class Felling {
     // (what leant on it or lay on its roots wakes)
     const R = t.top;
     this.world.wakeBox(t.x - R, t.y - 1, t.z - R, t.x + R, t.y + t.top + 1, t.z + R);
+    return true;
   }
 
   /**
@@ -131,7 +149,7 @@ export class Felling {
     for (let i = 0; i < 8; i++) r += trunkSection(t, STUMP + ((i + 0.5) / 8) * (t.top - STUMP), SEC)[2] / 8;
     const rnd = (Math.imul(s.ix, 73856093) ^ Math.imul(s.iz, 19349663)) >>> 0;
     const b = looseBody(PROP_TIER, FELL.from + (named++ % (FELL.to - FELL.from)), 0, LOG, 2 * r, rnd, 1, L / (2 * r), 1);
-    // (a rock without a cell has no name the others know: not sent; see the shortcut above)
+    // (a rock without a cell has no name the others know: not sent; each game's log falls on its own)
     b.key = NaN;
     b.x = x0 + (ax * L) / 2; b.y = y0 + (ay * L) / 2; b.z = z0 + (az * L) / 2;
     // (its own up, the log's length, turned onto the trunk's axis)
