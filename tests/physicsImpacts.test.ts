@@ -71,7 +71,7 @@ async function session(x: number, z: number) {
   return { ses, seen, run };
 }
 let n = 0;
-/** The big crate (a small one breaks at a fall of 2.3 m). */
+/** The big crate (a small one breaks at a fall of 2.3 m; this one too from higher, so the falls here are short). */
 function crate(x: number, z: number, high: number): RockBody {
   const b = looseBody(PROP_TIER, 9000, 76000 + n++, ROCK_PROP_KIND, 1.3, 0.5);
   b.x = x; b.z = z; b.y = Math.max(...surfaceAt(x, z, SEED, SURF)) + high;
@@ -82,7 +82,7 @@ function crate(x: number, z: number, high: number): RockBody {
 
 test('a crate let fall on the land makes one impact there, harder from higher; none while it lies still', async () => {
   const speeds: number[] = [];
-  for (const high of [2, 6]) {
+  for (const high of [1, 2]) {
     const { ses, seen, run } = await session(DX, DZ);
     const b = crate(DX, DZ, high);
     await run(120);
@@ -125,7 +125,7 @@ test('in the game a crate landing sounds an impact as hard as it hit, and one fa
     await run(10);
     crate(x, z, 4);
     const got: { type: string; a: number }[] = [];
-    for (let i = 0; i < 240; i++) { w.step(DT, inp); got.push(...w.events.slice(0, w.eventCount).filter((e) => e.type === want || e.type === 'thud')); await Promise.resolve(); }
+    for (let i = 0; i < 240; i++) { w.step(DT, inp); got.push(...w.events.slice(0, w.eventCount).filter((e) => e.type === want || e.type === 'thud').map((e) => ({ type: e.type, a: e.a }))); await Promise.resolve(); }
     console.log(`game, ${want}: ${got.map((e) => `${e.type} ${e.a.toFixed(2)}`).join(', ')}`);
     expect(got.length).toBeGreaterThan(0);
     expect(got[0].type).toBe(want);

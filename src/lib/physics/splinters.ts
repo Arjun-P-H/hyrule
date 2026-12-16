@@ -1,11 +1,11 @@
 /**
- * A broken crate's splinters (docs/PHYSICS.md, "Breakable crates"): its boards, the engine's boxes, flung from where
- * it broke and left lying, drawn as wooden beams (piecesDrawn, rocks/field.ts; charred ones burnt through) and shrunk
- * away at the end of their time.
- * shortcut: their landings make no sound (they are not rocks, so no impacts); add them to the impacts if a clatter should be heard.
+ * A broken crate's or barrel's splinters (docs/PHYSICS.md, "Breakable crates"): its boards or staves, the engine's
+ * boxes, flung from where it broke and left lying, drawn as wooden beams (piecesDrawn, rocks/field.ts; charred ones
+ * burnt through) and shrunk away at the end of their time. Their landings are heard (the session's impacts, `heard`).
  * shortcut: not kept when they leave play, and the others are not told (another player's crate vanishes here whole); send them if they should be seen.
  */
 import { piecesDrawn, type RockBody } from '../rocks/field';
+import { ROCK_KINDS } from '../rocks/models';
 import { turned } from './joints';
 import { groundSurface, type PhysicsWorld } from './world';
 
@@ -20,7 +20,19 @@ export const SPLINTER = {
     [0.46, 0, -0.22, 0.04, 0.4, 0.1], [0.46, 0.2, 0.22, 0.04, 0.2, 0.1], [-0.46, 0, 0.22, 0.04, 0.4, 0.1],
     [0.22, 0, 0.46, 0.1, 0.4, 0.04], [-0.22, -0.2, -0.46, 0.1, 0.2, 0.04], [0, 0.46, 0.2, 0.44, 0.04, 0.1],
     [0, 0.46, -0.2, 0.3, 0.04, 0.1], [0, -0.46, 0, 0.44, 0.04, 0.1],
-  ] as const,
+  ] as readonly (readonly number[])[],
+  /**
+   * A barrel's: its eight staves round it (two broken short), each turned (the 7th, rad about its own y) so its
+   * thickness is across the way out, as thick for its size as a crate's boards; and its two heads, small enough that
+   * none starts inside another. Across its width and thickness by the barrel's size across (its widest).
+   */
+  staves: [
+    ...[0, 1, 2, 3, 4, 5, 6, 7].map((k) => {
+      const a = k * Math.PI / 4, short = k === 2 ? 1 : k === 5 ? -1 : 0;
+      return [0.37 * Math.sin(a), 0.2 * short, 0.37 * Math.cos(a), 0.12, short ? 0.25 : 0.45, 0.04, a];
+    }),
+    [0, 0.46, 0, 0.22, 0.04, 0.22, 0], [0, -0.46, 0, 0.22, 0.04, 0.22, 0],
+  ] as readonly (readonly number[])[],
   /**
    * The share of its velocity each keeps (all of it, 3 of the 80 went under the land and one flew 17 m), m/s out from
    * its middle besides (burnt through: `ash`), and up; rad/s of turning at most.
@@ -32,9 +44,9 @@ export const SPLINTER = {
   over: 0.005, under: 0.1,
 } as const;
 
-type Splinter = { h: number; age: number; size: [number, number, number]; charred: boolean };
+type Splinter = { h: number; age: number; size: [number, number, number]; charred: boolean; hit: number };
 
-const P = new Float64Array(13), SURF: [number, number] = [0, 0];
+const P = new Float64Array(13), SURF: [number, number] = [0, 0], BARREL = ROCK_KINDS.indexOf('barrel');
 
 export class Splinters {
   /** Those lying now, oldest first. */
@@ -42,28 +54,30 @@ export class Splinters {
 
   constructor(private readonly world: PhysicsWorld, private readonly seed: number) {}
 
-  /** b's boards where it is, in its turn, flying apart; drawn at once (the frame's pieces are drawn before it broke). */
+  /** b's boards (a barrel's staves) where it is, in its turn, flying apart; drawn at once (the frame's pieces are drawn before it broke). */
   burst(b: RockBody, charred: boolean): void {
-    const S = SPLINTER, w = this.world, out = charred ? S.ash : S.burst, sx = b.size * b.ax, sy = b.size * b.ay, sz = b.size * b.az;
-    // (its turn's row for y: how far down each of its own axes reaches)
-    const ux = Math.abs(2 * (b.qx * b.qy + b.qw * b.qz)), uy = Math.abs(1 - 2 * (b.qx * b.qx + b.qz * b.qz)), uz = Math.abs(2 * (b.qy * b.qz - b.qw * b.qx));
+    const S = SPLINTER, w = this.world, out = charred ? S.ash : S.burst, staves = b.kind === BARREL, set = staves ? S.staves : S.boards;
+    const sy = b.size * b.ay, sx = staves ? b.size * Math.max(b.ax, b.az) : b.size * b.ax, sz = staves ? sx : b.size * b.az;
+    // (each one's turn: the body's, then its own about the body's y)
+    const qs = set.map((o) => { const a = (o[6] ?? 0) / 2, c = Math.cos(a), s = Math.sin(a); return [b.qx * c - b.qz * s, b.qy * c + b.qw * s, b.qz * c + b.qx * s, b.qw * c - b.qy * s]; });
     // (where each starts, all looked at before any is made: none starts under what is under it, the land a crate thrown
-    // down into it was already in)
-    const at = S.boards.map(([mx, my, mz, hx, hy, hz]) => {
+    // down into it was already in; how far down each of its own axes reaches, by its turn's row for y)
+    const at = set.map(([mx, my, mz, hx, hy, hz], k) => {
+      const [qx, qy, qz, qw] = qs[k], ux = Math.abs(2 * (qx * qy + qw * qz)), uy = Math.abs(1 - 2 * (qx * qx + qz * qz)), uz = Math.abs(2 * (qy * qz - qw * qx));
       const p = turned(b, [mx * sx, my * sy, mz * sz]), low = p[1] - (ux * hx * sx + uy * hy * sy + uz * hz * sz);
       const under = w.rayDown(p[0], b.y + b.size, p[2], 2 * b.size);
       if (low < under + S.over) p[1] += under + S.over - low;
       return p;
     });
-    for (let k = 0; k < S.boards.length; k++) {
-      const [, , , hx, hy, hz] = S.boards[k], [x, y, z] = at[k];
-      const h = w.addBox(hx * sx, hy * sy, hz * sz, x, y, z, 'dynamic', b.qx, b.qy, b.qz, b.qw);
+    for (let k = 0; k < set.length; k++) {
+      const [, , , hx, hy, hz] = set[k], [x, y, z] = at[k], [qx, qy, qz, qw] = qs[k];
+      const h = w.addBox(hx * sx, hy * sy, hz * sz, x, y, z, 'dynamic', qx, qy, qz, qw);
       // (out from its middle, turning a way of its own: the same for the same crate)
       const dx = x - b.x, dy = y - b.y, dz = z - b.z, d = Math.hypot(dx, dy, dz) || 1, r = (b.rnd * 7919 + k * 0.618) % 1;
       w.setVelocity(h, S.keep * b.vx + (dx / d) * out, S.keep * b.vy + (dy / d) * out + S.up, S.keep * b.vz + (dz / d) * out,
         S.spin * (r - 0.5), S.spin * (((r * 3.7) % 1) - 0.5), S.spin * (((r * 9.1) % 1) - 0.5));
       while (this.list.length >= S.most) this.world.remove(this.list.shift()!.h);
-      const p: Splinter = { h, age: 0, size: [2 * hx * sx, 2 * hy * sy, 2 * hz * sz], charred };
+      const p: Splinter = { h, age: 0, size: [2 * hx * sx, 2 * hy * sy, 2 * hz * sz], charred, hit: -Infinity };
       this.list.push(p);
       this.drawOne(p);
     }
@@ -87,6 +101,15 @@ export class Splinters {
       w.remove(p.h);
       this.list.splice(i, 1);
     }
+  }
+
+  /**
+   * Body h is a splinter, and has made no impact for `every` s before `now` (and now has): heard as it lands and
+   * strikes, once each `every`, as a rock is.
+   */
+  heard(h: number, now: number, every: number): boolean {
+    for (const p of this.list) if (p.h === h) { if (now - p.hit < every) return false; p.hit = now; return true; }
+    return false;
   }
 
   /** Once a frame, after the trebuchets (which clear piecesDrawn): each into piecesDrawn, shrinking at the end. */

@@ -29,6 +29,7 @@ import { Hanging } from './hanging';
 import { Pots } from './pots';
 import { portalPass, type PortalPair } from './portalPass';
 import { PROP_TIER, ROCK_PROP_KIND } from '../rocks/tiers';
+import { ROCK_KINDS } from '../rocks/models';
 import { worldOf } from '../world';
 import { ruinSiteAt, toBoxLocal } from '../ruins';
 import { CART, CART_PARTS, cartWheel, isCartWheel } from './cart';
@@ -59,6 +60,10 @@ const IMPACT = { min: 1.5, every: 0.2, max: 8 };
  * there, a tree, a ruin's stone, another object); 0 and 0 for a splash.
  */
 export type Impact = { x: number; y: number; z: number; speed: number; water: boolean; m: number; n: number };
+/** Something going along the land this frame (rubs): where, how fast (m/s), rolling or sliding, what it is made of and the ground's kind under it (ground.ts MATTER). */
+export type Rub = { x: number; y: number; z: number; speed: number; roll: boolean; m: number; n: number };
+/** The rubs a frame names: the nearest `max` to the player. */
+const RUBS = { max: 6 };
 /** A blow on the hero's or a foe's body (`on`, as passed to frame): what struck them, where, how fast its point there was coming at them (m/s). */
 export type Blow = { on: HeroBody; b: RockBody; x: number; y: number; z: number; speed: number };
 const PUSH = { force: 9000, speed: 1.6, ease: 0.4, onTop: 0.2 };
@@ -187,7 +192,8 @@ const NEAR: RockBody[] = [];
  */
 const CONJURE = { from: 524288, size: 0.8, ahead: 1.6, over: 0.7, clear: 0.9, most: 16, reach: 2 };
 /**
- * A crate (not the big one, not a barrel) breaks when it loses speed at a stroke: more than `wall` m/s of its level
+ * A crate (of any size) or a barrel (one standing as made: scaled thin, it is a wheel; `breaks`) breaks when it loses
+ * speed at a stroke: more than `wall` m/s of its level
  * speed while it loses under `fall` m/s of its fall (thrown into something upright, not landing), or more than `blow`
  * m/s in all (a fall of 2.3 m). Its speed is compared with
  * the most it had lately, which is forgotten at `fade` m/s² (more than gravity or the land's friction take, so a throw
@@ -198,12 +204,18 @@ const CONJURE = { from: 524288, size: 0.8, ahead: 1.6, over: 0.7, clear: 0.9, mo
  * a foe, combat/stones.ts STONE.flyHarm); met by a blade's level stroke within CUT.rad m of its box, or by an arrow's
  * step within `arrow` m; burnt through (BURN). Each of those breaks it at the game's next stepRock of it (doom).
  */
-const BREAK = { wall: 4.5, fall: 3, blow: 10, size: 0.8, fade: 25, foe: 3, arrow: 0.05 };
+const BREAK = { wall: 4.5, fall: 3, blow: 10, fade: 25, foe: 3, arrow: 0.05 };
+const BARREL = ROCK_KINDS.indexOf('barrel');
+/**
+ * b breaks (BREAK): a crate or a barrel as made, a cube of its size (the camps' and the conjured crate), not a box or a
+ * barrel stretched into a structure's part (a bridge's plank, a lift's deck or drum), nor a conjured cart's part.
+ */
+const breaks = (b: RockBody): boolean => b.tier === PROP_TIER && (b.kind === ROCK_PROP_KIND || b.kind === BARREL)
+  && b.ax === 1 && b.ay === 1 && b.az === 1 && !(b.ix >= CONJURE.from && b.iz > 0);
 /**
  * A crate on fire (ignite): it burns through in `time` s (drawn charring: RockBody.burn) and breaks; alight `spread` s,
  * it sets alight each other crate within `reach` m (between their sides, as upright cubes); water puts it out, as far
- * as it burnt. Only a crate that breaks burns (BREAK).
- * shortcut: the big crate and the barrels do not burn; give them a burning of their own (nothing to break into) if they should.
+ * as it burnt. Only what breaks burns (BREAK).
  */
 export const BURN = { time: 6, spread: 2, reach: 0.3 };
 /** This player's conjured crate's name (ix), picked once a page: a session made anew (the seed changed, back from the clouds) keeps it, so the other players' copy is still the one crate. */
@@ -332,6 +344,9 @@ export class PhysicsSession {
   /** This frame's blows (docs/PHYSICS.md, "Impacts"): a crate, barrel or rock of this game meeting the land, a tree,
    * a wall or another of them, and a floater falling into water; how fast it closed (m/s). */
   readonly impacts: Impact[] = [];
+  /** What goes along the land this frame, nearest the player first (at most RUBS.max): for its sound and its dust. */
+  readonly rubs: Rub[] = [];
+  private rubbed: number[] = [];
   /** This frame's blows on the hero's and foes' bodies (docs/PHYSICS.md, "Impacts"): an object of this game meeting a capsule. */
   readonly blows: Blow[] = [];
   /** When each quintain's shield was last struck (see strike). */
@@ -801,7 +816,8 @@ export class PhysicsSession {
       if (c[k + 5] < IMPACT.min) continue;
       const r1 = this.rocks.rock(c[k]), r2 = this.rocks.rock(c[k + 1]);
       // (both looked at: two rocks meeting is one blow for each)
-      const f1 = this.fresh(r1), f2 = this.fresh(r2);
+      // (a broken crate's boards too, as they land: wood)
+      const f1 = this.fresh(r1) || (!r1 && this.splinters.heard(c[k], this.clock, IMPACT.every)), f2 = this.fresh(r2) || (!r2 && this.splinters.heard(c[k + 1], this.clock, IMPACT.every));
       if (!f1 && !f2) continue;
       // (what struck first: the one that made the impact, the other if only it did)
       const one = f1 || !f2, m = this.matter(c[one ? k : k + 1], one ? r1 : r2, c[k + 2], c[k + 4]), n = this.matter(c[one ? k + 1 : k], one ? r2 : r1, c[k + 2], c[k + 4]);
@@ -810,6 +826,7 @@ export class PhysicsSession {
       // the land or another such; one of their own it met makes its own impact there)
       if ((f1 && this.sends(r1) && (!r2 || this.sends(r2))) || (f2 && this.sends(r2) && (!r1 || this.sends(r1)))) this.impactsOut.push(c[k + 2], c[k + 3], c[k + 4], c[k + 5], m, n);
     }
+    this.rubsNear(x, z);
     for (let k = 0; k < sp.length && this.impacts.length < IMPACT.max; k += 4) this.impacts.push({ x: sp[k], y: sp[k + 1], z: sp[k + 2], speed: sp[k + 3], water: true, m: 0, n: 0 });
     // (a body striking a rockslide's wedge log hard lets it go)
     for (let k = 0; k < c.length; k += 6) if (c[k + 5] >= SLIDE.knock) for (const h of [c[k], c[k + 1]]) { const b = this.rocks.rock(h); if (this.isWedge(b)) this.letSlide(b); }
@@ -993,6 +1010,25 @@ export class PhysicsSession {
     return o >= 0 ? o : WOOD;
   }
 
+  /**
+   * This frame's rubs, nearest (x, z) first: the rocks, props and carts going along the land, each made of what its
+   * kind is (matter) on the ground's kind where it touched, and the camps' wagons (bodies on wheels, of no kind: wood);
+   * no other body (a limp one). Each game hears what its own engine moves (another player's crate slides here as its
+   * puppet), so none is told.
+   */
+  private rubsNear(x: number, z: number): void {
+    const r = this.rubbed, out = this.rubs;
+    this.world.rubs(r);
+    out.length = 0;
+    for (let k = 0; k < r.length; k += 6) {
+      const b = this.rocks.rock(r[k]);
+      if (!b && !this.world.wheeled(r[k])) continue;
+      out.push({ x: r[k + 1], y: r[k + 2], z: r[k + 3], speed: r[k + 4], roll: r[k + 5] === 1, m: b ? kindMatter(b.kind) : WOOD, n: this.world.ground(r[k + 1], r[k + 3]) });
+    }
+    out.sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+    if (out.length > RUBS.max) out.length = RUBS.max;
+  }
+
   /** b is a rock of this game that has not made an impact lately (and now has). */
   private fresh(b: RockBody | undefined): boolean {
     if (!b || this.puppets.has(b) || this.clock - (this.hitAt.get(b) ?? -Infinity) < IMPACT.every) return false;
@@ -1020,7 +1056,7 @@ export class PhysicsSession {
     }
     const rw = this.rewinds.now;
     // A blow that breaks it: this game's own crate, with a body, not the one rewinding (whose speeds are the record's).
-    if (b.tier === PROP_TIER && b.kind === ROCK_PROP_KIND && b.size <= BREAK.size && !(b.ix >= CONJURE.from && b.iz > 0)) {
+    if (breaks(b)) {
       if (what === 'water' || what === 'rest' || !this.rocks.has(b) || this.puppets.has(b) || b === rw || (rw && this.stuck.group(rw).includes(b))) this.peak.delete(b);
       else {
         const p = this.peak.get(b) ?? this.peak.set(b, [0, 0, 0, 0, 0, 0]).get(b)!;
@@ -1080,11 +1116,10 @@ export class PhysicsSession {
     this.splinters.burst(b, b.burn >= 0.5);
   }
 
-  /** b is a crate of this game that breaks (BREAK): with a body, not another player's, not the one rewinding. */
+  /** b is a crate or barrel of this game that breaks (BREAK): with a body, not another player's, not the one rewinding. */
   private breakable(b: RockBody): boolean {
     const rw = this.rewinds.now;
-    return b.tier === PROP_TIER && b.kind === ROCK_PROP_KIND && b.size <= BREAK.size && !(b.ix >= CONJURE.from && b.iz > 0)
-      && this.rocks.has(b) && !this.puppets.has(b) && b !== rw && !(rw && this.stuck.group(rw).includes(b));
+    return breaks(b) && this.rocks.has(b) && !this.puppets.has(b) && b !== rw && !(rw && this.stuck.group(rw).includes(b));
   }
 
   /**
@@ -2402,7 +2437,7 @@ export class PhysicsSession {
       if (Math.abs(Math.hypot(d[8], d[9], d[10], d[11]) - 1) > 0.01 || Math.hypot(d[12], d[13], d[14]) > 100) return;
       // (a camp's crate this game has not met is made gone, never put in play; another player's conjured one, if heard of)
       const b = ix < CONJURE.from ? this.props.byName(ix, iz) : this.named(ix, iz, false);
-      if (!b || b.kind !== ROCK_PROP_KIND || b.size > BREAK.size || (ix >= CONJURE.from && iz !== 0) || b.state === 'carried') return;
+      if (!b || !breaks(b) || b.state === 'carried') return;
       if (d[16] === 1 || !freeRocks().includes(b)) { this.vanish(b); return; }
       b.x = d[5]; b.y = d[6]; b.z = d[7]; b.qx = d[8]; b.qy = d[9]; b.qz = d[10]; b.qw = d[11];
       b.vx = d[12]; b.vy = d[13]; b.vz = d[14]; b.burn = d[15]; b.rnd = d[17];
@@ -2584,6 +2619,10 @@ function note(a: RockBody, st: 4 | 5 | 6 | 8, o: RockBody | null): number[] {
  * than r at its edges and corners); a point when the two ends are one.
  */
 function meetsBox(b: RockBody, px: number, py: number, pz: number, qx: number, qy: number, qz: number, r: number): boolean {
+  // (far off — its middle past the segment's bounds grown by its half-diagonal — at no cost: most are)
+  const R = 0.87 * b.size * Math.max(b.ax, b.ay, b.az) + r;
+  if (b.x < Math.min(px, qx) - R || b.x > Math.max(px, qx) + R || b.y < Math.min(py, qy) - R || b.y > Math.max(py, qy) + R
+    || b.z < Math.min(pz, qz) - R || b.z > Math.max(pz, qz) + R) return false;
   const [ax, ay, az] = unturned(b, px, py, pz), [bx, by, bz] = unturned(b, qx, qy, qz);
   let t0 = 0, t1 = 1;
   for (const [a, d, e] of [[ax, bx - ax, 0.5 * b.size * b.ax + r], [ay, by - ay, 0.5 * b.size * b.ay + r], [az, bz - az, 0.5 * b.size * b.az + r]]) {

@@ -6,7 +6,10 @@
  * Renders combat/sfx.ts's impact sound, as the game plays it at its own volume, for each matter on its own and for
  * the pairs a game hears most, at 10 and 3 m/s. Prints each one's peak, its brightness (the spectral centroid of its
  * first 85 ms) and how long it rings (till 40 dB under its peak); checks the voices differ as they are meant to; and
- * writes the pairs at 10 m/s, one after another, to a WAV to listen to.
+ * writes the pairs at 10 m/s, one after another, to a WAV to listen to. Then the sounds of things going along the land
+ * (each sent each tick for 0.5 s, then no more): each one's level (RMS, 0.1–0.5 s), brightness there, and how soon it
+ * falls quiet once no tick comes (40 dB under that level); checks each ground sounds its own, rolling darker than
+ * sliding, faster louder, and quiet within a fifth of a second.
  */
 import path from 'node:path';
 import { mkdirSync } from 'node:fs';
@@ -29,9 +32,15 @@ const asked: Array<[number, number, number]> = [
   ...PAIRS.map(([m, n]): [number, number, number] => [m, n, 3]),
 ];
 
+/** What goes along the land: [what, ground, m/s, rolling]. */
+const RUBS: Array<[number, number, number, number]> = [
+  ...[MUD, EARTH, SNOW, STONE, SAND, ICE].map((g): [number, number, number, number] => [WOOD, g, 4, 0]),
+  ...[EARTH, STONE, SNOW].map((g): [number, number, number, number] => [STONE, g, 4, 1]),
+  [WOOD, EARTH, 1.5, 0], [IRON, STONE, 4, 0], [WOOD, STONE, 4, 0], [CLOTH, EARTH, 4, 0],
+];
 const build = await Bun.build({ entrypoints: [path.join(import.meta.dir, 'impactSoundsPage.ts')], target: 'browser' });
 if (!build.success) throw new Error(build.logs.map(String).join('\n'));
-const res = await runSession({ pairs: asked, stallMs: 60_000, timeoutMs: 3 * 60_000 }, { pageJs: await build.outputs[0].text() });
+const res = await runSession({ pairs: asked, rubs: RUBS, stallMs: 60_000, timeoutMs: 3 * 60_000 }, { pageJs: await build.outputs[0].text() });
 const sounds = asked.map((_, i) => {
   const b = res.blobs.find((x) => x.query.kind === 'sound' && Number(x.query.i) === i);
   if (!b) throw new Error(`no sound ${i}`);
@@ -108,4 +117,31 @@ head.setUint16(32, 2, true); head.setUint16(34, 16, true); str(36, 'data'); head
 mkdirSync(path.dirname(outFile), { recursive: true });
 await Bun.write(outFile, new Blob([head.buffer, pcm.buffer]));
 console.log(`written to ${path.relative(ROOT, outFile)}: ${take.map((i, k) => `${(k * (clip + gap) / RATE).toFixed(2)} s ${label(i)}`).join('; ')}`);
+
+const rubs = RUBS.map((_, i) => {
+  const b = res.blobs.find((x) => x.query.kind === 'rub' && Number(x.query.i) === i);
+  if (!b) throw new Error(`no rub ${i}`);
+  const s = new Float32Array(b.data.buffer.slice(b.data.byteOffset, b.data.byteOffset + b.data.byteLength));
+  const at = (t0: number, t1: number) => { let e = 0; const a = Math.round(t0 * RATE), z = Math.round(t1 * RATE); for (let j = a; j < z; j++) e += s[j] ** 2; return Math.sqrt(e / (z - a)); };
+  const level = at(0.1, 0.5);
+  // (when it falls quiet: the first 5 ms after the last tick (29/60 s) under 40 dB of its level)
+  let quiet = 29 / 60;
+  while (quiet < 0.995 && at(quiet, quiet + 0.005) > level / 100) quiet += 0.005;
+  const N = 16384, re = new Float64Array(N), im = new Float64Array(N), o = Math.round(0.1 * RATE);
+  for (let j = 0; j < N; j++) re[j] = s[o + j] * (0.5 - 0.5 * Math.cos(2 * Math.PI * j / (N - 1)));
+  fft(re, im);
+  let num = 0, den = 0;
+  for (let k = 1; k < N / 2; k++) { const a = Math.hypot(re[k], im[k]); num += a * k * RATE / N; den += a; }
+  return { level, bright: den ? num / den : 0, quiet: quiet - 29 / 60 };
+});
+const rl = (i: number) => `${MATTER[RUBS[i][0]]} ${RUBS[i][3] ? 'rolling' : 'sliding'} on ${MATTER[RUBS[i][1]]} at ${RUBS[i][2]}`;
+console.log('going along the land                 level   brightness (Hz)  quiet after (s)');
+RUBS.forEach((_, i) => console.log(`${rl(i).padEnd(36)} ${rubs[i].level.toFixed(4)}  ${rubs[i].bright.toFixed(0).padStart(8)}  ${rubs[i].quiet.toFixed(3).padStart(8)}`));
+const R = (m: number, n: number, v: number, r: number) => rubs[RUBS.findIndex((a) => a[0] === m && a[1] === n && a[2] === v && a[3] === r)];
+const order = [MUD, EARTH, SNOW, STONE, SAND, ICE];
+check('each ground slides brighter in turn: mud, earth, snow, stone, sand, ice', order.every((g, k) => k === 0 || R(WOOD, g, 4, 0).bright > R(WOOD, order[k - 1], 4, 0).bright), order.map((g) => `${MATTER[g]} ${R(WOOD, g, 4, 0).bright.toFixed(0)}`).join(', '));
+check('rolling is darker than sliding there', [EARTH, STONE, SNOW].every((g) => R(STONE, g, 4, 1).bright < R(WOOD, g, 4, 0).bright), [EARTH, STONE, SNOW].map((g) => `${MATTER[g]} ${R(STONE, g, 4, 1).bright.toFixed(0)} < ${R(WOOD, g, 4, 0).bright.toFixed(0)}`).join(', '));
+check('faster is louder', R(WOOD, EARTH, 4, 0).level > 2 * R(WOOD, EARTH, 1.5, 0).level, `${R(WOOD, EARTH, 4, 0).level.toFixed(4)} at 4 m/s, ${R(WOOD, EARTH, 1.5, 0).level.toFixed(4)} at 1.5`);
+check('iron grates brighter than wood on stone; cloth is hushed', R(IRON, STONE, 4, 0).bright > R(WOOD, STONE, 4, 0).bright && R(CLOTH, EARTH, 4, 0).level < 0.5 * R(WOOD, EARTH, 4, 0).level, `iron ${R(IRON, STONE, 4, 0).bright.toFixed(0)} Hz, wood ${R(WOOD, STONE, 4, 0).bright.toFixed(0)}; cloth ${R(CLOTH, EARTH, 4, 0).level.toFixed(4)}, wood ${R(WOOD, EARTH, 4, 0).level.toFixed(4)}`);
+check('quiet within 0.2 s of the last tick', rubs.every((r) => r.quiet < 0.2), `the slowest ${Math.max(...rubs.map((r) => r.quiet)).toFixed(3)} s`);
 if (bad) process.exitCode = 1;

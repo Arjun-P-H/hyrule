@@ -633,8 +633,9 @@ rebuilt every frame). Design: `docs/superpowers/specs/2026-11-15-ruins-solid-des
 
 ## Breakable crates
 
-A 0.8 m crate (a camp's or the conjured one; not the 1.3 m crate, not a barrel) breaks when it loses speed at a
-stroke, and leaves the game as a sunk one does (`session.shatter`; the other players get the "gone" message, st 3).
+A crate (a camp's or the conjured one; since leftover D the 1.3 m crate and the barrels too, "The big crate and
+barrels") breaks when it loses speed at a stroke, and leaves the game as a sunk one does (`session.shatter`; the
+other players get the "gone" message, st 3).
 `PhysicsSession.stepRock` keeps, for each such crate of this game's own, the most speed, level speed and downward
 speed it had lately (`BREAK.fade`: forgotten at 25 m/s², more than gravity or the land's friction take), and breaks it
 when:
@@ -690,8 +691,8 @@ each lifted clear of the land under it, thrown out from its middle at 2 m/s and 
 velocity and a spin of up to 6 rad/s. Drawn as wooden pieces (`piecesDrawn` kind 0; from a crate burnt half through or
 more, kind 3: charred, drawn burnt through); they lie 20 s, then shrink away over 1 s; at most 48 (the oldest go
 first), gone past 80 m from the hero. An awake board whose middle is more than 0.1 m under the land is put back on it
-at rest, as a rock is (`rocks.ts`). They are not rocks: they make no blows, no landings and no sound, and they are not
-kept or told to the others.
+at rest, as a rock is (`rocks.ts`). They are not rocks: they make no blows, and they are not kept or told to the
+others. Their landings are heard since leftover D ("The big crate and barrels").
 
 `spoils(b)`: a broken crate held something, the game's loot, if it is a camp's, not the conjured one (conjured again
 and again).
@@ -763,7 +764,62 @@ Rulings (2026-12-16):
 - Loot by the crate's own hash, as a foe's is rolled. Cost: the same crate always holds the same thing.
 - A foe alight sets alight a crate within 0.5 m of its chest. Cost: a burning foe brushing past a crate lights it.
 
-Not built: the 1.3 m crate and barrels breaking or burning; boards harming or heard, kept or told to the others; the
+### The big crate and barrels
+
+Leftover D (2026-12-17). The 1.3 m crate and the barrels break and burn as the 0.8 m crate does, by the same rules:
+a fall, what stands in the way, a blade, an arrow, a foe, fire. Which: `breaks(b)`, a crate or a barrel as made, a cube
+of its size (the camps' and the conjured crate), not one stretched into a structure's part (a bridge's plank, a gate's
+leaf, a lift's deck or drum), nor a conjured cart's part. It is used where the size limit was: the blows, `breakable`,
+and a broken crate heard from another player. (First written as any crate of any size, it broke the rope bridges'
+planks at the stroke meant for their ropes, and a told break of a plank broke it: 5 tests in the gate.)
+
+- The big crate breaks into the same 8 boards, as shares of its size: 10.4 cm thick.
+- A barrel breaks into its staves (`SPLINTER.staves`): 8 round it at 0.37 of its size out, two broken short, each
+  turned about the barrel's own axis so its thickness is across the way out (7.2 cm at its 0.9 m, as a crate's
+  board); and its two heads, as boxes 0.44 of its size across, small enough that none starts inside another. Across
+  their width and thickness by its widest. Drawn as wooden beams, charred if it burnt half through.
+- The boards and staves are heard landing: each is fresh for an impact, as a rock is (`IMPACT.every` apart; the
+  splinter keeps when it was last heard, `Splinters.heard`), made of wood. Their impacts go with this game's others
+  to the game (sound, dust), not to the other players (who break their own where it broke, and hear their own boards).
+- The game's lines (owner's file, uncommitted): the flames over a burning crate or barrel are as big as it, a 0.8 m
+  crate's the measure (`combat/scene.ts`). Loot from a broken camp crate is the same for the big crate and the
+  barrels (`spoils`, by its own hash).
+
+Rulings (2026-12-17):
+
+- The big crate breaks at one stroke of a blade, as the small one does — cost: the camp's 2197 kg crate, climbed on
+  and used as a wall, is gone at a swing. Upgrade by a toughness (strokes to break) if it should stand more.
+- A barrel's heads are square boxes — cost: square lids lie among the staves. Upgrade with a short cylinder.
+- What breaks is told by its shape as made (a cube of its size), not by where it stands — cost: a structure built of
+  crate-kind cubes would break as crates do; none is (the nearest, the ferry's ring, is 0.2 m on a 0.9 m size).
+- Boards heard as wood at their closing speed, like any object (no size in the voice) — cost: eight boards landing
+  knock as loud as eight crates at the same speed would, a clatter at 1.6 to 6 m/s.
+
+Measured, the tests (`tests/physicsBreak.test.ts`):
+
+- Thrown at 16 m/s, twice as steep: the big crate (1.30 m) broke into 8 boards, the thinnest 0.104 m, the longest
+  1.144 m. A barrel (0.90 m) broke into 10, the thinnest 0.072 m, the longest 0.810 m. Before: neither broke.
+- A short stroke through the middle of each broke both; one 0.5 m clear of a crate broke nothing.
+- A barrel set alight broke 6.00 s on, into 10 charred pieces.
+- A crate's boards in the 2 s after it broke: heard 11 times, wood on earth 1.58 to 6.00 m/s and wood on wood 3.21 and
+  4.52 (before: none).
+
+Cost (`bun bench/physicsCrates.ts`, HEAD before it and after, the median of 9 runs, both orders): a stroke's `cut`
+meeting nothing 3.3 and 3.3 µs (HEAD 3.2 and 3.6), an `ignite` catching nothing 0.7 and 0.6 (0.6 and 0.4), a frame by
+the camp 70.7 and 70.1 (73.0 and 70.1), a frame's burning with a crate alight past the time it spreads 1.5 and 1.5 (1.0
+and 1.0: barrels to light too). The barrels and the big crate let more through to the box test (`meetsBox`), and with
+them `cut` took 6.7 and 9.6 µs, `ignite` 3.0 and 4.0; a test of its bounds first, grown by its half-diagonal,
+turns away those far off before it makes its arrays.
+
+The real game (`bun bench/physicsSync.ts --big`, two players at the spawn camp, 7 runs): the camp's barrel (0.90 m)
+set alight (`ignite`) broke 6.0 to 6.2 s on into 10 pieces, all charred, gone from the other game; the 1.3 m crate,
+struck by the hero's swing (J) from 0.6 m off its side, broke into 8 boards, gone from the other game, and 11 or 12
+impacts were heard after it, wood on earth 1.79 to 7.32 m/s and once wood on wood (2.82); no page errors. The other
+game's copy went 0.01 to 0.26 s after the breaker's in the 4 runs that timed it; in 1 of the first 3 runs (which looked
+once, 1 s after) the other player's barrel was still there (cause not found; not seen in the 4 since). Five more runs
+were lost to the dev server (stopped by the app; recompiling mid-run).
+
+Not built: boards harming, kept or told to the others; the
 Emberhide's Kindling (its blades and arrows set foes alight) setting a crate alight, where its stroke breaks it; a
 plank model. Design: `docs/superpowers/specs/2026-11-15-breakable-crates-design.md`.
 
@@ -3216,8 +3272,9 @@ speed. The sound gets louder up to 12 m/s and sounds as what met is made of (`sf
 old landing `thud`. Stones falling into water, arrows and everything without the engine keep their old fixed sounds.
 
 Measured (`tests/physicsImpacts.test.ts`; game gravity 22 m/s²): a box dropped 3 m in a bare engine world closed at
-7.69 m/s (√(2gh) = 7.67 at 9.81 m/s²) and made no more contacts asleep. The big crate dropped from 2 m over flat land
-struck at 7.99 m/s, from 6 m at 15.48, each once, and made none in the second after it came to rest. Dropped 3 m into
+7.69 m/s (√(2gh) = 7.67 at 9.81 m/s²) and made no more contacts asleep. The big crate dropped from 1 m over flat land
+struck at 4.01 m/s, from 2 m at 7.99, each once, and made none in the second after it came to rest (from 6 m, 15.48,
+before it broke too: since leftover D it does, "The big crate and barrels"). Dropped 3 m into
 still water it splashed once, at 9.43 m/s, at the water line. In the game, from 4 m: an `impact` at 12.29 m/s on land,
 a `splash` at 11.57 into water, no `thud`. The dust: 2 sprites at 2 m/s, 8 at 14.
 
@@ -3372,8 +3429,86 @@ Measured:
   0.1 s later (pulled back, not falling: 0.11 m in 0.1 s free; held to its stack by a joint, inferred) and was heard as
   wood on earth at 1.88 to 2.00 m/s; no page errors.
 
-Not built: a body's size or weight in its voice; mixed matters (a barrel's iron); the dust by matter (snow throws up
-the same brown puffs as earth); sounds of objects sliding or rolling (only a contact's start sounds); a pot's clay.
+Not built: a body's size or weight in its voice; mixed matters (a barrel's iron); a pot's clay. The dust by matter and
+the sounds of things sliding or rolling: built since, "Sliding and rolling".
+
+## Sliding and rolling
+
+What goes along the land is heard for as long as it goes, and throws up the ground's own dust (leftover C, from item
+14). Each frame the session names the things going along the land (`PhysicsSession.rubs`, at most `RUBS.max` 6,
+nearest the player first): where, how fast, rolling or sliding, what each is made of (its kind's matter) and the
+ground's kind where it touched (`MATTER`, as an impact names them).
+
+- `PhysicsWorld.rubs`: each body that touched the land in the last advance (noted in `slip()`, which every contact with
+  the land already passes through: the point it last touched), going over `RUB.min` 0.4 m/s. It rolls while its point
+  on the land slips under `RUB.roll` 0.35 of its going (`vAt` there: a ball rolling true slips none, a crate pushed
+  along all of it). A body on wheels goes by its wheels (they meet the land by casts, not contacts): rolling while they
+  turn; sliding while the hand brake holds them still (the brake input is also the axle's own friction, always on).
+- Rocks, props and carts are named, and the camps' wagons (bodies on wheels of no kind: wood). No other body is (a limp
+  body, a splinter).
+- Each game hears what its own engine moves: another player's crate slides here as its puppet does. None is told.
+
+The game's events are `slide` and `roll` (combat/world.ts), sent each tick a thing goes (a: m/s; m, n: what it is
+made of, the ground). `combat/sfx.ts` keeps 4 voices (`RUB_VOICES`): each a looped noise through a filter and a
+lowpass, panned and placed as the other sounds. Each tick keeps a voice up: the one already on that thing (the nearest
+heard within 1.5 m lately), or the one longest quiet. With no tick it is held 50 ms (a slow frame's gap is no pause),
+then falls quiet. Sliding is a scrape about the ground's pitch (`RUB`): mud low, then earth, snow, stone, sand, ice
+highest. Iron grates higher and narrower, stone higher, cloth is hushed. Rolling is a rumble under the ground's
+`roll` Hz. Faster is louder and higher. `combat/scene.ts` throws up the ground's dust (`DUST`), more the faster
+(rolling half as much): earth brown, mud dark and little, sand tan and plenty, snow a thick white powder, ice a few
+pale wisps, the steep rock's grit grey. An impact's dust is now the ground's too (the ground among what met; one wooden
+thing on another a pale sawdust); iron striking stone over 4 m/s sparks.
+
+Rulings (2026-12-17):
+
+- Along the land only, not one object along another — cost: a crate pushed over a crate, or a cart's load shifting
+  on its deck, is silent. Upgrade by noting contacts between dynamic bodies as `slip()` notes the land's.
+- Each game hears its own engine; no rub is told — cost: a puppet at rest gives its body back (Others see it), so a
+  crate another player shoves slides here as its puppet does, a frame behind their word; heard here a little later.
+- Rolling or sliding is read from the touching point's slip, once a frame — cost: a tumbling stone flips between the
+  two as its corners come round; the voice changes from scrape to rumble and back within a tick.
+- Four voices for the nearest — cost: a rockslide of twelve stones sounds as its nearest four (the six named are
+  nearest first; the rest wait for a voice). Each voice is made once and never stopped (looping, at zero while idle).
+- Made by hand, as the impact voices are, not recorded — cost: as true as their recipes; a stone's size does not
+  change its rumble.
+
+Measured:
+
+- `tests/physicsRubs.test.ts` (5):
+  - A 0.8 m crate shoved at 4 m/s along level earth: heard 20 frames, wood on earth sliding (4.01, 3.95, 3.70 m/s, …),
+    then still and heard no more.
+  - A stone set rolling at 5 m/s: 21 of 33 rubs rolling. Shoved without spin: 0 of 21 (it slides, stone on earth).
+  - A cart shoved at 3 m/s: 29 of 29 rolling, wood on earth, 2.97 m/s. Braked and shoved: 8 of 8 sliding.
+  - In the game: 20 ticks of `slide`, wood on earth, from 4.01 m/s (before the game's lines: none).
+- `tests/physicsWagons.test.ts`: a camp's wagon hauled 2 s at 2 m/s: heard 119 ticks, all rolling, wood on earth, up to
+  2.69 m/s (before wagons were let in: none).
+  - The dust in 0.5 s of eight sliding at 4 m/s: snow 34 puffs (red 0.92), earth 22 (0.36), mud 5 (0.20); an impact on
+    snow 6 white puffs (before: none sliding, and the impact's brown 0.36).
+- `bench/impactSounds.ts` (each sent each tick for 0.5 s, then no more; its level the RMS at 0.1–0.5 s):
+
+  | Going along the land, 4 m/s | Level | Brightness (Hz) | Quiet after (s) |
+  | :--- | :--- | :--- | :--- |
+  | wood sliding on mud | 0.0037 | 384 | 0.170 |
+  | wood sliding on earth | 0.0069 | 806 | 0.195 |
+  | wood sliding on snow | 0.0078 | 1631 | 0.195 |
+  | wood sliding on stone | 0.0109 | 1982 | 0.185 |
+  | wood sliding on sand | 0.0106 | 2941 | 0.190 |
+  | wood sliding on ice | 0.0060 | 4099 | 0.190 |
+  | stone rolling on earth | 0.0082 | 193 | 0.170 |
+  | stone rolling on stone | 0.0104 | 307 | 0.170 |
+  | stone rolling on snow | 0.0075 | 235 | 0.170 |
+  | iron sliding on stone | 0.0097 | 2894 | 0.190 |
+  | cloth sliding on earth | 0.0022 | 513 | 0.180 |
+
+  Wood on earth at 1.5 m/s: 0.0024 (0.35 as loud). A first try, one bandpass, hissed: mud's centred at 3154 Hz, earth's
+  4096 (noise has as much in each octave up as down); a lowpass after it brought them to 384 and 806.
+- Cost: by the spawn camp with 8 crates sliding, a frame 591.6 µs with the rubs and 622.4 without (medians of 9 runs,
+  alternating; the runs spread 552 to 753): none measurable.
+- In the game (`bench/physicsSync.ts --sound`, three runs): a camp crate tied in none of its stacks, set down 2.5 m
+  past the hero and shoved at 4 m/s away from the camp, went 0.34 m. It was heard 12 ticks over 0.18 s, all sliding,
+  wood on earth, up to 3.07 m/s; its voice was kept up 72 times, its loudest gain 0.0689; no page errors. The first try
+  shoved the nearest crate: it lies tied in its stack (two joints) and stopped dead. The dust was not looked at in the
+  game (the scene is not reachable from the page); only the test above counts it.
 
 ## The limp body
 

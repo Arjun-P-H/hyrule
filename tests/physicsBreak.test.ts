@@ -8,7 +8,9 @@ import { spawnCamp } from '../src/lib/combat/foes';
 import { PROP_TIER } from '../src/lib/rocks/tiers';
 import { ROCK_MSG, freeRocks, piecesDrawn, resetRocks, rockBodiesNear, type RockBody } from '../src/lib/rocks/field';
 import { PHYS, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
-import { BURN, PhysicsSession } from '../src/lib/physics/session';
+import { BURN, PhysicsSession, type Impact } from '../src/lib/physics/session';
+import { GROUND, MATTER, WOOD } from '../src/lib/physics/ground';
+import { ROCK_KINDS } from '../src/lib/rocks/models';
 import { SPLINTER } from '../src/lib/physics/splinters';
 import { turned } from '../src/lib/physics/joints';
 
@@ -131,13 +133,24 @@ test('a shove, a drop from the hands, a gust and a toppled stack break nothing',
   s.ses.dispose();
 });
 
-test('the big crate and the barrel thrown as hard do not break', async () => {
-  const s = await scene(), n = props().length, barrel = props().find((r) => r !== s.A && r !== s.B && r !== s.C)!;
-  clear();
-  hurl(s, s.C); await step(s.ses, 5); await rested(s, s.C);
-  hurl(s, barrel); await step(s.ses, 5); await rested(s, barrel);
-  expect(broke).toEqual([]);
-  expect(props().length).toBe(n);
+/** The camp's barrel (one standing as made: a barrel scaled thin is a wheel). */
+const barrelOf = () => props().find((r) => r.kind === ROCK_KINDS.indexOf('barrel') && r.ay >= 0.5)!;
+test('thrown as hard, the big crate and a barrel break: the big crate into boards as thick for its size, a barrel into its staves and heads', async () => {
+  const s = await scene(), barrel = barrelOf();
+  expect(barrel).toBeDefined();
+  for (const [b, n, what] of [[s.C, SPLINTER.boards.length, 'the big crate'], [barrel, SPLINTER.staves.length, 'a barrel']] as const) {
+    clear();
+    const n0 = s.ses.splinters.list.length;
+    hurl(s, b, 16, 2);
+    for (let i = 0; i < 120 && !broke.length; i++) await step(s.ses, 1);
+    expect(broke).toEqual([b]);
+    const made = s.ses.splinters.list.slice(n0), thin = Math.min(...made.map((p) => Math.min(...p.size))), long = Math.max(...made.map((p) => Math.max(...p.size)));
+    console.log(`${what} (${b.size.toFixed(2)} m) thrown at 16 m/s broke into ${made.length}, the thinnest ${thin.toFixed(3)} m, the longest ${long.toFixed(3)} m`);
+    expect(made.length).toBe(n);
+    // (as thick for its size as a 0.8 m crate's, 6.4 cm)
+    expect(thin).toBeGreaterThan(0.064 * b.size / 0.8 * 0.9);
+    expect(long).toBeLessThan(b.size * Math.max(b.ax, b.ay, b.az) * 1.01);
+  }
   s.ses.dispose();
 });
 
@@ -304,8 +317,8 @@ test('a blade’s level stroke through a crate lying still breaks it, at the gam
   s.ses.dispose();
 });
 
-test('a stroke 0.5 m clear of a crate, or in the big crate or a barrel, breaks nothing', async () => {
-  const s = await scene(), h = open(s), A = s.A, C = s.C, barrel = props().find((r) => r !== s.A && r !== s.B && r !== s.C)!;
+test('a stroke 0.5 m clear of a crate breaks nothing; one through the big crate or a barrel breaks it', async () => {
+  const s = await scene(), h = open(s), A = s.A, C = s.C, barrel = barrelOf();
   const [px, , pz] = ahead(h, 3);
   await lay(s, A, px, pz, h.yaw);
   const n = props().length, fx = Math.sin(h.yaw), fz = Math.cos(h.yaw), y = A.y - 0.1;
@@ -314,10 +327,44 @@ test('a stroke 0.5 m clear of a crate, or in the big crate or a barrel, breaks n
   const near = 0.5 * A.size * A.az + 0.5, cx = A.x - fx * near, cz = A.z - fz * near;
   expect(s.ses.cut(cx - fz * 1.5, y, cz + fx * 1.5, cx + fz * 1.5, y, cz - fx * 1.5)).toBe(false);
   // (short strokes in their middles)
-  for (const b of [C, barrel]) s.ses.cut(b.x - 0.1, b.y, b.z, b.x + 0.1, b.y, b.z);
   await step(s.ses, 5);
   expect(broke).toEqual([]);
   expect(props().length).toBe(n);
+  for (const b of [C, barrel]) expect(s.ses.cut(b.x - 0.1, b.y, b.z, b.x + 0.1, b.y, b.z)).toBe(true);
+  await step(s.ses, 5);
+  expect(broke.length).toBe(2);
+  expect(broke).toContain(C);
+  expect(broke).toContain(barrel);
+  expect(props().length).toBe(n - 2);
+  s.ses.dispose();
+});
+
+test('a barrel set alight burns through in its time and breaks into charred staves', async () => {
+  const s = await scene(), barrel = barrelOf();
+  clear();
+  expect(s.ses.ignite(barrel.x, barrel.y, barrel.z, 0.1)).toBe(true);
+  let i = 0;
+  for (; i < Math.ceil(2 * BURN.time / DT) && !broke.length; i++) await step(s.ses, 1);
+  console.log(`a barrel alight broke ${(i * DT).toFixed(2)} s on, into ${s.ses.splinters.list.length} charred: ${s.ses.splinters.list.every((p) => p.charred)}`);
+  expect(broke[0]).toBe(barrel);
+  expect(Math.abs(i * DT - BURN.time)).toBeLessThan(0.05);
+  expect(s.ses.splinters.list.length).toBe(SPLINTER.staves.length);
+  expect(s.ses.splinters.list.every((p) => p.charred)).toBe(true);
+  s.ses.dispose();
+});
+
+test('a broken crate\'s boards are heard landing: wood on the ground where they fall', async () => {
+  const s = await scene(), A = s.A;
+  clear();
+  hurl(s, A, 16, 2);
+  for (let i = 0; i < 120 && !broke.length; i++) await step(s.ses, 1);
+  expect(broke).toEqual([A]);
+  const at0 = place(A), heard: Impact[] = [];
+  for (let i = 0; i < 120; i++) { await step(s.ses, 1); heard.push(...s.ses.impacts.filter((m) => Math.hypot(m.x - at0[0], m.z - at0[2]) < 8)); }
+  console.log(`its boards, the 2 s after: heard ${heard.length}: ${heard.map((m) => `${MATTER[m.m]} on ${MATTER[m.n]} ${m.speed.toFixed(2)}`).join(', ')}`);
+  expect(heard.length).toBeGreaterThanOrEqual(4);
+  expect(heard.every((m) => m.m === WOOD)).toBe(true);
+  expect(heard.some((m) => m.n < GROUND.length)).toBe(true);
   s.ses.dispose();
 });
 

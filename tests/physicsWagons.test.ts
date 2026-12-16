@@ -11,6 +11,7 @@ import { piecesDrawn, resetRocks, setRocksOn } from '../src/lib/rocks/field';
 import { PHYS, loadJolt, sampleWindow, type JoltModule, type PhysicsWorld } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
 import { WAGON, wagonOf } from '../src/lib/physics/wagons';
+import { MATTER, WOOD, groundKind } from '../src/lib/physics/ground';
 
 const DT = PHYS.dt, E = (x: number, z: number) => elevation(x, z, SEED, 0);
 let J: JoltModule;
@@ -194,5 +195,16 @@ test('kept as left (docs/PHYSICS.md, "Kept as left"): hauled off and let go, the
   expect(along(left)).toBeGreaterThan(4);
   expect(off).toBeLessThan(0.001);
   expect(turned).toBeLessThan(0.001);
+  ses.dispose();
+}, 30000);
+
+test('hauled, it is heard rolling along the land on its wheels, wood on the ground there (docs/PHYSICS.md, "Sliding and rolling")', async () => {
+  const { ses, h } = await scene();
+  expect(ses.haul(h)).toBe(true);
+  const heard: { roll: boolean; m: number; n: number; speed: number }[] = [];
+  for (let i = 0; i < 120; i++) { await walk(ses, h, 1, FX * 2, FZ * 2); heard.push(...ses.rubs.map((r) => ({ ...r }))); }
+  console.log(`hauled 2 s at 2 m/s: heard ${heard.length} ticks, ${heard.filter((r) => r.roll).length} rolling, ${[...new Set(heard.map((r) => `${MATTER[r.m]} on ${MATTER[r.n]}`))].join(', ')}, up to ${Math.max(0, ...heard.map((r) => r.speed)).toFixed(2)} m/s`);
+  expect(heard.length).toBeGreaterThan(60);
+  expect(heard.every((r) => r.roll && r.m === WOOD && r.n === groundKind(site.x, site.z, SEED))).toBe(true);
   ses.dispose();
 }, 30000);

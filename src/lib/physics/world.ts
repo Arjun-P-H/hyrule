@@ -49,6 +49,12 @@ export const PHYS = {
   contactMax: 32,
 } as const;
 
+/**
+ * What goes along the land is heard (rubs): going over `min` m/s; rolling while its point on the land slips under
+ * `roll` of its going (a ball rolling true slips none, a crate pushed along all of it).
+ */
+export const RUB = { min: 0.4, roll: 0.35 };
+
 /** Object layers. STATIC: the land, trunks, rocks that never moved. MOVING: dynamic bodies. ACTOR: the kinematic
  *  stand-ins of the hero, foes and beasts, which push MOVING bodies and banners and touch nothing else. CLOTH:
  *  hanging banners, which actors and MOVING bodies hold back (a gust lays one against its pole, a crate): the land
@@ -316,6 +322,9 @@ export class PhysicsWorld {
    * where they met (x, y, z), and how fast the other's point there was coming at the actor (m/s, over PHYS.contactMin).
    */
   readonly blows: number[] = [];
+  /** Each body touching the land in the last advance(): where it last touched (engine space) and the advance it did in. */
+  private onLand = new Map<number, [number, number, number, number]>();
+  private advances = 0;
   /** A body's velocity at a point (vAt's). */
   private pv = [0, 0, 0];
   /**
@@ -429,6 +438,9 @@ export class PhysicsWorld {
     const p = J.wrapPointer(pm, J.ContactManifold).GetWorldSpaceContactPointOn1(0), g = GROUND[this.ground(p.GetX() + this.ox, p.GetZ() + this.oz)];
     if (g.friction !== GROUND[EARTH].friction) J.wrapPointer(ps, J.ContactSettings).mCombinedFriction = g.friction;
     const h = (u1 === win ? u2 : u1) - 1, roll = Math.max(g.roll, this.rolls.get(h) ?? 0);
+    let at = this.onLand.get(h);
+    if (!at) this.onLand.set(h, at = [0, 0, 0, 0]);
+    at[0] = p.GetX(); at[1] = p.GetY(); at[2] = p.GetZ(); at[3] = this.advances;
     if (roll > 0 && this.kinds[h] === 'dynamic') this.dragged.set(h, roll);
   }
 
@@ -795,6 +807,7 @@ export class PhysicsWorld {
     this.unwheel(h);
     this.byId.delete(b.GetID().GetIndexAndSequenceNumber());
     this.sensed.delete(h);
+    this.onLand.delete(h);
     for (const s of this.sensed.values()) s.delete(h);
     this.bi.RemoveBody(b.GetID());
     this.bi.DestroyBody(b.GetID());
@@ -868,6 +881,7 @@ export class PhysicsWorld {
   advance(dt: number, beforeStep?: () => void): number {
     this.acc = Math.min(this.acc + dt, PHYS.maxSteps * PHYS.dt);
     this.contacts.length = 0; this.blows.length = 0;
+    this.advances++;
     let steps = 0;
     while (this.acc >= PHYS.dt) {
       if (beforeStep) beforeStep();
@@ -894,6 +908,39 @@ export class PhysicsWorld {
   /** How far (s) the engine is behind the frames it has been given: what it has not stepped yet. */
   get behind(): number {
     return this.acc;
+  }
+
+  /**
+   * What went along the land in the last advance(), into `out`, six numbers each: the body's handle, where it touched
+   * (x, y, z), how fast it went (m/s, over RUB.min) and 1 if it rolled there (its point on the land slipping under
+   * RUB.roll of its going), else 0. A body on wheels goes by its wheels: rolling while they turn, sliding locked.
+   * shortcut: the land alone, not one object along another (a crate pushed over a crate is silent), upgrade by
+   * keeping the contacts between dynamic bodies as slip() keeps the land's.
+   */
+  rubs(out: number[]): void {
+    out.length = 0;
+    for (const [h, at] of this.onLand) {
+      const b = this.bodies[h];
+      if (at[3] !== this.advances || !b || this.kinds[h] !== 'dynamic' || this.vehicles.has(h)) continue;
+      const v = b.GetLinearVelocity(), s = v.Length();
+      if (s < RUB.min) continue;
+      const p = this.vAt(b, at[0], at[1], at[2]);
+      out.push(h, at[0] + this.ox, at[1] + this.oy, at[2] + this.oz, s, Math.hypot(p[0], p[1], p[2]) < RUB.roll * s ? 1 : 0);
+    }
+    for (const [h, o] of this.vehicles) {
+      const b = this.bodies[h]!, s = b.GetLinearVelocity().Length();
+      if (s < RUB.min || !b.IsActive()) continue;
+      for (let i = 0; i < 4; i++) {
+        const w = o.c.GetWheel(i);
+        if (!w.HasContact()) continue;
+        const p = w.GetContactPosition();
+        // (sliding only on wheels the hand brake holds still: a wheel not yet turned is not locked, and the brake's
+        // input is also the axle's own friction, always on)
+        const locked = o.last[2] > 0 && Math.abs(w.GetAngularVelocity()) < 0.1;
+        out.push(h, p.GetX() + this.ox, p.GetY() + this.oy, p.GetZ() + this.oz, s, locked ? 0 : 1);
+        break;
+      }
+    }
   }
 
   /** Moves a kinematic body so that the next step lands it on the pose (it pushes what is in the way). */

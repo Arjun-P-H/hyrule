@@ -84,10 +84,17 @@ const REST = process.argv.includes('--rest');
 const SEAT = process.argv.includes('--seat');
 /**
  * --sound: the spawn camp's objects let fall by the hero (a crate, a barrel): the game's impact events name what met
- * (physics/ground.ts MATTER), and its sounds are made (Web Audio nodes, the context running), with no page errors.
+ * (physics/ground.ts MATTER), and its sounds are made (Web Audio nodes, the context running), with no page errors; and
+ * a crate shoved along the land is heard sliding each tick it goes, wood on the ground there, its voices made.
  */
 const SOUND = process.argv.includes('--sound');
-const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || PORTAL || RUIN || BREAK || CART_MODE || LIMP || MORE || KNOCK || process.argv.includes('--prop');
+/**
+ * --big: the spawn camp's barrel set alight (the session's ignite) burns through and breaks into charred staves, gone
+ * from both games; the camp's 1.3 m crate, struck by the hero's swing (J), breaks, gone from both games, its boards heard
+ * landing; no page errors.
+ */
+const BIG = process.argv.includes('--big');
+const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || PORTAL || RUIN || BREAK || CART_MODE || LIMP || MORE || KNOCK || BIG || process.argv.includes('--prop');
 const BASE = process.argv.slice(2).find((a) => a.startsWith('--base='))?.split('=')[1] ?? 'http://localhost:3100';
 
 async function evalIn<T>(cdp: CDPSession, expression: string): Promise<T> {
@@ -166,8 +173,13 @@ try {
     // (every impact the game hears, and the sound nodes made; a press on the canvas wakes the sound, as a player's first does)
     await evalIn(a.cdp, `(() => {
       const c = window.__hyrule.combat, step = c.step, w = window;
-      w.__heard = []; w.__nodes = 0; w.__audio = null;
-      c.step = function (dt, i) { const r = step.call(this, dt, i); for (let k = 0; k < this.eventCount; k++) { const e = this.events[k]; if (e.type === 'impact') w.__heard.push([e.m, e.n, e.a, e.x, e.z]); } return r; };
+      w.__heard = []; w.__rubbed = []; w.__nodes = 0; w.__filters = 0; w.__audio = null;
+      c.step = function (dt, i) { const r = step.call(this, dt, i); for (let k = 0; k < this.eventCount; k++) { const e = this.events[k]; if (e.type === 'impact') w.__heard.push([e.m, e.n, e.a, e.x, e.z]); if (e.type === 'slide' || e.type === 'roll') w.__rubbed.push([e.type === 'roll' ? 1 : 0, e.m, e.n, e.a, e.x, e.z, performance.now()]); } return r; };
+      { const g = AudioContext.prototype.createBiquadFilter; AudioContext.prototype.createBiquadFilter = function () { w.__filters++; return g.call(this); }; }
+      // (a voice for what goes along the land is kept up by setTargetAtTime, which no other sound uses: its loudest gain asked)
+      w.__kept = 0; w.__loud = 0;
+      { const g = AudioParam.prototype.setTargetAtTime; AudioParam.prototype.setTargetAtTime = function (v, t, c) { w.__kept++; if (this.__gain) w.__loud = Math.max(w.__loud, v); return g.call(this, v, t, c); }; }
+      { const g = AudioContext.prototype.createGain; AudioContext.prototype.createGain = function () { const n = g.call(this); n.gain.__gain = true; return n; }; }
       for (const f of ['createBufferSource', 'createOscillator']) { const g = AudioContext.prototype[f]; AudioContext.prototype[f] = function () { w.__nodes++; w.__audio = this; return g.call(this); }; }
     })()`);
     await a.cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 640, y: 360, button: 'left', clickCount: 1 });
@@ -195,6 +207,30 @@ try {
       const good = near.length > 0 && near[0][0] === want && near[0][1] < GROUND.length && nodes > 0 && state === 'running';
       console.log(`${what} let fall 4 m: ${good ? 'ok' : 'FAILED'}: heard ${near.map((h) => `${MATTER[h[0]]} on ${MATTER[h[1]]} ${h[2].toFixed(2)} m/s`).join(', ') || 'nothing'} (the ground there by groundKind: ${MATTER[groundKind(r.x, r.z, seed)]}); ${nodes} sound nodes made, the audio ${state}`);
       if (!good) ok = false;
+    }
+    {
+      // (a crate shoved along the land at 4 m/s, as a blow sends one skidding: heard each tick it slides. One tied in
+      // none of the camp's stacks, set down 2.5 m past the hero away from the camp first: one in a pile stops dead)
+      const r = await evalIn<Near>(a.cdp, `(() => { const h = window.__hyrule.cam.hero, ph = window.__hyrule.combat.rockPhysics, J = ph.world.joints; const tied = (r) => { const k = ph.rocks.handle(r); return k === undefined || [...J.values()].some((o) => o.a === k || o.b === k); }; const r = window.__hyrule.freeRocks().filter((r) => r.kind === ${ROCK_KINDS.indexOf('crate')} && r.size < 1.4 && (r.state === 'loose' || r.state === 'ground') && !tied(r) && Math.hypot(r.x - h.x, r.z - h.z) > 2.5 && Math.hypot(r.x - h.x, r.z - h.z) < 40).sort((a, b) => Math.hypot(a.x - h.x, a.z - h.z) - Math.hypot(b.x - h.x, b.z - h.z))[0]; return r ? { tier: r.tier, ix: r.ix, iz: r.iz, kind: r.kind, x: r.x, z: r.z } : null; })()`);
+      if (!r) { console.log('a crate shoved: FAILED: none 2.5 to 40 m from the hero'); ok = false; }
+      else {
+        const px = camp.x + 6.5, pz = camp.z;
+        await evalIn(a.cdp, `(() => { const r = window.__hyrule.freeRocks().find((r) => r.tier === ${r.tier} && r.ix === ${r.ix} && r.iz === ${r.iz}); r.x = ${px}; r.z = ${pz}; r.y = ${elevation(px, pz, seed, 0)} + 0.5 * r.size + 0.05; r.vx = 0; r.vy = 0; r.vz = 0; r.still = 0; r.state = 'flying'; })()`);
+        await Bun.sleep(800);
+        r.x = px; r.z = pz;
+        const k0 = await evalIn<number>(a.cdp, `window.__kept`);
+        await evalIn(a.cdp, `(() => { window.__rubbed.length = 0; window.__loud = 0; const r = window.__hyrule.freeRocks().find((r) => r.tier === ${r.tier} && r.ix === ${r.ix} && r.iz === ${r.iz}); r.vx = 4; r.vz = 0; r.vy = 0; r.still = 0; r.state = 'rolling'; })()`);
+        const went: string[] = [];
+        for (let k = 0; k < 10; k++) { await Bun.sleep(200); const p = await rockIn(a.cdp, { tier: r.tier, ix: r.ix, iz: r.iz } as RockBody); went.push(p ? `${Math.hypot(p.x - r.x, p.z - r.z).toFixed(2)} ${p.state}` : '-'); }
+        console.log(`the crate shoved: from where it lay every 0.2 s: ${went.join(', ')}; ${await evalIn<number>(a.cdp, `window.__rubbed.length`)} slides and rolls heard anywhere`);
+        const rubbed = await evalIn<number[][]>(a.cdp, `window.__rubbed.slice()`), kept = (await evalIn<number>(a.cdp, `window.__kept`)) - k0, loud = await evalIn<number>(a.cdp, `window.__loud`);
+        const filters = await evalIn<number>(a.cdp, `window.__filters`);
+        const it = rubbed.filter((e) => Math.hypot(e[4] - r.x, e[5] - r.z) < 4), slid = it.filter((e) => e[0] === 0);
+        const fast = it.length ? Math.max(...it.map((e) => e[3])) : 0, span = it.length ? (it[it.length - 1][6] - it[0][6]) / 1000 : 0;
+        const good = slid.length >= 5 && slid.every((e) => e[1] === WOOD && e[2] < GROUND.length) && kept >= 5 * slid.length && loud > 0;
+        console.log(`a crate shoved along the land at 4 m/s: ${good ? 'ok' : 'FAILED'}: heard ${it.length} ticks over ${span.toFixed(2)} s (${slid.length} sliding, ${it.length - slid.length} rolling), up to ${fast.toFixed(2)} m/s, ${[...new Set(it.map((e) => `${MATTER[e[1]]} on ${MATTER[e[2]]}`))].join(', ') || 'nothing'} (the ground there by groundKind: ${MATTER[groundKind(r.x, r.z, seed)]}); its voice kept up ${kept} times, at most ${loud.toFixed(4)} loud (${filters} filters made in all)`);
+        if (!good) ok = false;
+      }
     }
     console.log(`page errors: ${errs.length ? errs.join(' | ') : 'none'}`);
     if (errs.length) ok = false;
@@ -704,6 +740,50 @@ try {
       const good = before[0] && before[1] && gone && !theirs;
       console.log(`break: ${good ? 'ok' : 'FAILED'}`);
       if (!good) ok = false;
+      stones = [];
+    }
+    if (BIG) {
+      type Named = { tier: number; ix: number; iz: number; x: number; y: number; z: number; size: number } | null;
+      const errs: string[] = [];
+      a.cdp.on('Runtime.exceptionThrown', (p) => { errs.push((p as { exceptionDetails: { text: string } }).exceptionDetails.text); });
+      const find = (q: string) => evalIn<Named>(a.cdp, `(() => { const r = window.__hyrule.freeRocks().find((r) => r.tier === ${PROP_TIER} && ${q}); return r ? { tier: r.tier, ix: r.ix, iz: r.iz, x: r.x, y: r.y, z: r.z, size: r.size } : null; })()`);
+      const C = await find(`r.kind === ${ROCK_KINDS.indexOf('crate')} && r.size > 1.2`), barrel = await find(`r.kind === ${ROCK_KINDS.indexOf('barrel')} && r.ay >= 0.5`);
+      // (every impact the game hears from here on, and what broke)
+      await evalIn(a.cdp, `(() => { const c = window.__hyrule.combat, step = c.step, w = window; w.__heard = []; c.step = function (dt, i) { const r = step.call(this, dt, i); for (let k = 0; k < this.eventCount; k++) { const e = this.events[k]; if (e.type === 'impact') w.__heard.push([e.m, e.n, e.a, e.x, e.z, performance.now()]); } return r; }; })()`);
+      const SPL = 'window.__hyrule.combat.rockPhysics.splinters.list';
+      if (!C || !barrel) { console.log(`big: FAILED: the big crate ${C ? 'found' : 'not found'}, the barrel ${barrel ? 'found' : 'not found'}`); ok = false; }
+      else {
+        const gone = async (cdp: CDPSession, r: NonNullable<Named>, ms: number) => { const until = Date.now() + ms; while (Date.now() < until) { if (!(await rockIn(cdp, r as RockBody))) return true; await Bun.sleep(50); } return false; };
+        // the barrel set alight
+        const n0 = await evalIn<number>(a.cdp, `${SPL}.length`), t0 = Date.now();
+        const lit = await evalIn<boolean>(a.cdp, `window.__hyrule.combat.rockPhysics.ignite(${barrel.x}, ${barrel.y}, ${barrel.z}, 0.1)`);
+        const burnt = await gone(a.cdp, barrel, 10_000), took = (Date.now() - t0) / 1000, t1 = Date.now();
+        // (the other player's, as soon as it goes: up to 5 s)
+        const theirs = !(await gone(b.cdp, barrel, 5000)), late = (Date.now() - t1) / 1000;
+        await Bun.sleep(500);
+        const staves = await evalIn<boolean[]>(a.cdp, `${SPL}.slice(${n0}).map((p) => p.charred)`);
+        const bOk = lit && burnt && staves.length === 10 && staves.every(Boolean) && !theirs;
+        console.log(`the barrel (${barrel.size.toFixed(2)} m) set alight: ${bOk ? 'ok' : 'FAILED'}: lit ${lit}, broke ${burnt ? `${took.toFixed(1)} s on` : 'not'}, into ${staves.length} pieces, ${staves.filter(Boolean).length} charred; the other player's ${theirs ? 'still there 5 s on' : `gone ${late.toFixed(2)} s after`}`);
+        if (!bOk) ok = false;
+        // the big crate struck by the hero's swing, facing it from 0.6 m off its side
+        const h0 = await evalIn<[number, number]>(a.cdp, `[window.__hyrule.cam.hero.x, window.__hyrule.cam.hero.z]`);
+        const dx = h0[0] - C.x, dz = h0[1] - C.z, d = Math.hypot(dx, dz), off = 0.5 * C.size + 0.6, sx = C.x + dx / d * off, sz = C.z + dz / d * off, yaw = Math.atan2(-dx, -dz);
+        await evalIn(a.cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${sx}; h.y = ${elevation(sx, sz, seed, 0) + PLAYER.groundBias}; h.z = ${sz}; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = ${yaw}; c.yaw = ${yaw}; })()`);
+        await Bun.sleep(800);
+        const n1 = await evalIn<number>(a.cdp, `${SPL}.length`);
+        await evalIn(a.cdp, `window.__heard.length = 0`);
+        await tap(a.cdp, 'KeyJ', 'j', 74);
+        const cut = await gone(a.cdp, C, 3000), t2 = Date.now();
+        const theirs2 = !(await gone(b.cdp, C, 5000)), late2 = (Date.now() - t2) / 1000;
+        await Bun.sleep(Math.max(0, 2000 - (Date.now() - t2)));
+        const boards = (await evalIn<number>(a.cdp, `${SPL}.length`)) - n1;
+        const heard = (await evalIn<number[][]>(a.cdp, `window.__heard.slice()`)).filter((e) => Math.hypot(e[3] - C.x, e[4] - C.z) < 8);
+        const cOk = cut && boards === 8 && !theirs2 && heard.length >= 3 && heard.every((e) => e[0] === WOOD);
+        console.log(`the big crate (${C.size.toFixed(2)} m) struck by a swing: ${cOk ? 'ok' : 'FAILED'}: ${cut ? 'broke' : 'whole'}, ${boards} boards; the other player's ${theirs2 ? 'still there 5 s on' : `gone ${late2.toFixed(2)} s after`}; heard ${heard.length} after: ${heard.map((e) => `${MATTER[e[0]]} on ${MATTER[e[1]]} ${e[2].toFixed(2)}`).join(', ')}`);
+        if (!cOk) ok = false;
+      }
+      console.log(`page errors: ${errs.length ? errs.join(' | ') : 'none'}`);
+      if (errs.length) ok = false;
       stones = [];
     }
     if (RUIN) {

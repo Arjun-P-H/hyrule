@@ -660,10 +660,11 @@ describe('a crate broken', () => {
 
   test('a message of a crate broken that is not one changes nothing', async () => {
     const B = await game(camp.x, camp.z, undefined, 180);
-    const b = crate(), big = freeRocks().find((r) => r.tier === PROP_TIER && r.size > 1.2)!;
+    // (a box stretched into a part, not a crate as made: the camp standard's pole or bar; since leftover D the big crate breaks)
+    const b = crate(), big = freeRocks().find((r) => r.tier === PROP_TIER && r.kind === b.kind && r.ay !== r.ax)!;
     const ok = [30, b.tier, b.ix, b.iz, 19, b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 0, 0, 0, 0, 0, b.rnd];
     const bad = (i: number, v: number) => { const d = [...ok]; d[i] = v; return d; };
-    // (another tier; the big crate, which does not break; a turn not whole; faster than 100 m/s; burnt past through; long
+    // (another tier; a stretched box, which does not break; a turn not whole; faster than 100 m/s; burnt past through; long
     // ago neither 0 nor 1; a turning hash not whole)
     const bigOne = bad(2, big.ix);
     bigOne[3] = big.iz;
