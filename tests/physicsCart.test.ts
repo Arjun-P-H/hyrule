@@ -727,6 +727,34 @@ test('made on a slope of 0.15 facing down it, its hand brake is on and it stays;
   ses.dispose();
 }, 60000);
 
+test('braked on a slope of 0.225 (the seat bench\'s ground, 12 m from the spawn camp) and kept awake, as the game kept it, it holds: parked, as a locked wheel\'s tyre holds at rest', async () => {
+  // (made as the bench makes it: from 12 m off the camp, facing it, the first way round that takes)
+  resetRocks();
+  let ses: PhysicsSession | null = null;
+  for (let k = 0; k < 16 && !ses?.carted.length; k++) {
+    const a = k * Math.PI / 8, x = camp.x + Math.sin(a) * 12, z = camp.z + Math.cos(a) * 12;
+    if (!ses) {
+      ses = new PhysicsSession(J, SEED, async (x0, z0, n, s, oy) => sampleWindow(E, x0, z0, n, s, oy), x, E(x, z), z);
+      for (let i = 0; i < 60; i++) { ses.frame(DT, x, E(x, z), z); await Promise.resolve(); }
+    }
+    ses.cart({ x, y: E(x, z) + PLAYER.groundBias, z, vx: 0, vz: 0, yaw: a + Math.PI });
+  }
+  const deck = ses!.carted[0];
+  const slope = Math.hypot((E(deck.x + 0.5, deck.z) - E(deck.x - 0.5, deck.z)), (E(deck.x, deck.z + 0.5) - E(deck.x, deck.z - 0.5)));
+  expect(slope).toBeGreaterThan(0.2);
+  expect(ses!.braked).toBe(true);
+  // (woken each frame: in the game it lay awake 8 to 14 s, creeping 0.045 m/s)
+  const awake = async (n: number) => { for (let i = 0; i < n; i++) { const k = body(ses!, deck); if (k !== undefined) ses!.world.wake(k); await stepOn(ses!, deck, 1); } };
+  await awake(60);
+  const x0 = deck.x, z0 = deck.z;
+  await awake(180);
+  const crept = Math.hypot(deck.x - x0, deck.z - z0);
+  console.log(`braked on a slope of ${slope.toFixed(3)}, kept awake: ${(crept * 1000).toFixed(1)} mm in 3 s after 1 s, ${deck.state}`);
+  expect(deck.state).not.toBe('loose');
+  expect(crept).toBeLessThan(0.005);
+  ses!.dispose();
+}, 60000);
+
 test('its hand brake is told the others as a lever\'s thing by its deck\'s name, as it is made, let off, set and taken in hand; the other game\'s deck is held and let go as told', async () => {
   const ses = await sloped();
   const down = Math.atan2(SL.fx, SL.fz);

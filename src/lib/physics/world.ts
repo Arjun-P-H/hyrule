@@ -58,9 +58,10 @@ const LAYERS = Object.keys(LAYER).length;
 /**
  * Wheels (addWheels): each sprung down from its place by `low` to `high` m (a spring of `hz` Hz, damped `damp` of
  * critical), braked by up to `brake` N·m and held by the hand brake by up to `hand` N·m; met by a cylinder cast, its
- * edges rounded by `round` of its width.
+ * edges rounded by `round` of its width. Held by the hand brake and going under `rest` m/s, its body is parked: held
+ * where it stands till pushed along the land by more than `park` of its weight (joinPark).
  */
-export const WHEEL = { low: 0.05, high: 0.2, hz: 4, damp: 0.7, brake: 1500, hand: 4000, round: 0.1 };
+export const WHEEL = { low: 0.05, high: 0.2, hz: 4, damp: 0.7, brake: 1500, hand: 4000, round: 0.1, park: 0.7, rest: 0.2 };
 
 type BodyKind = 'dynamic' | 'static' | 'actor' | 'sensor';
 type Vec3T = readonly [number, number, number];
@@ -294,8 +295,8 @@ export class PhysicsWorld {
   // scratch (made once)
   /** Each mutable compound's part numbers in the engine's order, and the number its next part gets. */
   private mutable = new Map<number, { ids: number[]; next: number }>();
-  /** Bodies set on wheels (addWheels): the engine's vehicle on each, its step listener, its tyres' grip, its controller, the last input. */
-  private vehicles = new Map<number, { c: Jolt.VehicleConstraint; l: Jolt.VehicleConstraintStepListener; grip: Jolt.VehicleConstraintCallbacksJS; ctl: Jolt.WheeledVehicleController; last: [number, number, number] }>();
+  /** Bodies set on wheels (addWheels): the engine's vehicle on each, its step listener, its tyres' grip, its controller, the last input, its parking joint (−1: none). */
+  private vehicles = new Map<number, { c: Jolt.VehicleConstraint; l: Jolt.VehicleConstraintStepListener; grip: Jolt.VehicleConstraintCallbacksJS; ctl: Jolt.WheeledVehicleController; last: [number, number, number]; park: number }>();
   private v: Jolt.Vec3; private w: Jolt.Vec3; private rv: Jolt.RVec3; private q: Jolt.Quat;
   /** The world's gravity, as a vector. */
   private g: Jolt.Vec3;
@@ -1102,14 +1103,37 @@ export class PhysicsWorld {
     grip.GetCombinedFriction = (i, _dir, tyre, p2) => this.tyreGrip(c, i, tyre, p2);
     grip.OnPreStepCallback = grip.OnPostCollideCallback = grip.OnPostStepCallback = () => {};
     grip.SetVehicleConstraint(c);
-    this.vehicles.set(h, { c, l, grip, ctl: J.castObject(c.GetController(), J.WheeledVehicleController), last: [0, 0, 0] });
+    this.vehicles.set(h, { c, l, grip, ctl: J.castObject(c.GetController(), J.WheeledVehicleController), last: [0, 0, 0], park: -1 });
     this.bi.ActivateBody(this.bodies[h]!.GetID());
+  }
+
+  /**
+   * Body h parked: joined to the world free every way, its going along the level held back by friction of WHEEL.park of
+   * its weight, times the ground's friction under it over earth's (as its tyres grip). Up and down it is free (it sits
+   * on its springs), and it slides on once pushed harder. Returns the joint's handle.
+   * shortcut: the friction is the same along the world's x and z (a square, not a circle), and its turning is held by its
+   * tyres alone (kept awake on a slope of 0.225 it turned up to 4.8 mrad in 8 s); upgrade if a parked cart is seen
+   * sliding one way sooner than another, or slewing round.
+   */
+  private joinPark(h: number): number {
+    const J = this.J, st = new J.SixDOFConstraintSettings(), b = this.bodies[h]!, p = b.GetPosition();
+    st.mSpace = J.EConstraintSpace_WorldSpace;
+    st.mPosition1 = p; st.mPosition2 = p;
+    const A = J.SixDOFConstraintSettings_EAxis_TranslationX, C = J.SixDOFConstraintSettings_EAxis_TranslationZ;
+    for (const e of [A, J.SixDOFConstraintSettings_EAxis_TranslationY, C, J.SixDOFConstraintSettings_EAxis_RotationX,
+      J.SixDOFConstraintSettings_EAxis_RotationY, J.SixDOFConstraintSettings_EAxis_RotationZ]) st.MakeFreeAxis(e);
+    const f = WHEEL.park * this.mass(h) * this.g.Length() * GROUND[this.ground(p.GetX() + this.ox, p.GetZ() + this.oz)].friction / GROUND[EARTH].friction;
+    st.set_mMaxFriction(A, f); st.set_mMaxFriction(C, f);
+    // (parked asleep, as a camp's wagon is made, it sleeps on: a joint made wakes its bodies)
+    const asleep = !b.IsActive(), j = this.constrain(st, -1, h);
+    if (asleep) this.bi.DeactivateBody(b.GetID());
+    return j;
   }
 
   /** Body h off its wheels (nothing if it has none). */
   unwheel(h: number): void {
     const car = this.vehicles.get(h);
-    if (car) { this.sys.RemoveStepListener(car.l); this.J.destroy(car.l); this.sys.RemoveConstraint(car.c); this.J.destroy(car.grip); this.vehicles.delete(h); }
+    if (car) { this.unjoin(car.park); this.sys.RemoveStepListener(car.l); this.J.destroy(car.l); this.sys.RemoveConstraint(car.c); this.J.destroy(car.grip); this.vehicles.delete(h); }
   }
 
   /**
@@ -1135,6 +1159,11 @@ export class PhysicsWorld {
     const o = this.vehicles.get(h)!, L = o.last;
     // (the engine's right is the vehicle's −x)
     o.ctl.SetDriverInput(0, -steer, brake, hand);
+    // (parked while the hand brake holds it all but still: the engine's brake holds a wheel only while it moves; at rest
+    // it pushes one way or the other on each pass, each wheel taking back what it held, and on a slope of 0.225 a braked
+    // cart crept 0.05 to 0.08 m/s while awake. Going faster it skids on its tyres alone, as before)
+    const parked = hand > 0 && this.bodies[h]!.GetLinearVelocity().Length() < WHEEL.rest;
+    if (parked !== (o.park >= 0)) { if (o.park >= 0) { this.unjoin(o.park); o.park = -1; } else o.park = this.joinPark(h); }
     // (an input changed wakes it: asleep, it would not feel a brake let off)
     if (L[0] !== steer || L[1] !== brake || L[2] !== hand) { this.bi.ActivateBody(this.bodies[h]!.GetID()); L[0] = steer; L[1] = brake; L[2] = hand; }
   }

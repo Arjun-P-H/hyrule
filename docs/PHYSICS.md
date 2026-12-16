@@ -799,7 +799,21 @@ braked, it settled 0.036 m in 1 s, then went 0.0003 m in 10 s; the key 2.5 m off
 m from the hero's start): made facing down it, braked, 0.0000 m in 3 s; the action key by its board let it off and it
 rolled 7.94 m in 3 s (4.49 m/s); no page errors. On a slope of 0.225 (the seat's bench, 12 m from the spawn camp; three
 runs, 2026-12-16): braked and awake, it crept 0.045 m/s, steady for 3 s and more; it slept in one run at 0.9 s, and
-asleep it held.
+asleep it held. Mended since: parked.
+
+Parked: held by the hand brake and going under 0.2 m/s (`WHEEL.rest`), the cart is joined to the world, free every way,
+its going along the level held back by friction of 0.7 of its weight (`WHEEL.park`, `joinPark` in `world.ts`), times
+the ground's friction under it over earth's, as its tyres grip. Up and down it is free, on its springs; pushed harder
+it slides, and over 0.2 m/s it skids on its tyres alone. The engine's brake holds a wheel only while it moves: at rest
+it pushes against the way the cart slides on each pass of the solver, each wheel taking back what it held when that
+way turns, and its tyres' grip across is nothing under 1 mm/s or going along them (read from the slip angle).
+Measured (the tests, on the seat bench's ground, a slope of 0.229, woken each frame as the game kept it awake): it
+crept 206.2 mm in 3 s after 1 s, then 0.0 mm parked; at six headings on that slope, at most 0.2 mm in 4 s in steps of
+1/60 s or of the game's 0.5 to 2 steps, turning at most 4.8 mrad in 8 s after settling (up to 41 mrad as it settled
+on its wheels); made on a slope of 0.15, 0.0000 m in 10 s (0.0003 before). The frame of a braked cart kept awake:
+180 to 182 µs parked, 185 to 192 unparked (medians of 480, three runs each, the tests running alongside). In the game
+(`bun bench/physicsSync.ts --seat`, two players on that slope, runs 11 to 13): braked, the deck moved 0 mm in the second
+it was weighed under a rider and 0 mm as they stood up, in every run.
 
 Rulings (2026-11-30, the cart moved onto the engine's wheels):
 - The four wheel objects stay (named, drawn, sent, lifted) and ride on the deck's engine wheels with no bodies. Cost: a
@@ -920,6 +934,19 @@ Rulings (2026-12-16, a long frame and the haul):
   lets go of its hauler after 0.25 s, not 0.20; a pull over 12 kN for a moment is not let go for (a yank faster than
   20 m/s still is, before the step).
 
+Rulings (2026-12-16, parked):
+- Held by a joint to the world with friction, not by the engine's brake. Tried first: the tyres' grip at full slip
+  while braked cut the creep from 206.2 to 17.4 mm in 3 s, not out; more passes of the solver for the cart (40, 60 of
+  the world's 20) moved it 0.4 to 70 mm in 4 s by its heading, no better than 20. Cost: parked, a cart is held by 0.7
+  of its weight along the level whatever its wheels stand on (one lifted off the land still holds), and a rider's
+  weight adds nothing to it; the joint's friction is the same along the world's x and z, a square not a circle.
+- Parked only under 0.2 m/s, about where the engine's brake locks a wheel (0.22 m/s). Cost: braked while rolling, the
+  last 0.2 m/s stops twice as hard as on its tyres alone (a few mm sooner).
+- A cart parked asleep (a camp's wagon as it is made) sleeps on: the joint made would wake it. Found as a crate test
+  of the sticky charge ("an armed crate sticks to three at most") failed: its four crates had lain 4 to 30 mm off, and
+  whether three ended within 2 cm turned on the order the engine took its bodies in (one more body 2 km under, parked
+  or not, failed it). They are laid 2 cm into it now, and all four touch. Cost: none known.
+
 Not built: the horse's pace slowed by the load. (The others are told of the rope and the shafts, and of the hand brake:
 "Others see it".)
 
@@ -974,9 +1001,13 @@ seat words. The rider sat, 0.0000 m off in both games (run 8: 0.0125 m in their 
 their copy and the frame that holds them on it); hauled 3 s, the cart went 9.02, 10.93 and 9.71 m, the rider 0.0000 m
 off the seat in both games; stood up, the owner's game let them be. Weighed braked, the deck sat 16.2 mm lower and moved
 15 mm in run 9, where it had slept before they sat. In runs 8 and 10 it never slept: on the bench's ground, a slope of
-0.225, the hand brake holds only asleep, and awake the cart crept 0.045 m/s, as much before they sat as after (run 10),
-408 and 331 mm in the second it was weighed. In run 9 the bench's brake after the haul did not take (cause not found).
-No page errors.
+0.225, the hand brake held only asleep (mended since: parked, "Carts"), and awake the cart crept 0.045 m/s, as much
+before they sat as after (run 10), 408 and 331 mm in the second it was weighed. In run 9 the bench's brake after the
+haul did not take (cause not found). No page errors.
+
+Runs 11 to 13 (the cart parked): every check passed. Braked, the deck sat 12.8, 12.9 and 12.9 mm lower under the rider
+and moved 0 mm while weighed; stood up, it rose 11.5, 12.1 and 12.4 mm and moved 0 mm, braked again; hauled 3 s it went
+8.61, 9.16 and 9.26 m, the rider 0.0000 m off the seat in both games. No page errors.
 
 Measured, the cost (`frame()` and the game's step of its rocks, a cart at rest on level ground, the median of 300
 frames, three runs in turn, the first of all warming up): no rider 47.5, 33.1, 31.9 µs; the hero sat 41.6, 34.9, 32.2;
@@ -993,8 +1024,9 @@ Rulings (2026-12-16, the seat):
 - A capsule passes every part of the cart it stands or sits on, not its deck alone: put once a frame and still for the
   frame's other steps, the rider's was struck by its own board in frames of 2 or 3 steps (shoved at 3 m/s, 0.36 m in
   place of 2.48). Cost: a walker on a deck is not struck by its board or wheels, however fast.
-- The deck may sleep under its rider: woken as one comes or goes, not each step (braked on a slope a cart holds only
-  asleep). Cost: asleep, a rider who leans or turns does not stir it; it bears their weight again as anything wakes it.
+- The deck may sleep under its rider: woken as one comes or goes, not each step (braked on a slope a cart held only
+  asleep, till it was parked: "Carts"). Cost: asleep, a rider who leans or turns does not stir it; it bears their weight
+  again as anything wakes it.
 - A told rider is found by where they sat (the word has no sender): the nearest walker within 0.5 m, within 3 s. Cost:
   two players who sit on one seat within a word's way of each other both sit there; one who joins later is not told
   (the relay keeps no seats) and sees a rider as their own game places them, a moment behind the cart.
@@ -1005,7 +1037,7 @@ Rulings (2026-12-16, the seat):
 
 Not built: a sitting pose and a word to the others that a rider sits (they are drawn standing); a rock's strike on a
 seated rider; the seat kept for a player who joins later; a hint by the action key; a puppet's corrections eased in
-(a rider on another's cart is snapped with it); a braked cart that holds awake on a slope of 0.225 ("Carts").
+(a rider on another's cart is snapped with it).
 
 ## Wagons
 
