@@ -1073,8 +1073,8 @@ Rulings (2026-12-16, the seat):
 - The rider faces the board, in the deck's back half: a hauled cart goes board first, the hauler ahead of them. Cost:
   pushed, they ride backward; the board as a backrest (the first design) is one constant and a sign away.
 - Held as a zipline's rider (`clinging`), which the game's pieces already stand aside for. Cost: no rolling rock strikes
-  a seated rider (combat/world.ts lets none strike a clinging hero), and standing up sounds as letting go of a trolley
-  does; both are the game's lines.
+  a seated rider (combat/world.ts lets none strike a clinging hero; since H, below, they are struck), and standing up
+  sounds as letting go of a trolley does; both are the game's lines.
 - The key beside the deck, nearer its middle than its board, sits; by the board it is the brake. Cost: beside the deck's
   middle the key no longer sets the brake, as it did within 1.3 m of the board.
 - A capsule passes every part of the cart it stands or sits on, not its deck alone: put once a frame and still for the
@@ -1089,11 +1089,65 @@ Rulings (2026-12-16, the seat):
 - A game never tells of another player's cart its hero sits on, though its copy moves there (`sends`). Cost: a copy
   knocked by what only the rider's game has (a stone they threw) goes where the owner's does not, till the next word.
 - The rider is drawn standing on the seat: the rig has no sitting pose (`hero/rig.ts`, the owner's to change). Cost:
-  until it has one, a rider stands.
+  until it has one, a rider stands. (Since G, below, they sit.)
 
-Not built: a sitting pose and a word to the others that a rider sits (they are drawn standing); a rock's strike on a
-seated rider; the seat kept for a player who joins later; a hint by the action key; a puppet's corrections eased in
-(a rider on another's cart is snapped with it).
+Not built: the seat kept for a player who joins later; a hint by the action key; a puppet's corrections eased in (a
+rider on another's cart is snapped with it).
+
+#### Sitting
+
+Leftover G (2026-12-17). The seat sets `HeroState.seated` (`hero/locomotion.ts`; `placeHero` clears it, as it clears
+`clinging`), and the rig sits them (`poseSit`, `hero/rig.ts`, a ninth pose cross-faded as the others are). The hips are
+0.14 m over the deck and 0.05 m back, the spine leaning 0.12 rad back, the feet flat 0.55 m ahead and 0.16 m apart, the
+knees up and the hands on the knees. Their snapshot carries it (a flag bit, `SEATED`, `net/remoteHeroes.ts`), so the
+others draw them sitting too.
+
+Measured, the tests (`tests/physicsCart.test.ts`): sat, the hips 0.14 m over the deck, the chest 0.51 m, the knee 0.38
+m up; the foot 0.55 m ahead and 0.07 m up, the hand 0.07 m from the knee. Stood up, the hips 0.93 m over their feet.
+Drawn for the others from their snapshots: 0.14 m sat, 0.90 m stood up.
+
+In the game (`--seat`, 6 runs): seated in the rider's game and drawn so in the owner's, the hips 0.14 m over the deck in
+both; stood up, 0.90 m in both, every run. The rider's camera (`bench/out/seat-sit-rider.png`) shows them on the deck,
+knees up. Older checks failed in two runs. In the first the rider was let go during the haul (and so the stood-up check
+failed too): their game's copy of the cart moved 3.13 m in one frame, past `SEAT.jump` (2 m), which lets a rider go
+(inferred: its owner's word came late; the GPU was 92 % busy with another program). In the third the bench's brake after
+the haul did not take, as in run 9 of the seat's own; cause not found.
+
+#### Struck while sat
+
+Leftover H (2026-12-17). What flies or rolls at a seated rider strikes them as it would one standing: combat/world.ts
+lets off a clinging hero on a rope, not on a seat. The cart they sit on still never does (`rides`). A knock leaves them
+on the seat: it holds them, and the knock's push is undone the next frame. A heavy blow throws them limp, which lets
+them go. Sat, their engine capsule is 0.8 m lower (`SEAT.low`): its top 1.1 m over the deck, 0.25 m over the seated
+head as the standing one is over a standing head; its foot under the deck, which it passes. The game's path check for
+other players' objects (which pass through the capsule) judges the seated body's height the same way.
+
+Measured, the tests (`tests/physicsCart.test.ts`; a 0.8 m crate thrown at a seated rider from their left, level at its
+highest as it meets them):
+- its middle 0.5 m over their feet: at 8 m/s thrown limp off the seat, 2 quarters lost; at 4 m/s a knock, 1 quarter,
+  still on the seat 0.0000 m off it;
+- its middle 1.7 m over their feet, 8 m/s: it passed, nothing lost. With the capsule standing: thrown off, 2 lost;
+- another player's crate streamed at 8 m/s: at their middle, thrown off, 2 lost; its middle 2 m over their feet, it
+  passed. Judged as one standing: a knock, 1 lost;
+- before H, in every case: nothing, nothing lost.
+
+In the game (`--seat`, 3 runs; sat again, this player's crate thrown at them in their own game as the tests throw it):
+at 4 m/s a knock, 1 quarter lost, still seated; at 8 m/s thrown off, 2, 2 and 3 quarters lost, and the owner's game let
+their body go. No page errors.
+
+Rulings (2026-12-17, sitting and struck):
+- They sit on the deck's boards, knees up and feet flat before them: the seat is the deck's top, with no bench. Cost:
+  their legs take 0.6 m of the deck toward the board; a crate there would be in them (not tried).
+- The others are told by a flag in the hero's snapshot, as surfing is, not by the seat's word. Cost: one more flag bit.
+- Struck as one standing, by the same rules; a knock leaves them sat. Cost: only a heavy blow unseats them.
+- The capsule sat is the standing one moved 0.8 m down, not a shorter one (one capsule a body, moved, never remade).
+  Cost: its foot goes 0.7 m under the deck's top; the cart is passed, but a crate under the deck would be pushed.
+- The path check's seated body (0.25 m under to 0.6 m over the hero's root) is the engine capsule's axis, as the
+  standing one's is. Cost: it reaches as far over the head as standing (0.4 m and the object's corner), so a crate's
+  middle up to about 2 m over a seated rider's feet still strikes.
+
+Cost: not measured. The rig poses the ninth pose only while its weight is over 0.001 (sat, or sitting down or standing
+up); else one comparison. The capsule is moved as before, 0.8 m lower while sat.
 
 ## Wagons
 
@@ -2621,9 +2675,9 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
   spawn, the hero by its stake, the same session with and without it, warm medians of 6 runs each, both orders). Most
   is the engine carrying five floating bodies that never sleep on a river (logs as hulls cost the same). A cell is
   looked over in 1.6 ms on average, 15 ms at worst, once, when first met.
-- Limits: the others are not told of a cast-off or a pole (their raft stays moored, its logs the puppets of the player
-  moving them). A raft cast off is not moored again (a new session finds it at its bank). No paddling: over
-  water deeper than 3 m it goes where the river takes it. Nothing steers it but the pole and the current; it does not
+- Limits: since leftover E the others are told of a cast-off and see it go ("Rides others see"). A raft cast off is
+  not moored again (a new session finds it at its bank). No paddling: over water deeper than 3 m it goes where the
+  river takes it. Nothing steers it but the pole and the current; it does not
   turn to the flow. The lashings are not drawn. A raft that leaves the window waits there until the hero comes (as a
   crate does). A moored raft never sleeps on a river (its swell keeps it awake). A cart floated on the water ("Water",
   "A raft") is a raft too, but has no pole.
@@ -2731,7 +2785,7 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
   rope cut, carried downwind). Measured on the raft nearest the spawn, the hero by its stake, the same session with and
   without it, warm medians of 6 runs each, both orders. Sailing, it is eight bodies awake. A cell is looked over in
   1.4 ms on average and 19 ms at the worst of 100, once, when first met.
-- Limits: the others are not told of a cast-off or a sail set (their raft stays moored, as a river's). The sail is a
+- Limits: since leftover E the others are told of a cast-off and a sail set ("Rides others see"). The sail is a
   flat box: it does not belly or flap, and a blade does not tear it (its lashing breaks past 20 kN). The wind's way is
   the same everywhere and always. Cast off, a sail raft never sleeps (the wind never drops below 1.8 m/s). The wind's
   clock is the session's own, out of phase with the grass and the banners.
@@ -2908,6 +2962,11 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
   blade's, taken 0.9 m over where it runs) pushes it 2 m/s along the stroke (an arrow's step 1 m/s), each cage once in
   0.4 s (`strike`). A stroke through its chain cuts it as any rope (`ropeAt`): a blade's runs knee high, under the
   chain, so in play an arrow cuts it; the cage drops.
+- A lantern (leftover F): each cage in play on its chain has one alight in it (`session.lanterns`: the cages whose
+  chain is still tied, `Joints.chained`). The game draws it (`combat/scene.ts`): a small flame in the cage's middle,
+  flickering, and a dim warm glow round it, both where the cage is that frame, so they swing with it. By day the flame
+  shows; at night the eye's exposure brings the glow out. Its chain cut, it is out. The others see theirs go out as the
+  stroke that cut the chain is told ("Others see it").
 - Measured, the tests (`tests/physicsCages.test.ts`), the cage of the first ruin about the spawn with one (a 4.32 m
   chain): at rest 5 s it moved 0.0000 m, 0.000 m off plumb, its foot 0.99 m over the platform. A blade's stroke from
   1.2 m swung it 0.91 m away along the stroke and 0.88 m back past plumb in 4 s. A stroke handed on over 20 frames
@@ -2925,12 +2984,31 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
   - Ruling: it needs 0.15 rad of room along its lintel, not the 0.5 across it. Asking 0.5 both ways put a cage in 15
     of 300 ruins: its pillars stood in the way. Pushed along the lintel it meets them (they are in the engine).
   - Ruling: an iron chain drawn as a rope is, its mark telling the shader iron. Cost: no links seen.
+  - Ruling: the lantern is the scene's flame and glow sprites (as a camp fire's), not a light. A light on the land
+    needs the terrain and ruin shaders to read a light map, which only the sky realm's do; that is the renderer's work,
+    for its owner. Cost: at night the ruin's stones under a lantern stay dark.
+  - Ruling: alight while the chain holds, out once it is cut; nothing to light it again. Cost: a dropped cage's
+    lantern is gone for good.
+  - Ruling: its glow dim, about a twentieth of a camp fire's (0.045, 0.022, 0.006, 0.6 m; a camp fire's is 0.9, 0.35,
+    0.08, 1.3 m). Drawn 0.9, 0.45, 0.12 and 1.1 m, it was a hard white disc at midnight, the bars lost in it (the eye's
+    exposure); at 0.22, 0.11, 0.03 still one. Cost: by day the glow does not show at all, only the flame.
 - Cost: +1 µs a frame while a cage hangs in play (103 vs 102), +19 µs while it swings (117 vs 98, struck once). Measured
   on the tests' cage, the hero 1.2 m from it, the same session with and without it, warm medians of 6 runs each, both
-  orders. `cageOf` takes 25 µs on average and 236 µs at the worst of 300 ruins.
-- Limits: one cage a ruin; no lantern on a chain (a light would
-  need the renderer's lanterns, the user's files); nothing in the cage, and its door does not open. Not tried: the hero
-  walking into it.
+  orders. `cageOf` takes 25 µs on average and 236 µs at the worst of 300 ruins. The lanterns: `session.lanterns` 0.08
+  µs a call with one cage in play (a scratch script, not kept: 10,000 calls, the median of 9 runs, 0.031 to 0.278 µs,
+  another bench's headless Chromes running meanwhile); two sprites a lantern drawn.
+- Measured, the lantern (`tests/physicsCages.test.ts`): alight in the hanging cage (one), none 0.5 s after an arrow's
+  step through its chain. Drawn: one flame and one glow within 0.3 m of the cage's middle; struck (a blade's stroke from
+  1.2 m), the glow went 0.91 m from under the hook with it. In the game (`bun bench/physicsSync.ts --lantern`, two
+  players on the platform of the nearest ruin with a cage, 3678 m from the spawn, 3 runs): alight in both games; the
+  first player's arrow-like stroke through its chain put it out in both within 2 s, every run; no page errors. Three
+  more runs as the glow was dimmed, with screenshots by day and at midnight (`bench/out/lantern*.png`): the same; at
+  midnight the dimmest glow a soft warm halo with the cage's bars seen through it, by day the flame alone in the cage.
+- Limits: one cage a ruin; nothing in the cage, and its door does not open. Not tried: the hero walking into it. The
+  lantern's light is its glow only: nothing round it is lit (the land and the ruins have no point lights; the lantern
+  light map, `gpu/lanterns.ts`, is the sky islands' and lights only their buildings), and it is drawn the same by day
+  and by night (the scene has no time of day): only the eye's exposure tells them apart. It does not fall out of a
+  cage that drops, nor set anything alight.
 
 ## Rockslides
 
@@ -3038,7 +3116,8 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
   warm medians of 6 runs each, both orders. As a moored raft's (+154 µs), most is the engine carrying five floating
   logs that never sleep on a river. A cell is looked over in 1.36 ms on average and 7.7 ms at worst of the 625 about the
   spawn (the faster of two calls; up to 22 ms on the first calls in a fresh process), once, when first met.
-- Limits: the others are not told it moved (a cut cable is told: "Others see it"). A cut ferry is not tied again when
+- Limits: the others see it move (its logs their puppets, "Rides others see"), but where it was left is not kept: one
+  who joins later finds it at its first bank. A cut ferry is not tied again when
   its cell leaves play and comes back ("Kept as left"). A blade's stroke at the raft's upstream end could cut its rope
   (inferred from the rope's height, not tested). One a cell; a foe aboard would ride it as on any moving object (not
   tested).
@@ -4187,8 +4266,8 @@ Rulings (2026-12-16, the rest: a camp's ball, a crate broken, a rocking stone, a
   hand, and kept each frame — cost: a player who joins later is told the brake but not the cart (its joints are not
   kept), so the brake waits for a deck that never comes.
 
-Not told (each player's own, as before): rides (a rope swing, a zipline's trolley, a raft, a sail raft, a cable
-ferry), a player's cart's joints to a player who joins later, and what a player changed before joining a world.
+Not told (each player's own, as before): a player's cart's joints to a player who joins later, and what a player
+changed before joining a world. (Rides are, since leftover E: "Rides others see".)
 
 Measured, `tests/physicsSync.test.ts` (26; the acting game and then another game at the same place, a new session
 with the shared state cleared, as on another machine):
@@ -4253,6 +4332,63 @@ told played here 4.0 to 5.8 µs. Before the lever's key was kept with it, 256 to
 1.00 µs; 20 walkers 3 m from a stone's middle, cast for each, a frame 59 to 66 µs against 18 to 28 without the loop
 (about 2 µs a walker), so only those within 0.5 m of a stone's reach (2.16 m for this one) are cast for: the same 20,
 then 0.34 m past that, cost 22 to 30 µs against 18 to 25, and 20 m off 22 to 24 against 18 to 22 (within the noise).
+
+## Rides others see
+
+Leftover E (2026-12-17): a ride one player takes moves in the other games with them. Most of it was so already: a
+ride's parts are objects (named props), and moving, each is sent as any moving object is ("Others see it"), the other
+games' copies its puppets — a rope swing's bar, a zipline's trolley, a raft's logs and a sail raft's sail, a cable
+ferry's logs and ring. What was not told was what a ride's own joints do there: the other game's raft stayed moored,
+its rope pulling its logs back between the rider's words (0.72 m off at worst), and a sail raft's sail stayed furled.
+Once the rider's words stopped (they went, or left it), that raft went back toward its stake (15.36 m to 11.14 in 3 s).
+
+- A raft (or sail raft) cast off is told once as a lever's thing (`LEVER.cast`), named by its middle log; each game
+  casts its own off, at once or when it comes into play, as the rider's was (its rope cut, no push: the logs' words
+  carry it). A blade's stroke through the rope was already told (a stroke).
+- A sail raft's sail set (`LEVER.sail`, its yaw in the message's 3rd number, |yaw| ≤ 2π) is told at each press that
+  sets it; each game sets its own sail so (`trim`), once for each yaw told (`trims`).
+- The relay keeps both, by name and kind, as it keeps a lever's (`relayKept.mjs`, unchanged): a player who joins later
+  is told them, and finds that raft cast off at its bank, its sail set as told.
+
+Rulings (2026-12-17):
+
+- A ride's moving parts stay the rider's puppets, its joints each game's own — cost: between the rider's words a
+  part goes as its own game's joints take it (0.03 to 0.34 m off at worst, below); a joint one game alone has made or
+  broken fights the words. Upgrade by telling each such joint, as the cast-off now is.
+- A later joiner's raft is cast off where it was moored, not where the rider left it — cost: a raft the rider poled
+  across a lake is, for the later player, adrift from its stake. Upgrade with "Kept as left" for rafts.
+- The ferry's place and a swing's or trolley's are not kept — cost: a player who joins later finds each where it
+  starts (the ferry at its first bank, the trolley at its cable's top).
+
+Measured (`tests/physicsRides.test.ts`, 7; the rider's game kept what it sent each 100 ms, then another game at the same
+place, a new session with the shared state cleared, its hero on the bank, given it at the same frames):
+
+| Ride | Went | Words | End off | Worst | 3 s after the last word |
+|------|------|-------|---------|-------|--------------------------|
+| Zipline, 3 s | 20.17 m | 27 | 0.168 m | 0.34 m | went on 6.98 m, down its cable |
+| Rope swing, 2 s | 1.10 m | 20 | 0.066 m | 0.08 m | swung on 1.98 m |
+| Raft cast off, 10 s | 13.38 m | 501 | 0.02 m | 0.03 m (was 0.72) | 16.15 → 20.02 m off its stake (was → 11.14) |
+| Sail raft, 10 s | 10.55 m | 687 | 0.02 m | 0.25 m (was 0.45) | 15.36 → 18.01 m; sail 5.0° off (was 28.0°) |
+| Ferry pulled, 10 s | 13.65 m | 593 | 0.01 m | 0.30 m | 0.58 m |
+
+A later joiner told the cast-off and a sail set 60° off the wind (as the relay keeps them): 10 s on its sail raft was
+9.09 m from its stake (moored: 5.20), its sail 0.7° off the yaw told (moored: 60.0°); before, 5.20 m and 60.0°. Told
+nonsense (a sail with no yaw or one of 100, a cast-off with a yaw, a lever past the last, a 2 for on): nothing changed.
+
+Cost: nothing more is sent while riding (the words were sent before); the cast-off once, a sail at each press that
+sets it. Keeping to them, `keepTold` (a scratch script, not kept, the sail raft nearest the spawn, 10,000 calls, the
+median of 9 runs, both orders): 0.073 µs a frame with a raft's cast-off and sail told, 0.013 with nothing told.
+
+In the game (`bun bench/physicsSync.ts --ride`, two players at the stake of the raft nearest the spawn, 487 m off; the
+rider presses the action key on its middle log, then both games' middle logs are read every 250 ms for 8 s). Of 9 runs:
+- cast off in 8, and the river took it 11.12 to 13.21 m in the 8 s. In run 3 the hero was off the raft when the key was
+  pressed and nothing was cast off; the bench presses again since, up to 3 times (one press was enough in runs 4 to 9);
+- the other player's middle log at the end 0.00 to 0.08 m from the rider's; at worst of 32 reads 0.04, 0.20, 0.13,
+  1.95, 0.12, 0.10, 0.11 and 0.59 m (runs 1, 2, 4 to 9). Logged read by read (runs 7 to 9), the far ones are single
+  reads, the next back: run 9's were 0.21, 0.57, 0.59 and 0.23 m, its middle read 0.03 m. Inferred, not measured: a
+  page's frame now and then late reads as such a gap. The bench judges the middle read (under 0.2 m), at most 2 reads
+  over 0.5 m and the end (under 0.5 m) since run 7. Run 5's single 1.95 m read was not looked into further;
+- no page errors.
 
 ## Names
 

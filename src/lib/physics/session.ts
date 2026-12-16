@@ -86,9 +86,9 @@ const HAUL = { reach: 1.3, ride: 3, least: 0.6, most: 6000, hitch: 40000, slip: 
  * deck's middle and nearer it than the board, their feet at most `up` m under its top or `over` m over it; not again
  * for `again` s after they stood up. The deck tipped till its up is under `tip`, or put `jump` m off in a frame, lets
  * its rider go. Another player told sat on one is the body here that comes within `bind` m of where they sat (as drawn
- * here) within `wait` s of the word.
+ * here) within `wait` s of the word. A body sat has its capsule `low` m lower (stand).
  */
-const SEAT = { z: 0.3, reach: 1.4, up: 1.2, over: 0.5, again: 0.5, tip: 0.5, jump: 2, bind: 0.5, wait: 3 } as const;
+const SEAT = { z: 0.3, reach: 1.4, up: 1.2, over: 0.5, again: 0.5, tip: 0.5, jump: 2, bind: 0.5, wait: 3, low: 0.8 } as const;
 /** seatAt()'s out: a seat's feet (x, y, z), the way its rider faces (its board), its velocity (x, y, z). */
 const SEAT_AT = [0, 0, 0, 0, 0, 0, 0];
 /**
@@ -177,8 +177,12 @@ const CUT = { rad: 0.4 };
  * strokes a time (each played again costs 0.5 to 1.3 µs, measured: bench/physicsSyncCost.ts).
  */
 const SAY = { stroke: 10, felled: 11, set: 12, struck: 13, impact: 14, haul: 15, wagon: 16, ask: 17, ball: 18, broke: 19, seat: 20, last: 20, reach: 20, most: 256, rope: 0.5, ropes: 8, snap: 1, owed: 256, retry: 0.5, near: 100, tries: 16, gap: 1000 } as const;
-/** The things SAY.set names (each by its key's two numbers, or its part's (ix, iz)), and what its 1 is: down, open, in, up, wound back, let go, on. */
-const LEVER = { bridge: 1, sluice: 2, clutch: 3, hoist: 4, trebuchet: 5, slide: 6, brake: 7 } as const;
+/**
+ * The things SAY.set names (each by its key's two numbers, or its part's (ix, iz)), and what its 1 is: down, open, in,
+ * up, wound back, let go, on; a raft cast off, a sail raft's sail set (to its 3rd number, the yaw it faces): each raft's
+ * by its middle log's name.
+ */
+const LEVER = { bridge: 1, sluice: 2, clutch: 3, hoist: 4, trebuchet: 5, slide: 6, brake: 7, cast: 8, sail: 9 } as const;
 /** A key "a,b" (a lever's thing's) as its two numbers. */
 function pair(key: string): [number, number] {
   const i = key.indexOf(',');
@@ -238,7 +242,7 @@ function conjuredBody(ix: number, iz = 0): RockBody {
   return p ? looseBody(PROP_TIER, ix, iz, p.kind, p.size, rnd, p.ax, p.ay, p.az) : looseBody(PROP_TIER, ix, 0, ROCK_PROP_KIND, CONJURE.size, rnd);
 }
 /** The hero: the object the game passes to collideRocks (its record is kept by object). Hung from a zipline, the session places it (clinging; its own steps stand aside). */
-export type HeroBody = { x: number; y: number; z: number; yaw: number; vx?: number; vy?: number; vz?: number; clinging?: boolean; move?: string; riding?: boolean };
+export type HeroBody = { x: number; y: number; z: number; yaw: number; vx?: number; vy?: number; vz?: number; clinging?: boolean; move?: string; riding?: boolean; seated?: boolean };
 /** A walker's push: the crate or barrel (b), the way (px, pz), when it last walked into it (at), when last passed (seen). */
 type Push = { b: RockBody | null; px: number; pz: number; at: number; seen: number };
 const near64 = (v: number) => Math.round(v / 64) * 64;
@@ -400,7 +404,9 @@ export class PhysicsSession {
   private wagonOut: number[][] = [];
   private ballOut: number[][] = [];
   /** What each lever's thing is to be (`what:a,b`: LEVER, its name), as set here or told by the others: kept to each frame (keepTold). */
-  private told = new Map<string, { what: number; a: number; b: number; v: number; key: string }>();
+  private told = new Map<string, { what: number; a: number; b: number; v: number; key: string; y: number }>();
+  /** The yaw each sail raft's sail was last set to here (trim). */
+  private trims = new Map<Raft, number>();
   /** The wheels whose lift's clutch is in: their motors turn them, not the river. */
   private geared = new Set<RockBody>();
   /** Joints made and broken, for the other players: sent once. */
@@ -527,9 +533,13 @@ export class PhysicsSession {
     this.footing = null;
   }
 
-  /** The hero `body`'s capsule this frame, made the first time; `ride` the rock it stands on. */
-  private stand(body: HeroBody, ride: RockBody | null): void {
-    const y = body.y + BODY.mid;
+  /**
+   * The hero `body`'s capsule this frame, made the first time; `ride` the rock it stands on. `sat` on a cart's seat, it is
+   * SEAT.low lower (its top 1.1 m over the deck, 0.25 m over the head sat as standing: what flies over it passes; its foot under the
+   * deck, which it passes).
+   */
+  private stand(body: HeroBody, ride: RockBody | null, sat = false): void {
+    const y = body.y + BODY.mid - (sat ? SEAT.low : 0);
     let a = this.actors.get(body);
     if (!a) this.actors.set(body, a = { h: this.world.addActor(BODY.half, BODY.r, body.x, y, body.z), x: body.x, y, z: body.z, ride, seen: 0 });
     else if (Math.hypot(body.x - a.x, y - a.y, body.z - a.z) > BODY.jump) this.world.teleport(a.h, body.x, y, body.z, 0, 0, 0, 1);
@@ -729,7 +739,7 @@ export class PhysicsSession {
     this.judge(this.heroPush, hero, wall, m);
     // (a foe's record, like the hero's, is used once; a foe not passed this frame pushes nothing more)
     // (the hero thrown limp is a body of parts: no capsule then)
-    if (hero && !this.limping) this.stand(hero, sitting ? this.seat!.deck : floor && hero.y - m!.top <= PUSH.onTop ? floor : null);
+    if (hero && !this.limping) this.stand(hero, sitting ? this.seat!.deck : floor && hero.y - m!.top <= PUSH.onTop ? floor : null, sitting);
     this.riders.length = 0;
     if (foes) for (const f of foes) {
       // (another player's body, placed by its own game, is walked here only as it is made (createHeroState): its record's
@@ -739,7 +749,7 @@ export class PhysicsSession {
       // (another player told sat on a cart's seat: their body there before the steps, riding it and pushing nothing;
       // else their capsule, where their own game shows them a moment behind, is in its way)
       const sat = this.holdSitter(f);
-      if (sat) { this.stand(f, sat); continue; }
+      if (sat) { this.stand(f, sat, true); continue; }
       let p = this.foePush.get(f);
       if (!p) this.foePush.set(f, p = { b: null, px: 0, pz: 0, at: -Infinity, seen: 0 });
       p.seen = this.clock;
@@ -1155,6 +1165,19 @@ export class PhysicsSession {
   /** The crates alight now (for their flames). */
   get alight(): IterableIterator<RockBody> { return this.burning.keys(); }
 
+  /**
+   * The ruin cages in play hanging on their chains (CAGE): each has a lantern alight in it, which the game draws
+   * (combat/scene.ts), out once its chain is cut. The others see theirs go out as the stroke that cut it is told.
+   */
+  get lanterns(): readonly RockBody[] {
+    const out = this.stuck.chained(this.lit);
+    let n = 0;
+    for (const b of out) if (b.tier === PROP_TIER && b.ix >= CAGE.from && b.ix < CAGE.to) out[n++] = b;
+    out.length = n;
+    return out;
+  }
+  private lit: RockBody[] = [];
+
   /** Each crate alight, by dt: burning on (afloat: out), setting alight those against it, broken when burnt through. */
   private burn(dt: number): void {
     if (!this.burning.size) return;
@@ -1550,7 +1573,7 @@ export class PhysicsSession {
       return true;
     }
     // (a rope swing's bar within reach overhead, its rope whole: the hero hangs from it, the run carried into the swing as the two meet)
-    // shortcut: the others are not told (each player's own swing); send it if swingers should see each other's
+    // (the others see it: the bar, swinging, is sent as any moving object is, their game's its puppet; "Rides others see")
     for (const [b, r] of this.props.swings) {
       const h = this.rocks.handle(b), up = b.y - hero.y;
       if (this.ride || h === undefined || !this.stuck.has(r) || Math.hypot(b.x - hero.x, b.z - hero.z) > SWING.reach[0] || up < SWING.reach[1] || up > SWING.reach[2]) continue;
@@ -1564,7 +1587,7 @@ export class PhysicsSession {
     // (a ferry, the hero aboard: pulled along its cable)
     for (const g of this.props.ferries.values()) if (this.ferryPull(g, hero)) return true;
     // (a raft, the hero aboard: cast off from its stake, or poled where the bed is within reach)
-    // shortcut: the others are not told (their raft stays moored, its logs puppets of this player's); send it if rafts should be shared
+    // (its casting off and its sail told to the others: their logs are this player's puppets as it goes, LEVER.cast/sail)
     for (const g of this.props.rafts.values()) if (this.pole(g, hero)) return true;
     // (a trebuchet, from beside its foot: let go, or wound back)
     const tp = this.trebs.pull(hero);
@@ -1589,10 +1612,10 @@ export class PhysicsSession {
     let fx = 0, fz = 0, dv: number = R.push;
     const r = g.mooring;
     g.mooring = null;
-    if (r && this.stuck.cut((q) => q === r).length) { fx = -g.sx; fz = -g.sz; }
+    if (r && this.stuck.cut((q) => q === r).length) { fx = -g.sx; fz = -g.sz; this.tell(LEVER.cast, m.ix, m.iz, 1); }
     else {
       const [land, water] = surfaceAt(hero.x, hero.z, this.seed, SURF2);
-      if (water - land > R.pole) return !!g.sail && this.trim(g, hero.yaw);
+      if (water - land > R.pole) return !!g.sail && this.setSail(g, hero.yaw);
       // (up to `top` through the water: the current's own speed not counted)
       const [cx, cz, speed] = lastFlow();
       fx = Math.sin(hero.yaw); fz = Math.cos(hero.yaw);
@@ -1606,7 +1629,15 @@ export class PhysicsSession {
       this.world.setVelocity(h, B[7] + fx * dv, B[8], B[9] + fz * dv, B[10], B[11], B[12]);
     }
     // (a sail raft's sail set square to the hero's facing)
-    if (g.sail) this.trim(g, hero.yaw);
+    if (g.sail) this.setSail(g, hero.yaw);
+    return true;
+  }
+
+  /** Sail raft g's sail set to face `yaw` (trim), and the others told: by its middle log's name. */
+  private setSail(g: Raft, yaw: number): boolean {
+    if (!this.trim(g, yaw)) return false;
+    this.trims.set(g, yaw);
+    this.tell(LEVER.sail, g.logs[2].ix, g.logs[2].iz, 1, yaw);
     return true;
   }
 
@@ -1615,7 +1646,9 @@ export class PhysicsSession {
    * the cable the way the hero faces (the nearer of its two ways), FERRY.push m/s more, up to FERRY.top m/s; not within
    * FERRY.end m of its cable's end that way, nor where the water just ahead of it is shallower than a log is thick (the
    * press taken, nothing pulled: pushed on, it would be driven up the bank). True if aboard.
-   * shortcut: the others are not told (their ferry stays where it was, its logs puppets of this player's); send it if ferries should be shared
+   * The others see it: its logs and ring, going, are sent as any moving object is, their game's its puppets on their own
+   * cable ("Rides others see").
+   * shortcut: where it was left is not kept: a player who joins later finds it at its first bank; keep it if they should not
    */
   private ferryPull(g: Ferry, hero: HeroBody): boolean {
     const F = FERRY, m = g.logs[2], hm = m && this.rocks.handle(m), r = g.ring;
@@ -1739,6 +1772,8 @@ export class PhysicsSession {
    * were. Let go by the game (put elsewhere: placeHero lets go of what they held; mounted; thrown limp), the seat lets go
    * of them as they are.
    */
+  // shortcut: a rider on another player's cart is let go when their copy of it snaps past SEAT.jump on a late word (seen
+  // once in 9 game runs, 3.13 m, the GPU busy); spare puppet decks the jump rule if it shows in play
   private holdHero(): void {
     const s = this.seat!, h = s.hero;
     if (!h.clinging || h.riding || this.limping) { h.clinging = false; this.unseat(null); return; }
@@ -1764,6 +1799,7 @@ export class PhysicsSession {
     hero.x = SEAT_AT[0]; hero.y = SEAT_AT[1] + PLAYER.groundBias; hero.z = SEAT_AT[2]; hero.yaw = SEAT_AT[3];
     hero.vx = 0; hero.vy = 0; hero.vz = 0;
     hero.clinging = true;
+    hero.seated = true;
     hero.move = 'ground';
     s.x = SEAT_AT[0]; s.y = SEAT_AT[1]; s.z = SEAT_AT[2];
   }
@@ -1776,6 +1812,7 @@ export class PhysicsSession {
     const s = this.seat!, h = s.hero;
     this.seat = null;
     this.seatLeftAt = this.clock;
+    h.seated = false;
     if (carried !== null) {
       h.clinging = false;
       h.move = 'air';
@@ -1789,7 +1826,7 @@ export class PhysicsSession {
    * this game's seat of it, once their body is found where they sat (as drawn here: their own game puts them on its own
    * copy of the cart, which goes a moment behind this one's, and here they are drawn after); gone from the walkers (they
    * left, or lie limp), they are forgotten. Both again as the deck is stepped (stepRock), where it is then drawn.
-   * shortcut: the hero stands on the seat (the rig has no sitting pose); give the rig one, and the others a word that they sit, to sit them
+   * (The hero sits: HeroState.seated, which the rig poses (hero/rig.ts) and the hero's snapshot carries (net/remoteHeroes.ts).)
    * shortcut: two players who sit on one seat within a word's way of each other both sit there; give the word the rider's name and let the lower keep it if it is seen
    * shortcut: the relay does not keep seats, so a player who joins later sees a rider as their own game places them, a moment behind the cart; keep the word if it shows
    */
@@ -1963,19 +2000,19 @@ export class PhysicsSession {
    * Thing `what` (LEVER) named (a, b) set to v (0 or 1) in this game: kept to (keepTold), and the others told
    * (SAY.set), unless it was set by another player's stroke played here.
    */
-  private tell(what: number, a: number, b: number, v: number): void {
-    this.hold(what, a, b, v);
-    if (!this.replaying) this.notes.push([ROCK_MSG.state, 0, a, b, SAY.set, what, v, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  private tell(what: number, a: number, b: number, v: number, y = 0): void {
+    this.hold(what, a, b, v, y);
+    if (!this.replaying) this.notes.push([ROCK_MSG.state, 0, a, b, SAY.set, what, v, y, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
   }
   /** Trebuchet `key` let go (or wound back) here: told as a lever's thing, by its camp's name. */
   private tellTreb(key: string, loose: boolean): void {
     this.tell(LEVER.trebuchet, ...pair(key.slice(1)), loose ? 0 : 1);
   }
   /** What thing `what` named (a, b) is to be: v, kept to from now on (the latest last; past SAY.most, the oldest go). */
-  private hold(what: number, a: number, b: number, v: number): void {
+  private hold(what: number, a: number, b: number, v: number, y = 0): void {
     const k = `${what}:${a},${b}`;
     this.told.delete(k);
-    this.told.set(k, { what, a, b, v, key: a + ',' + b });
+    this.told.set(k, { what, a, b, v, key: a + ',' + b, y });
     if (this.told.size > SAY.most) this.told.delete(this.told.keys().next().value!);
   }
 
@@ -1995,6 +2032,15 @@ export class PhysicsSession {
       else if (t.what === LEVER.slide && on) { const w = this.props.met(t.a, t.b) ?? undefined; if (this.isWedge(w)) this.letSlide(w, false); }
       // (a player's cart's deck, once its parts are heard: this game's own cart's too, so all that sets it tells)
       else if (t.what === LEVER.brake) { const d = this.named(t.a, t.b, false); if (d && this.stuck.braked(d) !== on) this.stuck.brake(d, on); }
+      // (a raft, once in play here: its rope cast off, as the rider's was; its sail set as theirs)
+      else if (t.what === LEVER.cast || t.what === LEVER.sail) {
+        for (const g of this.props.rafts.values()) {
+          if (g.logs[2]?.ix !== t.a || g.logs[2]?.iz !== t.b) continue;
+          const r = g.mooring;
+          if (t.what === LEVER.cast && r) { g.mooring = null; this.stuck.cut((q) => q === r); }
+          if (t.what === LEVER.sail && g.sail && this.trims.get(g) !== t.y && this.trim(g, t.y)) this.trims.set(g, t.y);
+        }
+      }
     }
   }
 
@@ -2400,13 +2446,14 @@ export class PhysicsSession {
       return;
     }
     if (st === SAY.set) {
-      // a lever's thing set: (ix, iz) its name, d[5] which (LEVER), d[6] 0 or 1; the rest is 0
-      const what = d[5], v = d[6];
-      if (tier || !Number.isInteger(what) || what < LEVER.bridge || what > LEVER.brake || (v !== 0 && v !== 1)) return;
+      // a lever's thing set: (ix, iz) its name, d[5] which (LEVER), d[6] 0 or 1, d[7] a sail's yaw; the rest is 0
+      const what = d[5], v = d[6], y = d[7];
+      if (tier || !Number.isInteger(what) || what < LEVER.bridge || what > LEVER.sail || (v !== 0 && v !== 1)) return;
       // (a hand brake is a cart's deck's: a player's name, its part 1)
       if (what === LEVER.brake && (ix < CONJURE.from || iz !== 1)) return;
-      for (let i = 7; i < 18; i++) if (d[i] !== 0) return;
-      this.hold(what, ix, iz, v);
+      if (what === LEVER.sail ? !(Math.abs(y) <= 2 * Math.PI) : y !== 0) return;
+      for (let i = 8; i < 18; i++) if (d[i] !== 0) return;
+      this.hold(what, ix, iz, v, y);
       return;
     }
     if (st === SAY.impact) {

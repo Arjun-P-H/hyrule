@@ -40,7 +40,11 @@
  *   bun bench/physicsSync.ts --base=http://localhost:3100 --seat    a cart's seat (docs/PHYSICS.md, "The seat"): the first player makes a cart, the
  *                                                                   second sits on it with the action key; held on the seat in both games, its owner's
  *                                                                   deck lower for their weight; the first hauls it 3 s, the rider on it; the jump key
- *                                                                   stands them up, and both games let them be.
+ *                                                                   stands them up, and both games let them be. They sit (the rig's pose, both games);
+ *                                                                   sat again, a crate thrown at them knocks them (4 m/s) or throws them off (8 m/s).
+ *   bun bench/physicsSync.ts --base=http://localhost:3100 --big     the spawn camp's barrel set alight and its big crate struck break, in both games.
+ *   bun bench/physicsSync.ts --base=http://localhost:3100 --ride    the nearest raft cast off by its rider: the other player's goes with it.
+ *   bun bench/physicsSync.ts --base=http://localhost:3100 --lantern a ruin cage's lantern alight in both games, out in both once its chain is cut.
  */
 import { launchChrome, connectToPage, type CDPSession, type ChromeHandle } from './lib/chrome';
 import { CHARACTERS } from '../src/lib/hero/characters';
@@ -56,7 +60,7 @@ import { rockBodiesNear, type RockBody } from '../src/lib/rocks/field';
 import { ROCK_KINDS } from '../src/lib/rocks/models';
 import { GROUND, MATTER, WOOD, groundKind } from '../src/lib/physics/ground';
 import { BANNER, bannerSites, type BannerSite } from '../src/lib/physics/banners';
-import { DRAW, LOGAN, PLATE, cellName, loganAt, standardOf } from '../src/lib/physics/props';
+import { CAGE, DRAW, LOGAN, PLATE, RAFT, cageOf, cellName, loganAt, raftAt, standardOf } from '../src/lib/physics/props';
 import { ballSite } from '../src/lib/physics/balls';
 import { WIND } from '../src/lib/physics/forces';
 import { WAGON, wagonOf } from '../src/lib/physics/wagons';
@@ -82,6 +86,19 @@ const RUIN = process.argv.includes('--ruin');
 const WORLD = process.argv.includes('--world');
 const REST = process.argv.includes('--rest');
 const SEAT = process.argv.includes('--seat');
+/**
+ * --ride: both players by the stake of the raft nearest the spawn; the first stands on its middle log and casts it off
+ * (the action key: the session's pull); for 8 s the river carries it, and the other player's raft goes with it: its
+ * middle log, read in both every 250 ms, a middle read under 0.2 m from the rider's, at most 2 over 0.5 m, under 0.5
+ * at the end; no page errors.
+ */
+const RIDE = process.argv.includes('--ride');
+/**
+ * --lantern: both players on the platform of the ruin nearest the spawn that has a hanging cage, facing it: its lantern
+ * alight in both games (the session's lanterns) and drawn (a screenshot, bench/out/lantern.png); the first player's
+ * arrow-like stroke through its chain puts it out in both, with no page errors.
+ */
+const LANTERN = process.argv.includes('--lantern');
 /**
  * --sound: the spawn camp's objects let fall by the hero (a crate, a barrel): the game's impact events name what met
  * (physics/ground.ts MATTER), and its sounds are made (Web Audio nodes, the context running), with no page errors; and
@@ -463,6 +480,87 @@ try {
     } finally {
       await c.chrome.close();
     }
+  } else if (LANTERN) {
+    stones = [];
+    const sp = spawnCamp(seed);
+    if (!sp) throw new Error('no spawn camp');
+    const site = ruinSitesNear(sp.x, sp.z, 4000, seed, 60).find((r) => cageOf(r));
+    if (!site) throw new Error('no ruin with a cage near the spawn');
+    const c = cageOf(site)!, SES = 'window.__hyrule.combat.rockPhysics';
+    const errs: string[] = [];
+    for (const p of [a, b]) p.cdp.on('Runtime.exceptionThrown', (e) => { errs.push((e as { exceptionDetails: { text: string } }).exceptionDetails.text); });
+    // (2.5 m from it across the lintel, on the platform, facing it)
+    const nx = Math.sin(c.yaw), nz = Math.cos(c.yaw), yaw = Math.atan2(nx, nz);
+    for (const p of [a, b]) await evalIn(p.cdp, `(() => { const cm = window.__hyrule.cam, h = cm.hero; h.x = ${c.x - nx * 2.5}; h.y = ${c.top + PLAYER.groundBias}; h.z = ${c.z - nz * 2.5}; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = ${yaw}; cm.yaw = ${yaw}; })()`);
+    const lit = (cdp: CDPSession) => evalIn<number>(cdp, `(${SES}.lanterns ?? []).filter((b) => b.ix >= ${CAGE.from} && b.ix < ${CAGE.to} && Math.hypot(b.x - ${c.x}, b.z - ${c.z}) < 3).length`);
+    for (const p of [a, b]) await waitFor(p.cdp, `(${SES}.lanterns ?? []).some((b) => Math.hypot(b.x - ${c.x}, b.z - ${c.z}) < 3)`, 'the cage in play', 30_000);
+    await Bun.sleep(2000);
+    const before = [await lit(a.cdp), await lit(b.cdp)];
+    mkdirSync('bench/out', { recursive: true });
+    const shot = await a.cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
+    await Bun.write('bench/out/lantern.png', Buffer.from(shot.data, 'base64'));
+    // (and at midnight, if the game's clock takes it)
+    const day = await evalIn<number>(a.cdp, 'window.__hyrule.clock.days');
+    await evalIn(a.cdp, `window.__hyrule.clock.days = ${Math.floor(day) + 1}`);
+    await Bun.sleep(1500);
+    const night = await a.cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
+    await Bun.write('bench/out/lantern-night.png', Buffer.from(night.data, 'base64'));
+    await evalIn(a.cdp, `window.__hyrule.clock.days = ${day}`);
+    // (an arrow's step across the chain's middle, along the lintel, falling 0.1 m)
+    const top = c.under - c.len / 2, ux = Math.cos(c.yaw), uz = -Math.sin(c.yaw);
+    const cut = await evalIn<boolean>(a.cdp, `${SES}.cut(${c.x - ux}, ${top + 0.05}, ${c.z - uz}, ${c.x + ux}, ${top - 0.05}, ${c.z + uz})`);
+    await Bun.sleep(2000);
+    const after = [await lit(a.cdp), await lit(b.cdp)];
+    const shot2 = await a.cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
+    await Bun.write('bench/out/lantern-out.png', Buffer.from(shot2.data, 'base64'));
+    const good = before[0] === 1 && before[1] === 1 && cut && after[0] === 0 && after[1] === 0 && !errs.length;
+    console.log(`lantern: ${good ? 'ok' : 'FAILED'}: the ruin ${Math.hypot(site.x - sp.x, site.z - sp.z).toFixed(0)} m from the spawn; alight in each game ${before.join(', ')}; its chain cut ${cut}; 2 s on alight ${after.join(', ')}; page errors: ${errs.length ? errs.join(' | ') : 'none'}`);
+    if (!good) ok = false;
+  } else if (RIDE) {
+    stones = [];
+    const E = (x: number, z: number) => elevation(x, z, seed, 0), SES = 'window.__hyrule.combat.rockPhysics';
+    const sp = spawnCamp(seed);
+    if (!sp) throw new Error('no spawn camp');
+    let best: { cx: number; cz: number; s: NonNullable<ReturnType<typeof raftAt>> } | null = null;
+    const x0 = Math.floor(sp.x / RAFT.cell), z0 = Math.floor(sp.z / RAFT.cell);
+    for (let cx = x0 - 12; cx <= x0 + 12; cx++) for (let cz = z0 - 12; cz <= z0 + 12; cz++) {
+      const s = raftAt(cx, cz, seed);
+      if (s && (!best || Math.hypot(s.x - sp.x, s.z - sp.z) < Math.hypot(best.s.x - sp.x, best.s.z - sp.z))) best = { cx, cz, s };
+    }
+    if (!best) throw new Error('no raft near the spawn');
+    const ix = cellName(RAFT, best.cx), iz = best.cz * 8 + 2, [sx, , sz] = best.s.stake;
+    const errs: string[] = [];
+    for (const p of [a, b]) p.cdp.on('Runtime.exceptionThrown', (e) => { errs.push((e as { exceptionDetails: { text: string } }).exceptionDetails.text); });
+    const stand = (cdp: CDPSession, x: number, z: number, y = E(x, z) + PLAYER.groundBias) => evalIn(cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${x}; h.y = ${y}; h.z = ${z}; h.vx = 0; h.vy = 0; h.vz = 0; })()`);
+    type P = { x: number; y: number; z: number } | null;
+    const mid = (cdp: CDPSession) => evalIn<P>(cdp, `(() => { const r = window.__hyrule.freeRocks().find((r) => r.tier === ${PROP_TIER} && r.ix === ${ix} && r.iz === ${iz}); return r ? { x: r.x, y: r.y, z: r.z } : null; })()`);
+    for (const p of [a, b]) await stand(p.cdp, sx, sz);
+    for (const p of [a, b]) await waitFor(p.cdp, `!!window.__hyrule.freeRocks().find((r) => r.tier === ${PROP_TIER} && r.ix === ${ix} && r.iz === ${iz})`, 'the raft in play', 30_000);
+    await Bun.sleep(3000);
+    // (stood on its middle log where it is now, it riding the swell; again if the press found them off it)
+    let cast = false, m0 = (await mid(a.cdp))!, tries = 0;
+    while (!cast && tries++ < 3) {
+      m0 = (await mid(a.cdp))!;
+      await stand(a.cdp, m0.x, m0.z, m0.y + RAFT.log[1] / 2 + PLAYER.groundBias);
+      await Bun.sleep(600);
+      cast = await evalIn<boolean>(a.cdp, `${SES}.pull(window.__hyrule.cam.hero)`);
+    }
+    let worst = 0, n = 0, last: P = null;
+    const gaps: number[] = [];
+    for (let k = 0; k < 32; k++) {
+      await Bun.sleep(250);
+      const [p, q] = await Promise.all([mid(a.cdp), mid(b.cdp)]);
+      if (!p || !q) continue;
+      n++; last = p;
+      gaps.push(Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z));
+      worst = Math.max(worst, gaps[gaps.length - 1]);
+    }
+    const went = last ? Math.hypot(last.x - m0.x, last.z - m0.z) : 0, theirs = await mid(b.cdp), end = last && theirs ? Math.hypot(last.x - theirs.x, last.z - theirs.z) : Infinity;
+    // (a page's frame now and then late: one read far off, the next back; so the middle read, and how many are far)
+    const midGap = [...gaps].sort((p, q) => p - q)[gaps.length >> 1] ?? Infinity, far = gaps.filter((g) => g > 0.5).length;
+    const good = cast && went > 3 && n >= 24 && midGap < 0.2 && far <= 2 && end < 0.5 && !errs.length;
+    console.log(`ride: ${good ? 'ok' : 'FAILED'}: the raft ${Math.hypot(best.s.x - sp.x, best.s.z - sp.z).toFixed(0)} m from the spawn, cast off ${cast} (press ${tries}); it went ${went.toFixed(2)} m in 8 s; the other player's middle log ${worst.toFixed(2)} m from the rider's at worst of ${n} reads (the middle ${midGap.toFixed(2)}, ${far} over 0.5 m: ${gaps.map((g) => g.toFixed(2)).join(' ')}), ${end.toFixed(2)} m at the end; page errors: ${errs.length ? errs.join(' | ') : 'none'}`);
+    if (!good) ok = false;
   } else if (SEAT) {
     stones = [];
     const camp = spawnCamp(seed);
@@ -536,6 +634,15 @@ try {
     const told = await evalIn<boolean>(a.cdp, `${SES}.sitters.get(${ix})?.body === window.__hyrule.combat.rivals[0]?.body`);
     check('sat', hb[4] === 1 && off(hb, db) < 0.01 && Math.abs(wrap(hb[3] - away(db!))) < 0.01 && told && off(rb, da) < 0.02,
       `their own game holds them ${off(hb, db).toFixed(4)} m off its seat, facing the board ${Math.abs(wrap(hb[3] - away(db!))).toFixed(3)} rad off; the owner's game found their body (${told}) and holds it ${off(rb, da).toFixed(4)} m off its own seat`);
+    // (the rider sits: the seated flag, and the hips (the rig's pelvis, hero-local) low, in their own game and as drawn in the owner's)
+    const hips = `[window.__hyrule.cam.hero.seated, window.__hyrule.rig.local[1]]`, rivalHips = `[window.__hyrule.combat.rivals[0]?.body.seated, window.__hyrule.combat.rivals[0]?.rig.local[1]]`;
+    const [sb, hipB] = await evalIn<[boolean, number]>(b.cdp, hips), [sa, hipA] = await evalIn<[boolean, number]>(a.cdp, rivalHips);
+    mkdirSync('bench/out', { recursive: true });
+    for (const [p, f] of [[b, 'seat-sit-rider'], [a, 'seat-sit-owner']] as const) {
+      const shot = await p.cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
+      await Bun.write(`bench/out/${f}.png`, Buffer.from(shot.data, 'base64'));
+    }
+    check('sitting', sb && sa && hipB < 0.25 && hipA < 0.25, `seated in their own game ${sb}, the hips ${hipB.toFixed(2)} m over the deck; drawn in the owner's: seated ${sa}, ${hipA.toFixed(2)} m`);
     const y1 = await deckY(a.cdp), p1 = (await deckIn(a.cdp))!, moved = Math.hypot(p1.x - p0.x, p1.z - p0.z);
     await keep('sit');
     check('weight', y0 - y1 > 0.005 && moved < 0.02, `the owner's deck ${((y0 - y1) * 1000).toFixed(1)} mm lower with them on it (the mean of 1 s; it moved ${(moved * 1000).toFixed(0)} mm meanwhile)`);
@@ -585,8 +692,38 @@ try {
     await Bun.sleep(1500);
     const left = await evalIn<number>(a.cdp, `${SES}.sitters.size`), y4 = await deckY(a.cdp), p4 = (await deckIn(a.cdp))!, moved4 = Math.hypot(p4.x - p3.x, p4.z - p3.z);
     await keep('stand');
+    const [sb2, hipB2] = await evalIn<[boolean, number]>(b.cdp, hips), [sa2, hipA2] = await evalIn<[boolean, number]>(a.cdp, rivalHips);
+    check('standing', !sb2 && !sa2 && hipB2 > 0.7 && hipA2 > 0.7, `seated in their own game ${sb2}, the hips ${hipB2.toFixed(2)} m over the feet; drawn in the owner's: seated ${sa2}, ${hipA2.toFixed(2)} m`);
     await Bun.write('bench/out/seat-tracks.json', JSON.stringify(tracks));
     check('stood up', !still && !cl && left === 0 && set && y4 - y3 > 0.005 && moved4 < 0.02, `seated ${still}, clinging ${cl}; the owner's game holds ${left} told rider(s); its deck (braked again: ${set}) ${((y4 - y3) * 1000).toFixed(1)} mm higher, moved ${(moved4 * 1000).toFixed(0)} mm`);
+    // (sat again, then this player's crate thrown at them in their own game from their left, at its highest as it meets them
+    // (as tests/physicsCart.test.ts throws it): at 4 m/s a knock and they stay on; at 8 m/s thrown limp off it, and the
+    // owner's game lets their body go)
+    if (!(await evalIn<boolean>(b.cdp, `${SES}.seated`))) {
+      const d1 = (await deckIn(b.cdp))!, by1 = turned(d1, [1, 0, 0.1]);
+      await stand(b.cdp, by1[0], by1[2], Math.atan2(d1.x - by1[0], d1.z - by1[2]));
+      await Bun.sleep(800);
+      await tap(b.cdp, 'KeyE', 'e', 69);
+      await Bun.sleep(1500);
+    }
+    const throwAt = async (v: number) => {
+      const [hx, hy, hz, yaw] = await evalIn<number[]>(b.cdp, `(() => { const h = window.__hyrule.cam.hero; return [h.x, h.y, h.z, h.yaw]; })()`);
+      const lx = -Math.cos(yaw), lz = Math.sin(yaw), t = 0.15, d = 0.75 + v * t, g = PLAYER.gravity, feet = hy - PLAYER.groundBias, gx = hx + lx * 5, gz = hz + lz * 5;
+      const thrown = await evalIn<boolean>(b.cdp, `(() => { const s = ${SES}; if (!s.conjure({ x: ${gx}, y: ${E(gx, gz) + PLAYER.groundBias}, z: ${gz}, yaw: ${Math.atan2(lx, lz)} })) return false;
+        const c = s.mine; c.x = ${hx + lx * d}; c.y = ${feet + 0.5 - (g * t * t) / 2}; c.z = ${hz + lz * d}; c.vx = ${-lx * v}; c.vy = ${g * t}; c.vz = ${-lz * v};
+        c.wx = 0; c.wy = 0; c.wz = 0; c.state = 'flying'; c.still = 0; c.struck = 0; window.__acts = new Set(); window.__h0 = window.__hyrule.combat.health; return true; })()`);
+      for (let i = 0; i < 30; i++) { await evalIn(b.cdp, 'window.__acts.add(window.__hyrule.combat.act)'); await Bun.sleep(50); }
+      return { thrown, acts: await evalIn<string[]>(b.cdp, '[...window.__acts]'), lost: await evalIn<number>(b.cdp, 'window.__h0 - window.__hyrule.combat.health'), seated: await evalIn<boolean>(b.cdp, `${SES}.seated`) };
+    };
+    const sat2 = await evalIn<boolean>(b.cdp, `${SES}.seated`);
+    const soft = await throwAt(4);
+    await Bun.sleep(2500);
+    const hard = await throwAt(8);
+    await Bun.sleep(1500);
+    const held = await evalIn<number>(a.cdp, `${SES}.sitters.size`);
+    check('struck sat', sat2 && soft.thrown && soft.acts.includes('hurt') && !soft.acts.includes('thrown') && soft.lost === 1 && soft.seated
+      && hard.thrown && hard.acts.includes('thrown') && hard.lost > 0 && !hard.seated && held === 0,
+      `sat again ${sat2}; a crate at 4 m/s: ${soft.acts.join(', ')}, ${soft.lost} quarter(s) lost, seated ${soft.seated}; at 8 m/s: ${hard.acts.join(', ')}, ${hard.lost} lost, seated ${hard.seated}; the owner's game holds ${held} told rider(s)`);
     check('page errors', errs.length === 0, errs.join(' | ') || 'none');
   } else if (PROP) {
     // stood at the spawn camp, the first client waits for its objects to have bodies, then reads them from the game

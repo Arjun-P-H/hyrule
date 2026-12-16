@@ -101,7 +101,7 @@ describe('a rope swing in play', () => {
   const at = async (s: SwingSite, cx: number, cz: number, back: number, vx = 0, vz = 0) => {
     resetRocks();
     const x = s.x - s.dx * back, z = s.z - s.dz * back;
-    const h: Required<Omit<HeroBody, 'riding'>> = { x, y: E(x, z), z, yaw: Math.atan2(s.dx, s.dz), vx, vy: 0, vz, clinging: false, move: 'walk' };
+    const h: Required<Omit<HeroBody, 'riding' | 'seated'>> = { x, y: E(x, z), z, yaw: Math.atan2(s.dx, s.dz), vx, vy: 0, vz, clinging: false, move: 'walk' };
     const ses = new PhysicsSession(J, SEED, async (x0, z0, n, ss, oy) => sampleWindow(E, x0, z0, n, ss, oy), x, h.y, z);
     const run = async (n: number, each?: () => void) => {
       for (let i = 0; i < n; i++) {

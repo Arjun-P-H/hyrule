@@ -6,7 +6,8 @@ import { elevation, lastLava, surfaceAt, waterLevel } from '../src/lib/terrainMa
 import { COMBAT, DEFAULT_SEED as SEED, HERO, HORSE, PLAYER } from '../src/lib/constants';
 import { CombatWorld, createCombatInput } from '../src/lib/combat/world';
 import { createHeroState, heroPushes, placeHero } from '../src/lib/hero/locomotion';
-import { createHeroRig, updateHeroRig } from '../src/lib/hero/rig';
+import { J as JOINT, createHeroRig, updateHeroRig } from '../src/lib/hero/rig';
+import { RemoteHeroes, encodeSnapshot } from '../src/lib/net/remoteHeroes';
 import { RAG_N } from '../src/lib/hero/ragdoll';
 import { spawnCamp } from '../src/lib/combat/foes';
 import { PROP_TIER } from '../src/lib/rocks/tiers';
@@ -982,6 +983,149 @@ test('the action key beside its deck sits the hero on its seat, facing its board
   expect(ses.seated).toBe(false);
   ses.dispose();
 }, 30000);
+
+/** Whether the hero is drawn sitting (HeroState.seated, set by the seat). */
+const seatedOf = (h: object) => (h as { seated?: boolean }).seated === true;
+/** The rig's joint j, hero-local (x right, y up from the feet's place, z ahead). */
+const jointOf = (rig: ReturnType<typeof createHeroRig>, j: number) => [rig.local[3 * j], rig.local[3 * j + 1], rig.local[3 * j + 2]];
+
+test('sat, the hero sits (the rig\'s seated pose): hips on the deck, knees up, feet out before them, hands on the knees; stood up, they stand', async () => {
+  const { ses, deck } = await carted();
+  const b = beside(deck), h = createHeroState(b.x, b.z, b.yaw, SEED);
+  h.y = b.y;
+  await sat(ses, h, 2);
+  expect(ses.pull(h)).toBe(true);
+  expect(seatedOf(h)).toBe(true);
+  const rig = createHeroRig();
+  for (let i = 0; i < 60; i++) { await sat(ses, h, 1); updateHeroRig(rig, h, 1 / 60); }
+  const [pelvis, chest, knee, ankle, hand] = [JOINT.pelvis, JOINT.chest, JOINT.kneeL, JOINT.ankleL, JOINT.handL].map((j) => jointOf(rig, j));
+  console.log(`sat: hips ${pelvis[1].toFixed(2)} m over the deck, chest ${chest[1].toFixed(2)}, knee ${knee[1].toFixed(2)} up; `
+    + `the foot ${ankle[2].toFixed(2)} m ahead, ${ankle[1].toFixed(2)} up; the hand ${Math.hypot(hand[0] - knee[0], hand[1] - knee[1], hand[2] - knee[2]).toFixed(2)} m from the knee`);
+  expect(pelvis[1]).toBeLessThan(0.25);
+  expect(chest[1] - pelvis[1]).toBeGreaterThan(0.3);
+  expect(knee[1]).toBeGreaterThan(pelvis[1] + 0.1);
+  expect(ankle[2]).toBeGreaterThan(0.4);
+  expect(ankle[1]).toBeLessThan(0.15);
+  expect(Math.hypot(hand[0] - knee[0], hand[1] - knee[1], hand[2] - knee[2])).toBeLessThan(0.15);
+  // (stood up: the seat's flag down, and they stand again as they fall)
+  expect(ses.letGo(h)).toBe(true);
+  expect(seatedOf(h)).toBe(false);
+  for (let i = 0; i < 60; i++) updateHeroRig(rig, h, 1 / 60);
+  console.log(`stood up: hips ${jointOf(rig, JOINT.pelvis)[1].toFixed(2)} m over their feet`);
+  expect(jointOf(rig, JOINT.pelvis)[1]).toBeGreaterThan(0.7);
+  ses.dispose();
+}, 30000);
+
+test('the others see them sit: their snapshot says so, and the body drawn for them sits, then stands once they stood up', () => {
+  const sp = spawnCamp(SEED)!, s = createHeroState(sp.x, sp.z, 0, SEED);
+  const inbox: Array<[string, number, number[]]> = [];
+  const link = {
+    inWorld: () => true, peers: () => new Map([['a', 0]]), peerName: (id: string) => id,
+    drain: (take: (id: string, at: number, d: number[]) => void) => { for (const [id, at, d] of inbox) take(id, at, d); inbox.length = 0; },
+    sendState: () => {}, drainCombat: () => {}, sendCombat: () => {}, takeClock: () => null, sendClock: () => {}, keepsClock: () => false,
+  };
+  const r = new RemoteHeroes();
+  let local = 0;
+  /** 1 s of their snapshots (every 100 ms) and this game's frames; the drawn hips' height over their feet. */
+  const play = (from: number) => {
+    for (let t = from; t < from + 1000; t += 100) {
+      inbox.push(['a', t, encodeSnapshot(s, t, [])]);
+      for (; local < t + 100; local += 1000 / 60) r.update(link as never, local, 1 / 60);
+    }
+    return r.pack(sp.x, 0, sp.z, 4)[0][3 * JOINT.pelvis + 1] - (s.y - PLAYER.groundBias);
+  };
+  (s as { seated?: boolean }).seated = true;
+  s.clinging = true;
+  const sitting = play(0);
+  const told = seatedOf(r.list()[0].body);
+  (s as { seated?: boolean }).seated = false;
+  s.clinging = false;
+  const standing = play(1000);
+  console.log(`drawn for the others: sat, the hips ${sitting.toFixed(2)} m over the feet (told ${told}); stood up, ${standing.toFixed(2)} m`);
+  expect(told).toBe(true);
+  expect(sitting).toBeLessThan(0.25);
+  expect(standing).toBeGreaterThan(0.7);
+});
+
+/**
+ * The hero sat on the cart's seat in the game's combat world, and a crate thrown at them from their left at v m/s, at its
+ * highest as it meets them (its side 0.75 m from their middle, 0.15 s after it was thrown), its middle `over` m over their
+ * feet, level: what the world made of it. `theirs`: another player's camp crate instead, streamed by its owner at v m/s
+ * along a level line `over` m over the rider's feet, from 2.5 m to their left to past them (their objects the engine lets
+ * pass through the hero's body: the game judges those by their path).
+ */
+async function strikeSat(v: number, over: number, theirs = false) {
+  // (the world first: making it empties the free list, which would take the cart with it)
+  const s = createHeroState(F.x, F.z, 0, SEED), w = new CombatWorld(s, SEED), inp = createCombatInput(), rig = createHeroRig();
+  w.campsOn = false;
+  const { ses, deck } = await carted();
+  w.rockPhysics = ses;
+  const b = beside(deck);
+  placeHero(s, b.x, b.y, b.z, 0, 0, 0, b.yaw, SEED);
+  const frame = async () => { w.step(DT, inp); updateHeroRig(rig, w.hero, w.heroDt, w.pose); w.heroLocal = rig.local; await Promise.resolve(); };
+  for (let i = 0; i < 3; i++) await frame();
+  expect(ses.pull(s)).toBe(true);
+  for (let i = 0; i < 30; i++) await frame();
+  expect(ses.seated).toBe(true);
+  const health = w.health, acts = new Set<string>();
+  if (theirs) {
+    const lx = -Math.cos(s.yaw), lz = Math.sin(s.yaw), feet = s.y - PLAYER.groundBias;
+    // (their conjured crate: a name in the conjured run (from 2^19, as the cart's deck's) other than this player's; its word
+    // gives its middle)
+    const ix = deck.ix + (deck.ix + 1 < 2 * 524288 ? 1 : -1);
+    for (let i = 0; i < 40; i++) {
+      const a = 2.5 - v * DT * i, x = s.x + lx * a, z = s.z + lz * a;
+      ses.receive([ROCK_MSG.state, PROP_TIER, ix, 0, 0, x, feet + over, z, 0, 0, 0, 1, -lx * v, 0, -lz * v, 0, 0, 0]);
+      await frame(); acts.add(w.act);
+    }
+    const out = { acts, lost: health - w.health, seated: ses.seated, off: offSeat(s, deck) };
+    ses.dispose();
+    return out;
+  }
+  // (this player's crate, made on the land 5 m to their left (not before them: the cart is there), then thrown from there)
+  const lx = -Math.cos(s.yaw), lz = Math.sin(s.yaw), t = 0.15, d = 0.75 + v * t, g = PLAYER.gravity, feet = s.y - PLAYER.groundBias;
+  const gx = s.x + lx * 5, gz = s.z + lz * 5;
+  expect(ses.conjure({ x: gx, y: E(gx, gz) + PLAYER.groundBias, z: gz, yaw: Math.atan2(lx, lz) })).toBe(true);
+  const c = freeRocks().filter((r) => r.tier === PROP_TIER && !ses.carted.includes(r)).sort((p, q) => Math.hypot(p.x - gx, p.z - gz) - Math.hypot(q.x - gx, q.z - gz))[0];
+  // (thrown as by another hand: harming as a camp crate does, not as a fresh conjured one, which harms no one till at rest)
+  let_go(c, s.x + lx * d, feet + over - g * t * t / 2, s.z + lz * d);
+  c.vx = -lx * v; c.vz = -lz * v; c.vy = g * t; c.struck = 0;
+  for (let i = 0; i < 60; i++) { await frame(); acts.add(w.act); }
+  const out = { acts, lost: health - w.health, seated: ses.seated, off: offSeat(s, deck) };
+  ses.dispose();
+  return out;
+}
+
+test('sat, what flies at them strikes them as it would standing: a crate at 8 m/s throws them limp off the seat; at 4 m/s a knock, and they stay on', async () => {
+  const hard = await strikeSat(8, 0.5), soft = await strikeSat(4, 0.5);
+  console.log(`struck sat at 8 m/s: ${[...hard.acts].join(', ')}, ${hard.lost} quarter(s) lost, seated ${hard.seated}; at 4 m/s: `
+    + `${[...soft.acts].join(', ')}, ${soft.lost} lost, seated ${soft.seated}, ${soft.off.toFixed(4)} m off the seat`);
+  expect(hard.acts.has('thrown')).toBe(true);
+  expect(hard.lost).toBeGreaterThan(0);
+  expect(hard.seated).toBe(false);
+  expect(soft.acts.has('hurt')).toBe(true);
+  expect(soft.acts.has('thrown')).toBe(false);
+  expect(soft.lost).toBe(1);
+  expect(soft.seated).toBe(true);
+  expect(soft.off).toBeLessThan(0.01);
+}, 60000);
+
+test('sat, a crate flying over their head (its middle 1.7 m over their feet, where a standing hero is) passes them by', async () => {
+  const over = await strikeSat(8, 1.7);
+  console.log(`a crate at 8 m/s 1.7 m over a seated rider's feet: ${[...over.acts].join(', ')}, ${over.lost} lost, seated ${over.seated}`);
+  expect(over.lost).toBe(0);
+  expect(over.seated).toBe(true);
+}, 60000);
+
+test("sat, another player's crate (which passes through the hero's body in the engine) strikes them by its path as the seated body is: at their middle it throws them off; 2 m over their feet (it would graze the head of one standing) it passes", async () => {
+  const at = await strikeSat(8, 0.5, true), over = await strikeSat(8, 2, true);
+  console.log(`another player's crate at 8 m/s at a seated rider's middle: ${[...at.acts].join(', ')}, ${at.lost} lost, seated ${at.seated}; `
+    + `2 m over their feet: ${[...over.acts].join(', ')}, ${over.lost} lost, seated ${over.seated}`);
+  expect(at.acts.has('thrown')).toBe(true);
+  expect(at.seated).toBe(false);
+  expect(over.lost).toBe(0);
+  expect(over.seated).toBe(true);
+}, 60000);
 
 test("the owner's key by the board works its hand brake, beside its deck the seat; sat, the cart key does nothing", async () => {
   const { ses, deck, parts } = await carted();

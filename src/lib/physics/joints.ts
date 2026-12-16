@@ -326,6 +326,13 @@ export class Joints {
   /** Whether rope r is still tied (not cut). */
   has(r: Rope): boolean { return this.ropes.some((n) => n.r === r); }
 
+  /** Each body hung by a chain (a rope marked chain) still tied, into out. */
+  chained(out: RockBody[]): RockBody[] {
+    out.length = 0;
+    for (const n of this.ropes) if (n.r.chain) out.push(n.r.b);
+    return out;
+  }
+
   /** The ropes that `cut` says to, gone for good (their joints with them). */
   cut(cut: (r: Rope) => boolean): Rope[] {
     const out: Rope[] = [];

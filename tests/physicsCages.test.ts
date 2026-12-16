@@ -11,6 +11,11 @@ import { ruinSitesNear, siteInCell, toBoxLocal } from '../src/lib/ruins';
 import { PHYS, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
 import { CAGE, cageOf, gateGap, trapOf, type CageSite } from '../src/lib/physics/props';
+import { CombatScene } from '../src/lib/combat/scene';
+import { CombatWorld } from '../src/lib/combat/world';
+import { createHeroState } from '../src/lib/hero/locomotion';
+import { createHeroRig } from '../src/lib/hero/rig';
+import { SPRITE, SPRITE_BYTES } from '../src/lib/gpu/combat.wgsl';
 
 const DT = PHYS.dt, E = (x: number, z: number) => elevation(x, z, SEED, 0);
 let J: JoltModule;
@@ -124,4 +129,46 @@ describe('a hanging cage in play', () => {
     expect(hit).toBeGreaterThan(2);
     ses.dispose();
   }, 120000);
+
+  test("its lantern is alight while it hangs (the session's lanterns), and out once its chain is shot through", async () => {
+    const { ses, run, cage } = await at();
+    const lit = () => [...(ses.lanterns ?? [])];
+    expect(lit()).toEqual([cage]);
+    const top = C.under - C.len / 2, ux = Math.cos(C.yaw), uz = -Math.sin(C.yaw);
+    ses.cut(C.x - ux, top + 0.05, C.z - uz, C.x + ux, top - 0.05, C.z + uz);
+    await run(30);
+    console.log(`lanterns alight: hanging 1, its chain shot through ${lit().length}`);
+    expect(lit()).toEqual([]);
+    ses.dispose();
+  }, 120000);
+
+  test('the game draws its lantern: a small flame and a warm glow in the cage, swinging with it', async () => {
+    const h = hero(1.2);
+    const { ses, run, cage, stroke } = await at(h);
+    const s = createHeroState(h.x, h.z, h.yaw, SEED), w = new CombatWorld(s, SEED), sc = new CombatScene(), rig = createHeroRig();
+    w.campsOn = false;
+    w.rockPhysics = ses as never;
+    /** The flames and glows the scene draws within 0.3 m of the cage's middle (none else is near). */
+    const drawn = () => {
+      sc.update(w, rig, DT);
+      const f = sc.pack(w, s.x - 3, s.y + 2, s.z), q = SPRITE_BYTES / 4, out = { flame: 0, glow: 0, at: [] as number[][] };
+      for (let i = 0; i < f.nSprites; i++) {
+        const k = f.sprites[i * q + 3], x = f.sprites[i * q] + s.x - 3, y = f.sprites[i * q + 1] + s.y + 2, z = f.sprites[i * q + 2] + s.z;
+        if (Math.hypot(x - cage.x, y - cage.y, z - cage.z) > 0.3) continue;
+        if (k === SPRITE.flame) out.flame++;
+        if (k === SPRITE.glow) { out.glow++; out.at.push([x, z]); }
+      }
+      return out;
+    };
+    const still = drawn();
+    // (struck as combat hands a stroke on: each frame of it)
+    let far = 0;
+    await run(60, (i) => { if (i < 20) stroke(); const d = drawn(); if (d.glow) far = Math.max(far, Math.hypot(d.at[0][0] - C.x, d.at[0][1] - C.z)); });
+    console.log(`drawn at the hanging cage: ${still.flame} flame, ${still.glow} glow; struck, the glow went ${far.toFixed(2)} m from under the hook with it`);
+    expect(still.flame).toBe(1);
+    expect(still.glow).toBe(1);
+    expect(far).toBeGreaterThan(0.3);
+    ses.dispose();
+  }, 120000);
 });
+
