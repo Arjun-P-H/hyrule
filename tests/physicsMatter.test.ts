@@ -168,7 +168,7 @@ test('in the game the impact event carries what met (m, n)', async () => {
   await run(10);
   fall(ROCK_PROP_KIND, 1.3, EX, EZ, 4);
   const got: { m: number; n: number; a: number }[] = [];
-  for (let i = 0; i < 120; i++) { w.step(DT, inp); for (const e of w.events.slice(0, w.eventCount)) if (e.type === 'impact') got.push({ m: (e as Heard).m, n: (e as Heard).n, a: e.a }); await Promise.resolve(); }
+  for (let i = 0; i < 120; i++) { w.step(DT, inp); for (const e of w.events.slice(0, w.eventCount)) if (e.type === 'impact') got.push({ m: (e as typeof e & Heard).m, n: (e as typeof e & Heard).n, a: e.a }); await Promise.resolve(); }
   console.log(`game: ${got.map((e) => `${MATTER[e.m]} on ${MATTER[e.n]} ${e.a.toFixed(2)}`).join(', ')}`);
   expect(got.length).toBeGreaterThan(0);
   expect([got[0].m, got[0].n]).toEqual([WOOD, EARTH]);
