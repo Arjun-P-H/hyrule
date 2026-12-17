@@ -224,9 +224,10 @@ const breaks = (b: RockBody): boolean => b.tier === PROP_TIER && (b.kind === ROC
 /**
  * A crate on fire (ignite): it burns through in `time` s (drawn charring: RockBody.burn) and breaks; alight `spread` s,
  * it sets alight each other crate within `reach` m (between their sides, as upright cubes); water puts it out, as far
- * as it burnt. Only what breaks burns (BREAK).
+ * as it burnt. Only what breaks burns (BREAK). A fire stroke (Kindling, cut) breaks one alight `again` s or more: the
+ * later frames of the swing that lit it, its blade still passing through it, leave it burning.
  */
-export const BURN = { time: 6, spread: 2, reach: 0.3 };
+export const BURN = { time: 6, spread: 2, reach: 0.3, again: 0.5 };
 /** This player's conjured crate's name (ix), picked once a page: a session made anew (the seed changed, back from the clouds) keeps it, so the other players' copy is still the one crate. */
 let myName = 0;
 const NAME_KEY = 'hyrule.conjured';
@@ -299,8 +300,7 @@ export class PhysicsSession {
   readonly splinters: Splinters;
   /** Crates to break at the game's next stepRock of each (doom). */
   private readonly doomed = new Set<RockBody>();
-  /** Of those, the crates a stroke breaks (each game plays a stroke itself), and those another player's game said broke (SAY.broke). */
-  private readonly byStroke = new Set<RockBody>();
+  /** Of those, the crates another player's game said broke (SAY.broke). */
   private readonly heardBroke = new Set<RockBody>();
   /** The crates alight, each with the s it has been. */
   private readonly burning = new Map<RockBody, number>();
@@ -362,6 +362,12 @@ export class PhysicsSession {
   private rubbed: number[] = [];
   /** This frame's blows on the hero's and foes' bodies (docs/PHYSICS.md, "Impacts"): an object of this game meeting a capsule. */
   readonly blows: Blow[] = [];
+  /**
+   * This frame's blows of a broken crate's boards (or a barrel's staves) on those bodies, `b` the crate they came from
+   * (docs/PHYSICS.md, "Breakable crates"): the game judges their harm, as a rock's. One another player broke (their
+   * stroke or word played here) is struck 0xffffffff, as their own rocks are: it harms no one here.
+   */
+  readonly boardBlows: Blow[] = [];
   /** When each quintain's shield was last struck (see strike). */
   private struckAt = new WeakMap<RockBody, number>();
   /** When each rock last made an impact: a rock rattling to rest is one sound, not twenty. */
@@ -663,8 +669,9 @@ export class PhysicsSession {
     // (what the hero stands on, another player's object and a limp body pass)
     this.world.admit = (o, ah, speed) => {
       const b = this.rocks.rock(o);
-      // (of the bodies that are not rocks only a camp's pot and a wagon: the trebuchet's arm and a limp body pass)
-      if (!b) return this.pots.knocks(o) || this.wagons.knocks(o);
+      // (of the bodies that are not rocks only a camp's pot, a wagon and a crate's board as fast as a rock that
+      // strikes: the trebuchet's arm and a limp body pass)
+      if (!b) return this.pots.knocks(o) || this.wagons.knocks(o) || (speed >= BODY.min && this.splinters.of(o) !== undefined);
       if (this.puppets.has(b)) return false;
       for (const a of this.steeds.values()) if (a.h === ah) return true;
       if (speed < BODY.min) return false;
@@ -862,10 +869,11 @@ export class PhysicsSession {
     // (a body striking a rockslide's wedge log hard lets it go)
     for (let k = 0; k < c.length; k += 6) if (c[k + 5] >= SLIDE.knock) for (const h of [c[k], c[k + 1]]) { const b = this.rocks.rock(h); if (this.isWedge(b)) this.letSlide(b); }
     this.blows.length = 0;
+    this.boardBlows.length = 0;
     const bw = w.blows;
     for (let k = 0; k < bw.length; k += 6) {
-      const b = this.rocks.rock(bw[k + 1]);
-      if (b) for (const [on, a] of this.actors) if (a.h === bw[k]) this.blows.push({ on, b, x: bw[k + 2], y: bw[k + 3], z: bw[k + 4], speed: bw[k + 5] });
+      const r = this.rocks.rock(bw[k + 1]), b = r ?? this.splinters.of(bw[k + 1])?.from, to = r ? this.blows : this.boardBlows;
+      if (b) for (const [on, a] of this.actors) if (a.h === bw[k]) to.push({ on, b, x: bw[k + 2], y: bw[k + 3], z: bw[k + 4], speed: bw[k + 5] });
     }
     // (a crate striking a foe's or another player's body hard enough to harm it breaks there; not the hero's own)
     for (const k of this.blows) if (k.on !== hero && k.speed >= BREAK.foe && this.breakable(k.b)) this.doom(k.b);
@@ -1131,7 +1139,8 @@ export class PhysicsSession {
   /**
    * b is out of the game: what the session held of it ends. `tell` (it broke here, not as another player's game told):
    * the others are told it is gone (as one that sank), and where and how it broke, so that each breaks its own there
-   * (SAY.broke); not when a stroke broke it, which each of them plays itself.
+   * (SAY.broke); a stroke's break too, which a game the stroke is played in breaks first, but not one where it was this
+   * game's to move (theirs there: a stroke breaks none such).
    */
   private shatter(b: RockBody, tell = true): void {
     this.weigh(b);
@@ -1143,8 +1152,7 @@ export class PhysicsSession {
     if (b.ix < CONJURE.from) this.props.sunk(b);
     dropRock(b);
     if (tell) this.owned.add(b);
-    if (tell && !this.byStroke.has(b) && b.key === b.key) this.notes.push([ROCK_MSG.state, b.tier, b.ix, b.iz, SAY.broke, b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, b.vx, b.vy, b.vz, b.burn, 0, b.rnd]);
-    this.byStroke.delete(b);
+    if (tell && b.key === b.key) this.notes.push([ROCK_MSG.state, b.tier, b.ix, b.iz, SAY.broke, b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, b.vx, b.vy, b.vz, b.burn, 0, b.rnd]);
     this.broke = b;
     this.doomed.delete(b);
     this.burning.delete(b);
@@ -1167,10 +1175,27 @@ export class PhysicsSession {
     if (b.state !== 'flying' && b.state !== 'rolling') { b.state = 'rolling'; b.still = 0; }
   }
 
-  /** The crates a stroke from (x0, y0, z0) to (x1, y1, z1) meets (within r m of their boxes) are to break. True if one is. */
-  private smash(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, r: number): boolean {
+  /**
+   * The crates a stroke from (x0, y0, z0) to (x1, y1, z1) meets (within r m of their boxes) are to break; a `fire`
+   * stroke's are set alight instead (as ignite: not one afloat or burnt through), and only one alight BURN.again s or
+   * more breaks. One this game cannot break (another player is moving it, theirs here, or it lies past the land's
+   * window, bodiless) is lit as they light it, and breaks as they tell (SAY.broke). True if one is lit or broken.
+   */
+  private smash(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, r: number, fire: boolean): boolean {
     let hit = false;
-    for (const b of freeRocks()) if (!this.doomed.has(b) && b.state !== 'carried' && this.breakable(b) && meetsBox(b, x0, y0, z0, x1, y1, z1, r)) { this.doom(b); this.byStroke.add(b); hit = true; }
+    for (const b of freeRocks()) {
+      if (this.doomed.has(b) || b.state === 'carried' || !breaks(b) || !meetsBox(b, x0, y0, z0, x1, y1, z1, r)) continue;
+      const t = this.burning.get(b);
+      if (fire && t === undefined && !b.afloat && b.burn < 1) this.burning.set(b, 0);
+      // (lit a moment ago, by this stroke's frames before: as it was)
+      else if (!this.breakable(b) || (fire && t !== undefined && t < BURN.again)) continue;
+      else {
+        this.doom(b);
+        // (another player's stroke played here: its boards are judged in their game)
+        if (this.replaying) b.struck = 0xffffffff;
+      }
+      hit = true;
+    }
     return hit;
   }
 
@@ -1211,7 +1236,8 @@ export class PhysicsSession {
       if (!free.includes(b) || b.afloat) { this.burning.delete(b); continue; }
       this.burning.set(b, t + dt);
       b.burn = Math.min(1, b.burn + dt / BURN.time);
-      if (b.burn >= 1 - 1e-9) { b.burn = 1; this.doom(b); continue; }
+      // (one this game cannot break, theirs here or bodiless, breaks as they tell, or once it can)
+      if (b.burn >= 1 - 1e-9) { b.burn = 1; if (this.breakable(b)) this.doom(b); continue; }
       if (t + dt < BURN.spread) continue;
       for (const c of free) {
         if (c === b || this.burning.has(c) || c.afloat || c.burn >= 1 || !this.breakable(c)) continue;
@@ -2290,12 +2316,14 @@ export class PhysicsSession {
    * stroke, a blade's, slices it chest high), and a rope bridge's rope it meets is cut, and with it every rope of that
    * bridge across the same gap (each half then hangs from its bank); a blade's cuts into a tree it meets (felling.ts).
    * True if it cut or tore one. The others are told of each stroke that did (said), and play it in their own game.
+   * `fire`: a stroke that sets alight (the Emberhide's Kindling): a crate it meets is set burning rather than broken,
+   * and broken only if it is alight already (smash).
    */
-  cut(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean {
+  cut(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, fire = false): boolean {
     // (both looked at: a stroke can tear a banner and loose a trebuchet)
     const o = this.owing, fired = o ? null : this.trebs.cut(x0, y0, z0, x1, y1, z1, CUT.rad), dropped = this.pots.cut(x0, y0, z0, x1, y1, z1, CUT.rad), struck = !o && this.strike(x0, y0, z0, x1, y1, z1);
     // (a crate it meets breaks: a blade's stroke is level, an arrow's step is not)
-    const smashed = !o && this.smash(x0, y0, z0, x1, y1, z1, y0 === y1 ? CUT.rad : BREAK.arrow);
+    const smashed = !o && this.smash(x0, y0, z0, x1, y1, z1, y0 === y1 ? CUT.rad : BREAK.arrow, fire);
     // (another player's stroke chops nothing here: their felling is told as it falls, and their strokes come bunched)
     const chopped = !this.replaying && y0 === y1 && this.felling.chop(x0, y0, z0, x1, z1);
     const tore = this.banners.cut(x0, y0, z0, x1, y1, z1);
@@ -2309,7 +2337,7 @@ export class PhysicsSession {
       const trap = this.traps.get(r.b)?.r === r;
       if (trap) this.spring(r.b, !this.replaying);
       else this.stuck.cut((q) => q === r);
-      this.said(tore || dropped || !trap, passing, x0, y0, z0, x1, y1, z1);
+      this.said(tore || dropped || !trap, passing, x0, y0, z0, x1, y1, z1, fire);
       return true;
     }
     if (!r?.gaps) {
@@ -2331,12 +2359,12 @@ export class PhysicsSession {
         this.hanging.add(p.a, p.pa, d.left, x, y, z);
         this.hanging.add(p.b, p.pb, d.right, x, y, z);
       }
-      this.said(tore || dropped || u !== null || d !== null, passing, x0, y0, z0, x1, y1, z1);
+      this.said(tore || dropped || u !== null || d !== null, passing, x0, y0, z0, x1, y1, z1, fire);
       return torn || u !== null || d !== null;
     }
     // (a rope bridge's cut is told by its plank: st 7)
     this.cutAt(r.b, r.gaps[0], !this.replaying);
-    this.said(tore || dropped, passing, x0, y0, z0, x1, y1, z1);
+    this.said(tore || dropped, passing, x0, y0, z0, x1, y1, z1, fire);
     return true;
   }
 
@@ -2345,9 +2373,9 @@ export class PhysicsSession {
    * keeps for a player who joins later), or only struck or broke (`passing`: SAY.struck): the others told, to play it
    * in their own game (receive), unless it is theirs being played here.
    */
-  private said(lasting: boolean, passing: boolean, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): void {
+  private said(lasting: boolean, passing: boolean, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, fire = false): void {
     if (this.replaying || !(lasting || passing)) return;
-    this.notes.push([ROCK_MSG.state, 0, 0, 0, lasting ? SAY.stroke : SAY.struck, x0, y0, z0, x1, y1, z1, 0, 0, 0, 0, 0, 0, 0]);
+    this.notes.push([ROCK_MSG.state, 0, 0, 0, lasting ? SAY.stroke : SAY.struck, x0, y0, z0, x1, y1, z1, fire ? 1 : 0, 0, 0, 0, 0, 0, 0]);
   }
 
   /**
@@ -2430,7 +2458,7 @@ export class PhysicsSession {
   /** Another player's stroke d (receive) played here: true if it met what it cut, tore, struck or broke. */
   private replay(d: readonly number[]): boolean {
     this.replaying = true;
-    try { return this.cut(d[5], d[6], d[7], d[8], d[9], d[10]); } finally { this.replaying = false; }
+    try { return this.cut(d[5], d[6], d[7], d[8], d[9], d[10], d[11] === 1); } finally { this.replaying = false; }
   }
 
   /** A lasting change another player told of (d, receive) that found nothing here: owed, to be tried again (payOwed). */
@@ -2476,9 +2504,10 @@ export class PhysicsSession {
     const [, tier, ix, iz, st] = d;
     if (!Number.isInteger(tier) || !Number.isInteger(ix) || !Number.isInteger(iz) || !Number.isInteger(st) || st < 0 || st > SAY.last || st === SAY.ask) return;
     if (st === SAY.stroke || st === SAY.struck) {
-      // a stroke that cut, tore, struck or broke there: d[5..10] its ends; the rest is 0
-      if (tier || ix || iz) return;
-      for (let i = 11; i < 18; i++) if (d[i] !== 0) return;
+      // a stroke that cut, tore, struck or broke there: d[5..10] its ends, d[11] 1 if it set alight (Kindling); the
+      // rest is 0
+      if (tier || ix || iz || (d[11] !== 0 && d[11] !== 1)) return;
+      for (let i = 12; i < 18; i++) if (d[i] !== 0) return;
       if (Math.hypot(d[8] - d[5], d[9] - d[6], d[10] - d[7]) > SAY.reach) return;
       if (!this.replay(d) && st === SAY.stroke) this.owe(d);
       return;
@@ -2538,6 +2567,8 @@ export class PhysicsSession {
       movedRock(b);
       this.puppets.delete(b);
       this.heardBroke.add(b);
+      // (its boards harm no one here: theirs are judged in their game)
+      b.struck = 0xffffffff;
       this.doom(b);
       return;
     }

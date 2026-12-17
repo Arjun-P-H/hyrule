@@ -514,3 +514,162 @@ test('a burning crate sets alight the crate against it, which burns through afte
   console.log(`the crate against it caught ${caught.toFixed(2)} s on`);
   s.ses.dispose();
 });
+
+test('a fire stroke (the Emberhide’s Kindling) sets the crate it meets alight instead of breaking it; one through it alight half a second breaks it', async () => {
+  const s = await scene(), A = s.A, [ox, oz] = out(s);
+  clear();
+  const y = A.y - 0.1, stroke = [A.x + ox * 1.4, y, A.z + oz * 1.4, A.x - ox * 0.2, y, A.z - oz * 0.2] as const;
+  expect(s.ses.cut(...stroke, true)).toBe(true);
+  await step(s.ses, 5);
+  // (the same swing's later frames, a moment on: it burns on, whole)
+  expect(s.ses.cut(...stroke, true)).toBe(false);
+  await step(s.ses, 5);
+  expect(broke).toEqual([]);
+  expect([...s.ses.alight]).toContain(A);
+  // (a second swing, BURN.again s after it was lit: it breaks)
+  await step(s.ses, Math.ceil(BURN.again / DT) - 9);
+  expect(s.ses.cut(...stroke, true)).toBe(true);
+  await step(s.ses, 1);
+  expect(broke).toEqual([A]);
+  s.ses.dispose();
+});
+
+test('told: another player’s fire stroke sets the crate alight here too; a fire flag of 2 changes nothing', async () => {
+  let s = await scene();
+  const [ox, oz] = out(s), A = s.A, y = A.y - 0.1, name = [A.ix, A.iz];
+  s.ses.outgoing(0);
+  expect(s.ses.cut(A.x + ox * 1.4, y, A.z + oz * 1.4, A.x - ox * 0.2, y, A.z - oz * 0.2, true)).toBe(true);
+  const told = s.ses.outgoing(1e6).find((d) => d[4] === 13 || d[4] === 10)!;
+  expect(told[11]).toBe(1);
+  s.ses.dispose();
+  for (const flag of [1, 2]) {
+    s = await scene();
+    const here = props().find((r) => r.ix === name[0] && r.iz === name[1])!;
+    s.ses.receive(told.map((v, i) => (i === 11 ? flag : v)));
+    await step(s.ses, 5);
+    console.log(`told a fire stroke with the flag ${flag}: alight here ${[...s.ses.alight].includes(here)}`);
+    expect([...s.ses.alight].includes(here)).toBe(flag === 1);
+    expect(props().includes(here)).toBe(true);
+    s.ses.dispose();
+  }
+});
+
+test('a barrel’s two heads are round: the engine’s cylinders, drawn as sawn wood (charred, burnt through), not square boxes', async () => {
+  const s = await scene(), barrel = barrelOf();
+  clear();
+  hurl(s, barrel, 16, 2);
+  for (let i = 0; i < 120 && !broke.length; i++) await step(s.ses, 1);
+  expect(broke).toEqual([barrel]);
+  const heads = s.ses.splinters.list.filter((p) => p.round), P0 = new Float64Array(13);
+  expect(heads.length).toBe(2);
+  for (const p of heads) expect(p.size[0]).toBe(p.size[2]);
+  // (where each is 10 s on: a round head may roll on its rim, as a coin does)
+  const from0 = heads.map((p) => { s.ses.world.read(p.h, P0); return [P0[0], P0[2]]; });
+  await step(s.ses, 600);
+  // (lying on the land, up to 26° tipped: a ray down through its middle meets its face; one through where its box's
+  // corner would be meets the land under it)
+  const P = new Float64Array(13);
+  let flat = 0;
+  heads.forEach((p, i) => {
+    s.ses.world.read(p.h, P);
+    const up = 1 - 2 * (P[3] * P[3] + P[5] * P[5]);
+    console.log(`a head 10 s on: ${Math.hypot(P[0] - from0[i][0], P[2] - from0[i][1]).toFixed(2)} m from where it was 10 s before, going ${Math.hypot(P[7], P[8], P[9]).toFixed(2)} m/s, its face ${(Math.acos(Math.min(1, Math.abs(up))) * 180 / Math.PI).toFixed(1)}° off level`);
+    if (Math.abs(up) < 0.9) return;
+    flat++;
+    const pose = { x: P[0], y: P[1], z: P[2], qx: P[3], qy: P[4], qz: P[5], qw: P[6] }, r = p.size[0] / 2 * 0.9, half = (up > 0 ? 1 : -1) * p.size[1] / 2;
+    const face = turned(pose, [0, half, 0]), box = turned(pose, [r, half, r]);
+    const mid = s.ses.world.rayDown(face[0], face[1] + 0.5, face[2], 2), corner = s.ses.world.rayDown(box[0], box[1] + 0.5, box[2], 2);
+    console.log(`  lying (${p.size[0].toFixed(3)} m across): the ray through its middle ${(mid - face[1]).toFixed(3)} m from its face; through its box's corner ${(corner - box[1]).toFixed(3)} m from where that would be`);
+    expect(Math.abs(mid - face[1])).toBeLessThan(0.02);
+    expect(corner).toBeLessThan(box[1] - 0.02);
+  });
+  expect(flat).toBeGreaterThan(0);
+  // (drawn as a sawn log: 4; from a barrel burnt half through: 5)
+  piecesDrawn.length = 0;
+  s.ses.splinters.draw();
+  const kinds = [];
+  for (let k = 10; k < piecesDrawn.length; k += 11) kinds.push(piecesDrawn[k]);
+  expect(kinds.filter((k) => k === 4).length).toBe(2);
+  s.ses.dispose();
+});
+
+test('a broken crate’s boards flying into a foe’s body are named as blows on it, with the crate they came from', async () => {
+  // (thrown at a foe as the hero throws it, 10.5 m/s: it breaks on its body, and its boards fly on, half as fast and
+  // out;
+  // a second foe beside the first, 0.9 m to its side)
+  const s = await scene(), h = open(s), A = s.A, f1 = on(h, 4), fx = Math.sin(h.yaw), fz = Math.cos(h.yaw);
+  const f2 = { ...f1, x: f1.x + fz * 0.9, z: f1.z - fx * 0.9 };
+  f2.y = E(f2.x, f2.z) + PLAYER.groundBias;
+  clear();
+  A.x = h.x; A.z = h.z; A.y = h.y + 1; A.state = 'flying'; A.vx = fx * 10.5; A.vz = fz * 10.5; A.vy = 1; A.still = 0; A.struck = 0;
+  const hits: { on: unknown; speed: number; b: RockBody }[] = [];
+  await step(s.ses, 90, () => { s.ses.frame(DT, camp.x, CY, camp.z, undefined, [f1, f2]); hits.push(...s.ses.boardBlows); });
+  expect(broke).toEqual([A]);
+  const on1 = hits.filter((k) => k.on === f1), on2 = hits.filter((k) => k.on === f2);
+  console.log(`a crate thrown at a foe broke on it: its boards struck it ${on1.length} times (${on1.map((k) => k.speed.toFixed(2)).join(', ')} m/s), the foe beside it ${on2.length} (${on2.map((k) => k.speed.toFixed(2)).join(', ')} m/s)`);
+  // (each met a body at 2.5 m/s or more, as a rock that strikes; named by its speed along the meeting's normal)
+  expect(on2.length).toBeGreaterThan(0);
+  expect(hits.every((k) => k.b === A)).toBe(true);
+  s.ses.dispose();
+});
+
+test('the boards of a crate broken by another player’s stroke or word harm no one here: theirs are judged in their game', async () => {
+  for (const how of ['stroke', 'word'] as const) {
+    const s = await scene(), A = s.A, [ox, oz] = out(s), y = A.y - 0.1;
+    clear();
+    if (how === 'stroke') s.ses.receive([ROCK_MSG.state, 0, 0, 0, 13, A.x + ox * 1.4, y, A.z + oz * 1.4, A.x - ox * 0.2, y, A.z - oz * 0.2, 0, 0, 0, 0, 0, 0, 0]);
+    else s.ses.receive([ROCK_MSG.state, A.tier, A.ix, A.iz, 19, A.x, A.y, A.z, A.qx, A.qy, A.qz, A.qw, 0, 0, 0, 0, 0, A.rnd]);
+    await step(s.ses, 2);
+    console.log(`broken by another player's ${how}: broke here ${broke.includes(A)}, its struck ${A.struck >>> 0}`);
+    expect(broke).toEqual([A]);
+    expect(A.struck >>> 0).toBe(0xffffffff);
+    s.ses.dispose();
+  }
+});
+
+test('told: another player’s fire stroke lights a crate their hero is pushing (theirs here); it burns on here until they tell it broke', async () => {
+  const s = await scene(), [ox, oz] = out(s), A = s.A, y = A.y - 0.1;
+  clear();
+  // (pushed by their hero: rolling slowly, told each 0.2 s)
+  const moving = () => s.ses.receive([ROCK_MSG.state, A.tier, A.ix, A.iz, 1, A.x, A.y, A.z, A.qx, A.qy, A.qz, A.qw, 0.05, 0, 0, 0, 0, 0]);
+  moving();
+  await step(s.ses, 2);
+  s.ses.receive([ROCK_MSG.state, 0, 0, 0, 13, A.x + ox * 1.4, y, A.z + oz * 1.4, A.x - ox * 0.2, y, A.z - oz * 0.2, 1, 0, 0, 0, 0, 0, 0]);
+  await step(s.ses, 2);
+  expect([...s.ses.alight]).toContain(A);
+  // (burnt through here, still theirs: whole until their word)
+  for (let i = 0; i < Math.ceil((BURN.time + 1) / 0.2); i++) { moving(); await step(s.ses, Math.round(0.2 / DT)); }
+  console.log(`a crate their hero pushes, lit by their fire stroke: burnt ${A.burn.toFixed(2)} here ${BURN.time + 1} s on, broken here ${broke.includes(A)}`);
+  expect(broke).toEqual([]);
+  s.ses.receive([ROCK_MSG.state, A.tier, A.ix, A.iz, 19, A.x, A.y, A.z, A.qx, A.qy, A.qz, A.qw, 0, 0, 0, 1, 0, A.rnd]);
+  await step(s.ses, 2);
+  expect(broke).toEqual([A]);
+  s.ses.dispose();
+});
+
+test('a crate broken by a stroke is told broken too: a game where it was the striker’s to move breaks it from the word, boards and all; one that played the stroke breaks it once', async () => {
+  let s = await scene();
+  const [ox, oz] = out(s), A = s.A, y = A.y - 0.1, name = [A.ix, A.iz];
+  const stroke = [ROCK_MSG.state, 0, 0, 0, 13, A.x + ox * 1.4, y, A.z + oz * 1.4, A.x - ox * 0.2, y, A.z - oz * 0.2, 0, 0, 0, 0, 0, 0, 0];
+  s.ses.outgoing(0);
+  expect(s.ses.cut(stroke[5], stroke[6], stroke[7], stroke[8], stroke[9], stroke[10])).toBe(true);
+  await step(s.ses, 2);
+  const told = s.ses.outgoing(1e6).find((d) => d[4] === 19);
+  expect(told).toBeDefined();
+  s.ses.dispose();
+  for (const pushed of [true, false]) {
+    s = await scene();
+    clear();
+    const here = props().find((r) => r.ix === name[0] && r.iz === name[1])!, n0 = s.ses.splinters.list.length;
+    if (pushed) s.ses.receive([ROCK_MSG.state, here.tier, here.ix, here.iz, 1, here.x, here.y, here.z, here.qx, here.qy, here.qz, here.qw, 0.05, 0, 0, 0, 0, 0]);
+    await step(s.ses, 1);
+    s.ses.receive(stroke);
+    await step(s.ses, 2);
+    s.ses.receive(told!);
+    await step(s.ses, 2);
+    console.log(`${pushed ? 'theirs to move here' : 'at rest here'}: broken ${broke.filter((b) => b === here).length} time(s), into ${s.ses.splinters.list.length - n0} boards`);
+    expect(broke).toEqual([here]);
+    expect(s.ses.splinters.list.length - n0).toBe(8);
+    s.ses.dispose();
+  }
+});

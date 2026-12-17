@@ -129,7 +129,16 @@ const SOUND = process.argv.includes('--sound');
  * landing; no page errors.
  */
 const BIG = process.argv.includes('--big');
-const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || PORTAL || RUIN || BREAK || CART_MODE || LIMP || MORE || KNOCK || BIG || process.argv.includes('--prop');
+/**
+ * --kindle: a barrel struck by a swing (J) breaks into its staves and two round heads (bench/out/lids.png); in the
+ * Emberhide, a swing at the camp's 0.8 m crate sets it alight, whole, in both games, and a second swing breaks it;
+ * the camp's other crate sent at a foe held dazed breaks on it, and its boards harm a foe held beside it, each foe
+ * once at most, none in the other player's game; no page errors.
+ */
+const KINDLE = process.argv.includes('--kindle');
+/** The Emberhide's model number (ARMOR_MODEL.emberhide, combat/weapons.ts: the owner's armor work, not committed). */
+const EMBERHIDE = 1;
+const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || PORTAL || RUIN || BREAK || CART_MODE || LIMP || MORE || KNOCK || BIG || KINDLE || process.argv.includes('--prop');
 const BASE = process.argv.slice(2).find((a) => a.startsWith('--base='))?.split('=')[1] ?? 'http://localhost:3100';
 
 async function evalIn<T>(cdp: CDPSession, expression: string): Promise<T> {
@@ -1049,6 +1058,96 @@ try {
         const cOk = cut && boards === 8 && !theirs2 && heard.length >= 3 && heard.every((e) => e[0] === WOOD);
         console.log(`the big crate (${C.size.toFixed(2)} m) struck by a swing: ${cOk ? 'ok' : 'FAILED'}: ${cut ? 'broke' : 'whole'}, ${boards} boards; the other player's ${theirs2 ? 'still there 5 s on' : `gone ${late2.toFixed(2)} s after`}; heard ${heard.length} after: ${heard.map((e) => `${MATTER[e[0]]} on ${MATTER[e[1]]} ${e[2].toFixed(2)}`).join(', ')}`);
         if (!cOk) ok = false;
+      }
+      console.log(`page errors: ${errs.length ? errs.join(' | ') : 'none'}`);
+      if (errs.length) ok = false;
+      stones = [];
+    }
+    if (KINDLE) {
+      type Named = { tier: number; ix: number; iz: number; x: number; y: number; z: number; size: number } | null;
+      const errs: string[] = [];
+      a.cdp.on('Runtime.exceptionThrown', (p) => { errs.push((p as { exceptionDetails: { text: string } }).exceptionDetails.text); });
+      const C = 'window.__hyrule.combat', RP = `${C}.rockPhysics`, SPL = `${RP}.splinters.list`;
+      const find = (q: string) => evalIn<Named>(a.cdp, `(() => { const r = window.__hyrule.freeRocks().find((r) => r.tier === ${PROP_TIER} && ${q}); return r ? { tier: r.tier, ix: r.ix, iz: r.iz, x: r.x, y: r.y, z: r.z, size: r.size } : null; })()`);
+      const alight = (cdp: CDPSession, r: NonNullable<Named>) => evalIn<boolean>(cdp, `[...${RP}.alight].some((r) => r.tier === ${r.tier} && r.ix === ${r.ix} && r.iz === ${r.iz})`);
+      const gone = async (cdp: CDPSession, r: NonNullable<Named>, ms: number) => { const until = Date.now() + ms; while (Date.now() < until) { if (!(await rockIn(cdp, r as RockBody))) return true; await Bun.sleep(50); } return false; };
+      // (each step: the hits each game's hero lands, and the foes the bench holds dazed where it put them, kept
+      // awake (the engine puts foes away without WebGPU), no camp woken)
+      for (const cdp of [a.cdp, b.cdp]) await evalIn(cdp, `(() => { const c = ${C}, step = c.step, w = window; w.__hits = []; w.__held = []; c.step = function (dt, i) { if (w.__held.length) { this.foesOn = true; this.campsOn = false; } for (const f of w.__held) { f.roused = true; f.mind = 'stun'; f.t = 0; f.move = -1; f.draw = 0; } const r = step.call(this, dt, i); for (let k = 0; k < this.eventCount; k++) { const e = this.events[k]; if (e.type === 'hit') w.__hits.push([e.x, e.y, e.z, e.a]); } return r; }; })()`);
+      // (the hero stood 0.6 m off r's side, facing it)
+      const stand = async (r: NonNullable<Named>) => {
+        const h0 = await evalIn<[number, number]>(a.cdp, `[window.__hyrule.cam.hero.x, window.__hyrule.cam.hero.z]`);
+        const dx = h0[0] - r.x, dz = h0[1] - r.z, d = Math.hypot(dx, dz), off = 0.5 * r.size + 0.6, sx = r.x + dx / d * off, sz = r.z + dz / d * off, yaw = Math.atan2(-dx, -dz);
+        await evalIn(a.cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${sx}; h.y = ${elevation(sx, sz, seed, 0) + PLAYER.groundBias}; h.z = ${sz}; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = ${yaw}; c.yaw = ${yaw}; })()`);
+        await Bun.sleep(800);
+      };
+      const K = await find(`r.kind === ${ROCK_KINDS.indexOf('crate')} && Math.abs(r.size - 0.8) < 0.01`);
+      const barrel = await find(`r.kind === ${ROCK_KINDS.indexOf('barrel')} && r.ay >= 0.5`);
+      if (!K || !barrel) { console.log(`kindle: FAILED: the 0.8 m crate ${K ? 'found' : 'not found'}, the barrel ${barrel ? 'found' : 'not found'}`); ok = false; }
+      else {
+        // the barrel struck by a swing: ten pieces, two of them round
+        await stand(barrel);
+        const n0 = await evalIn<number>(a.cdp, `${SPL}.length`);
+        await tap(a.cdp, 'KeyJ', 'j', 74);
+        const cut = await gone(a.cdp, barrel, 3000);
+        await Bun.sleep(1500);
+        const pieces = await evalIn<boolean[]>(a.cdp, `${SPL}.slice(${n0}).map((p) => p.round)`);
+        // (the camera over a head, looking down at it from 2 m)
+        const head = await evalIn<number[] | null>(a.cdp, `(() => { const p = ${RP}, q = p.splinters.list.slice(${n0}).find((q) => q.round); if (!q) return null; const P = new Float64Array(13); p.world.read(q.h, P); return [P[0], P[1], P[2]]; })()`);
+        if (head) {
+          const yaw = await evalIn<number>(a.cdp, 'window.__hyrule.cam.yaw'), sx = head[0] - Math.sin(yaw) * 1.2, sz = head[2] - Math.cos(yaw) * 1.2;
+          await evalIn(a.cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${sx}; h.y = ${elevation(sx, sz, seed, 0) + PLAYER.groundBias}; h.z = ${sz}; h.vx = 0; h.vy = 0; h.vz = 0; c.pitch = -0.9; c.zoom = 2; c.boom = 2; })()`);
+          await Bun.sleep(1200);
+        }
+        const shot = await a.cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
+        await Bun.write('bench/out/lids.png', Buffer.from(shot.data, 'base64'));
+        const lOk = cut && pieces.length === 10 && pieces.filter(Boolean).length === 2;
+        console.log(`lids: ${lOk ? 'ok' : 'FAILED'}: the barrel ${cut ? 'broke' : 'stood'} into ${pieces.length} pieces, ${pieces.filter(Boolean).length} round`);
+        if (!lOk) ok = false;
+        // the Emberhide on: the first swing sets the crate alight, whole, in both games; the second, a second on,
+        // breaks it
+        const was = await evalIn<number>(a.cdp, `(() => { const c = ${C}, was = c.armorOn; for (let i = 0; i < c.armors.length; i++) { c.armorOn = i; if (c.power() === ${EMBERHIDE}) return was; } c.armorOn = was; return -2; })()`);
+        await stand(K);
+        await tap(a.cdp, 'KeyJ', 'j', 74);
+        const t0 = Date.now();
+        await Bun.sleep(1000);
+        // (the other player's game told of it: up to 3 s)
+        let lit2 = false;
+        while (!lit2 && Date.now() - t0 < 3000) { lit2 = await alight(b.cdp, K); if (!lit2) await Bun.sleep(50); }
+        const late = (Date.now() - t0) / 1000, lit = [!!(await rockIn(a.cdp, K as RockBody)), await alight(a.cdp, K), lit2];
+        await tap(a.cdp, 'KeyJ', 'j', 74);
+        const broke = await gone(a.cdp, K, 3000), took = (Date.now() - t0) / 1000, theirs = !(await gone(b.cdp, K, 5000));
+        await evalIn(a.cdp, `${C}.armorOn = ${was}`);
+        const kOk = was !== -2 && lit.every(Boolean) && broke && !theirs;
+        console.log(`kindle: ${kOk ? 'ok' : 'FAILED'}: the first swing in the Emberhide left the crate ${lit[0] ? 'whole' : 'broken'}, ${lit[1] ? '' : 'not '}alight here, ${lit[2] ? '' : 'not '}alight in the other player's game (${late.toFixed(2)} s on); the second ${broke ? `broke it ${took.toFixed(2)} s after the first` : 'left it whole'}, the other player's ${theirs ? 'still there 5 s on' : 'gone'}`);
+        if (!kOk) ok = false;
+        // boards: three foes woken 3.5 m on from the camp's other crate, out from the camp, 0.9 m apart across, held
+        // dazed; that crate sent at the middle one at 10.5 m/s, 3 m/s up
+        const T = await find(`r.kind === ${ROCK_KINDS.indexOf('crate')} && r.size < 1 && !(r.ix === ${K.ix} && r.iz === ${K.iz})`);
+        type Held = { hp: number[]; at: number[][]; n: number };
+        const hold = (x: number, z: number, fx: number, fz: number, yaw: number) => evalIn<Held>(a.cdp, `(() => { const c = ${C}, w = window, fs = []; for (const s of [0, 0.9, -0.9]) { const f = c.spawnFoe(0, ${x} + ${fx} * 3.5 + ${fz} * s, ${z} + ${fz} * 3.5 - ${fx} * s, ${yaw + Math.PI}); if (f) fs.push(f); } w.__held = fs; return { hp: fs.map((f) => f.hp), at: fs.map((f) => [f.body.x, f.body.z]), n: fs.length }; })()`);
+        if (!T) { console.log('boards: FAILED: no other crate'); ok = false; }
+        else {
+          const ox = T.x - camp.x, oz = T.z - camp.z, fx = ox / Math.hypot(ox, oz), fz = oz / Math.hypot(ox, oz);
+          const held0 = await hold(T.x, T.z, fx, fz, Math.atan2(fx, fz));
+          // (their feet on the land, then held a second)
+          for (const [i, [x, z]] of held0.at.entries()) await evalIn(a.cdp, `window.__held[${i}].body.y = ${elevation(x, z, seed, 0) + PLAYER.groundBias}`);
+          await Bun.sleep(1000);
+          const hp0 = await evalIn<number[]>(a.cdp, `window.__held.map((f) => f.hp)`);
+          for (const cdp of [a.cdp, b.cdp]) await evalIn(cdp, `window.__hits.length = 0`);
+          // (its body sent, as the bench cannot throw it: the game's rock alone would take its body's speed again)
+          await evalIn(a.cdp, `(() => { const p = ${RP}, r = window.__hyrule.freeRocks().find((r) => r.tier === ${T.tier} && r.ix === ${T.ix} && r.iz === ${T.iz}), h = p.rocks.handle(r); r.vx = ${fx * 10.5}; r.vy = 3; r.vz = ${fz * 10.5}; r.still = 0; r.struck = 0; r.state = 'flying'; if (h !== undefined) p.world.setVelocity(h, ${fx * 10.5}, 3, ${fz * 10.5}); })()`);
+          const tb = await gone(a.cdp, T, 3000), tt = !(await gone(b.cdp, T, 5000));
+          await Bun.sleep(1000);
+          const after = await evalIn<number[]>(a.cdp, `window.__held.map((f) => f.hp)`);
+          const hits = await evalIn<number[][]>(a.cdp, `window.__hits.slice()`), theirHits = await evalIn<number>(b.cdp, `window.__hits.length`);
+          await evalIn(a.cdp, `(() => { window.__held = []; ${C}.campsOn = true; })()`);
+          // (each foe harmed once at most: as many hits as foes harmed)
+          const drop = hp0.map((v, i) => +(v - after[i]).toFixed(1)), harmed = drop.filter((d) => d > 0).length;
+          const bOk = held0.n === 3 && tb && !tt && (drop[1] > 0 || drop[2] > 0) && hits.length === harmed && theirHits === 0;
+          console.log(`boards: ${bOk ? 'ok' : 'FAILED'}: ${held0.n} foes held; the crate thrown ${tb ? 'broke' : 'stayed whole'}, the other player's ${tt ? 'still there 5 s on' : 'gone'}; harm to the middle, left, right foe ${drop.join(', ')} (${hits.length} hits: ${hits.map((e) => e[3].toFixed(1)).join(', ')}); hits in the other player's game ${theirHits}`);
+          if (!bOk) ok = false;
+        }
       }
       console.log(`page errors: ${errs.length ? errs.join(' | ') : 'none'}`);
       if (errs.length) ok = false;

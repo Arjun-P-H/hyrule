@@ -23,15 +23,16 @@ export const SPLINTER = {
   ] as readonly (readonly number[])[],
   /**
    * A barrel's: its eight staves round it (two broken short), each turned (the 7th, rad about its own y) so its
-   * thickness is across the way out, as thick for its size as a crate's boards; and its two heads, small enough that
-   * none starts inside another. Across its width and thickness by the barrel's size across (its widest).
+   * thickness is across the way out, as thick for its size as a crate's boards; and its two heads (the 8th, 1: round,
+   * the engine's cylinder of the half width across), small enough that none starts inside another. Across its width
+   * and thickness by the barrel's size across (its widest).
    */
   staves: [
     ...[0, 1, 2, 3, 4, 5, 6, 7].map((k) => {
       const a = k * Math.PI / 4, short = k === 2 ? 1 : k === 5 ? -1 : 0;
       return [0.37 * Math.sin(a), 0.2 * short, 0.37 * Math.cos(a), 0.12, short ? 0.25 : 0.45, 0.04, a];
     }),
-    [0, 0.46, 0, 0.22, 0.04, 0.22, 0], [0, -0.46, 0, 0.22, 0.04, 0.22, 0],
+    [0, 0.46, 0, 0.22, 0.04, 0.22, 0, 1], [0, -0.46, 0, 0.22, 0.04, 0.22, 0, 1],
   ] as readonly (readonly number[])[],
   /**
    * The share of its velocity each keeps (all of it, 3 of the 80 went under the land and one flew 17 m), m/s out from
@@ -44,7 +45,7 @@ export const SPLINTER = {
   over: 0.005, under: 0.1,
 } as const;
 
-type Splinter = { h: number; age: number; size: [number, number, number]; charred: boolean; hit: number };
+type Splinter = { h: number; age: number; size: [number, number, number]; charred: boolean; hit: number; round: boolean; from: RockBody };
 
 const P = new Float64Array(13), SURF: [number, number] = [0, 0], BARREL = ROCK_KINDS.indexOf('barrel');
 
@@ -70,14 +71,14 @@ export class Splinters {
       return p;
     });
     for (let k = 0; k < set.length; k++) {
-      const [, , , hx, hy, hz] = set[k], [x, y, z] = at[k], [qx, qy, qz, qw] = qs[k];
-      const h = w.addBox(hx * sx, hy * sy, hz * sz, x, y, z, 'dynamic', qx, qy, qz, qw);
+      const [, , , hx, hy, hz, , round = 0] = set[k], [x, y, z] = at[k], [qx, qy, qz, qw] = qs[k];
+      const h = round ? w.addCylinder(hy * sy, hx * sx, x, y, z, 'dynamic', qx, qy, qz, qw) : w.addBox(hx * sx, hy * sy, hz * sz, x, y, z, 'dynamic', qx, qy, qz, qw);
       // (out from its middle, turning a way of its own: the same for the same crate)
       const dx = x - b.x, dy = y - b.y, dz = z - b.z, d = Math.hypot(dx, dy, dz) || 1, r = (b.rnd * 7919 + k * 0.618) % 1;
       w.setVelocity(h, S.keep * b.vx + (dx / d) * out, S.keep * b.vy + (dy / d) * out + S.up, S.keep * b.vz + (dz / d) * out,
         S.spin * (r - 0.5), S.spin * (((r * 3.7) % 1) - 0.5), S.spin * (((r * 9.1) % 1) - 0.5));
       while (this.list.length >= S.most) this.world.remove(this.list.shift()!.h);
-      const p: Splinter = { h, age: 0, size: [2 * hx * sx, 2 * hy * sy, 2 * hz * sz], charred, hit: -Infinity };
+      const p: Splinter = { h, age: 0, size: [2 * hx * sx, 2 * hy * sy, round ? 2 * hx * sx : 2 * hz * sz], charred, hit: -Infinity, round: round === 1, from: b };
       this.list.push(p);
       this.drawOne(p);
     }
@@ -112,6 +113,11 @@ export class Splinters {
     return false;
   }
 
+  /** The splinter whose body is h, if one is. */
+  of(h: number): Splinter | undefined {
+    return this.list.find((p) => p.h === h);
+  }
+
   /** Once a frame, after the trebuchets (which clear piecesDrawn): each into piecesDrawn, shrinking at the end. */
   draw(): void {
     for (const p of this.list) this.drawOne(p);
@@ -120,7 +126,8 @@ export class Splinters {
   private drawOne(p: Splinter): void {
     const k = Math.max(0, Math.min(1, (SPLINTER.life + SPLINTER.fade - p.age) / SPLINTER.fade));
     this.world.readInterpolated(p.h, P);
-    piecesDrawn.push(P[0], P[1], P[2], P[3], P[4], P[5], P[6], p.size[0] * k, p.size[1] * k, p.size[2] * k, p.charred ? 3 : 0);
+    // (a beam, or a round head as a sawn log is drawn; each charred as it is burnt through)
+    piecesDrawn.push(P[0], P[1], P[2], P[3], P[4], P[5], P[6], p.size[0] * k, p.size[1] * k, p.size[2] * k, p.round ? (p.charred ? 5 : 4) : p.charred ? 3 : 0);
   }
 
   /** Takes every splinter out of the world. */

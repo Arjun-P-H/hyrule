@@ -691,8 +691,9 @@ each lifted clear of the land under it, thrown out from its middle at 2 m/s and 
 velocity and a spin of up to 6 rad/s. Drawn as wooden pieces (`piecesDrawn` kind 0; from a crate burnt half through or
 more, kind 3: charred, drawn burnt through); they lie 20 s, then shrink away over 1 s; at most 48 (the oldest go
 first), gone past 80 m from the hero. An awake board whose middle is more than 0.1 m under the land is put back on it
-at rest, as a rock is (`rocks.ts`). They are not rocks: they make no blows, and they are not kept or told to the
-others. Their landings are heard since leftover D ("The big crate and barrels").
+at rest, as a rock is (`rocks.ts`). They are not rocks: they are not kept or told to the others. Their landings are
+heard since leftover D ("The big crate and barrels"); since leftover M they strike bodies, and the game harms a foe
+with them ("Kindling, round heads, boards that hurt").
 
 `spoils(b)`: a broken crate held something, the game's loot, if it is a camp's, not the conjured one (conjured again
 and again).
@@ -733,8 +734,8 @@ Rulings (2026-12-15):
   goes under it: thinner boards, or all its velocity, went under the land (3.2 cm: 1 to 6 of 8 in a throw down; 4.8 cm
   at half: 1 of 80; 6.4 cm at all: 3 of 80, one flying 17 m; this layout without the putting back: 2 of 80, with
   it: 0, in 10 throws, blows and strokes). Cost: thick boards, and a board under the land jumps onto it.
-- Boards silent, harmless and not kept. The others are told the crate broke and break their own where it broke, its
-  boards flying as these did ("Others see it", 19).
+- Boards silent, harmless and not kept (heard since leftover D, harming foes since leftover M). The others are told the
+  crate broke and break their own where it broke, its boards flying as these did ("Others see it", 19).
 - Fire through `ignite`, which the game calls where something burns. Cost: nothing in the game sets a crate alight
   until the game's lines are in.
 - Loot is the game's (`spoils` says which crate held some). Cost: a broken crate leaves nothing until the game's
@@ -776,8 +777,8 @@ planks at the stroke meant for their ropes, and a told break of a plank broke it
 - The big crate breaks into the same 8 boards, as shares of its size: 10.4 cm thick.
 - A barrel breaks into its staves (`SPLINTER.staves`): 8 round it at 0.37 of its size out, two broken short, each
   turned about the barrel's own axis so its thickness is across the way out (7.2 cm at its 0.9 m, as a crate's
-  board); and its two heads, as boxes 0.44 of its size across, small enough that none starts inside another. Across
-  their width and thickness by its widest. Drawn as wooden beams, charred if it burnt half through.
+  board); and its two heads, 0.44 of its size across (round since leftover M), small enough that none starts inside
+  another. Across their width and thickness by its widest. Drawn as wooden beams, charred if it burnt half through.
 - The boards and staves are heard landing: each is fresh for an impact, as a rock is (`IMPACT.every` apart; the
   splinter keeps when it was last heard, `Splinters.heard`), made of wood. Their impacts go with this game's others
   to the game (sound, dust), not to the other players (who break their own where it broke, and hear their own boards).
@@ -789,7 +790,8 @@ Rulings (2026-12-17):
 
 - The big crate breaks at one stroke of a blade, as the small one does — cost: the camp's 2197 kg crate, climbed on
   and used as a wall, is gone at a swing. Upgrade by a toughness (strokes to break) if it should stand more.
-- A barrel's heads are square boxes — cost: square lids lie among the staves. Upgrade with a short cylinder.
+- A barrel's heads are square boxes — cost: square lids lie among the staves. Upgrade with a short cylinder. (Done in
+  leftover M: round.)
 - What breaks is told by its shape as made (a cube of its size), not by where it stands — cost: a structure built of
   crate-kind cubes would break as crates do; none is (the nearest, the ferry's ring, is 0.2 m on a 0.9 m size).
 - Boards heard as wood at their closing speed, like any object (no size in the voice) — cost: eight boards landing
@@ -819,9 +821,87 @@ game's copy went 0.01 to 0.26 s after the breaker's in the 4 runs that timed it;
 once, 1 s after) the other player's barrel was still there (cause not found; not seen in the 4 since). Five more runs
 were lost to the dev server (stopped by the app; recompiling mid-run).
 
-Not built: boards harming, kept or told to the others; the
-Emberhide's Kindling (its blades and arrows set foes alight) setting a crate alight, where its stroke breaks it; a
-plank model. Design: `docs/superpowers/specs/2026-11-15-breakable-crates-design.md`.
+### Kindling, round heads, boards that hurt
+
+Leftover M (2026-12-17): the rest of breakable crates.
+
+- Kindling: a stroke the game marks as fire (`cut(…, fire)`: the blade's and the friendly arrow's while the hero wears
+  the Emberhide, `combat/world.ts`) sets each crate it meets alight (as `ignite`: not one afloat or burnt through)
+  instead of breaking it. One alight `BURN.again` (0.5 s) or more breaks; the later frames of the swing that lit it,
+  its blade still passing through it, leave it burning. It is told with the stroke, `d[11]` 1 (13 or 10, "Others see
+  it"), and the other games light their own. A crate this game cannot break (another player is moving it, a puppet
+  here, or it has no engine body here) is lit as the stroke lights it, and burnt through it lies whole until it can
+  break or its owner tells it broke.
+- A stroke's break is told (19), as a throw's is: a game that played the stroke has broken it already (the word finds
+  it gone), and one that could not (the crate was the striker's to move, or bodiless there) breaks it from the word,
+  boards and all. Before, such a crate went quietly (the "gone" word), with no boards.
+- Round heads: a barrel's two heads are the engine's cylinders (`addCylinder`, the axis their thin way, as wide as
+  before), drawn as sawn wood (`piecesDrawn` kind 4, a felled tree's stump; kind 5 charred, packed as 4 burnt through).
+- Boards that hurt: a board or stave meets an actor's body (a foe's, the hero's, another player's) at 2.5 m/s or more
+  (`BODY.min`, as a rock that strikes; slower ones pass, as before), and those meetings are `boardBlows` (as `blows`,
+  `b` the crate it came from). The game (`combat/world.ts`, the owner's file, uncommitted) harms a foe with one as a
+  one-hand stone does: `STONE.damage[0] × min(1.3, v / STONE.speed[0] + 0.2)`, knock `STONE.knock[0]`, at
+  `STONE.flyHarm` (3 m/s) or more; once per foe by all of a crate's boards, and not the foe the crate struck
+  (`struck`); a hit (its sound and spark) where it met. Not the hero or beasts. A crate another player broke (their
+  stroke or word played here) is struck by all (0xffffffff), as their rocks are: its boards harm no one here.
+
+Measured, the tests (`tests/physicsBreak.test.ts`):
+
+- A fire stroke through a crate: alight and whole; the same stroke again 0.08 s on: as it was; again at 0.5 s: broken.
+  Told with the flag 1: alight in the other game; with 2: dropped. Before: the stroke broke it; the flag was 0.
+- A crate their hero is pushing (a puppet here), lit by their told fire stroke: 7 s on burnt 1.00 and whole; their
+  word that it broke: broken. A stroke's break told (19): where the crate was theirs to move, broken once from the
+  word, 8 boards; where the stroke was played, broken once, 8 boards. Before: no word.
+- A barrel thrown at 16 m/s: 2 of its 10 pieces round, as wide as deep, drawn kind 4. 10 s on, one lay 19.6° off
+  level: a ray down through its middle met its face (0.000 m), one through where its box's corner would be went on
+  0.059 m below it to the land. The other rolled 28.27 m on its rim down the camp's slope and was still going (0.51
+  m/s, on edge). Before: no piece round.
+- A crate thrown at a foe at 10.5 m/s: its boards met that foe's body 7 times (1.23 to 6.35 m/s by the engine's speed
+  along the meeting, each first touched at 2.5 m/s or more), and a foe 0.9 m beside it twice (5.55 and 3.10). Before:
+  none (boards passed through bodies).
+- Broken by another player's stroke or word: struck by all.
+
+Measured, the real game (`bun bench/physicsSync.ts --kindle`, two players at the spawn camp; 4 runs of all three
+passed, after 2 more of the first two): a barrel struck by a swing (J) broke into 10 pieces, 2 round (a head seen
+lying as a disc, `bench/out/lids.png`); in the Emberhide a swing at the 0.8 m crate left it whole and alight, and
+alight in the other game 1.00 to 1.11 s after the swing; a second swing broke it 1.16 to 1.28 s after the first, gone
+from the other game; the camp's other crate sent at 10.5 m/s at three foes held dazed broke on the middle one (14.7
+hp), a board struck the one on its left (3.6 hp), none the right: two hits in all, none in the other game; no page
+errors. `--big` after it: as before (the barrel broke 6.0 s on into 10 charred; the big crate into 8 boards, gone
+from the other game 0.03 s after, 13 impacts heard).
+
+Found by the game run: at first the other game did not light the crate. Its copy had no engine body there
+(`rocks.has` false: cause not looked into; `ensure` makes none where the land's window does not hold it), and
+`breakable` turned it away. A crate the striker is moving (a puppet there: the swing's lunge pushes it) is turned
+away the same; that is a test's, not seen in the game.
+
+Cost (`bun bench/physicsCrates.ts`, HEAD and this, the median of 9 runs, both orders): a frame by the camp 70.8 and
+70.7 µs (HEAD 70.2 and 69.8), with 8 splinters flying 208.9 and 221.6 (213.0 and 210.7), with 48 lying 96.4 and 101.6
+(96.5 and 95.7); a stroke's `cut` meeting nothing 3.0 and 3.5 (3.0 and 3.1). Within the runs' spread. Not measured: a
+barrel's two cylinders against boxes, and a frame of boards striking bodies.
+
+Rulings (2026-12-17, leftover M):
+
+- A fire stroke lights a crate rather than breaking it, and one alight 0.5 s breaks — cost: in the Emberhide a crate
+  takes two swings (or 6 s of burning) to break; a long blow (a spin) still crossing a crate 0.5 s after it lit it
+  breaks it in the one blow.
+- A crate this game cannot break is lit by a fire stroke all the same, and burnt through waits for its owner's word —
+  cost: a charred crate lies whole here until that word (0.01 to 0.26 s after, as measured for breaks), or for good if
+  none comes.
+- A stroke's break is told as any break is — cost: one word more for each crate a blade breaks, dropped by a game that
+  played the stroke.
+- A barrel's heads as the engine's cylinder — cost: a head on its rim rolls on as a coin does (28 m down the camp's
+  slope in one test); its cost against a box not measured.
+- Boards harm foes only, as a one-hand stone, each foe once by a crate's boards, never the foe the crate struck —
+  cost: a crate broken on a crowd harms each foe at most twice (the crate, then its boards); boards never hurt the hero,
+  a beast or another player.
+- Boards meet bodies only at 2.5 m/s or more, the speed at which a rock does — cost: a slower board passes through a
+  body, as all did before.
+- A crate another player broke harms no one here with its boards — cost: their crate's boards never harm a foe of this
+  game (each game's foes are its own); in theirs they do.
+
+Not built: boards kept or told one by one to the others (each game breaks its own where it broke); a plank model.
+Design: `docs/superpowers/specs/2026-11-15-breakable-crates-design.md`.
 
 ## Carts
 
@@ -4229,8 +4309,9 @@ with any other there is dropped.
 
 - 10, a stroke that cut or tore something that stays that way (a banner or tent, a hanging rope, a cable or lift rope,
   a pot's chain): `d[5..10]` its two ends. 13, a stroke that only struck or broke something (a quintain, a cage, a
-  crate, a trebuchet let go): the same. The game told plays the stroke through its own world (`cut`), telling no one
-  and chopping no tree. A rope bridge's cut is still told by its plank (7), and a log trap let go by its log (9).
+  crate, a trebuchet let go): the same. `d[11]` 1 for a fire stroke (Kindling: crates it meets are lit, not broken).
+  The game told plays the stroke through its own world (`cut`), telling no one and chopping no tree. A rope bridge's
+  cut is still told by its plank (7), and a log trap let go by its log (9).
 - 11, a tree felled: `d[2..3]` its forest cell, `d[5..6]` where the blade came from. The game told fells the same tree
   (`Felling.fellNamed`: the cell's trunk, and only if the blade came from within 10 m of it). Its log falls on its own.
 - 12, a lever's thing set: `d[2..3]` its name, `d[5]` which (`LEVER`: 1 a drawbridge, also by its plate; 2 a sluice; 3 a
@@ -4258,11 +4339,11 @@ with any other there is dropped.
   goes to whichever player is nearest: a game whose hero is nearer than the sender's takes no word and tells its own.
   The game told shifts its ball's points there (`setBall`), keeping its shape. A ball not in play is put where it was
   told as it comes into play.
-- 19, a crate broken by a throw, a fall, a blow or fire (a stroke's break is told by the stroke, 13): `d[1..3]` its
-  name, `d[5..14]` where it was, its turn and its velocity as it broke, `d[15]` how burnt, `d[16]` 1 when it broke long
-  ago (the relay's), `d[17]` its own number that spins its boards. The game told puts its crate there and breaks it at
-  its next step, its boards as the breaker's; told it broke long ago, or while it is not in play, it is gone quietly.
-  The breaker's "gone" (3) after it is no more news.
+- 19, a crate broken by a throw, a fall, a blow, fire or a stroke (one that played the stroke finds it gone):
+  `d[1..3]` its name, `d[5..14]` where it was, its turn and its velocity as it broke, `d[15]` how burnt, `d[16]` 1 when
+  it broke long ago (the relay's), `d[17]` its own number that spins its boards. The game told puts its crate there and
+  breaks it at its next step, its boards as the breaker's; told it broke long ago, or while it is not in play, it is
+  gone quietly. The breaker's "gone" (3) after it is no more news.
 - 20, a player sat on a cart's seat or stood up from it ("The seat"): `d[2..3]` its deck's name (a player's, `iz` 1),
   `d[5]` 1 sat or 0 stood up, `d[6..8]` where they sit as their game has their body (0 standing up). The game told holds
   that player's body on its own copy of the seat. Not kept by the relay.
