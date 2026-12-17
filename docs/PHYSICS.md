@@ -96,6 +96,37 @@ Rulings (2026-12-18):
 - `addHull` stays, for bodies of points of their own (the tests' walkers, foot stones and these comparisons) — cost:
   none in the game, where nothing calls it now.
 
+## Jolt's own ways, weighed
+
+Where the game does a thing its own way and the engine (Jolt) has a way of its own, each was tried against the other
+on 2026-12-18 and the better kept, for the game's look and its speed. Only the rocks' hulls changed ("Rocks' hulls").
+
+- Welds ("Sticking objects together"): Jolt's fixed joint took 2.07–2.11 ms a step against the six-axis weld's
+  2.33–2.34 (100 welded pairs struck every second, a scratch bench: about 2.5 µs a weld) and held as well (1.3 against
+  1.2 mm). But this build of the engine has no FixedConstraint to ask, so a fixed joint's force cannot be read, and a
+  weld snaps by its force (`joints.ts`).
+- The limp body ("The limp body"): Jolt's ragdoll stabilizing (`RagdollSettings.Stabilize`) and its joints' priorities
+  (root last, by `CalculateConstraintPriorities`), each put on the limp body in a copy of `tests/physicsLimp.test.ts`.
+  The priorities changed nothing (bones within 2.7 cm, the same rests, 5 of 5 passing). Stabilizing evened its parts to
+  5.9–11.5 kg each (a foot 5.9 kg): limp, its bones stretched 4.2 cm against 2.7; thrown at a crate it shoved it 84 cm
+  against 10.5; with tone the bones held to 1.1 cm against 2.6, but it no longer went over whole (3 of 5 failed). It
+  already keeps joined parts from colliding as Jolt's ragdoll would (`partTable`).
+- Cloth (banners, tents, capes, balls): Jolt's dihedral bend took 357–384 µs a step against the distance bend's 229–241
+  for 16 banners (a scratch bench, both orders). The spawn camp's banner in the game in a breeze, 4 shots each way 1.5 s
+  apart: alike by eye (hanging, its foot's curl, blown back).
+- Not tried, the game's way kept: the hero's walker is Jolt's CharacterVirtual (not the rigid Character); its contacts
+  are read in 2 places (`GetActiveContacts`), where callbacks would call into the page for each; bodies' sleep is asked
+  of a few bodies a step, not watched by a listener; one engine character a game, so none to collide with another;
+  floating is already the engine's (`ApplyBuoyancyImpulse`). Vehicles: not used, by the user's word.
+
+Rulings (2026-12-18):
+
+- Welds stay six-axis — cost: about 2.5 µs a step for each awake weld. Upgrade if the engine's build gains a
+  FixedConstraint with its force.
+- The limp body takes neither — cost: its bones stretch up to 2.7 cm limp and 2.6 cm with tone, as before.
+- Cloth keeps the distance bend — cost: a fold of a crumpled cloth may flip to its mirror (the distance bend cannot
+  tell them apart); the game's cloths hang flat or are held taut, and none was seen to.
+
 ## Other players
 
 The engine does not compute the same thing on two machines, so each moving rock has one owner: the player whose game
