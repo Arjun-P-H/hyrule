@@ -69,7 +69,7 @@ export function turned(b: Pick<RockBody, 'x' | 'y' | 'z' | 'qx' | 'qy' | 'qz' | 
 }
 
 /** The turn a then b (quaternions x, y, z, w), into out[o..o+3]. */
-function twist(ax: number, ay: number, az: number, aw: number, bx: number, by: number, bz: number, bw: number, out: number[] | Float64Array, o: number): void {
+export function twist(ax: number, ay: number, az: number, aw: number, bx: number, by: number, bz: number, bw: number, out: number[] | Float64Array, o: number): void {
   out[o] = aw * bx + ax * bw + ay * bz - az * by;
   out[o + 1] = aw * by - ax * bz + ay * bw + az * bx;
   out[o + 2] = aw * bz + ax * by - ay * bx + az * bw;

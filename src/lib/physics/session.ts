@@ -16,9 +16,9 @@ import { elevation, lastFlow, lastLava, slope, surfaceAt, waterLevel } from '../
 import { ROCK_MSG, addFree, chainLines, dropRock, freeRocks, looseBody, movedRock, piecesDrawn, rockMeet, rockOfCell, ropeLines, takeRock, walker, type RockBody, type Walker, type WalkerMet } from '../rocks/field';
 import { PHYS, PhysicsWorld, groundSurface, loadJolt, sampleWindow, windowOrigin, type JoltModule, type Walked } from './world';
 import { Obstacles, RockBodies, rockHull } from './rocks';
-import { Joints, pieces, segments, turned, type Cable, type Link, type Pin, type Rail, type Rope } from './joints';
+import { Joints, pieces, segments, turned, twist, type Cable, type Link, type Pin, type Rail, type Rope } from './joints';
 import { railAt, railNear, railTurn } from './rails';
-import { CAGE, DRAW, FERRY, HOIST, LIFT, MILL, PLATE, PORT, Props, QUINTAIN, RAIL, SLIDE, SLIDE_BALL, RAFT, ROPE, SAIL, STANDARD, SWING, TRAP, WHEEL, ZIP, type Ferry, type Raft, type TrapSite } from './props';
+import { CAGE, DRAW, FERRY, HOIST, LIFT, MILL, PLATE, PORT, Props, QUINTAIN, RAIL, SLIDE, SLIDE_BALL, RAFT, ROPE, SAIL, STANDARD, SWING, TRAP, WHEEL, ZIP, isRideAnchor, type Ferry, type Raft, type TrapSite } from './props';
 import { Rewinds, viewPick } from './rewind';
 import { Forces, WIND } from './forces';
 import { vnoise } from '../noise';
@@ -164,19 +164,21 @@ const STICK = { gap: 0.02, reach: 1.25, most: 3, strength: 300000 };
 const CUT = { rad: 0.4 };
 /**
  * What the others are told past an object's own state (ROCK_MSG.state's st after 0 to 9; docs/PHYSICS.md, "Others see
- * it"): a stroke that cut or tore what stays so (`stroke`) or only struck or broke (`struck`), a tree felled (`felled`),
- * a thing a lever sets (`set`, which one LEVER says), an impact this game's object made (`impact`), a haul rope in hand
- * (`haul`), a camp's wagon's state (`wagon`), a camp's ball's (`ball`), a crate broken (`broke`), a player sat on a
- * cart's seat or stood up from it (`seat`). A stroke told is at most `reach` m long (a blade's is 1.75 m, an arrow's
- * step under 1); at most `most` things set are kept to (the oldest go); another player's haul rope is drawn till `rope`
- * s after its last word (it is told twenty times a second), at most `ropes` at once, its hauler's end on the body of
- * whoever else stands within `snap` m of where they are told it is (the body as drawn here). A game asks the relay for
- * what the others changed that lasts (`ask`, never taken by a game) when it first sends, and when it sends
- * again after `gap` ms without; a lasting change told that finds nothing here is owed (at most `owed`, the oldest go)
- * and tried again every `retry` s: a stroke only within `near` m of the hero (a banner hangs within 96), at most `tries`
- * strokes a time (each played again costs 0.5 to 1.3 µs, measured: bench/physicsSyncCost.ts).
+ * it"): a stroke that cut or tore what stays so (`stroke`) or only struck or broke (`struck`), a tree felled
+ * (`felled`), a thing a lever sets (`set`, which one LEVER says), an impact this game's object made (`impact`), a haul
+ * rope in hand (`haul`), a camp's wagon's state (`wagon`), a camp's ball's (`ball`), a crate broken (`broke`), a player
+ * sat on a cart's seat or stood up from it (`seat`), a ride as it was left (`left`: told by the game that moves it,
+ * every `leave` s as it goes and as it comes to rest, for a player who joins later). A stroke told is at most `reach` m
+ * long (a blade's is 1.75 m, an arrow's step under 1); at most `most` things set are kept to (the oldest go); another
+ * player's haul rope is drawn till `rope` s after its last word (it is told twenty times a second), at most `ropes` at
+ * once, its hauler's end on the body of whoever else stands within `snap` m of where they are told it is (the body as
+ * drawn here). A game asks the relay for what the others changed that lasts (`ask`, never taken by a game) when it
+ * first sends, and when it sends again after `gap` ms without; a lasting change told that finds nothing here is owed
+ * (at most `owed`, the oldest go) and tried again every `retry` s: a stroke only within `near` m of the hero (a banner
+ * hangs within 96), at most `tries` strokes a time (each played again costs 0.5 to 1.3 µs, measured:
+ * bench/physicsSyncCost.ts).
  */
-const SAY = { stroke: 10, felled: 11, set: 12, struck: 13, impact: 14, haul: 15, wagon: 16, ask: 17, ball: 18, broke: 19, seat: 20, last: 20, reach: 20, most: 256, rope: 0.5, ropes: 8, snap: 1, owed: 256, retry: 0.5, near: 100, tries: 16, gap: 1000 } as const;
+const SAY = { stroke: 10, felled: 11, set: 12, struck: 13, impact: 14, haul: 15, wagon: 16, ask: 17, ball: 18, broke: 19, seat: 20, left: 21, last: 21, leave: 1, reach: 20, most: 256, rope: 0.5, ropes: 8, snap: 1, owed: 256, retry: 0.5, near: 100, tries: 16, gap: 1000 } as const;
 /**
  * The things SAY.set names (each by its key's two numbers, or its part's (ix, iz)), and what its 1 is: down, open, in,
  * up, wound back, let go, on; a raft cast off, a sail raft's sail set (to its 3rd number, the yaw it faces): each raft's
@@ -268,6 +270,8 @@ export class PhysicsSession {
   private puppets = new Map<RockBody, number>();
   /** The moving rocks last sent: one that has stopped since is sent once more. */
   private owned = new Set<RockBody>();
+  /** When each ride's anchor this game moves was last told as left (SAY.left). */
+  private leftAt = new WeakMap<RockBody, number>();
   private sentAt = -Infinity;
   private out: number[][] = [];
   private stuck: Joints;
@@ -1842,7 +1846,6 @@ export class PhysicsSession {
    * left, or lie limp), they are forgotten. Both again as the deck is stepped (stepRock), where it is then drawn.
    * (The hero sits: HeroState.seated, which the rig poses (hero/rig.ts) and the hero's snapshot carries (net/remoteHeroes.ts).)
    * shortcut: two players who sit on one seat within a word's way of each other both sit there; give the word the rider's name and let the lower keep it if it is seen
-   * shortcut: the relay does not keep seats, so a player who joins later sees a rider as their own game places them, a moment behind the cart; keep the word if it shows
    */
   private driveSeats(foes?: Iterable<HeroBody>): void {
     if (this.seat) this.holdHero();
@@ -1852,8 +1855,11 @@ export class PhysicsSession {
         if (this.clock - t.at > SEAT.wait) { this.sitters.delete(ix); continue; }
         if (!deck || !foes) continue;
         let bd: number = SEAT.bind;
+        // (or by its seat here: a word the relay kept for a player who joins later is from when they sat, and the cart
+        // may have gone since with them on it)
+        const on = this.seatAt(deck, SEAT_AT), [sx, sy, sz] = SEAT_AT;
         for (const f of foes) {
-          const d = Math.hypot(f.x - t.x, f.y - t.y, f.z - t.z);
+          const d = Math.min(Math.hypot(f.x - t.x, f.y - t.y, f.z - t.z), on ? Math.hypot(f.x - sx, f.y - sy - PLAYER.groundBias, f.z - sz) : Infinity);
           if (d < bd && ![...this.sitters.values()].some((o) => o.body === f)) { t.body = f; bd = d; }
         }
         if (!t.body) continue;
@@ -2216,12 +2222,20 @@ export class PhysicsSession {
       const moving = b.state === 'flying' || b.state === 'rolling', gone = !free.includes(b);
       if (moving && !gone && !this.puppets.has(b)) continue;
       this.owned.delete(b);
-      if (b.key === b.key && !this.puppets.has(b) && (gone || b.state === 'loose')) out.push(encode(b, gone ? 3 : 2));
+      if (b.key === b.key && !this.puppets.has(b) && (gone || b.state === 'loose')) {
+        // (taken out of play as this hero went off, not sunk: told at rest where it stays here; told sunk, it would be
+        // gone for good there)
+        const sank = gone && !(b.tier === PROP_TIER && b.ix < CONJURE.from && this.props.away(b));
+        out.push(encode(b, sank ? 3 : 2));
+        if (!sank && this.anchors(b)) out.push(encode(b, SAY.left));
+      }
     }
     for (const b of free) {
       if (!this.sends(b)) continue;
       this.owned.add(b);
       out.push(encode(b, b.state === 'flying' ? 0 : 1));
+      // (after its word as it goes: a game that hears both has it moved by that, and the second changes nothing)
+      if (this.anchors(b) && !(this.clock - (this.leftAt.get(b) ?? -Infinity) < SAY.leave)) { out.push(encode(b, SAY.left)); this.leftAt.set(b, this.clock); }
     }
     return out;
   }
@@ -2238,6 +2252,11 @@ export class PhysicsSession {
     const d = this.seat?.deck;
     if (d && !this.myCart.includes(d) && b && b.tier === PROP_TIER && b.iz > 0 && b.ix === d.ix) return false;
     return !!b && (b.state === 'flying' || b.state === 'rolling') && b.key === b.key && !this.puppets.has(b) && !this.rocks.passive(b) && !isWheel(b) && !this.rocks.isRocker(b);
+  }
+
+  /** Whether b is a ride's anchor (SAY.left): a raft's or sail raft's middle log, a ferry's ring, a cart's deck. */
+  private anchors(b: RockBody): boolean {
+    return b.tier === PROP_TIER && (b.ix >= CONJURE.from ? b.iz === 1 : isRideAnchor(b.ix, b.iz));
   }
 
   /**
@@ -2551,6 +2570,12 @@ export class PhysicsSession {
       else this.owe(d);
       return;
     }
+    if (st === SAY.left) {
+      // a ride as it was left (the relay keeps each one's latest for a player who joins later): (tier, ix, iz) its
+      // anchor, d[5..17] as a moving object's
+      if (tier === PROP_TIER && Math.abs(Math.hypot(d[8], d[9], d[10], d[11]) - 1) <= 0.01) this.leave(ix, iz, d);
+      return;
+    }
     if (st >= 4) {
       // stuck to (4) or a wheel on the wheels of (6), or a lashing to it gave (8): d[5..7] the other object's name; unstuck from everything (5); the rest is 0
       const joins = st !== 5;
@@ -2608,6 +2633,42 @@ export class PhysicsSession {
     b.struck = 0xffffffff;
     movedRock(b);
     this.puppets.set(b, this.clock);
+  }
+
+  /**
+   * The ride anchored by (ix, iz) put where it was left (SAY.left), at rest, all of it at once (lashed or joined parts
+   * put there apart would yank each other together): a raft turned and moved with its middle log, a ferry moved with
+   * its ring, a cart's parts as they sit on its deck at rest (CART_PARTS), joined if new here. Not while a word here
+   * moves any of it (it is a puppet), nor this game (it tells of it, or its hero rides it), nor one in hand.
+   * shortcut: a cart told left is whole here (a wheel it lost there is on it here again); tell its joints if one is
+   * seen lost
+   */
+  private leave(ix: number, iz: number, d: readonly number[]): void {
+    const cart = ix >= CONJURE.from && iz === 1;
+    if (cart && ix === myName) return;
+    const parts = cart ? CART_PARTS.map((p) => this.named(ix, p.iz, true)) : this.props.ride(ix, iz);
+    if (!parts?.length || parts.some((b) => !b || b.state === 'carried' || this.puppets.has(b) || this.owned.has(b) || this.heardBroke.has(b) || b === this.ride?.b || b === this.seat?.deck)) return;
+    const a = parts[0]!, ferry = !cart && ix >= FERRY.from && ix < FERRY.to;
+    // (each part's place and turn in the anchor's frame, or a ferry's offset from its ring; then from where it is told)
+    const [qx, qy, qz, qw] = [d[8], d[9], d[10], d[11]], at = { x: d[5], y: d[6], z: d[7], qx, qy, qz, qw }, q = [0, 0, 0, 0];
+    const put = parts.map((b, k): number[] => {
+      if (cart) { const p = CART_PARTS[k]; twist(qx, qy, qz, qw, ...p.q, q, 0); return [...turned(at, [p.x, p.y - CART_PARTS[0].y, p.z]), ...q]; }
+      if (ferry) return k ? [b!.x + d[5] - a.x, b!.y + d[6] - a.y, b!.z + d[7] - a.z, b!.qx, b!.qy, b!.qz, b!.qw] : [d[5], d[6], d[7], qx, qy, qz, qw];
+      const rel = turned({ x: 0, y: 0, z: 0, qx: -a.qx, qy: -a.qy, qz: -a.qz, qw: a.qw }, [b!.x - a.x, b!.y - a.y, b!.z - a.z]);
+      twist(qx, qy, qz, qw, -a.qx, -a.qy, -a.qz, a.qw, q, 0); twist(q[0], q[1], q[2], q[3], b!.qx, b!.qy, b!.qz, b!.qw, q, 0);
+      return [...turned(at, rel), ...q];
+    });
+    parts.forEach((b, k) => {
+      if (b!.state === 'ground') takeRock(b!);
+      this.light.delete(b!); this.rocks.release(b!);
+      [b!.x, b!.y, b!.z, b!.qx, b!.qy, b!.qz, b!.qw] = put[k];
+      b!.vx = 0; b!.vy = 0; b!.vz = 0; b!.wx = 0; b!.wy = 0; b!.wz = 0;
+      b!.state = 'loose';
+      movedRock(b!);
+    });
+    if (cart) for (const b of parts.slice(1)) this.stuck.add(a, b!, isCartWheel(b!.iz) ? 'wheel' : 'fixed', isCartWheel(b!.iz) ? cartWheel(b!.iz) : undefined);
+    // (its sail set again as told, about the mast where it is now)
+    else for (const g of this.props.rafts.values()) if (g.logs[2] === a) this.trims.delete(g);
   }
 
   /** b is gone for good, as another player's game says (it sank, or broke long ago): taken out quietly. */

@@ -17,6 +17,7 @@ import { PhysicsSession, type HeroBody } from '../src/lib/physics/session';
 import { WIND } from '../src/lib/physics/forces';
 import { FERRY, Props, RAFT, SAIL, SWING, ZIP, cellName, ferryAt, raftAt, sailAt, swingAt } from '../src/lib/physics/props';
 import { turned, type Cable } from '../src/lib/physics/joints';
+import { WorldKept } from '../src/lib/net/relayKept.mjs';
 
 const DT = PHYS.dt, E = (x: number, z: number) => elevation(x, z, SEED, 0);
 const WL = Math.hypot(WIND.x, WIND.z), WX = WIND.x / WL, WZ = WIND.z / WL;
@@ -61,8 +62,11 @@ const hero = (x: number, z: number, yaw = 0): Hero => ({ x, y: E(x, z) + PLAYER.
  * (the rider's game only) gets them going; `act(i)` each frame of the `n` ridden (the rider's only). Returns how far each
  * part ended in the other game from where it ended in the rider's, and how far the rider's went.
  */
-async function echo(setup: (rider: boolean) => Promise<{ g: Awaited<ReturnType<typeof game>>; parts: [number, number][] }>,
-  start: (g: Awaited<ReturnType<typeof game>>, parts: RockBody[]) => void, n: number, act?: (g: Awaited<ReturnType<typeof game>>, i: number) => void) {
+type Setup = (rider: boolean) => Promise<{ g: Awaited<ReturnType<typeof game>>; parts: [number, number][] }>;
+type Start = (g: Awaited<ReturnType<typeof game>>, parts: RockBody[]) => void;
+type Act = (g: Awaited<ReturnType<typeof game>>, i: number) => void;
+/** The rider's game alone: what it sent each 100 ms (with the frame), where the parts were as each frame began, and as they ended. */
+async function rideOut(setup: Setup, start: Start, n: number, act?: Act) {
   const A = await setup(true), pa = A.parts.map(([ix, iz]) => named(ix, iz)!);
   expect(pa.every(Boolean)).toBe(true);
   const from = pa.map((b) => [b.x, b.y, b.z]);
@@ -77,6 +81,10 @@ async function echo(setup: (rider: boolean) => Promise<{ g: Awaited<ReturnType<t
   });
   const end = pa.map((b) => [b.x, b.y, b.z]), went = Math.max(...pa.map((b, k) => Math.hypot(b.x - from[k][0], b.y - from[k][1], b.z - from[k][2])));
   A.g.ses.dispose();
+  return { sent, seen, end, went, t };
+}
+async function echo(setup: Setup, start: Start, n: number, act?: Act) {
+  const { sent, seen, end, went, t } = await rideOut(setup, start, n, act);
   const B = await setup(false), pb = B.parts.map(([ix, iz]) => named(ix, iz)!);
   B.g.ses.outgoing(t);
   let k = 0, worst = 0;
@@ -245,5 +253,154 @@ describe('told as a lever\'s thing', () => {
     expect(Math.abs(bad.off - moored.off)).toBeLessThan(0.3);
     expect(Math.abs(bad.yaw - moored.yaw)).toBeLessThan(0.02);
   }, 120000);
+});
+
+describe('kept for a player who joins later', () => {
+  /** What the relay keeps of what was sent (net/relayKept.mjs), as it gives a player who joins. */
+  const keep = (sent: [number, number[]][]) => { const k = new WorldKept(); for (const [, d] of sent) k.take(d); return [...k.all()]; };
+  /** The frame the last word of kind st was sent at. */
+  const lastAt = (sent: [number, number[]][], st: number) => sent.filter(([, d]) => d[4] === st).at(-1)?.[0] ?? -1;
+  const off = (b: RockBody, p: number[]) => Math.hypot(b.x - p[0], b.y - p[1], b.z - p[2]);
+  const handle = (g: Awaited<ReturnType<typeof game>>, b: RockBody) => (g.ses as unknown as { rocks: { handle(b: RockBody): number | undefined } }).rocks.handle(b);
+  /**
+   * The ride's parts after the kept words, in a game at (x, z); `far`: 400 m east as they come (none of it with an engine
+   * body), then at (x, z), the parts as they were the frame the anchor came into play (`then`).
+   */
+  async function joiner(x: number, z: number, told: number[][], parts: [number, number][], far: boolean, before?: (pb: RockBody[]) => void) {
+    const x0 = x + (far ? 400 : 0), g = await game(x0, z, hero(x0, z));
+    await g.run(30);
+    if (before) before(parts.map((n) => named(...n)!));
+    for (const d of told) g.ses.receive(d);
+    const pb = parts.map((n) => named(...n)!);
+    expect(pb.every(Boolean)).toBe(true);
+    await g.run(2);
+    let then: RockBody[] = pb;
+    if (far) {
+      // (out of play there: in no list of the game's objects, with no engine body)
+      expect(pb.some((b) => freeRocks().includes(b) || handle(g, b) !== undefined)).toBe(false);
+      g.h.x = x; g.h.y = E(x, z) + PLAYER.groundBias; g.h.z = z;
+      for (let i = 0; i < 240 && handle(g, pb[0]) === undefined; i++) await g.run(1);
+      expect(handle(g, pb[0])).toBeDefined();
+      then = pb.map((b) => ({ ...b }));
+    }
+    return { g, pb, then };
+  }
+
+  test('a raft cast off and carried down the river is found where it was left, near or come to from afar, not back at its stake', async () => {
+    const { cx, cz, s } = nearest(raftAt);
+    const logs = LOGS.map((k): [number, number] => [cellName(RAFT, cx), cz * 8 + k]);
+    const r = await rideOut(async () => {
+      const g = await game(s.stake[0], s.stake[2], hero(s.stake[0], s.stake[2]));
+      await g.run(120);
+      const mid = named(...logs[2])!;
+      g.h.x = mid.x; g.h.z = mid.z; g.h.y = onTop(mid); g.on = true;
+      await g.run(30);
+      return { g, parts: logs };
+    }, (g) => expect(g.ses.pull(g.h)).toBe(true), 600);
+    const told = keep(r.sent), left = told.filter((d) => d[4] === 21), at = lastAt(r.sent, 21);
+    // (kept once, by its middle log's name: the latest the rider's game told)
+    expect(left.length).toBe(1);
+    expect([left[0][2], left[0][3]]).toEqual(logs[2]);
+    const st = (p: { x: number; z: number } | number[]) => Array.isArray(p) ? Math.hypot(p[0] - s.stake[0], p[2] - s.stake[2]) : Math.hypot(p.x - s.stake[0], p.z - s.stake[2]);
+    for (const far of [false, true]) {
+      const { g, pb, then } = await joiner(s.stake[0], s.stake[2], told, logs, far);
+      const worst = Math.max(...then.map((b, j) => off(b, r.seen[at][j])));
+      await g.run(180);
+      console.log(`raft joined later${far ? ' (come to from 400 m, as it came into play)' : ''}: its logs at most ${worst.toFixed(3)} m from where the rider's were when last told (${st(r.seen[at][2]).toFixed(2)} m from its stake); 3 s on its middle log ${st(pb[2]).toFixed(2)} m from its stake`);
+      expect(worst).toBeLessThan(0.1);
+      expect(st(pb[2])).toBeGreaterThan(st(r.seen[at][2]) - 1);
+      g.ses.dispose();
+    }
+  }, 180000);
+
+  test('a raft its rider walked off from as it drifted is told where it came to rest there, not as sunk', async () => {
+    const { cx, cz, s } = nearest(raftAt);
+    const logs = LOGS.map((k): [number, number] => [cellName(RAFT, cx), cz * 8 + k]);
+    let mid: RockBody | undefined, outAt = -1, where: number[] = [];
+    const r = await rideOut(async () => {
+      const g = await game(s.stake[0], s.stake[2], hero(s.stake[0], s.stake[2]));
+      await g.run(120);
+      mid = named(...logs[2])!;
+      g.h.x = mid.x; g.h.z = mid.z; g.h.y = onTop(mid); g.on = true;
+      await g.run(30);
+      return { g, parts: logs };
+    }, (g) => expect(g.ses.pull(g.h)).toBe(true), 2400, (g, i) => {
+      // (2 s on, the rider is 400 m off: the raft drifts on, out of their sight, till it rests and goes out of play)
+      if (i === 120) { g.on = false; g.h.x += 400; g.h.y = E(g.h.x, g.h.z) + PLAYER.groundBias; }
+      if (outAt < 0 && i > 120 && !freeRocks().includes(mid!)) { outAt = i; where = [mid!.x, mid!.y, mid!.z]; }
+    });
+    const sunk = r.sent.filter(([, d]) => d[4] === 3 && d[1] === PROP_TIER && logs.some(([ix, iz]) => d[2] === ix && d[3] === iz));
+    const left = keep(r.sent).find((d) => d[4] === 21), gap = left && outAt >= 0 ? Math.hypot(left[5] - where[0], left[7] - where[2]) : Infinity;
+    console.log(`a raft walked off from: out of play there at ${(outAt / 60).toFixed(1)} s, ${where.length ? Math.hypot(where[0] - s.stake[0], where[2] - s.stake[2]).toFixed(2) : '-'} m from its stake; told sunk ${sunk.length} time(s); kept as left ${gap.toFixed(3)} m from there`);
+    expect(outAt).toBeGreaterThan(0);
+    expect(sunk.length).toBe(0);
+    expect(gap).toBeLessThan(0.05);
+  }, 180000);
+
+  test('a sail raft sailed off is found where it was left, its sail set as the rider set it', async () => {
+    const { cx, cz, s } = nearest(sailAt);
+    const parts = [...LOGS, 6, 7].map((k): [number, number] => [cellName(SAIL, cx), cz * 8 + k]);
+    const r = await rideOut(async () => {
+      const g = await game(s.stake[0], s.stake[2], hero(s.stake[0], s.stake[2]));
+      await g.run(120);
+      const mid = named(...parts[2])!;
+      g.h.x = mid.x - WX * 0.5; g.h.z = mid.z - WZ * 0.5; g.h.y = onTop(mid); g.on = true;
+      await g.run(30);
+      return { g, parts };
+    }, (g) => { g.h.yaw = Math.atan2(WX, WZ); expect(g.ses.pull(g.h)).toBe(true); }, 600);
+    const told = keep(r.sent), at = lastAt(r.sent, 21), yaw = Math.atan2(WX, WZ);
+    expect(told.filter((d) => d[4] === 21).length).toBe(1);
+    const { g, pb } = await joiner(s.stake[0], s.stake[2], told, parts, false);
+    const worst = Math.max(...pb.map((b, j) => off(b, r.seen[at][j])));
+    await g.run(30);
+    const turn = Math.abs(Math.atan2(Math.sin(face(pb[6]) - yaw), Math.cos(face(pb[6]) - yaw))) * 180 / Math.PI;
+    console.log(`sail raft joined later: its logs, mast and sail at most ${worst.toFixed(3)} m from the rider's when last told; its sail ${turn.toFixed(1)}° off the rider's facing`);
+    expect(worst).toBeLessThan(0.1);
+    expect(turn).toBeLessThan(10);
+    g.ses.dispose();
+  }, 180000);
+
+  test('a ferry pulled across is found where it was left on its cable, not back at its first bank', async () => {
+    const { cx, cz, s } = nearest(ferryAt);
+    const parts = [...LOGS, 7].map((k): [number, number] => [cellName(FERRY, cx), cz * 8 + k]);
+    const r = await rideOut(async () => {
+      const g = await game(s.posts[0][0], s.posts[0][2], hero(s.posts[0][0], s.posts[0][2]));
+      await g.run(120);
+      const mid = named(...parts[2])!;
+      g.h.x = mid.x; g.h.z = mid.z; g.h.y = onTop(mid); g.on = true;
+      await g.run(30);
+      return { g, parts };
+    }, (g) => { g.h.yaw = Math.atan2(s.ux, s.uz); }, 600, (g, i) => { if (i % 30 === 0) g.ses.pull(g.h); });
+    const told = keep(r.sent), left = told.filter((d) => d[4] === 21), at = lastAt(r.sent, 21);
+    // (kept once, by its ring's name)
+    expect(left.length).toBe(1);
+    expect([left[0][2], left[0][3]]).toEqual(parts[5]);
+    let home: number[] = [];
+    const { g, pb } = await joiner(s.posts[0][0], s.posts[0][2], told, parts, false, (p) => { home = [p[5].x, p[5].y, p[5].z]; });
+    const ring = off(pb[5], r.seen[at][5]), logs = Math.max(...pb.slice(0, 5).map((b, j) => off(b, r.seen[at][j])));
+    await g.run(180);
+    const away = off(pb[5], home), told0 = Math.hypot(r.seen[at][5][0] - home[0], r.seen[at][5][2] - home[2]);
+    console.log(`ferry joined later: its ring ${ring.toFixed(3)} m from the rider's when last told (${told0.toFixed(2)} m along from its first bank), its logs at most ${logs.toFixed(2)} m; 3 s on its ring ${away.toFixed(2)} m from its first bank`);
+    expect(told0).toBeGreaterThan(5);
+    expect(ring).toBeLessThan(0.1);
+    expect(logs).toBeLessThan(1);
+    expect(away).toBeGreaterThan(told0 - 1);
+    g.ses.dispose();
+  }, 180000);
+
+  test('malformed, or not a ride\'s anchor (a log not its middle one, its stake, another tier, a quaternion not of unit length), it moves nothing', async () => {
+    const { cx, cz, s } = nearest(raftAt);
+    const ix = cellName(RAFT, cx), names = [...LOGS, 5].map((k): [number, number] => [ix, cz * 8 + k]);
+    const g = await game(s.stake[0], s.stake[2], hero(s.stake[0], s.stake[2]));
+    await g.run(120);
+    const pb = names.map((n) => named(...n)!), was = pb.map((b) => [b.x, b.y, b.z]);
+    const word = (iz: number, tier = PROP_TIER, qw = 1) => [ROCK_MSG.state, tier, ix, iz, 21, s.stake[0] + 30, s.stake[1], s.stake[2], 0, 0, 0, qw, 0, 0, 0, 0, 0, 0];
+    for (const d of [word(cz * 8), word(cz * 8 + 5), word(cz * 8 + 2, 0), word(cz * 8 + 2, PROP_TIER, 2)]) g.ses.receive(d);
+    await g.run(2);
+    const moved = Math.max(...pb.map((b, j) => off(b, was[j])));
+    console.log(`told nonsense: its parts moved at most ${moved.toFixed(3)} m`);
+    expect(moved).toBeLessThan(0.05);
+    g.ses.dispose();
+  }, 60000);
 });
 

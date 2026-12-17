@@ -46,6 +46,10 @@
  *                                                                   (docs/PHYSICS.md, "Hauling", "a steady slow frame").
  *   bun bench/physicsSync.ts --base=http://localhost:3100 --big     the spawn camp's barrel set alight and its big crate struck break, in both games.
  *   bun bench/physicsSync.ts --base=http://localhost:3100 --ride    the nearest raft cast off by its rider: the other player's goes with it.
+ *                                                                   With --late (here and with --seat) a third player joins after: here once both
+ *                                                                   have gone 400 m off, and finds the raft where it was left; with --seat once the
+ *                                                                   cart is hauled and braked, and finds it there, on its wheels, braked, its rider
+ *                                                                   held on its seat (docs/PHYSICS.md, "Rides others see", kept as left).
  *   bun bench/physicsSync.ts --base=http://localhost:3100 --lantern a ruin cage's lantern alight in both games, out in both once its chain is cut.
  */
 import { launchChrome, connectToPage, type CDPSession, type ChromeHandle } from './lib/chrome';
@@ -97,6 +101,7 @@ const FRAME = Number(process.argv.find((a) => a.startsWith('--frame='))?.slice(8
  * at the end; no page errors.
  */
 const RIDE = process.argv.includes('--ride');
+const LATE = process.argv.includes('--late');
 /**
  * --lantern: both players on the platform of the ruin nearest the spawn that has a hanging cage, facing it: its lantern
  * alight in both games (the session's lanterns) and drawn (a screenshot, bench/out/lantern.png); the first player's
@@ -568,6 +573,29 @@ try {
     const good = cast && went > 3 && n >= 24 && midGap < 0.2 && far <= 2 && end < 0.5 && !errs.length;
     console.log(`ride: ${good ? 'ok' : 'FAILED'}: the raft ${Math.hypot(best.s.x - sp.x, best.s.z - sp.z).toFixed(0)} m from the spawn, cast off ${cast} (press ${tries}); it went ${went.toFixed(2)} m in 8 s; the other player's middle log ${worst.toFixed(2)} m from the rider's at worst of ${n} reads (the middle ${midGap.toFixed(2)}, ${far} over 0.5 m: ${gaps.map((g) => g.toFixed(2)).join(' ')}), ${end.toFixed(2)} m at the end; page errors: ${errs.length ? errs.join(' | ') : 'none'}`);
     if (!good) ok = false;
+    if (LATE) {
+      // (both go 400 m off, out of the raft's play; then a third player joins, at its stake)
+      const met = (cdp: CDPSession) => evalIn<P & { puppet?: boolean }>(cdp, `(() => { const s = ${SES}, r = s.props.met(${ix}, ${iz}); return r ? { x: r.x, y: r.y, z: r.z, puppet: s.puppets.has(r) } : null; })()`);
+      for (const p of [a, b]) await stand(p.cdp, sx + 400, sz);
+      await Bun.sleep(5000);
+      const left0 = (await met(a.cdp))!;
+      await Bun.sleep(2000);
+      const left = (await met(a.cdp))!, still = Math.hypot(left.x - left0.x, left.z - left0.z);
+      const c = await join('Charlie', 2);
+      try {
+        await waitFor(c.cdp, `window.__hyrule.seed === ${seed}`, 'the joiner in the seed', 40_000);
+        await stand(c.cdp, sx, sz);
+        await waitFor(c.cdp, `!!window.__hyrule.freeRocks().find((r) => r.tier === ${PROP_TIER} && r.ix === ${ix} && r.iz === ${iz})`, "the joiner's raft in play", 30_000);
+        const lc = (await met(c.cdp))!, gapC = Math.hypot(lc.x - left.x, lc.z - left.z), fromStake = Math.hypot(lc.x - sx, lc.z - sz);
+        await Bun.sleep(3000);
+        const la = (await met(a.cdp))!, lc3 = (await met(c.cdp))!;
+        const fine = gapC < 0.5 && fromStake > 5 && !errs.length;
+        console.log(`late joiner: ${fine ? 'ok' : 'FAILED'}: its raft as it came into play ${gapC.toFixed(3)} m from where the rider's game left it (that one moved ${still.toFixed(3)} m in 2 s out of play), ${fromStake.toFixed(2)} m from its stake${lc.puppet ? ', moved by a word' : ''}; 3 s on ${Math.hypot(lc3.x - la.x, lc3.z - la.z).toFixed(3)} m from the rider's game's`);
+        if (!fine) ok = false;
+      } finally {
+        await c.chrome.close();
+      }
+    }
   } else if (SEAT) {
     stones = [];
     const camp = spawnCamp(seed);
@@ -681,7 +709,8 @@ try {
     tracks.stopOwner = await evalIn<number[][]>(a.cdp, 'window.__track.splice(0)');
     await evalIn(a.cdp, 'window.__track = null');
     console.log(`the brake after the haul: ${set ? 'took' : 'DID NOT TAKE'}; before it ${before}; after it ${await evalIn<string>(a.cdp, hold)}`);
-    await evalIn(a.cdp, `${SES}.haul(window.__hyrule.cam.hero)`);
+    // (let go of, if still in hand: taken up again, the brake would be let off)
+    await evalIn(a.cdp, `${SES}.hauling && ${SES}.haul(window.__hyrule.cam.hero)`);
     check('hauled', took && went > 2 && worstB < 0.01 && worstA < 0.02,
       `taken by its board ${took}; it went ${went.toFixed(2)} m in 3 s; the rider at most ${worstB.toFixed(4)} m off the seat in their game, ${worstA.toFixed(4)} m in the owner's (the two games' decks at most ${apart.toFixed(2)} m apart, read one after the other)`);
     // (how evenly the rider goes, step by step, in each game: their camera follows them)
@@ -695,6 +724,25 @@ try {
     mkdirSync('bench/out', { recursive: true });
     tracks.haulOwner = ta; tracks.haulRider = tb;
     await Bun.sleep(1500);
+    if (LATE) {
+      // (a third player joins now, beside the cart: told it as it was left, its brake and its rider, who sat before it
+      // went)
+      const c = await join('Charlie', 2);
+      try {
+        await waitFor(c.cdp, `window.__hyrule.seed === ${seed}`, 'the joiner in the seed', 40_000);
+        const dp = (await deckIn(a.cdp))!, at = turned(dp, [4, 0, 0]);
+        await stand(c.cdp, at[0], at[2], Math.atan2(dp.x - at[0], dp.z - at[2]));
+        await waitFor(c.cdp, DECK, "the joiner's copy of the cart", 30_000);
+        await Bun.sleep(3000);
+        const [dc, da2] = [(await deckIn(c.cdp))!, (await deckIn(a.cdp))!];
+        const [wheels, braked, bound] = await evalIn<[number, boolean, number[] | null]>(c.cdp, `(() => { const s = ${SES}, d = ${DECK}, t = s.sitters.get(${ix}); return [s.stuck.decks.get(d)?.on.length ?? 0, s.stuck.braked(d), t?.body ? [t.body.x, t.body.y, t.body.z] : null]; })()`);
+        const gapC = Math.hypot(dc.x - da2.x, dc.y - da2.y, dc.z - da2.z);
+        check('late joiner', gapC < 0.05 && wheels === 4 && braked && off(bound, dc) < 0.02,
+          `its copy of the cart ${gapC.toFixed(3)} m from the owner's, on ${wheels} wheels, braked ${braked}; the rider (sat ${went.toFixed(2)} m back) ${bound ? `held ${off(bound, dc).toFixed(4)} m off its seat` : 'NOT FOUND'}`);
+      } finally {
+        await c.chrome.close();
+      }
+    }
     const p3 = (await deckIn(a.cdp))!, y3 = await deckY(a.cdp);
     // (the jump key stands them up)
     await record();

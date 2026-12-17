@@ -16,6 +16,7 @@ import { trunksNear } from '../src/lib/forest/collision';
 import { PHYS, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
 import { turned } from '../src/lib/physics/joints';
+import { WorldKept } from '../src/lib/net/relayKept.mjs';
 
 const DT = PHYS.dt, E = (x: number, z: number) => elevation(x, z, SEED, 0);
 let J: JoltModule;
@@ -1498,3 +1499,73 @@ test('hauled by its shafts at a steady 30 or 20 frames a second (each frame two 
   console.log(`hauled at a steady frame: ${got.join('; ')}`);
   expect(ok).toBe(true);
 }, 180000);
+
+test('a player who joins later finds another player\'s cart where it was left: whole, on its wheels, braked, and its rider, who sat before it was hauled away, held on its seat', async () => {
+  const { ses, deck, parts, board } = await carted();
+  const h = walker(0.9);
+  const s0 = seatOf(deck), r = createHeroState(s0[0], s0[2], 0, SEED) as unknown as Sitter;
+  r.x = s0[0]; r.y = s0[1] + PLAYER.groundBias; r.z = s0[2];
+  // (the rider's game's word as they sat, before the cart was hauled away with them on it)
+  const sat0 = [ROCK_MSG.state, 0, deck.ix, 1, 20, 1, r.x, r.y, r.z, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  ses.receive(sat0);
+  const sent: number[][] = [sat0];
+  let t = 1e6, i = 0;
+  const frame = (vx = 0, vz = 0) => {
+    h.x += vx * DT; h.z += vz * DT; h.vx = vx; h.vz = vz; h.y = E(h.x, h.z) + PLAYER.groundBias;
+    ses.frame(DT, h.x, h.y, h.z, h, [r]);
+    for (const b of freeRocks()) if (b.state === 'flying' || b.state === 'rolling') ses.stepRock(b, DT);
+    if (++i % 6 === 0) for (const d of ses.outgoing(t += 100)) sent.push([...d]);
+  };
+  for (let k = 0; k < 30; k++) frame();
+  expect(ses.haul(h)).toBe(true);
+  for (let k = 0; k < 180; k++) frame(-SX * 2.7, -CZ * 2.7);
+  expect(ses.hauling).toBe(true);
+  expect(ses.haul(h)).toBe(true);
+  expect(ses.hauling).toBe(false);
+  for (let k = 0; k < 600 && moving(parts); k++) frame();
+  expect(moving(parts)).toBe(false);
+  // (braked by its board, and left)
+  h.x = board.x - SX * 0.9; h.z = board.z - CZ * 0.9; h.yaw = YAW;
+  for (let k = 0; k < 2; k++) frame();
+  expect(ses.pull(h)).toBe(true);
+  expect(ses.braked).toBe(true);
+  for (let k = 0; k < 60; k++) frame();
+  const end = parts.map((b) => [b.x, b.y, b.z]), stale = Math.hypot(sat0[6] - r.x, sat0[8] - r.z);
+  ses.dispose();
+  const told = (() => { const k = new WorldKept(); for (const d of sent) k.take(d); return [...k.all()]; })();
+  // (one word for the cart as it was left, by its deck's name; its seat and its brake by that name too)
+  expect(told.filter((d) => d[4] === 21).map((d) => [d[2], d[3]])).toEqual([[deck.ix, 1]]);
+  expect(told.filter((d) => d[4] === 20).length).toBe(1);
+
+  // another player's game, joining now: the same cart under another name, the rider where their own game sits them
+  const { ses: B } = await scene();
+  const theirs = (d: readonly number[]) => { const e = [...d]; if (e[2] === deck.ix) e[2] += 1; if ((e[4] === 4 || e[4] === 6) && e[6] === deck.ix) e[6] += 1; return e; };
+  const n = freeRocks().length, me: Sitter = { ...hero(), vx: 0, vz: 0, move: 'ground' }, r2 = { ...r } as Sitter;
+  for (const d of told) B.receive(theirs(d));
+  await sat(B, me, 60, [r2]);
+  const mine = freeRocks().filter((b) => b.tier === PROP_TIER && b.ix === deck.ix + 1), deckB = mine.find((b) => b.iz === 1)!;
+  expect(freeRocks().length).toBe(n + 6);
+  const offs = [1, 2, 3, 4, 5, 6].map((iz, k) => { const b = mine.find((o) => o.iz === iz)!; return Math.hypot(b.x - end[k][0], b.y - end[k][1], b.z - end[k][2]); });
+  const braked = (B as unknown as { stuck: { braked(b: RockBody): boolean } }).stuck.braked(deckB);
+  // (their snapshot a little off the seat each frame: held on it here)
+  let worst = 0;
+  for (let k = 0; k < 30; k++) { r2.x += 0.2; await sat(B, me, 1, [r2]); worst = Math.max(worst, offSeat(r2, deckB)); }
+  const x0 = deckB.x, z0 = deckB.z;
+  await sat(B, me, 180, [r2]);
+  const crept = Math.hypot(deckB.x - x0, deckB.z - z0);
+  console.log(`joined later: its parts ${offs.map((d) => d.toFixed(3)).join(', ')} m from where they were left, ${B.joints} joints, ${onWheels(B, deckB).length} on its wheels, braked ${braked}; its rider (their word from where they sat, ${stale.toFixed(2)} m back) at most ${worst.toFixed(4)} m off the seat; 3 s on it crept ${(crept * 1000).toFixed(1)} mm`);
+  expect(stale).toBeGreaterThan(5);
+  expect(Math.max(...offs)).toBeLessThan(0.05);
+  expect(B.joints).toBe(5);
+  expect(onWheels(B, deckB).length).toBe(4);
+  expect(braked).toBe(true);
+  expect(worst).toBeLessThan(0.01);
+  expect(crept).toBeLessThan(0.02);
+  // malformed, or not a cart's deck: nothing made, nothing moved
+  const d0 = told.find((d) => d[4] === 21)!, bad = (f: (e: number[]) => void) => { const e = theirs(d0); e[2] += 5; f(e); return e; };
+  for (const e of [bad((e) => { e[3] = 2; }), bad((e) => { e[1] = 0; }), bad((e) => { e[11] = 2; }), bad((e) => { e[2] = 2 ** 51 + 2; })]) B.receive(e);
+  await sat(B, me, 2, [r2]);
+  expect(freeRocks().length).toBe(n + 6);
+  expect(B.joints).toBe(5);
+  B.dispose();
+}, 60000);

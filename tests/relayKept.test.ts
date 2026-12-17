@@ -32,6 +32,17 @@ test('keeps a lever\'s thing and a wagon by name: only the latest of each, last 
   expect([...k.all()]).toEqual([msg(12, 5, 6, 2, 1), msg(12, 5, 6, 1, 0), msg(16, 7, 8, 4, 5, 6)]);
 });
 
+test('keeps a ride as it was left (21) by its name, tier too, and a seat (20) by its deck\'s player: only the latest of each, last in order', () => {
+  const k = new WorldKept(), tier = (d: number[], t: number) => { d[1] = t; return d; };
+  expect(k.take(tier(msg(21, 900, 2, 1, 2, 3, 0, 0, 0, 1), 7))).toBe(true);
+  expect(k.take(msg(20, 524300, 1, 1, 4, 5, 6))).toBe(true);
+  k.take(tier(msg(21, 900, 2, 7, 8, 9, 0, 0, 0, 1), 7));
+  k.take(tier(msg(21, 900, 2, 1, 1, 1, 0, 0, 0, 1), 6));
+  k.take(msg(20, 524300, 1, 0));
+  k.take(msg(20, 524301, 1, 1, 7, 8, 9));
+  expect([...k.all()]).toEqual([tier(msg(21, 900, 2, 7, 8, 9, 0, 0, 0, 1), 7), tier(msg(21, 900, 2, 1, 1, 1, 0, 0, 0, 1), 6), msg(20, 524300, 1, 0), msg(20, 524301, 1, 1, 7, 8, 9)]);
+});
+
 test('keeps a camp\'s ball by name (18), its latest only; a crate broken (19) as it came, marked as told long ago (d[16] 1)', () => {
   const k = new WorldKept();
   expect(k.take(msg(18, 7, 8, 1, 2, 3, 4, 5, 6, 0, 0, 0, 1))).toBe(true);

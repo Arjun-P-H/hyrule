@@ -1088,6 +1088,13 @@ function wallPart(s: WallSite, k: number): { w: number; h: number; t: number; x:
 type Known = { b: RockBody; out: boolean; gone?: boolean; dropped?: boolean; at?: readonly [number, number] }; // out: taken out by near() (so near() brings it back); gone: sunk, for good; dropped: sank here, only its owner's word brings it back; at: where it is from (a rope bridge's middle, so its planks come and go together)
 const SURF: [number, number] = [0, 0];
 
+/** Whether (ix, iz) names a ride's anchor (Props.ride): a raft's or sail raft's middle log, a ferry's ring. */
+export function isRideAnchor(ix: number, iz: number): boolean {
+  const k = iz - 8 * Math.floor(iz / 8);
+  if (ix >= FERRY.from && ix < FERRY.to) return k === RAFT.logs + 2;
+  return k === 2 && ((ix >= RAFT.from && ix < RAFT.to) || (ix >= SAIL.from && ix < SAIL.to));
+}
+
 export class Props {
   private known = new Map<string, Known | null>();
   private camps: Camp[] = [];
@@ -1249,6 +1256,12 @@ export class Props {
     return k && !k.gone ? k.b : null;
   }
 
+  /** Whether b is out of play here because this game's hero went off (near), not because it sank. */
+  away(b: RockBody): boolean {
+    const k = this.known.get(b.ix + ',' + b.iz);
+    return !!k && k.b === b && k.out && !k.gone && !k.dropped;
+  }
+
   /** The object named (ix, iz), made if this game has not met it, and in play; null if there is none or it sank. */
   ofCell(ix: number, iz: number): RockBody | null {
     const k = this.make(ix, iz, false);
@@ -1257,6 +1270,19 @@ export class Props {
     addFree(k.b, this.seed);
     k.out = false;
     return k.b;
+  }
+
+  /**
+   * The ride (ix, iz) names by its anchor, each part made if this game has not met it, and in play: a raft's or sail
+   * raft's middle log, then its other logs (and mast and sail); a ferry's ring, then its logs. Null if (ix, iz) is no
+   * ride's anchor (a stake, a post, a log not the middle one), or a part sank.
+   */
+  ride(ix: number, iz: number): RockBody[] | null {
+    if (!isRideAnchor(ix, iz)) return null;
+    const cz = Math.floor(iz / 8), k = iz - 8 * cz, sail = ix >= SAIL.from && ix < SAIL.to;
+    const parts = [this.ofCell(ix, iz)];
+    for (let n = 0; n < RAFT.logs + (sail ? 3 : 0); n++) if (n !== k && n !== RAFT.logs) parts.push(this.ofCell(ix, cz * 8 + n));
+    return parts.every((b) => b) ? parts as RockBody[] : null;
   }
 
   /** The named object (made if new), or null. `out`: a new one starts out of play, for near() to bring in. */

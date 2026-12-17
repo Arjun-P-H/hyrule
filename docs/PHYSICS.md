@@ -1106,15 +1106,15 @@ Rulings (2026-12-16, the seat):
   asleep, till it was parked: "Carts"). Cost: asleep, a rider who leans or turns does not stir it; it bears their weight
   again as anything wakes it.
 - A told rider is found by where they sat (the word has no sender): the nearest walker within 0.5 m, within 3 s. Cost:
-  two players who sit on one seat within a word's way of each other both sit there; one who joins later is not told
-  (the relay keeps no seats) and sees a rider as their own game places them, a moment behind the cart.
+  two players who sit on one seat within a word's way of each other both sit there. (One who joins later was not told,
+  the relay keeping no seats; since leftover J they are, and found by the seat as it is here too: "Rides others see".)
 - A game never tells of another player's cart its hero sits on, though its copy moves there (`sends`). Cost: a copy
   knocked by what only the rider's game has (a stone they threw) goes where the owner's does not, till the next word.
 - The rider is drawn standing on the seat: the rig has no sitting pose (`hero/rig.ts`, the owner's to change). Cost:
   until it has one, a rider stands. (Since G, below, they sit.)
 
-Not built: the seat kept for a player who joins later; a hint by the action key; a puppet's corrections eased in (a
-rider on another's cart is snapped with it).
+Not built: a hint by the action key; a puppet's corrections eased in (a rider on another's cart is snapped with it).
+(The seat kept for a player who joins later is built: leftover J, "Rides others see".)
 
 #### Sitting
 
@@ -4310,10 +4310,11 @@ Rulings (2026-12-16, the rest: a camp's ball, a crate broken, a rocking stone, a
   made without that, tipped it; it is now made as the game makes one.)
 - A cart's hand brake is a lever's thing by its deck's name: told as the cart is made, let off, set and taken in
   hand, and kept each frame — cost: a player who joins later is told the brake but not the cart (its joints are not
-  kept), so the brake waits for a deck that never comes.
+  kept), so the brake waits for a deck that never comes. (Since leftover J the cart is kept as it was left, whole, and
+  the brake is set on it: "Rides others see".)
 
-Not told (each player's own, as before): a player's cart's joints to a player who joins later, and what a player
-changed before joining a world. (Rides are, since leftover E: "Rides others see".)
+Not told (each player's own, as before): what a player changed before joining a world. (A player's cart, since
+leftover J, is told a player who joins later as it was left.) (Rides are, since leftover E: "Rides others see".)
 
 Measured, `tests/physicsSync.test.ts` (26; the acting game and then another game at the same place, a new session
 with the shared state cleared, as on another machine):
@@ -4402,9 +4403,11 @@ Rulings (2026-12-17):
   part goes as its own game's joints take it (0.03 to 0.34 m off at worst, below); a joint one game alone has made or
   broken fights the words. Upgrade by telling each such joint, as the cast-off now is.
 - A later joiner's raft is cast off where it was moored, not where the rider left it — cost: a raft the rider poled
-  across a lake is, for the later player, adrift from its stake. Upgrade with "Kept as left" for rafts.
+  across a lake is, for the later player, adrift from its stake. Upgrade with "Kept as left" for rafts. (Upgraded by
+  leftover J, below: it is found where it was left.)
 - The ferry's place and a swing's or trolley's are not kept — cost: a player who joins later finds each where it
-  starts (the ferry at its first bank, the trolley at its cable's top).
+  starts (the ferry at its first bank, the trolley at its cable's top). (The ferry's is since leftover J, below; a
+  swing's and a trolley's are still not, ruled there.)
 
 Measured (`tests/physicsRides.test.ts`, 7; the rider's game kept what it sent each 100 ms, then another game at the same
 place, a new session with the shared state cleared, its hero on the bank, given it at the same frames):
@@ -4435,6 +4438,86 @@ rider presses the action key on its middle log, then both games' middle logs are
   page's frame now and then late reads as such a gap. The bench judges the middle read (under 0.2 m), at most 2 reads
   over 0.5 m and the end (under 0.5 m) since run 7. Run 5's single 1.95 m read was not looked into further;
 - no page errors.
+
+### Kept as left, for a player who joins later
+
+Leftover J (2026-12-17): a ride is found by a player who joins later where it was left, as it was found already by one
+who was there. A ride's anchor (a raft's or sail raft's middle log, a ferry's ring, a player's cart's deck) is told as
+left (`SAY.left`, 21, as a moving object's word) by the game that moves it: once a second as it goes (after its word as
+it goes, which moves it in a game that has both) and once as it comes to rest. The relay keeps each ride's latest by its
+name (`21,tier,ix,iz`) and each player's latest seat word (`20,ix`: sat or got up), as it keeps a lever's thing
+(`relayKept.mjs`). A game told one puts the whole ride there at once, at rest (`leave`): a raft's parts turned and moved
+with its middle log (`Props.ride`, each made if this game had not met it), a ferry's logs moved with its ring, a cart's
+parts set on its deck as they sit at rest (`CART_PARTS`) and joined if they are new here; then its cast-off, sail and
+brake are kept to as before (`keepTold`). A told rider is found by the seat where it is here too (`driveSeats`).
+
+Found by the game checks with a third player joining, and fixed:
+
+- A player coming into the world took every object moved there out of play, in each game already in it and in their
+  own: the body made for them (`RemoteHeroes.update`) was set on seed 0's land, and the rocks' field, following that
+  seed, emptied its list of free objects. Camp props came back once near (`Props.near`); a player's cart did not, so the
+  owner's game lost its own. The body is now set on the world's land (its seed passed in by `engineCore.ts`; both are
+  the game's files, left uncommitted).
+- An object taken out of play as its mover's hero went off was told sunk (3), and so gone for good in the others'
+  games; a raft left drifting was told sunk log by log, its last word as left a second's drift upstream. It is now
+  told at rest where it stays (2, and as left if it is a ride's anchor; `Props.away`).
+
+Rulings (2026-12-17, kept as left):
+
+- One word a ride, by its anchor; its other parts put with it — cost: put as this game's copy lies about its anchor (a
+  raft as lashed at home), not as the mover's: a log a raft lost there is on it here. All at once, as lashed or joined
+  parts put apart would yank each other together in the next step.
+- Put at rest — cost: a raft told as it drifted starts again from still; the river takes it on (2.7 m in 3 s below).
+- Told once a second as it goes — cost: none for a player who joins while it moves: its mover's words move it then.
+- Not put while a word here moves any of it (a puppet), nor while this game tells of it, its hero rides it or sits on
+  it, nor while it is in hand — cost: a joiner's game that has taken it over keeps its own; the words agree once it
+  rests.
+- A ferry's logs are moved with its ring, not turned — cost: they hang from the ring as at home (0.28 m off below).
+- A cart told left is made whole on its deck as at rest — cost: a wheel it lost there is on it here (a shortcut in
+  `leave`); a cart told as it rolled stands still till the next word.
+- A swing's and a trolley's are not kept: a swing at rest hangs where it starts, and an empty trolley's motor winds it
+  back to its cable's top in every game (`ZIP.back`, 3 m/s) — cost: one told nothing finds a trolley left at a cable's
+  foot at its top, where the others' is once their own motor has wound it back.
+- A told rider is found within 0.5 m of where they sat, or of the seat where it is here — cost: within 3 s of a seat
+  word, a walker standing on that seat is taken for its rider.
+- The relay keeps one more word a ride and one a player — cost: they share its bound (384); the oldest go first, and a
+  ride told each second as it goes stays.
+- Out of play as its mover's hero went off, an object is told at rest where it stays — cost: a player near it has it
+  put at rest there and their own game moves it on from there (not measured).
+
+Measured (`tests/physicsRides.test.ts`, `tests/physicsCart.test.ts`, `tests/relayKept.test.ts`; the rider's game sent
+its words each 100 ms; a game made anew, a new session with the shared state cleared, given what the relay kept):
+
+- a raft cast off and carried 10 s down its river: one word kept; its logs 0.008 m from where the rider's were when it
+  was last told, 15.52 m from its stake; 3 s on 18.20 m from its stake. Come to from 400 m (out of play, no engine
+  body, as the words came): 0.003 m as it came into play, and on to 18.19 m;
+- a sail raft sailed 10 s: its logs, mast and sail at most 0.027 m off, its sail 0.1° off the rider's facing;
+- a ferry pulled across: its ring 0.006 m from the rider's (13.29 m along from its first bank), its logs at most 0.28 m;
+  3 s on, its ring still 13.29 m from its first bank;
+- another player's cart, sat on, hauled 3 s at 2.7 m/s with the rider on it and braked: its six parts 0.002 to 0.012 m
+  from where they were left, its 5 joints made, its deck on its 4 wheels, braked; its rider, whose word was from where
+  they sat 9.46 m back, held 0.0000 m off its seat (6.0006 m without finding them by the seat here); 3 s on it crept
+  0.0 mm;
+- told nonsense (a log not the middle one, a stake, another tier, a quaternion not of unit length, a cart's wheel, a
+  name past twice the first): nothing made, nothing moved beyond the raft's own bobbing (0.038 m in 2 frames).
+- a raft whose rider went 400 m off 2 s after casting it off: out of play there at once, 6.57 m from its stake; told
+  sunk 0 times (5 before, a log each), kept as left 0.000 m from where it stays (1.268 m before);
+- a player coming into the world (a body made for them; its test in `tests/physicsCart.test.ts` is left uncommitted
+  with the game's files it needs): 6 of 6 objects in play after (0 of 6 before, the cart's parts all out).
+
+In the game (headless Chrome, `bench/physicsSync.ts --late`: a third player joins once the two others have left the
+ride):
+
+- a raft (487 m from the spawn) ridden 8 s, then both players 400 m off: before the out-of-play fix, 2 runs found it
+  0.000 m from where the rider's game left it and 1 run 0.822 m (it went out of play there as it drifted, and was told
+  sunk); after it, 3 of 3 runs 0.000 m, 14.59 to 15.17 m from its stake, 3 s on 0.000 to 0.119 m from the rider's
+  game's; no page errors;
+- a cart sat on, hauled 3 s and braked: before the seed fix, 2 of 2 runs lost the owner's own deck from play as the
+  third player came. After it, 5 of 6 runs found it 0.000 to 0.022 m from the owner's, on 4 wheels, braked, the rider
+  (sat 8.17 to 8.58 m back) 0.0000 to 0.0160 m off its seat, no page errors. The sixth failed by the bench: the rope
+  had slipped from the hauler's hand before the brake (0.987 m from its end, over its 0.9 m; cause not looked into),
+  and the bench's letting go took the cart up again, which lets its brake off, as the joiner then saw. The bench now
+  lets go only while hauling.
 
 ## Names
 
