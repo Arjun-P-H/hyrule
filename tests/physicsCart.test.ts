@@ -1315,6 +1315,42 @@ test("another player's cart: this hero sits on it as on their own, pressing noth
   B.dispose();
 }, 60000);
 
+test("sat on another player's cart, a word come late puts this game's copy of it far on at once: the rider goes with it, as far as the cart went since the word before; put as far a frame after a word, they are let go", async () => {
+  const { ses: A } = await scene();
+  A.outgoing(1e6);
+  expect(A.cart(hero())).toBe(true);
+  const name = A.carted[0].ix, heard = A.outgoing(2e6).map((d) => [...d]);
+  A.dispose();
+  const { ses: B } = await scene();
+  const theirs = (d: readonly number[]) => { const e = [...d]; e[2] += 1; if (e[4] === 4 || e[4] === 6) e[6] += 1; return e; };
+  for (const d of heard) B.receive(theirs(d));
+  const deck = freeRocks().find((b) => b.tier === PROP_TIER && b.ix === name + 1 && b.iz === 1)!;
+  const h = beside(deck);
+  await sat(B, h, 120);
+  expect(B.pull(h)).toBe(true);
+  await sat(B, h, 30);
+  // (its owner's word: the deck at x, z going v m/s its own way)
+  const f = turned(deck, [0, 0, 1]), fx = f[0] - deck.x, fz = f[2] - deck.z;
+  const word = (x: number, z: number, v: number) =>
+    B.receive([ROCK_MSG.state, PROP_TIER, deck.ix, 1, 1, x, deck.y, z, deck.qx, deck.qy, deck.qz, deck.qw, v * fx, 0, v * fz, 0, 0, 0]);
+  // (hauled at 3.5 m/s, told each frame; then no word for 0.9 s, and the next puts it 3 m on from where its copy went)
+  for (let i = 0; i < 30; i++) { word(deck.x + 3.5 * DT * fx, deck.z + 3.5 * DT * fz, 3.5); await sat(B, h, 1); }
+  expect(h.clinging).toBe(true);
+  await sat(B, h, 54);
+  word(deck.x + 3 * fx, deck.z + 3 * fz, 3.5);
+  await sat(B, h, 1);
+  const late = [h.clinging, offSeat(h, deck)] as const;
+  // (a frame on, told it is 3 m further and still: put there, as no cart goes in a frame)
+  const at = [h.x, h.z];
+  word(deck.x + 3 * fx, deck.z + 3 * fz, 0);
+  await sat(B, h, 1);
+  expect(late[0]).toBe(true);
+  expect(late[1]).toBeLessThan(0.01);
+  expect(h.clinging).toBe(false);
+  expect(Math.hypot(h.x - at[0], h.z - at[1])).toBeLessThan(0.1);
+  B.dispose();
+}, 60000);
+
 test('braked on a slope of 0.15, a rider on its seat: it comes to rest lower under them and sleeps, held as it is empty; stood up, it rises and sleeps again', async () => {
   const ses = await sloped();
   const down = Math.atan2(SL.fx, SL.fz);

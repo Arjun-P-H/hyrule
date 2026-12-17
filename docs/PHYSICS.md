@@ -1016,8 +1016,9 @@ board, the way a hauled cart goes. They are held there each frame (`driveSeats`,
 it is drawn), `clinging` as a zipline's rider is: their own steps stand aside. Their engine capsule rides with the cart
 and passes every part of it. The jump or the action key stands them up where they sat, falling on as the deck moved
 (`letGo`), not again for 0.5 s. The deck gone, tipped till its up is under 0.5, or put 2 m off in a frame lets them go
-where they were; so does the game putting them elsewhere (a respawn, a portal: `placeHero` lets go of what they held),
-a horse mounted, or the hero thrown limp. Sat, the cart key and the haul do nothing.
+where they were (another player's deck may go further, as far as it went since its word before: "A late word"); so does
+the game putting them elsewhere (a respawn, a portal: `placeHero` lets go of what they held), a horse mounted, or the
+hero thrown limp. Sat, the cart key and the haul do nothing.
 
 The owner's game bears each rider's 70 kg on the deck where they sit (`HERO_MASS`, as the hero's on a rocking stone),
 waking it only as a rider comes or goes: it may sleep under them, as a crate under the hero. Another player's cart
@@ -1110,8 +1111,8 @@ In the game (`--seat`, 6 runs): seated in the rider's game and drawn so in the o
 both; stood up, 0.90 m in both, every run. The rider's camera (`bench/out/seat-sit-rider.png`) shows them on the deck,
 knees up. Older checks failed in two runs. In the first the rider was let go during the haul (and so the stood-up check
 failed too): their game's copy of the cart moved 3.13 m in one frame, past `SEAT.jump` (2 m), which lets a rider go
-(inferred: its owner's word came late; the GPU was 92 % busy with another program). In the third the bench's brake after
-the haul did not take, as in run 9 of the seat's own; cause not found.
+(inferred: its owner's word came late; the GPU was 92 % busy with another program; mended since: "A late word"). In the
+third the bench's brake after the haul did not take, as in run 9 of the seat's own; cause not found.
 
 #### Struck while sat
 
@@ -1148,6 +1149,29 @@ Rulings (2026-12-17, sitting and struck):
 
 Cost: not measured. The rig poses the ninth pose only while its weight is over 0.001 (sat, or sitting down or standing
 up); else one comparison. The capsule is moved as before, 0.8 m lower while sat.
+
+#### A late word
+
+Found by the sitting's game check (2026-12-17). A rider on another player's cart is held on their own game's copy of
+it, which their game steps between its owner's words. A word come late puts the copy where the cart went meanwhile, at
+once: in one run 3.13 m in a frame, past `SEAT.jump` (2 m), and the rider was let go. Now such a deck may go further at
+the next hold, as far as the cart could have gone since its word before, at the faster of its speed in this game and as
+told (`slack` and `told` on the seat, set as the word comes). A cart at rest told it is far off, or one put far a frame
+after a word, still lets the rider go.
+
+Measured, the tests (`tests/physicsCart.test.ts`; hauled at 3.5 m/s and told each frame, then no word for 0.9 s, and the
+next word put its copy 3 m on): before, the rider was let go 3.00 m off the seat; now held, 0.0000 m off. Told a frame
+later that it was 3 m further and still: let go where they were (0.000 m). Put 20 m off at rest 4 s after a word: let
+go, as before.
+
+In the game (`--seat`, 3 runs, the GPU 16 % busy beforehand): every check passed; hauled 8.91, 8.35 and 8.27 m in 3 s,
+the rider 0.0000 m off the seat in both games. No word came late enough to need it: the rider's copy of the deck went
+at most 0.26, 0.42 and 0.48 m in a step. Not seen in the game, then: only the test makes a late word.
+
+Ruling (2026-12-17): the jump allowed grows with the time since the deck's word before, at the cart's own speed (here or
+as told), not a runner's. Cost: a cart hauled off and stopped again within one late word (both speeds near 0) still
+lets its rider go; and a word 1 s late lets a cart hauled at 3.5 m/s go 5.5 m at once with its rider, so one put
+elsewhere within that reach of it carries them.
 
 ## Wagons
 

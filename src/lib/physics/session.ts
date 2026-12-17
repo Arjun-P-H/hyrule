@@ -306,7 +306,9 @@ export class PhysicsSession {
   private myCart: RockBody[] = [];
   private cartAt = -Infinity;
   /** This game's hero on a cart's seat: who, its deck, and where the seat was last frame. */
-  private seat: { hero: HeroBody; deck: RockBody; x: number; y: number; z: number } | null = null;
+  /** This game's hero's seat: where they were last put (x, y, z); for another player's cart, when its last word came
+   * (`told`) and how much further than SEAT.jump the word moved it may (`slack`, holdHero). */
+  private seat: { hero: HeroBody; deck: RockBody; x: number; y: number; z: number; told: number; slack: number } | null = null;
   /** When this game's hero last stood up from a seat (the session's clock). */
   private seatLeftAt = -Infinity;
   /**
@@ -1746,7 +1748,7 @@ export class PhysicsSession {
     look(this.myCart[0]);
     for (const [k, b] of this.theirs) if (k % 8 === 1) look(b);
     if (!best || !this.seatAt(best, SEAT_AT)) return false;
-    this.seat = { hero, deck: best, x: 0, y: 0, z: 0 };
+    this.seat = { hero, deck: best, x: 0, y: 0, z: 0, told: this.clock, slack: 0 };
     this.place(hero);
     this.notes.push([ROCK_MSG.state, 0, best.ix, best.iz, SAY.seat, 1, hero.x, hero.y, hero.z, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     return true;
@@ -1769,16 +1771,16 @@ export class PhysicsSession {
 
   /**
    * This game's hero, sat: held on their seat; its deck gone, tipped, or put SEAT.jump m off lets them go, where they
-   * were. Let go by the game (put elsewhere: placeHero lets go of what they held; mounted; thrown limp), the seat lets go
-   * of them as they are.
+   * were. Another player's deck may go as much further at once as a word moved it within its going (`slack`: a word
+   * come late puts this game's copy where the cart went meanwhile). Let go by the game (put elsewhere: placeHero lets go
+   * of what they held; mounted; thrown limp), the seat lets go of them as they are.
    */
-  // shortcut: a rider on another player's cart is let go when their copy of it snaps past SEAT.jump on a late word (seen
-  // once in 9 game runs, 3.13 m, the GPU busy); spare puppet decks the jump rule if it shows in play
   private holdHero(): void {
     const s = this.seat!, h = s.hero;
     if (!h.clinging || h.riding || this.limping) { h.clinging = false; this.unseat(null); return; }
-    if (this.seatAt(s.deck, SEAT_AT) && Math.hypot(SEAT_AT[0] - s.x, SEAT_AT[1] - s.y, SEAT_AT[2] - s.z) <= SEAT.jump) this.place(h);
+    if (this.seatAt(s.deck, SEAT_AT) && Math.hypot(SEAT_AT[0] - s.x, SEAT_AT[1] - s.y, SEAT_AT[2] - s.z) <= SEAT.jump + s.slack) this.place(h);
     else this.unseat(false);
+    s.slack = 0;
   }
 
   /** Body f, if another player told sat on a cart's seat here: put on it now, and that cart's deck; else null. */
@@ -2570,6 +2572,14 @@ export class PhysicsSession {
     // (and clear of the land: one sliding on it keeps its weight)
     else if (st === 1 && tier === PROP_TIER && this.puppets.has(b) && Math.abs(d[13]) < 0.5 && Math.abs(b.vy) < 0.5 && d[6] - elevation(d[5], d[7], this.seed, 0) > 0.5 * b.size + 0.3) this.light.add(b);
     else this.weigh(b);
+    // (this game's hero sat on it: their seat may go at once as far as the cart could have gone since its word before,
+    // at the faster of its speed here and as told (holdHero); a cart at rest told far off is put there)
+    const seat = this.seat;
+    if (seat?.deck === b) {
+      const v = Math.max(Math.hypot(b.vx, b.vy, b.vz), Math.hypot(d[12], d[13], d[14]));
+      seat.slack = Math.max(seat.slack, v * (this.clock - seat.told));
+      seat.told = this.clock;
+    }
     b.x = d[5]; b.y = d[6]; b.z = d[7];
     b.qx = d[8]; b.qy = d[9]; b.qz = d[10]; b.qw = d[11];
     if (st === 2) {
