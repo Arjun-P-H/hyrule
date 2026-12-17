@@ -185,9 +185,9 @@ const SAY = { stroke: 10, felled: 11, set: 12, struck: 13, impact: 14, haul: 15,
 /**
  * The things SAY.set names (each by its key's two numbers, or its part's (ix, iz)), and what its 1 is: down, open, in,
  * up, wound back, let go, on; a raft cast off, a sail raft's sail set (to its 3rd number, the yaw it faces): each raft's
- * by its middle log's name.
+ * by its middle log's name; a zipline's trolley ridden, by its own.
  */
-const LEVER = { bridge: 1, sluice: 2, clutch: 3, hoist: 4, trebuchet: 5, slide: 6, brake: 7, cast: 8, sail: 9 } as const;
+const LEVER = { bridge: 1, sluice: 2, clutch: 3, hoist: 4, trebuchet: 5, slide: 6, brake: 7, cast: 8, sail: 9, zip: 10 } as const;
 /** A key "a,b" (a lever's thing's) as its two numbers. */
 function pair(key: string): [number, number] {
   const i = key.indexOf(',');
@@ -382,7 +382,7 @@ export class PhysicsSession {
   private traps = new Map<RockBody, Trap>();
   /** The lifts in play, by their wheel's cell: its clutch (the wheel's gear to the drum), whether it is in, the motor's joint. */
   /** Each zipline's trolley: its cable, and the joint (j) its motor was last set on and how (brake, free or back). */
-  private zips = new Map<RockBody, { c: Cable; j: number; mode: string }>();
+  private zips = new Map<RockBody, { c: Cable; j: number; mode: string; rider: boolean }>();
   /** Each counterweight lift's deck: its rise, the way it was last sent (up), whether it is on its way, the joint its motor was last set on. */
   private hoists = new Map<RockBody, { rise: number; up: boolean; go: boolean; j: number }>();
   /** The hero hung from a trolley, or null. */
@@ -638,7 +638,7 @@ export class PhysicsSession {
       const l = this.stuck.link(a, b, k, rack, rack), key = (rack ? a : b).ix - LIFT.from + ',' + ((rack ? a : b).iz >> 1);
       if (!rack) this.lifts.set(key, { wheel: a, drum: b, clutch: l, j: -1, low: true, top: false });
       else { const g = this.lifts.get(key); if (g) g.deck = b; }
-    }, (b, c) => { this.stuck.cable(b, c); if (b.ix < FERRY.from || b.ix >= FERRY.to) this.zips.set(b, { c, j: -1, mode: '' }); }, (r) => this.stuck.pulley(r), (a, b, s, at, fixed) => this.stuck.add(a, b, 'fixed', undefined, s, fixed ? undefined : at), (b, r, t) => this.traps.set(b, { r, t, s: -1, on: -1, sprung: false }), (b, r) => { this.stuck.rail(b, r); this.mines.set(b, r); });
+    }, (b, c) => { this.stuck.cable(b, c); if (b.ix < FERRY.from || b.ix >= FERRY.to) this.zips.set(b, { c, j: -1, mode: '', rider: false }); }, (r) => this.stuck.pulley(r), (a, b, s, at, fixed) => this.stuck.add(a, b, 'fixed', undefined, s, fixed ? undefined : at), (b, r, t) => this.traps.set(b, { r, t, s: -1, on: -1, sprung: false }), (b, r) => { this.stuck.rail(b, r); this.mines.set(b, r); });
     this.stuck = new Joints(this.world, this.rocks, CART.friction, STICK.strength);
     // (a watchtower's parts that still stand together have bodies together, as a wall's blocks that lie where they were laid)
     this.rocks.anchor = (b) => { const a = this.props.standsAt(b); return a && (this.props.isLaid(b) || this.stuck.tied(b)) ? a : null; };
@@ -1594,6 +1594,7 @@ export class PhysicsSession {
     for (const b of this.zips.keys()) {
       if (this.ride || this.stuck.cabled(b) < 0 || Math.hypot(b.x - hero.x, b.z - hero.z) > ZIP.reach[0] || b.y < hero.y || b.y - hero.y > ZIP.reach[1]) continue;
       this.ride = { hero, b };
+      this.tell(LEVER.zip, b.ix, b.iz, 1);
       this.hang();
       return true;
     }
@@ -1743,6 +1744,7 @@ export class PhysicsSession {
   letGo(hero: HeroBody): boolean {
     if (this.seat?.hero === hero) { this.unseat(this.seatAt(this.seat.deck, SEAT_AT)); return true; }
     if (this.ride?.hero !== hero) return false;
+    if (this.zips.has(this.ride.b)) this.tell(LEVER.zip, this.ride.b.ix, this.ride.b.iz, 0);
     this.ride = null;
     hero.clinging = false;
     hero.move = 'air';
@@ -1899,7 +1901,9 @@ export class PhysicsSession {
       if (j < 0 || h === undefined) { if (rode) this.letGo(this.ride!.hero); z.j = -1; continue; }
       w.read(h, B);
       if (rode && w.angle(j) >= ZIP.end) this.letGo(this.ride!.hero);
-      const mode = this.ride?.b !== b ? 'back' : Math.hypot(B[7], B[8], B[9]) > ZIP.top ? 'brake' : 'free';
+      // (another player's ride: told ridden and moving by their words; once those stop it is pulled back, as untold)
+      const ridden = this.ride?.b === b || (z.rider && this.isPuppet(b));
+      const mode = !ridden ? 'back' : Math.hypot(B[7], B[8], B[9]) > ZIP.top ? 'brake' : 'free';
       if (mode !== z.mode || j !== z.j) {
         const f = w.mass(h) * g0 * 2;
         w.motor(j, mode === 'back' ? -ZIP.back : ZIP.top, mode === 'free' ? 0 : f);
@@ -2068,6 +2072,7 @@ export class PhysicsSession {
           if (t.what === LEVER.sail && g.sail && this.trims.get(g) !== t.y && this.trim(g, t.y)) this.trims.set(g, t.y);
         }
       }
+      else if (t.what === LEVER.zip) { for (const [b, z] of this.zips) if (b.ix === t.a && b.iz === t.b) z.rider = on; }
     }
   }
 
@@ -2488,12 +2493,14 @@ export class PhysicsSession {
     if (st === SAY.set) {
       // a lever's thing set: (ix, iz) its name, d[5] which (LEVER), d[6] 0 or 1, d[7] a sail's yaw; the rest is 0
       const what = d[5], v = d[6], y = d[7];
-      if (tier || !Number.isInteger(what) || what < LEVER.bridge || what > LEVER.sail || (v !== 0 && v !== 1)) return;
+      if (tier || !Number.isInteger(what) || what < LEVER.bridge || what > LEVER.zip || (v !== 0 && v !== 1)) return;
       // (a hand brake is a cart's deck's: a player's name, its part 1)
       if (what === LEVER.brake && (ix < CONJURE.from || iz !== 1)) return;
       if (what === LEVER.sail ? !(Math.abs(y) <= 2 * Math.PI) : y !== 0) return;
       for (let i = 8; i < 18; i++) if (d[i] !== 0) return;
       this.hold(what, ix, iz, v, y);
+      // (a trolley taken is theirs from the word, moving by their words: its first comes once it rolls there, ~0.3 s on)
+      if (what === LEVER.zip && v === 1) { const t = this.named(ix, iz, false); if (t && this.zips.has(t)) this.puppets.set(t, this.clock); }
       return;
     }
     if (st === SAY.impact) {

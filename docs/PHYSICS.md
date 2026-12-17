@@ -4427,7 +4427,25 @@ Rulings (2026-12-17):
 
 - A ride's moving parts stay the rider's puppets, its joints each game's own — cost: between the rider's words a
   part goes as its own game's joints take it (0.03 to 0.34 m off at worst, below); a joint one game alone has made or
-  broken fights the words. Upgrade by telling each such joint, as the cast-off now is.
+  broken fights the words. Upgrade by telling each such joint, as the cast-off now is. (Leftover L, below.)
+
+Leftover L (2026-12-17): each joint a ride's game makes or breaks was found told already (a lashing that gave, a
+stack torn, the cast-off, a sail set, a clutch, a brake, a hoist, a stroke's cut), all but one: a zipline's trolley's
+cable motor. In the other game no one rode it, so it pulled the trolley back up between the rider's words (0.34 m).
+- A trolley taken is told as a lever's thing by its own name (`LEVER.zip`, 1 on the grab, 0 at let go). Each game
+  then drives its motor as the rider's does (free, braked over `ZIP.top`) while the trolley is the rider's puppet; the
+  word itself makes it one (its first word as it goes comes once it rolls there, ~0.3 s on), lasting 1 s untold.
+- Ruling: told ridden but moved by no word of theirs (a rider who dropped mid-ride, kept by the relay for one who
+  joins later) it is pulled back again after that 1 s — cost: it slides down its cable first (2.88 m at most, back
+  at its post 4 s on). Upgrade by stamping the word with when it was said.
+- Measured (`tests/physicsRides.test.ts`): the zipline's worst during the ride 0.34 → 0.17 m, which is one frame of
+  its going (0.057 m at 3.4 m/s, 0.097 at 5.8, 0.163 at 10; 0.000 on each frame a word lands): the frame a puppet
+  loses at each word, as its end was before (0.168 m). The sail raft's 0.25 m and the ferry's 0.30 are not a joint's
+  (the wind, the pull's push at each press, untold): not looked into.
+- In the game (`bun bench/physicsSync.ts --zip`, 3 runs, the zipline 250 m from the spawn): ridden 32.7 to 33.0 m,
+  the other player's motor free or braked in all 40 reads of each (never back), their trolley from the rider's (both
+  stamped by the one clock, carried on to the rider's stamp) a middle read of 0.039 to 0.167 m, at worst 0.167 to
+  0.273 m; no page errors.
 - A later joiner's raft is cast off where it was moored, not where the rider left it — cost: a raft the rider poled
   across a lake is, for the later player, adrift from its stake. Upgrade with "Kept as left" for rafts. (Upgraded by
   leftover J, below: it is found where it was left.)

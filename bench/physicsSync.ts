@@ -66,12 +66,12 @@ import { rockBodiesNear, type RockBody } from '../src/lib/rocks/field';
 import { ROCK_KINDS } from '../src/lib/rocks/models';
 import { GROUND, MATTER, WOOD, groundKind } from '../src/lib/physics/ground';
 import { BANNER, bannerSites, type BannerSite } from '../src/lib/physics/banners';
-import { CAGE, DRAW, LOGAN, PLATE, RAFT, cageOf, cellName, loganAt, raftAt, standardOf } from '../src/lib/physics/props';
+import { CAGE, DRAW, LOGAN, PLATE, Props, RAFT, ZIP, cageOf, cellName, loganAt, raftAt, standardOf } from '../src/lib/physics/props';
 import { ballSite } from '../src/lib/physics/balls';
 import { WIND } from '../src/lib/physics/forces';
 import { WAGON, wagonOf } from '../src/lib/physics/wagons';
 import { FELL } from '../src/lib/physics/felling';
-import { turned } from '../src/lib/physics/joints';
+import { turned, type Cable } from '../src/lib/physics/joints';
 
 const PUSH = process.argv.includes('--push');
 const STICK = process.argv.includes('--stick');
@@ -101,6 +101,14 @@ const FRAME = Number(process.argv.find((a) => a.startsWith('--frame='))?.slice(8
  * at the end; no page errors.
  */
 const RIDE = process.argv.includes('--ride');
+/**
+ * --zip: both players by the top post of the zipline nearest the spawn; the first hangs from its trolley (the action
+ * key: the session's pull) and rides it down; in the other player's game its cable's motor is let off as in the rider's
+ * (read every 100 ms while it goes: 'free' or 'brake', never 'back'), the trolley going with the rider's (each read
+ * stamped by the clock both pages share, the other's carried on by its velocity to the rider's stamp: the middle gap
+ * under 0.5 m); no page errors.
+ */
+const ZIPRIDE = process.argv.includes('--zip');
 const LATE = process.argv.includes('--late');
 /**
  * --lantern: both players on the platform of the ruin nearest the spawn that has a hanging cage, facing it: its lantern
@@ -614,6 +622,51 @@ try {
         await c.chrome.close();
       }
     }
+  } else if (ZIPRIDE) {
+    stones = [];
+    const E = (x: number, z: number) => elevation(x, z, seed, 0), SES = 'window.__hyrule.combat.rockPhysics';
+    const sp = spawnCamp(seed);
+    if (!sp) throw new Error('no spawn camp');
+    // (the zipline nearest the spawn: its trolley's name and cable, made here as the game makes them)
+    const cables: Array<{ b: RockBody; c: Cable }> = [], props = new Props(seed, undefined, undefined, undefined, (b, c) => cables.push({ b, c }));
+    let best: { ix: number; iz: number; c: Cable } | null = null;
+    const x0 = Math.floor(sp.x / ZIP.cell), z0 = Math.floor(sp.z / ZIP.cell);
+    for (let cx = x0 - 12; cx <= x0 + 12; cx++) for (let cz = z0 - 12; cz <= z0 + 12; cz++) {
+      const t = props.ofCell(cellName(ZIP, cx), cz * 4 + 2), c = t && cables.find((k) => k.b === t)?.c;
+      if (t && c && (!best || Math.hypot(c.x1 - sp.x, c.z1 - sp.z) < Math.hypot(best.c.x1 - sp.x, best.c.z1 - sp.z))) best = { ix: t.ix, iz: t.iz, c };
+    }
+    if (!best) throw new Error('no zipline near the spawn');
+    const { ix, iz, c } = best;
+    const errs: string[] = [];
+    for (const p of [a, b]) p.cdp.on('Runtime.exceptionThrown', (e) => { errs.push((e as { exceptionDetails: { text: string } }).exceptionDetails.text); });
+    const stand = (cdp: CDPSession, x: number, z: number) => evalIn(cdp, `(() => { const h = window.__hyrule.cam.hero; h.x = ${x}; h.y = ${E(x, z) + PLAYER.groundBias}; h.z = ${z}; h.vx = 0; h.vy = 0; h.vz = 0; })()`);
+    type T = { x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; mode: string; puppet: boolean } | null;
+    const trolley = (cdp: CDPSession) => evalIn<T>(cdp, `(() => { const s = ${SES}, r = window.__hyrule.freeRocks().find((r) => r.tier === ${PROP_TIER} && r.ix === ${ix} && r.iz === ${iz}); if (!r) return null; const z = s.zips.get(r); return { x: r.x, y: r.y, z: r.z, vx: r.vx, vy: r.vy, vz: r.vz, t: Date.now(), mode: z ? z.mode : '-', puppet: s.puppets.has(r) }; })()`);
+    for (const p of [a, b]) await stand(p.cdp, c.x1, c.z1);
+    for (const p of [a, b]) await waitFor(p.cdp, `!!window.__hyrule.freeRocks().find((r) => r.tier === ${PROP_TIER} && r.ix === ${ix} && r.iz === ${iz})`, 'the trolley in play', 30_000);
+    await Bun.sleep(3000);
+    const t0 = (await trolley(a.cdp))!;
+    await stand(a.cdp, t0.x, t0.z);
+    await Bun.sleep(300);
+    const rode = await evalIn<boolean>(a.cdp, `${SES}.pull(window.__hyrule.cam.hero)`);
+    const gaps: number[] = [], modes: string[] = [];
+    let last: T = null;
+    for (let k = 0; k < 40; k++) {
+      await Bun.sleep(100);
+      const [p, q] = await Promise.all([trolley(a.cdp), trolley(b.cdp)]);
+      if (!p || !q) continue;
+      // (while the rider's goes: the other's carried on to the rider's stamp)
+      if (p.mode === 'back' || Math.hypot(p.vx, p.vy, p.vz) < 0.5) continue;
+      const dt = (p.t - q.t) / 1000;
+      gaps.push(Math.hypot(p.x - q.x - q.vx * dt, p.y - q.y - q.vy * dt, p.z - q.z - q.vz * dt));
+      modes.push(q.mode + (q.puppet ? '' : ' (not a puppet)'));
+      last = p;
+    }
+    const went = last ? Math.hypot(last.x - t0.x, last.z - t0.z) : 0, midGap = [...gaps].sort((p, q) => p - q)[gaps.length >> 1] ?? Infinity;
+    const back = modes.filter((m) => !m.startsWith('free') && !m.startsWith('brake')).length;
+    const good = rode && went > 5 && gaps.length >= 10 && back === 0 && midGap < 0.5 && !errs.length;
+    console.log(`zip: ${good ? 'ok' : 'FAILED'}: the zipline ${Math.hypot(c.x1 - sp.x, c.z1 - sp.z).toFixed(0)} m from the spawn, hung from ${rode}; it went ${went.toFixed(2)} m in ${gaps.length} reads while it went; the other player's trolley's motor: ${[...new Set(modes)].map((m) => `${m} ${modes.filter((n) => n === m).length}`).join(', ')}; their trolley from the rider's, the middle read ${midGap.toFixed(3)} m, at worst ${Math.max(0, ...gaps).toFixed(3)} m; page errors: ${errs.length ? errs.join(' | ') : 'none'}`);
+    if (!good) ok = false;
   } else if (SEAT) {
     stones = [];
     const camp = spawnCamp(seed);

@@ -131,7 +131,24 @@ describe('a ride another player takes moves in this game with them', () => {
     console.log(`zipline: the trolley went ${r.went.toFixed(2)} m in 3 s (${r.sent.length} messages); in the other game it ended ${r.off[0].toFixed(3)} m from the rider's; at worst ${r.worst.toFixed(2)} m off during the ride; 3 s after the last message it moved ${r.after.toFixed(2)} m`);
     expect(r.went).toBeGreaterThan(5);
     expect(r.off[0]).toBeLessThan(0.5);
-    expect(r.worst).toBeLessThan(0.5);
+    // (its cable's motor let off in the other game as in the rider's, told so: it pulled it back between words, 0.34 m;
+    // what is left is the frame a puppet loses at each word, its going in a frame: 0.167 m at 10 m/s, as at its end)
+    expect(r.worst).toBeLessThan(0.2);
+  }, 60000);
+
+  test("a trolley told ridden by another player, no word of theirs moving it, hangs at its post again", async () => {
+    // (the relay keeps the word: a player who joins later, or one whose rider dropped mid-ride, is told it ridden)
+    const { name, c } = firstZip(), ride = [ROCK_MSG.state, 0, name[0], name[1], 12, 10, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    const g = await game(c.x1, c.z1, hero(c.x1, c.z1));
+    await g.run(60);
+    const t = named(...name)!, x0 = t.x, z0 = t.z;
+    g.ses.receive(ride);
+    let most = 0;
+    await g.run(240, () => { most = Math.max(most, Math.hypot(t.x - x0, t.z - z0)); });
+    const off = Math.hypot(t.x - x0, t.z - z0);
+    g.ses.dispose();
+    console.log(`told ridden, no word moving it: at most ${most.toFixed(2)} m down its cable, 4 s on ${off.toFixed(3)} m from where it hung`);
+    expect(off).toBeLessThan(0.05);
   }, 60000);
 
   test('a rope swing, run at and grabbed', async () => {
@@ -248,7 +265,7 @@ describe('told as a lever\'s thing', () => {
   test('malformed, it changes nothing: a sail with no yaw, a cast off with one, a lever past the last', async () => {
     const { cx, cz } = nearest(sailAt), ix = cellName(SAIL, cx), iz = cz * 8 + 2;
     const moored = await bank([]);
-    const bad = await bank([set(ix, iz, 9, 1, NaN), set(ix, iz, 9, 1, 100), set(ix, iz, 8, 1, 0.5), set(ix, iz, 10, 1), set(ix, iz, 8, 2)]);
+    const bad = await bank([set(ix, iz, 9, 1, NaN), set(ix, iz, 9, 1, 100), set(ix, iz, 8, 1, 0.5), set(ix, iz, 11, 1), set(ix, iz, 8, 2)]);
     console.log(`10 s on, told nonsense: ${bad.off.toFixed(2)} m from its stake (moored ${moored.off.toFixed(2)}), its sail's yaw ${bad.yaw.toFixed(3)} (${moored.yaw.toFixed(3)})`);
     expect(Math.abs(bad.off - moored.off)).toBeLessThan(0.3);
     expect(Math.abs(bad.yaw - moored.yaw)).toBeLessThan(0.02);
