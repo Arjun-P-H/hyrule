@@ -42,6 +42,8 @@
  *                                                                   deck lower for their weight; the first hauls it 3 s, the rider on it; the jump key
  *                                                                   stands them up, and both games let them be. They sit (the rig's pose, both games);
  *                                                                   sat again, a crate thrown at them knocks them (4 m/s) or throws them off (8 m/s).
+ *                                                                   The HUD's hint (the whole HUD on): no Sit by the board (the brake), Sit beside
+ *                                                                   the deck, Stand up while sat, no Stand up once stood up.
  *                                                                   With --frame=33 each page's frames take 33 ms and more, as on a loaded machine
  *                                                                   (docs/PHYSICS.md, "Hauling", "a steady slow frame").
  *   bun bench/physicsSync.ts --base=http://localhost:3100 --big     the spawn camp's barrel set alight and its big crate struck break, in both games.
@@ -750,6 +752,11 @@ try {
     await behind();
     await Bun.sleep(500);
     if (!(await brake())) throw new Error('the cart\'s brake would not set');
+    // (the HUD's hint by the action key: the prompt drawn, with the whole HUD on (the + key))
+    const promptIn = (cdp: CDPSession) => evalIn<string>(cdp, `[...document.querySelectorAll('kbd')].map((k) => k.textContent + '|' + (k.nextElementSibling?.textContent ?? '')).join(' / ')`);
+    for (const p of [a, b]) await tap(p.cdp, 'Equal', '=', 187);
+    await Bun.sleep(500);
+    const hints: string[] = [await promptIn(a.cdp)];
     type Pose = { x: number; y: number; z: number; qx: number; qy: number; qz: number; qw: number; size: number; ay: number };
     const DECK = `window.__hyrule.freeRocks().find((r) => r.tier === ${PROP_TIER} && r.ix === ${ix} && r.iz === 1)`;
     const deckIn = (cdp: CDPSession) => evalIn<Pose | null>(cdp, `(() => { const r = ${DECK}; return r ? { x: r.x, y: r.y, z: r.z, qx: r.qx, qy: r.qy, qz: r.qz, qw: r.qw, size: r.size, ay: r.ay } : null; })()`);
@@ -784,6 +791,7 @@ try {
     const db0 = (await deckIn(b.cdp))!, by = turned(db0, [1, 0, 0.1]);
     await stand(b.cdp, by[0], by[2], Math.atan2(db0.x - by[0], db0.z - by[2]));
     await Bun.sleep(800);
+    hints.push(await promptIn(b.cdp));
     await record();
     await tap(b.cdp, 'KeyE', 'e', 69);
     await Bun.sleep(300);
@@ -792,6 +800,7 @@ try {
       throw new Error('not seated');
     }
     await Bun.sleep(1500);
+    hints.push(await promptIn(b.cdp));
     const [hb, rb, da, db] = [await heroIn(b.cdp), await rivalIn(a.cdp), await deckIn(a.cdp), await deckIn(b.cdp)];
     const told = await evalIn<boolean>(a.cdp, `${SES}.sitters.get(${ix})?.body === window.__hyrule.combat.rivals[0]?.body`);
     check('sat', hb[4] === 1 && off(hb, db) < 0.01 && Math.abs(wrap(hb[3] - away(db!))) < 0.01 && told && off(rb, da) < 0.02,
@@ -881,6 +890,9 @@ try {
     const [sb2, hipB2] = await evalIn<[boolean, number]>(b.cdp, hips), [sa2, hipA2] = await evalIn<[boolean, number]>(a.cdp, rivalHips);
     check('standing', !sb2 && !sa2 && hipB2 > 0.7 && hipA2 > 0.7, `seated in their own game ${sb2}, the hips ${hipB2.toFixed(2)} m over the feet; drawn in the owner's: seated ${sa2}, ${hipA2.toFixed(2)} m`);
     await Bun.write('bench/out/seat-tracks.json', JSON.stringify(tracks));
+    hints.push(await promptIn(b.cdp));
+    check('hint', !hints[0].includes('|Sit') && hints[1].includes('E|Sit') && hints[2].includes('E|Stand up') && !hints[3].includes('Stand up'),
+      `the owner by the board "${hints[0]}"; the rider beside the deck "${hints[1]}", sat "${hints[2]}", stood up "${hints[3]}"`);
     check('stood up', !still && !cl && left === 0 && set && y4 - y3 > 0.005 && moved4 < 0.02, `seated ${still}, clinging ${cl}; the owner's game holds ${left} told rider(s); its deck (braked again: ${set}) ${((y4 - y3) * 1000).toFixed(1)} mm higher, moved ${(moved4 * 1000).toFixed(0)} mm`);
     // (sat again, then this player's crate thrown at them in their own game from their left, at its highest as it meets them
     // (as tests/physicsCart.test.ts throws it): at 4 m/s a knock and they stay on; at 8 m/s thrown limp off it, and the

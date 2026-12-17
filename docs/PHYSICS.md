@@ -1193,8 +1193,32 @@ Rulings (2026-12-16, the seat):
 - The rider is drawn standing on the seat: the rig has no sitting pose (`hero/rig.ts`, the owner's to change). Cost:
   until it has one, a rider stands. (Since G, below, they sit.)
 
-Not built: a hint by the action key; a puppet's corrections eased in (a rider on another's cart is snapped with it).
-(The seat kept for a player who joins later is built: leftover J, "Rides others see".)
+The hint (leftover O): beside a free seat the HUD's prompt says `E Sit`, and sat, `E Stand up` (the engine's prompt,
+`engineCore.ts`, shown with the whole HUD as every prompt is). The session says whether the key would sit the hero now
+(`canSit`: sit's own tests, split out as `freeSeat`, so the two cannot differ); the prompt asks it while the hero is
+idle on the ground and not surfing, as the key's own branch does (`combat/world.ts`), after a pickup's prompt and
+before a rock's, in the order the key takes them.
+
+Measured (`tests/physicsCart.test.ts`): on a grid round the cart (0.4 m apart, 2.4 m out each way, 117 spots) the key
+sat the hero at 22 and not at 95, and `canSit` said otherwise at none; sat, false; just stood up, false, and true once
+`SEAT.again` (0.5 s) had passed. `canSit` 0.136 µs a call beside the seat, 0.115 µs 3 m off (medians of 9 × 10,000).
+In the game (`bun bench/physicsSync.ts --seat`, the whole HUD on, 2 runs): the owner behind the board, where the key
+is the brake, no prompt; the rider beside the deck `E|Sit`, sat `E|Stand up`, stood up `E|Sit` (the seat free again);
+every other seat check as before; no page errors.
+
+Rulings (2026-12-17, the hint):
+- `canSit` asks the seat alone, not what the key tries before it (`pull`: a bridge's lever, a sluice, a lift's clutch,
+  a hoist, a trolley, a swing, a ferry, a raft's pole, a trebuchet). Cost: beside one of those and a seat at once the
+  hint says Sit and the key works the other; they are seldom by a cart.
+- The prompt goes in the key's order: carried, Stand up, a pickup, Sit, Lift or Push. Cost: with a pickup in reach the
+  prompt names the pickup, though the key takes it and, by the code's order, sits them too (not tried).
+- The key is named E, as the game's other prompts name it. Cost: rebound, the hint still says E (as theirs do).
+- Stand up names the action key; the jump key stands them up too, unnamed. Cost: none seen; the prompt has room for one.
+- Only the seat has a hint: by the board nothing says the key is the brake, nor that the cart key hauls or makes a
+  cart. Cost: the brake and the haul are learnt as before.
+
+Not built: a hint for the brake and the haul; a puppet's corrections eased in (a rider on another's cart is snapped with
+it). (The seat kept for a player who joins later is built: leftover J, "Rides others see".)
 
 #### Sitting
 

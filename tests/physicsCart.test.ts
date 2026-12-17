@@ -985,6 +985,37 @@ test('the action key beside its deck sits the hero on its seat, facing its board
   ses.dispose();
 }, 30000);
 
+test('canSit (the HUD\'s hint) says what the action key would do: where it sits the hero, not where it brakes or is out of reach; not while sat, nor just after standing up', async () => {
+  const { ses, deck } = await carted();
+  let sits = 0, not = 0, wrong = 0;
+  for (let d = -2.4; d <= 2.41; d += 0.4) for (let f = -1.6; f <= 1.61; f += 0.4) {
+    const h = beside(deck, d, f), hint = ses.canSit(h);
+    const did = ses.pull(h) && ses.seated;
+    if (hint !== did) wrong++;
+    if (did) {
+      sits++;
+      expect(ses.canSit(h)).toBe(false);
+      ses.letGo(h);
+      await sat(ses, beside(deck, 3), 31);
+    } else not++;
+  }
+  console.log(`round the cart: the key sat the hero at ${sits} spots and not at ${not}; the hint said otherwise at ${wrong}`);
+  expect(wrong).toBe(0);
+  expect(sits).toBeGreaterThan(3);
+  expect(not).toBeGreaterThan(sits);
+  // (stood up a moment ago: no seat; SEAT.again on, one)
+  const h = beside(deck);
+  expect(ses.pull(h)).toBe(true);
+  ses.letGo(h);
+  expect(ses.canSit(beside(deck))).toBe(false);
+  await sat(ses, beside(deck, 3), 31);
+  expect(ses.canSit(beside(deck))).toBe(true);
+  // (its cost, asked once a frame by the HUD: beside the seat, and 3 m off)
+  const us = (o: Sitter) => { const t: number[] = []; for (let r = 0; r < 9; r++) { const t0 = performance.now(); for (let i = 0; i < 10000; i++) ses.canSit(o); t.push((performance.now() - t0) / 10); } return t.sort((x, y) => x - y)[4]; };
+  console.log(`canSit: ${us(beside(deck)).toFixed(3)} µs a call beside the seat, ${us(beside(deck, 3)).toFixed(3)} µs 3 m off (medians of 9 × 10,000)`);
+  ses.dispose();
+}, 60000);
+
 /** Whether the hero is drawn sitting (HeroState.seated, set by the seat). */
 const seatedOf = (h: object) => (h as { seated?: boolean }).seated === true;
 /** The rig's joint j, hero-local (x right, y up from the feet's place, z ahead). */

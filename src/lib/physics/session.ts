@@ -1812,7 +1812,23 @@ export class PhysicsSession {
    * if no free seat is within reach, or they stood up from one a moment ago.
    */
   private sit(hero: HeroBody): boolean {
-    if (this.seat || this.hauled || hero.riding || hero.clinging || this.clock - this.seatLeftAt < SEAT.again) return false;
+    const best = this.freeSeat(hero);
+    if (!best || !this.seatAt(best, SEAT_AT)) return false;
+    this.seat = { hero, deck: best, x: 0, y: 0, z: 0, told: this.clock, slack: 0 };
+    this.place(hero);
+    this.notes.push([ROCK_MSG.state, 0, best.ix, best.iz, SAY.seat, 1, hero.x, hero.y, hero.z, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    return true;
+  }
+
+  /**
+   * Whether the action key would sit the hero now (sit's own tests, for the HUD's hint). Not whether something the key
+   * tries first (a lever, a trolley, a raft's pole: pull) would take it.
+   */
+  canSit(hero: HeroBody): boolean { return this.freeSeat(hero) !== undefined; }
+
+  /** The deck whose free seat the hero is beside (sit), nearest first; none if they may not sit now. */
+  private freeSeat(hero: HeroBody): RockBody | undefined {
+    if (this.seat || this.hauled || hero.riding || hero.clinging || this.clock - this.seatLeftAt < SEAT.again) return undefined;
     const half = 0.5 * (CART_PARTS[5].z - CART_PARTS[0].z), feet = hero.y - PLAYER.groundBias;
     let best: RockBody | undefined, bd: number = SEAT.reach;
     const look = (deck: RockBody | undefined) => {
@@ -1824,11 +1840,7 @@ export class PhysicsSession {
     };
     look(this.myCart[0]);
     for (const [k, b] of this.theirs) if (k % 8 === 1) look(b);
-    if (!best || !this.seatAt(best, SEAT_AT)) return false;
-    this.seat = { hero, deck: best, x: 0, y: 0, z: 0, told: this.clock, slack: 0 };
-    this.place(hero);
-    this.notes.push([ROCK_MSG.state, 0, best.ix, best.iz, SAY.seat, 1, hero.x, hero.y, hero.z, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    return true;
+    return best;
   }
 
   /**
