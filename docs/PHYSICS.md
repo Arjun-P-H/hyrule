@@ -1003,6 +1003,27 @@ Rulings (2026-12-16, parked):
   whether three ended within 2 cm turned on the order the engine took its bodies in (one more body 2 km under, parked
   or not, failed it). They are laid 2 cm into it now, and all four touch. Cost: none known.
 
+A steady slow frame (2026-12-17). Over 30 logged runs of the seat's bench (`--seat`), the hauler's median step was
+88.7 to 90.2 mm in 5 and 44.8 to 45.1 mm in 25: the brake after the haul failed in all 4 of the 5 that tried it, and
+took in all 25. With every frame held to 33 ms (`--frame=33`), the shafts let go in both runs: the judged pull 6077 and
+6425 N, past the most, the hands 0.97 m from the board (0.9 held). The cart, its brake let off as it was taken, rolled
+down the bench's slope with its rider, and the hero, hauling no more, ran on at the run's pace: 19.8 and 16.1 m from
+the board when the bench pressed the action key, past its 1.3 m. (That the 4 failed so is inferred: a median step of
+90 mm is a walk hauled at 30 frames a second, or the run's at 60.) Each frame moved the hero's capsule (and a horse's)
+its whole way in the first of the frame's steps: in a frame of two it walked at twice its pace, then stood still, and a
+cart held at the hands was yanked, then ran into them. Each capsule now goes an even part of the way left each step.
+In the tests, hauled 3 s at 2.7 m/s with every frame 33.3 or 50 ms, empty or ridden: before, let go after 0.54 to
+1.04 m (the judged pull up to 5341 N the frame before); now held, 8.09 m, at most 2089 N (2119 N at 60 frames a
+second). In the game at 33 ms (3 runs) every check passed: hauled 10.43 to 11.83 m, the rider 0.0000 m off the seat in
+both games; braked after it, the deck moved 0 mm when they stood up. At 60 frames a second (3 runs) the same, hauled
+8.21 to 8.26 m. No page errors.
+
+Rulings (2026-12-17, a steady slow frame):
+- A capsule (the hero's, a walking foe's, a horse's) goes its frame's way in even parts over the frame's steps, where
+  the frame put it at its last; a frame of no step leaves its way to the next frame's steps. Cost: within a frame it is
+  behind where the game has the walker, at most the frame's walk less a step's, so a push or a blow within the frame
+  lands up to that much later; a horse's capsule still turns whole at the frame's first step.
+
 Not built: the horse's pace slowed by the load. (The others are told of the rope and the shafts, and of the hand brake:
 "Others see it".)
 
@@ -1060,7 +1081,7 @@ off the seat in both games; stood up, the owner's game let them be. Weighed brak
 15 mm in run 9, where it had slept before they sat. In runs 8 and 10 it never slept: on the bench's ground, a slope of
 0.225, the hand brake held only asleep (mended since: parked, "Carts"), and awake the cart crept 0.045 m/s, as much
 before they sat as after (run 10), 408 and 331 mm in the second it was weighed. In run 9 the bench's brake after the
-haul did not take (cause not found). No page errors.
+haul did not take (found since: "Hauling", a steady slow frame). No page errors.
 
 Runs 11 to 13 (the cart parked): every check passed. Braked, the deck sat 12.8, 12.9 and 12.9 mm lower under the rider
 and moved 0 mm while weighed; stood up, it rose 11.5, 12.1 and 12.4 mm and moved 0 mm, braked again; hauled 3 s it went
@@ -1112,7 +1133,8 @@ both; stood up, 0.90 m in both, every run. The rider's camera (`bench/out/seat-s
 knees up. Older checks failed in two runs. In the first the rider was let go during the haul (and so the stood-up check
 failed too): their game's copy of the cart moved 3.13 m in one frame, past `SEAT.jump` (2 m), which lets a rider go
 (inferred: its owner's word came late; the GPU was 92 % busy with another program; mended since: "A late word"). In the
-third the bench's brake after the haul did not take, as in run 9 of the seat's own; cause not found.
+third the bench's brake after the haul did not take, as in run 9 of the seat's own (found since: "Hauling", a
+steady slow frame).
 
 #### Struck while sat
 

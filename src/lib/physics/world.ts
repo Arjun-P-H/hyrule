@@ -876,15 +876,17 @@ export class PhysicsWorld {
   // ---- stepping ---------------------------------------------------------------------------------------------
   /**
    * Advances by the frame's dt in fixed 60 Hz steps (at most PHYS.maxSteps: a long frame is not caught up).
-   * `beforeStep` runs ahead of each step: the place to move kinematic bodies. Returns the steps taken.
+   * `beforeStep` runs ahead of each step, told which (k, from 0) of the frame's n: the place to move kinematic bodies.
+   * Returns the steps taken.
    */
-  advance(dt: number, beforeStep?: () => void): number {
+  advance(dt: number, beforeStep?: (k: number, n: number) => void): number {
     this.acc = Math.min(this.acc + dt, PHYS.maxSteps * PHYS.dt);
     this.contacts.length = 0; this.blows.length = 0;
     this.advances++;
-    let steps = 0;
+    let steps = 0, n = 0;
+    for (let a = this.acc; a >= PHYS.dt; a -= PHYS.dt) n++;
     while (this.acc >= PHYS.dt) {
-      if (beforeStep) beforeStep();
+      if (beforeStep) beforeStep(steps, n);
       for (const o of this.balls) if (o && o.roll > 0) this.ballRoll(o);
       if (this.dragged.size) this.drag();
       this.prev.set(this.cur);

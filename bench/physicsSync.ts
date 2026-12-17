@@ -42,6 +42,8 @@
  *                                                                   deck lower for their weight; the first hauls it 3 s, the rider on it; the jump key
  *                                                                   stands them up, and both games let them be. They sit (the rig's pose, both games);
  *                                                                   sat again, a crate thrown at them knocks them (4 m/s) or throws them off (8 m/s).
+ *                                                                   With --frame=33 each page's frames take 33 ms and more, as on a loaded machine
+ *                                                                   (docs/PHYSICS.md, "Hauling", "a steady slow frame").
  *   bun bench/physicsSync.ts --base=http://localhost:3100 --big     the spawn camp's barrel set alight and its big crate struck break, in both games.
  *   bun bench/physicsSync.ts --base=http://localhost:3100 --ride    the nearest raft cast off by its rider: the other player's goes with it.
  *   bun bench/physicsSync.ts --base=http://localhost:3100 --lantern a ruin cage's lantern alight in both games, out in both once its chain is cut.
@@ -86,6 +88,8 @@ const RUIN = process.argv.includes('--ruin');
 const WORLD = process.argv.includes('--world');
 const REST = process.argv.includes('--rest');
 const SEAT = process.argv.includes('--seat');
+/** --frame=MS: each page's animation frames held to MS ms and more (a busy wait in each), as a loaded machine has them. */
+const FRAME = Number(process.argv.find((a) => a.startsWith('--frame='))?.slice(8) ?? 0);
 /**
  * --ride: both players by the stake of the raft nearest the spawn; the first stands on its middle log and casts it off
  * (the action key: the session's pull); for 8 s the river carries it, and the other player's raft goes with it: its
@@ -115,8 +119,8 @@ const PROP = PUSH || STICK || REWIND || FORCES || CONJURE || PORTAL || RUIN || B
 const BASE = process.argv.slice(2).find((a) => a.startsWith('--base='))?.split('=')[1] ?? 'http://localhost:3100';
 
 async function evalIn<T>(cdp: CDPSession, expression: string): Promise<T> {
-  const r = await cdp.send<{ result: { value: T }; exceptionDetails?: { text: string } }>('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-  if (r.exceptionDetails) throw new Error(`page: ${r.exceptionDetails.text}`);
+  const r = await cdp.send<{ result: { value: T }; exceptionDetails?: { text: string; exception?: { description?: string } } }>('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(`page: ${r.exceptionDetails.text} ${r.exceptionDetails.exception?.description ?? ''} (in: ${expression.slice(0, 120)})`);
   return r.result.value;
 }
 async function waitFor(cdp: CDPSession, expression: string, what: string, ms: number): Promise<void> {
@@ -181,6 +185,9 @@ let ok = true;
 try {
   await waitFor(b.cdp, `window.__hyrule.seed === ${await evalIn<number>(a.cdp, `window.__hyrule.seed`)}`, 'one seed', 40_000);
   const seed = await evalIn<number>(a.cdp, `window.__hyrule.seed`);
+  // (a wait in the game's step, once a frame: it ends FRAME − 9 ms after the step began, and with the frame's other work
+  // the next comes FRAME ms on)
+  if (FRAME > 0) for (const p of [a, b]) await evalIn(p.cdp, `(() => { const c = window.__hyrule.combat, step = c.step; c.step = function (dt, i) { const e = performance.now() + ${FRAME - 9}; while (performance.now() < e); return step.call(this, dt, i); }; })()`);
   const [hx, hz] = await evalIn<[number, number]>(a.cdp, `[window.__hyrule.cam.hero.x, window.__hyrule.cam.hero.z]`);
   let stones: RockBody[];
   if (SOUND) {
@@ -604,7 +611,8 @@ try {
     const away = (d: Pose) => Math.atan2(-2 * (d.qx * d.qz + d.qw * d.qy), 2 * (d.qx * d.qx + d.qy * d.qy) - 1);
     const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
     // (each game step's place of the one who sits, as their own game has them and as the owner's has them)
-    const track = `(() => { const c = window.__hyrule.combat, step = c.step, w = window; w.__track = null; c.step = function (dt, i) { const r = step.call(this, dt, i); const h = window.__hyrule.cam.hero, o = c.rivals[0]?.body, d = ${DECK}; if (w.__track) w.__track.push([performance.now(), h.x, h.z, o ? o.x : NaN, o ? o.z : NaN, d ? d.x : NaN, d ? d.z : NaN, d ? d.state : '', o ? o.y : NaN, d ? d.y : NaN]); return r; }; })()`;
+    // (and whether this game hauls, and when and with what pull its haul was let go: window.__let)
+    const track = `(() => { const c = window.__hyrule.combat, step = c.step, w = window, s = ${SES}, let0 = s.letHaul; w.__track = null; w.__let = []; s.letHaul = function () { const r = this.hauled, a = r && this.actors.get(r.a), T = [0, 0, 0], ok = !!r && this.tied(r, T); w.__let.push(r ? { t: performance.now(), f: Math.round(r.f), dt: dt0, d: a ? +Math.hypot(a.x - T[0], a.y - T[1], a.z - T[2]).toFixed(3) : null, len: +r.len.toFixed(3), joined: this.world.joined(r.j), tied: ok, by: (new Error().stack || '').split('\\n').slice(2, 4).map((l) => l.trim().split(' ')[1]).join(' < ') } : { t: performance.now(), none: true }); return let0.call(this); }; let dt0 = 0; c.step = function (dt, i) { dt0 = dt; const r = step.call(this, dt, i); const h = window.__hyrule.cam.hero, o = c.rivals[0]?.body, d = ${DECK}; if (w.__track) w.__track.push([performance.now(), h.x, h.z, o ? o.x : NaN, o ? o.z : NaN, d ? d.x : NaN, d ? d.z : NaN, d ? d.state : '', o ? o.y : NaN, d ? d.y : NaN, +s.hauling, +s.braked, dt]); return r; }; })()`;
     const tracks: Record<string, number[][]> = {};
     const record = async () => { await evalIn(a.cdp, 'window.__track = []'); await evalIn(b.cdp, 'window.__track = []'); };
     const keep = async (name: string) => { tracks[name + 'Owner'] = await evalIn<number[][]>(a.cdp, 'window.__track.splice(0)'); tracks[name + 'Rider'] = await evalIn<number[][]>(b.cdp, 'window.__track.splice(0)'); await evalIn(a.cdp, 'window.__track = null'); await evalIn(b.cdp, 'window.__track = null'); };
@@ -663,12 +671,16 @@ try {
     }
     await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
     const [ta, tb] = [await evalIn<number[][]>(a.cdp, 'window.__track.splice(0)'), await evalIn<number[][]>(b.cdp, 'window.__track.splice(0)')];
-    await evalIn(a.cdp, 'window.__track = null');
     await evalIn(b.cdp, 'window.__track = null');
     const to = (await deckIn(a.cdp))!, went = Math.hypot(to.x - from.x, to.z - from.z);
     // (stopped, it stops under the hands; braked there, then let go of)
     await Bun.sleep(1000);
+    const hold = `(() => { const s = ${SES}, h = window.__hyrule.cam.hero, q = s.carted[5]; return 'hauling ' + s.hauling + ', braked ' + s.braked + ', the board ' + Math.hypot(q.x - h.x, q.z - h.z).toFixed(2) + ' m from the hero level, ' + (q.y - h.y).toFixed(2) + ' m up; let go at ' + JSON.stringify(window.__let ?? []); })()`;
+    const before = await evalIn<string>(a.cdp, hold);
     const set = await brake();
+    tracks.stopOwner = await evalIn<number[][]>(a.cdp, 'window.__track.splice(0)');
+    await evalIn(a.cdp, 'window.__track = null');
+    console.log(`the brake after the haul: ${set ? 'took' : 'DID NOT TAKE'}; before it ${before}; after it ${await evalIn<string>(a.cdp, hold)}`);
     await evalIn(a.cdp, `${SES}.haul(window.__hyrule.cam.hero)`);
     check('hauled', took && went > 2 && worstB < 0.01 && worstA < 0.02,
       `taken by its board ${took}; it went ${went.toFixed(2)} m in 3 s; the rider at most ${worstB.toFixed(4)} m off the seat in their game, ${worstA.toFixed(4)} m in the owner's (the two games' decks at most ${apart.toFixed(2)} m apart, read one after the other)`);

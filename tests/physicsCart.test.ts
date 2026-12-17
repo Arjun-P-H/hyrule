@@ -1465,3 +1465,36 @@ test("sat on another player's cart, this game never tells the others it moves (i
   expect(told).toBe(0);
   B.dispose();
 }, 60000);
+
+test('hauled by its shafts at a steady 30 or 20 frames a second (each frame two or three engine steps), with or without another player on its seat, the hauler keeps hold and it goes at their pace', async () => {
+  const got: string[] = [];
+  let ok = true;
+  for (const rider of [false, true]) for (const fr of [1 / 30, 1 / 20]) {
+    const { ses, deck } = await carted();
+    const h = walker(0.9);
+    let foes: Sitter[] | undefined;
+    if (rider) {
+      const s = seatOf(deck), r = createHeroState(s[0], s[2], 0, SEED) as unknown as Sitter;
+      r.x = s[0]; r.y = s[1] + PLAYER.groundBias; r.z = s[2];
+      foes = [r];
+      ses.receive([ROCK_MSG.state, 0, deck.ix, 1, 20, 1, r.x, r.y, r.z, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    }
+    const frame = (dt: number, vx = 0, vz = 0) => {
+      h.x += vx * dt; h.z += vz * dt; h.vx = vx; h.vz = vz; h.y = E(h.x, h.z) + PLAYER.groundBias;
+      ses.frame(dt, h.x, h.y, h.z, h, foes);
+      for (const b of freeRocks()) if (b.state === 'flying' || b.state === 'rolling') ses.stepRock(b, dt);
+    };
+    for (let i = 0; i < 30; i++) frame(DT);
+    expect(ses.haul(h)).toBe(true);
+    const from = along(deck);
+    // (3 s back along the way at the game's hauling pace, 2.7 m/s: HAUL_PACE of the run)
+    let most = 0;
+    for (let t = 0; t < 3 - 1e-9 && ses.hauling; t += fr) { frame(fr, -SX * 2.7, -CZ * 2.7); most = Math.max(most, ses.haulForce); }
+    const went = from - along(deck), held = !foes || offSeat(foes[0], deck) < 0.01;
+    got.push(`${rider ? 'ridden' : 'empty'} ${(fr * 1000).toFixed(1)} ms: ${ses.hauling ? 'held' : 'LET GO'} ${went.toFixed(2)} m, the judged pull at most ${most.toFixed(0)} N${foes ? held ? '' : ' RIDER OFF' : ''}`);
+    ok &&= ses.hauling && went > 7 && held;
+    ses.dispose();
+  }
+  console.log(`hauled at a steady frame: ${got.join('; ')}`);
+  expect(ok).toBe(true);
+}, 180000);
