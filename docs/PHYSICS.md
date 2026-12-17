@@ -46,6 +46,56 @@ combat/world.ts stepStones(dt):  rockPhysics.frame(dt, hero)  once, then  rockPh
 - `src/lib/physics/session.ts`, `PhysicsSession`: what `CombatWorld.rockPhysics` is. `null` there is the game
   without the engine.
 
+## Rocks' hulls
+
+A rock's body is the engine's scaled shape (Jolt's `ScaledShape`) over its kind's one hull
+(`PhysicsWorld.addScaledHull`, `rocks.ts rockShape`): the hull of the kind's coarsest mesh at unit scale is built
+the first time a body of that kind and density is made and kept till the world is disposed, and each body scales it
+by ax·size, ay·size, az·size. Until 2026-12-18 each body built a hull of its own from the scaled points. Thrown rocks,
+crates, barrels, sacks, the cart's deck and board, rocking stones and the boulders on their cells are made so; wheels,
+logs, water wheels and millstones are still the engine's cylinders, and a conjured crate's sweep (`castHull`, once a
+key press) still builds a hull of its own.
+
+It is the same body. These hulls have no convex radius (made without one: 0), so nothing rounds differently at
+another scale, and the engine scales mass and turning exactly. Only the hull builder's tolerance (a point 1 mm inside
+the hull may be dropped) now scales with the rock.
+
+Measured, the tests (`tests/physicsRocks.test.ts`; every kind at axes 0.83 × 1.12 × 1.05, four sizes):
+
+- 0.37 m and up: its own hull's body. Mass within 0.12 %, turning within 0.19 %, centre of mass and bounds within
+  7e-7 of its size; at 4.6 and 8.5 m all within 1e-6.
+- A 7 cm pebble: its own hull dropped points to the 1 mm tolerance and was up to 1.4 % light, 2.3 % off in turning;
+  the scaled one has the drawn hull's volume to 0.0000 % (a scratch check against a hull built 100 times as large).
+- The cart's deck and board (crates scaled 1.25 × 0.25 × 2 and 1.25 × 1.125 × 0.1): the same mass, turning, centre
+  and bounds to the last digit.
+- A body made in 3 µs against 59–60 µs (static, the test, bun); 17–23 µs against 87–91 µs with 400 dynamic rocks of 8
+  kinds (a scratch bench, both orders, 3 rounds), which then step the same (91–92 µs a step median, against 88–89).
+- All 19 kinds' hulls kept: 28 KB. A world disposed gives them back (the test: 40 worlds, under 256 KB grown; without
+  the release, 527 KB).
+- In the game (Chrome, the dev server; the hero sent 700 m off and back to the spawn camp twice, whose 19 bodies are
+  made in one frame; 3 runs each way, in both orders). The page's clock steps by 100 µs, so these are sums of 19 calls:
+  - The second time back: no hull built, 0.0–0.1 ms making them, against 19 hulls and 0.9–1.0 ms. The frame they are
+    made in took 4.7–5.0 ms against 6.3–11.5 ms; what the rest of that gap is was not found.
+  - The first time back: 2 hulls built against 19, 1.8–2.4 ms against 2.3–4.3 ms. A page's first hulls took 0.8–1 ms
+    each either way (inferred: Chrome compiling the hull builder the first time it runs). That frame took 25–46 ms
+    either way, most of it not the rocks'.
+  - 240 static bodies at a time, after a warm-up: 2.1–8.8 µs a body against 57–73 µs.
+
+Rulings (2026-12-18):
+
+- One hull per kind and density, not one per band of sizes — cost: none while these hulls have no convex radius. Give
+  them one and it would scale with each rock, unlike a hull of its own: bands of size might then be needed.
+- The kept hulls are the world's, found by the unit array itself and the density — cost: a caller passing a new array
+  each time builds and keeps a hull each time, till the world is disposed. `rockShape` passes the kind's one array.
+- `tests/physicsCart.test.ts`: a rider's body shown coming onto the seat may move the cart 1 cm, not 5 mm. It moved
+  2.7–7.0 mm with the deck's size nudged by 1e-7 to 1e-5, the old way and the new alike (2.7 mm the old way's draw,
+  7.0 mm the new one's): the solver's rounding — cost: a cart shoved up to 1 cm passes; 1 cm on a 1.6 m cart is not
+  seen.
+- The conjured crate's sweep keeps building its own hull — cost: one hull a key press (about 60 µs, the test's figure);
+  a scaled cast would be a second path for that.
+- `addHull` stays, for bodies of points of their own (the tests' walkers, foot stones and these comparisons) — cost:
+  none in the game, where nothing calls it now.
+
 ## Other players
 
 The engine does not compute the same thing on two machines, so each moving rock has one owner: the player whose game

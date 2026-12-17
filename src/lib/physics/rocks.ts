@@ -44,6 +44,11 @@ export function rockHull(b: RockBody): Float32Array {
   return p;
 }
 
+/** Rock b's body's hull as PhysicsWorld.addScaledHull takes it: its kind's hull (one array a kind), scaled as drawn. */
+export function rockShape(b: RockBody): [Float32Array, number, number, number] {
+  return [unitHull(b.kind), b.ax * b.size, b.ay * b.size, b.az * b.size];
+}
+
 const S = new Float64Array(13), SURF: [number, number] = [0, 0], SLOPE: [number, number] = [0, 0];
 const WATERWHEEL = ROCK_KINDS.indexOf('waterwheel'), MILLSTONE = ROCK_KINDS.indexOf('millstone');
 const BARREL = ROCK_KINDS.indexOf('barrel'), ASHLAR = ROCK_KINDS.indexOf('ashlar'), LOG = ROCK_KINDS.indexOf('log'), CANVAS = ROCK_KINDS.indexOf('sail'), LOGAN = ROCK_KINDS.indexOf('logan'), SACK = ROCK_KINDS.indexOf('sack'), CAGE_KIND = ROCK_KINDS.indexOf('cage'), MINECART = ROCK_KINDS.indexOf('minecart');
@@ -306,8 +311,8 @@ export class RockBodies {
       : (b.kind === BARREL && b.ay < 0.5) || b.kind === LOG || b.kind === WATERWHEEL || b.kind === MILLSTONE
       ? w.addCylinder(0.5 * b.size * b.ay, (b.kind === BARREL ? 0.4 : 0.5) * b.size * Math.max(b.ax, b.az), b.x, b.y, b.z, 'dynamic', b.qx, b.qy, b.qz, b.qw, ROCK_TURN_DAMPING)
       : b.kind === LOGAN
-        ? w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCKER.damp, ROCKER.density, [0, (LOGAN_FOOT.y - LOGAN_FOOT.r + ROCKER.pin - ROCKER.give) * b.size, 0])
-        : w.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCK_TURN_DAMPING, b.kind === CANVAS ? CANVAS_DENSITY : b.kind === SACK ? SACK_DENSITY : b.kind === CAGE_KIND ? CAGE_DENSITY : b.kind === MINECART ? MINECART_DENSITY : 1000);
+        ? w.addScaledHull(...rockShape(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCKER.damp, ROCKER.density, [0, (LOGAN_FOOT.y - LOGAN_FOOT.r + ROCKER.pin - ROCKER.give) * b.size, 0])
+        : w.addScaledHull(...rockShape(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'dynamic', ROCK_TURN_DAMPING, b.kind === CANVAS ? CANVAS_DENSITY : b.kind === SACK ? SACK_DENSITY : b.kind === CAGE_KIND ? CAGE_DENSITY : b.kind === MINECART ? MINECART_DENSITY : 1000);
     if (ball) w.setRoll(h, ball.roll);
     else { const roll = this.roll?.(b) ?? 0; if (roll > 0) w.setRoll(h, roll, true); }
     if (b.kind === LOGAN) {
@@ -392,7 +397,7 @@ export class Obstacles {
       if (b.state !== 'ground' || b.tier < 2) continue;
       const key = `r${b.key}`, o = this.of.get(key);
       if (o) o.seen = this.now;
-      else { const h = this.world.addHull(rockHull(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'static'); this.of.set(key, { h, seen: this.now, rock: b }); this.matters.set(h, kindMatter(b.kind)); }
+      else { const h = this.world.addScaledHull(...rockShape(b), b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, 'static'); this.of.set(key, { h, seen: this.now, rock: b }); this.matters.set(h, kindMatter(b.kind)); }
     }
     // a ruin's stone (the boxes the hero's collideRuins() meets), those within RUIN_NEAR of (x, z)
     const site = ruinSiteAt(x, z, this.seed);

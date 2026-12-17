@@ -6,7 +6,9 @@ import { addFree, freeRocks, looseBody, resetRocks, rockBodiesNear, stepRock, ta
 import { PROP_TIER } from '../src/lib/rocks/tiers';
 import { trunksNear, type Trunk } from '../src/lib/forest/collision';
 import { PHYS, PhysicsWorld, loadJolt, sampleWindow, windowOrigin, type JoltModule } from '../src/lib/physics/world';
-import { Obstacles, RockBodies, rockHull } from '../src/lib/physics/rocks';
+import { Obstacles, RockBodies, rockHull, rockShape } from '../src/lib/physics/rocks';
+import { ROCK_KINDS } from '../src/lib/rocks/models';
+import type Jolt from 'jolt-physics/wasm-compat';
 
 const DT = PHYS.dt, E = (x: number, z: number) => elevation(x, z, SEED, 0);
 let J: JoltModule;
@@ -296,5 +298,109 @@ describe('crates as bodies', () => {
     two.a.state = 'flying';
     expect(two.rocks.passive(two.a)).toBe(false);
     two.w.dispose();
+  });
+});
+
+describe("a rock's body: its kind's one hull, scaled (the engine's scaled shape)", () => {
+  type Inside = { bodies: Jolt.Body[] };
+  const body = (w: PhysicsWorld, h: number) => (w as unknown as Inside).bodies[h];
+  /** The hull a body's scaled shape is made over (its address), or -1 if its shape is not a scaled one. */
+  const hullOf = (w: PhysicsWorld, h: number) => {
+    const s = body(w, h).GetShape();
+    return s.GetSubType() === J.EShapeSubType_Scaled ? J.getPointer(J.castObject(s, J.ScaledShape).GetInnerShape()) : -1;
+  };
+  const q = [0.31, -0.42, 0.17, 0.84].map((v, _, a) => v / Math.hypot(...a)) as [number, number, number, number];
+
+  test('weighs, balances, turns and fills the room of its own hull, every kind; a pebble\'s own drops points, it does not', () => {
+    const w = new PhysicsWorld(J, PLAYER.gravity);
+    // (each read copied out at once: the engine hands back one object for every vector, matrix and box it returns)
+    const read = (h: number) => {
+      const B = body(w, h), c = B.GetCenterOfMassPosition(), com = [c.GetX(), c.GetY(), c.GetZ()];
+      const m = B.GetInverseInertia(), turn: number[] = [];
+      for (let k = 0; k < 3; k++) { const u = m.GetColumn3(k); turn.push(u.GetX(), u.GetY(), u.GetZ()); }
+      const box = B.GetWorldSpaceBounds(), room = [box.mMin.GetX(), box.mMin.GetY(), box.mMin.GetZ(), box.mMax.GetX(), box.mMax.GetY(), box.mMax.GetZ()];
+      return { mass: w.mass(h), com, turn, room };
+    };
+    const worst = new Map<number, { mass: number; lighter: number; com: number; turn: number; room: number }>();
+    for (let k = 0; k < ROCK_KINDS.length; k++) for (const size of [0.07, 0.37, 4.6, 8.5]) {
+      const b = looseBody(1, 0, 0, k, size, 0, 0.83, 1.12, 1.05), com = k % 3 ? undefined : ([0, 0.3 * size, 0.1 * size] as const);
+      const a = w.addHull(rockHull(b), 1, 2, 3, ...q, 'dynamic', 0.05, 1700, com), A = read(a);
+      const s = w.addScaledHull(...rockShape(b), 1, 2, 3, ...q, 'dynamic', 0.05, 1700, com), S = read(s);
+      const most = Math.max(...A.turn.map(Math.abs)), e = worst.get(size) ?? { mass: 0, lighter: 0, com: 0, turn: 0, room: 0 };
+      e.mass = Math.max(e.mass, Math.abs(S.mass / A.mass - 1));
+      e.lighter = Math.max(e.lighter, 1 - S.mass / A.mass);
+      e.com = Math.max(e.com, Math.hypot(...A.com.map((v, i) => v - S.com[i])) / size);
+      e.turn = Math.max(e.turn, ...A.turn.map((v, i) => Math.abs(v - S.turn[i]) / most));
+      e.room = Math.max(e.room, ...A.room.map((v, i) => Math.abs(v - S.room[i]) / size));
+      worst.set(size, e);
+      w.remove(a); w.remove(s);
+    }
+    for (const [size, e] of worst) {
+      console.log(`size ${size} m, scaled hull against its own, worst: mass ${e.mass.toExponential(2)}, centre of mass ${e.com.toExponential(2)} of its size, turning ${e.turn.toExponential(2)}, room ${e.room.toExponential(2)} of its size`);
+      // (the hull builder lets points 1 mm inside the hull go: a pebble's own hull loses some, the kind's at its size
+      // none, so the scaled one is never the lighter, and the same body where 1 mm is small beside the rock)
+      expect(e.lighter).toBeLessThan(1e-5);
+      expect(e.mass).toBeLessThan(size < 0.1 ? 0.02 : 2e-3);
+      expect(e.turn).toBeLessThan(size < 0.1 ? 0.03 : 3e-3);
+      expect(e.com).toBeLessThan(1e-3);
+      expect(e.room).toBeLessThan(1e-4);
+    }
+    w.dispose();
+  });
+
+  test('a kind (and density) has one hull: built once, the bodies scaled from it, quicker to make than its own', () => {
+    const w = new PhysicsWorld(J, PLAYER.gravity), own: number[] = [], scaled: number[] = [], hulls = new Map<string, Set<number>>();
+    for (let i = 0; i < 160; i++) {
+      const k = [0, 1, 2, 4, 6, 8][i % 6], b = looseBody(1, i, 0, k, 0.1 + 0.05 * i, 0, 0.82 + (i % 5) * 0.09, 0.85 + (i % 7) * 0.05, 0.82 + (i % 3) * 0.18);
+      let t = performance.now();
+      const a = w.addHull(rockHull(b), 0, 0, 0, 0, 0, 0, 1, 'static');
+      own.push(performance.now() - t);
+      t = performance.now();
+      const s = w.addScaledHull(...rockShape(b), 0, 0, 0, 0, 0, 0, 1, 'static', 0.05, Math.floor(i / 6) % 2 ? 1000 : 2600);
+      scaled.push(performance.now() - t);
+      const key = `${k}:${Math.floor(i / 6) % 2}`;
+      hulls.set(key, (hulls.get(key) ?? new Set()).add(hullOf(w, s)));
+      w.remove(a); w.remove(s);
+    }
+    own.sort((a, b) => a - b); scaled.sort((a, b) => a - b);
+    console.log(`a rock's body made: own hull p50 ${(own[80] * 1000).toFixed(0)} µs, scaled p50 ${(scaled[80] * 1000).toFixed(0)} µs`);
+    expect([...hulls.values()].every((s) => s.size === 1 && !s.has(-1))).toBe(true);
+    expect(new Set([...hulls.values()].map((s) => [...s][0])).size).toBe(12);
+    expect(scaled[80]).toBeLessThan(own[80]);
+    w.dispose();
+  });
+
+  test('rocks thrown, crates and boulders on their cells: each a scaled body over its kind\'s one hull', () => {
+    resetRocks();
+    const { x, z } = flatSpot(), w = landAt(x, z), rocks = new RockBodies(w, SEED);
+    const by = new Map<number, Set<number>>(), add = (w: PhysicsWorld, k: number, h: number) => by.set(k, (by.get(k) ?? new Set()).add(hullOf(w, h)));
+    for (let i = 0; i < 8; i++) {
+      const b = looseBody(1, i, 7, [0, 1, 8, 14][i % 4], 0.3 + 0.1 * i, 0, 0.9, 1.1, 1);
+      b.x = x + (i % 4) * 2 - 3; b.z = z + (i < 4 ? -1.5 : 1.5); b.y = E(b.x, b.z) + 1;
+      rocks.ensure(b);
+      add(w, b.kind, rocks.handle(b)!);
+    }
+    // (boulders: on their cells round the biggest near the spawn, the obstacles' static bodies)
+    const big = rocksRound(80).filter((r) => r.tier >= 2).sort((a, b) => b.size - a.size)[0];
+    const v = landAt(big.x, big.z), obstacles = new Obstacles(v, SEED);
+    obstacles.near(big.x, big.z);
+    let boulders = 0;
+    for (const o of (obstacles as unknown as { of: Map<string, { h: number; rock?: RockBody }> }).of.values()) if (o.rock) { add(v, 100 + o.rock.kind, o.h); boulders++; }
+    console.log(`thrown kinds ${[0, 1, 8, 14].join(',')}; ${boulders} boulders on their cells, kinds ${[...by.keys()].filter((k) => k >= 100).map((k) => k - 100).join(',')}`);
+    expect(boulders).toBeGreaterThan(0);
+    for (const s of by.values()) { expect(s.size).toBe(1); expect(s.has(-1)).toBe(false); }
+    w.dispose(); v.dispose();
+  });
+
+  test('worlds made and disposed with scaled rocks give their hulls back', () => {
+    const probe = new PhysicsWorld(J, PLAYER.gravity), before = probe.memoryUsed();
+    for (let i = 0; i < 40; i++) {
+      const w = new PhysicsWorld(J, PLAYER.gravity);
+      for (let k = 0; k < 8; k++) w.addScaledHull(...rockShape(looseBody(1, k, i, k, 0.5 + 0.1 * k, 0)), k * 3, 0, 0, 0, 0, 0, 1);
+      w.advance(PHYS.dt);
+      w.dispose();
+    }
+    expect(probe.memoryUsed() - before).toBeLessThan(256 * 1024);
+    probe.dispose();
   });
 });

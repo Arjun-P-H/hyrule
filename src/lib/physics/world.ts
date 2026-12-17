@@ -540,6 +540,8 @@ export class PhysicsWorld {
     for (const k of this.walkers) { J.destroy(k.ch); J.destroy(k.only); }
     if (this.walkBp) for (const o of [this.walkBp, this.walkOl!, ...this.walkV]) J.destroy(o);
     for (const k of [...this.tables.keys()]) this.dropTable(k);
+    for (const by of this.hulls.values()) for (const s of by.values()) s.Release();
+    this.hulls.clear();
     for (const o of [this.v, this.w, this.rv, this.q, this.g, this.ray, this.raySet, this.rayHit, this.bpMoving, this.olMoving, this.seen, this.anyBody, this.anyShape]) J.destroy(o);
     J.destroy(this.jolt);
     J.destroy(this.listener);
@@ -657,14 +659,42 @@ export class PhysicsWorld {
    * mass: its mass and its turning as before, but about that point).
    */
   addHull(points: Float32Array, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number, kind: BodyKind = 'dynamic', turnDamping = 0.05, density = 1000, com?: readonly [number, number, number]): number {
+    const s = this.makeHull(points, density), h = this.add(this.centred(s, com), x, y, z, qx, qy, qz, qw, kind, turnDamping);
+    s.Release(); // (the body holds its own reference)
+    return h;
+  }
+
+  /** The hulls bodies are scaled from (addScaledHull), by their points (the same array each time), then density. */
+  private hulls = new Map<Float32Array, Map<number, Jolt.Shape>>();
+
+  /**
+   * As addHull, of the hull of `unit` scaled by (sx, sy, sz) along its own axes: the engine's scaled shape over one
+   * hull of `unit` and `density`, built the first time and kept till dispose (a rock's kind's: rocks.ts rockShape), so
+   * a body costs no hull building. The same body as addHull's of the scaled points: these hulls have no convex radius
+   * to scale; only the hull builder's 1 mm tolerance is scaled with it (docs/PHYSICS.md "Rocks' hulls").
+   */
+  addScaledHull(unit: Float32Array, sx: number, sy: number, sz: number, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number, kind: BodyKind = 'dynamic', turnDamping = 0.05, density = 1000, com?: readonly [number, number, number]): number {
+    let by = this.hulls.get(unit), s = by?.get(density);
+    if (!s) {
+      s = this.makeHull(unit, density);
+      if (!by) this.hulls.set(unit, (by = new Map()));
+      by.set(density, s);
+    }
+    this.v.Set(sx, sy, sz);
+    return this.add(this.centred(new this.J.ScaledShape(s, this.v), com), x, y, z, qx, qy, qz, qw, kind, turnDamping);
+  }
+
+  /** The convex hull of `points` (about its origin), `density` kg/m³, holding a reference: Release() it after. */
+  private makeHull(points: Float32Array, density = 1000): Jolt.Shape {
     const J = this.J, st = new J.ConvexHullShapeSettings();
     st.mDensity = density;
     for (let i = 0; i < points.length; i += 3) { this.v.Set(points[i], points[i + 1], points[i + 2]); st.mPoints.push_back(this.v); }
     const res = st.Create();
     if (res.HasError()) { const msg = res.GetError().c_str(); J.destroy(st); throw new Error(`hull: ${msg}`); }
-    const h = this.add(this.centred(res.Get(), com), x, y, z, qx, qy, qz, qw, kind, turnDamping);
-    J.destroy(st); // (it held a reference to the shape it made: the body holds its own now)
-    return h;
+    const s = res.Get();
+    s.AddRef();
+    J.destroy(st); // (it held a reference to the shape it made)
+    return s;
   }
 
   /** `shape` with its centre of mass at `com` (about its origin; the engine's offset centre of mass), or as it is. */
@@ -1115,13 +1145,7 @@ export class PhysicsWorld {
    * heroes' bodies), banners and body `skip` are not met.
    */
   castHull(points: Float32Array, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number, dx: number, dy: number, dz: number, skip = -1): number {
-    const J = this.J, st = new J.ConvexHullShapeSettings();
-    for (let i = 0; i < points.length; i += 3) { this.v.Set(points[i], points[i + 1], points[i + 2]); st.mPoints.push_back(this.v); }
-    const res = st.Create();
-    if (res.HasError()) { const msg = res.GetError().c_str(); J.destroy(st); throw new Error(`hull: ${msg}`); }
-    const shape = res.Get();
-    shape.AddRef();
-    J.destroy(st);
+    const J = this.J, shape = this.makeHull(points);
     // (the cast starts from the hull's centre of mass, not its origin: the origin moved by the turned offset to it)
     const c = shape.GetCenterOfMass(), cx = c.GetX(), cy = c.GetY(), cz = c.GetZ();
     const tx = 2 * (qy * cz - qz * cy), ty = 2 * (qz * cx - qx * cz), tz = 2 * (qx * cy - qy * cx);
