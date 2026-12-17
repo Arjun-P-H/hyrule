@@ -111,7 +111,8 @@ const LANTERN = process.argv.includes('--lantern');
 /**
  * --sound: the spawn camp's objects let fall by the hero (a crate, a barrel): the game's impact events name what met
  * (physics/ground.ts MATTER), and its sounds are made (Web Audio nodes, the context running), with no page errors; and
- * a crate shoved along the land is heard sliding each tick it goes, wood on the ground there, its voices made.
+ * a crate shoved along the land is heard sliding each tick it goes, wood on the ground there, its voices made; and another
+ * crate set on that one and shoved across it is heard sliding wood on wood.
  */
 const SOUND = process.argv.includes('--sound');
 /**
@@ -259,6 +260,23 @@ try {
         const good = slid.length >= 5 && slid.every((e) => e[1] === WOOD && e[2] < GROUND.length) && kept >= 5 * slid.length && loud > 0;
         console.log(`a crate shoved along the land at 4 m/s: ${good ? 'ok' : 'FAILED'}: heard ${it.length} ticks over ${span.toFixed(2)} s (${slid.length} sliding, ${it.length - slid.length} rolling), up to ${fast.toFixed(2)} m/s, ${[...new Set(it.map((e) => `${MATTER[e[1]]} on ${MATTER[e[2]]}`))].join(', ') || 'nothing'} (the ground there by groundKind: ${MATTER[groundKind(r.x, r.z, seed)]}); its voice kept up ${kept} times, at most ${loud.toFixed(4)} loud (${filters} filters made in all)`);
         if (!good) ok = false;
+        // (another crate, no bigger, untied, set on it a quarter of its width back and shoved across it at 2 m/s: wood on wood)
+        const o = await evalIn<Near>(a.cdp, `(() => { const h = window.__hyrule.cam.hero, ph = window.__hyrule.combat.rockPhysics, J = ph.world.joints, f = window.__hyrule.freeRocks(), b = f.find((r) => r.tier === ${r.tier} && r.ix === ${r.ix} && r.iz === ${r.iz}); const tied = (r) => { const k = ph.rocks.handle(r); return k === undefined || [...J.values()].some((o) => o.a === k || o.b === k); }; const r = f.filter((r) => r !== b && r.kind === ${ROCK_KINDS.indexOf('crate')} && r.size <= b.size && (r.state === 'loose' || r.state === 'ground') && !tied(r) && Math.hypot(r.x - h.x, r.z - h.z) < 40).sort((a, b) => Math.hypot(a.x - h.x, a.z - h.z) - Math.hypot(b.x - h.x, b.z - h.z))[0]; return r ? { tier: r.tier, ix: r.ix, iz: r.iz, kind: r.kind, x: r.x, z: r.z } : null; })()`);
+        if (!o) { console.log('a crate shoved over another: FAILED: no second crate'); ok = false; }
+        else {
+          await evalIn(a.cdp, `(() => { const f = window.__hyrule.freeRocks(), b = f.find((r) => r.tier === ${r.tier} && r.ix === ${r.ix} && r.iz === ${r.iz}), o = f.find((r) => r.tier === ${o.tier} && r.ix === ${o.ix} && r.iz === ${o.iz}); o.x = b.x - 0.25 * b.size; o.z = b.z; o.y = b.y + 0.5 * (b.size + o.size) + 0.03; o.vx = 0; o.vy = 0; o.vz = 0; o.wx = 0; o.wy = 0; o.wz = 0; o.qx = 0; o.qy = 0; o.qz = 0; o.qw = 1; o.still = 0; o.state = 'flying'; })()`);
+          await Bun.sleep(800);
+          const k1 = await evalIn<number>(a.cdp, `window.__kept`), set = await rockIn(a.cdp, { tier: o.tier, ix: o.ix, iz: o.iz } as RockBody);
+          await evalIn(a.cdp, `(() => { window.__rubbed.length = 0; window.__loud = 0; const f = window.__hyrule.freeRocks(), o = f.find((r) => r.tier === ${o.tier} && r.ix === ${o.ix} && r.iz === ${o.iz}); o.vx = 2; o.vz = 0; o.vy = 0; o.still = 0; o.state = 'rolling'; })()`);
+          await Bun.sleep(1500);
+          const base = await rockIn(a.cdp, { tier: r.tier, ix: r.ix, iz: r.iz } as RockBody), top = await rockIn(a.cdp, { tier: o.tier, ix: o.ix, iz: o.iz } as RockBody);
+          const rubbed2 = await evalIn<number[][]>(a.cdp, `window.__rubbed.slice()`), kept2 = (await evalIn<number>(a.cdp, `window.__kept`)) - k1, loud2 = await evalIn<number>(a.cdp, `window.__loud`);
+          const on = base ? rubbed2.filter((e) => Math.hypot(e[4] - base.x, e[5] - base.z) < 1.5) : [], wood = on.filter((e) => e[0] === 0 && e[1] === WOOD && e[2] === WOOD);
+          const still = !!base && !!top && !!set && Math.hypot(set.x - top.x, set.z - top.z) > 0.05;
+          const good2 = wood.length >= 3 && kept2 >= 5 * wood.length && loud2 > 0 && still;
+          console.log(`a crate shoved over another at 2 m/s: ${good2 ? 'ok' : 'FAILED'}: set on it ${set && base ? (set.y - base.y).toFixed(2) : '-'} m over its middle, it went ${set && top ? Math.hypot(top.x - set.x, top.z - set.z).toFixed(2) : '-'} m, ending ${top && base ? (top.y - base.y).toFixed(2) : '-'} m over it; heard ${on.length} ticks by it (${wood.length} sliding wood on wood; ${[...new Set(on.map((e) => `${e[0] ? 'rolling' : 'sliding'} ${MATTER[e[1]]} on ${MATTER[e[2]]}`))].join(', ') || 'none'}), up to ${on.length ? Math.max(...on.map((e) => e[3])).toFixed(2) : '0'} m/s; voices kept up ${kept2} times, the loudest gain ${loud2.toFixed(4)}`);
+          if (!good2) ok = false;
+        }
       }
     }
     console.log(`page errors: ${errs.length ? errs.join(' | ') : 'none'}`);

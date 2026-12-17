@@ -324,6 +324,8 @@ export class PhysicsWorld {
   readonly blows: number[] = [];
   /** Each body touching the land in the last advance(): where it last touched (engine space) and the advance it did in. */
   private onLand = new Map<number, [number, number, number, number]>();
+  /** Bodies touching each other, by pair (touched): where, the advance it was in, the one on top, the other. */
+  private met = new Map<number, number[]>();
   private advances = 0;
   /** A body's velocity at a point (vAt's). */
   private pv = [0, 0, 0];
@@ -432,9 +434,9 @@ export class PhysicsWorld {
    * slips, snow nearly so); on sand or mud the other body's rolling is slowed before the next step (drag).
    */
   private slip(p1: number, p2: number, pm: number, ps: number): void {
-    if (!this.groundOf || this.win < 0) return;
     const J = this.J, win = this.win + 1, u1 = J.wrapPointer(p1, J.Body).GetUserData(), u2 = J.wrapPointer(p2, J.Body).GetUserData();
-    if (u1 !== win && u2 !== win) return;
+    if (this.win < 0 || (u1 !== win && u2 !== win)) { this.touched(u1 - 1, u2 - 1, pm); return; }
+    if (!this.groundOf) return;
     const p = J.wrapPointer(pm, J.ContactManifold).GetWorldSpaceContactPointOn1(0), g = GROUND[this.ground(p.GetX() + this.ox, p.GetZ() + this.oz)];
     if (g.friction !== GROUND[EARTH].friction) J.wrapPointer(ps, J.ContactSettings).mCombinedFriction = g.friction;
     const h = (u1 === win ? u2 : u1) - 1, roll = Math.max(g.roll, this.rolls.get(h) ?? 0);
@@ -442,6 +444,20 @@ export class PhysicsWorld {
     if (!at) this.onLand.set(h, at = [0, 0, 0, 0]);
     at[0] = p.GetX(); at[1] = p.GetY(); at[2] = p.GetZ(); at[3] = this.advances;
     if (roll > 0 && this.kinds[h] === 'dynamic') this.dragged.set(h, roll);
+  }
+
+  /**
+   * Two bodies touching in a step, neither the land: kept for rubs when either moves (a dynamic body), neither being an
+   * actor or a sensor; the one on top first (the normal points from body 1 to body 2).
+   */
+  private touched(h1: number, h2: number, pm: number): void {
+    const k1 = this.kinds[h1], k2 = this.kinds[h2];
+    if ((k1 !== 'dynamic' && k2 !== 'dynamic') || k1 === 'actor' || k2 === 'actor' || k1 === 'sensor' || k2 === 'sensor') return;
+    const m = this.J.wrapPointer(pm, this.J.ContactManifold), p = m.GetWorldSpaceContactPointOn1(0), key = Math.min(h1, h2) * 2 ** 20 + Math.max(h1, h2);
+    let at = this.met.get(key);
+    if (!at) this.met.set(key, at = [0, 0, 0, 0, 0, 0]);
+    const up = m.mWorldSpaceNormal.GetY() > 0;
+    at[0] = p.GetX(); at[1] = p.GetY(); at[2] = p.GetZ(); at[3] = this.advances; at[4] = up ? h2 : h1; at[5] = up ? h1 : h2;
   }
 
   /**
@@ -913,11 +929,11 @@ export class PhysicsWorld {
   }
 
   /**
-   * What went along the land in the last advance(), into `out`, six numbers each: the body's handle, where it touched
-   * (x, y, z), how fast it went (m/s, over RUB.min) and 1 if it rolled there (its point on the land slipping under
-   * RUB.roll of its going), else 0. A body on wheels goes by its wheels: rolling while they turn, sliding locked.
-   * shortcut: the land alone, not one object along another (a crate pushed over a crate is silent), upgrade by
-   * keeping the contacts between dynamic bodies as slip() keeps the land's.
+   * What went along the land or another body in the last advance(), into `out`, seven numbers each: the body's handle,
+   * what it went along (the land's, or the other body's: the one under it, else the one fixed), where they touched (x,
+   * y, z), how fast it went over that (m/s, over RUB.min) and 1 if it rolled there (its point there slipping under
+   * RUB.roll of its going), else 0. A body on wheels goes by its wheels: rolling while they turn, sliding locked; bodies
+   * going together (a load on a deck, joined parts) are not heard on each other.
    */
   rubs(out: number[]): void {
     out.length = 0;
@@ -927,7 +943,20 @@ export class PhysicsWorld {
       const v = b.GetLinearVelocity(), s = v.Length();
       if (s < RUB.min) continue;
       const p = this.vAt(b, at[0], at[1], at[2]);
-      out.push(h, at[0] + this.ox, at[1] + this.oy, at[2] + this.oz, s, Math.hypot(p[0], p[1], p[2]) < RUB.roll * s ? 1 : 0);
+      out.push(h, this.win, at[0] + this.ox, at[1] + this.oy, at[2] + this.oz, s, Math.hypot(p[0], p[1], p[2]) < RUB.roll * s ? 1 : 0);
+    }
+    for (const [key, at] of this.met) {
+      if (at[3] !== this.advances) { this.met.delete(key); continue; }
+      // (the one that moves goes along the other: the one on top, unless only the other moves)
+      const top = this.kinds[at[4]] === 'dynamic' ? at[4] : at[5], under = top === at[4] ? at[5] : at[4];
+      const a = this.bodies[top], o = this.bodies[under];
+      if (!a || !o) continue;
+      // (vAt's array is reused: the other's velocity there taken out first)
+      const w = this.vAt(o, at[0], at[1], at[2]), wx = w[0], wy = w[1], wz = w[2], v = a.GetLinearVelocity();
+      const s = Math.hypot(v.GetX() - wx, v.GetY() - wy, v.GetZ() - wz);
+      if (s < RUB.min) continue;
+      const p = this.vAt(a, at[0], at[1], at[2]);
+      out.push(top, under, at[0] + this.ox, at[1] + this.oy, at[2] + this.oz, s, Math.hypot(p[0] - wx, p[1] - wy, p[2] - wz) < RUB.roll * s ? 1 : 0);
     }
     for (const [h, o] of this.vehicles) {
       const b = this.bodies[h]!, s = b.GetLinearVelocity().Length();
@@ -939,7 +968,7 @@ export class PhysicsWorld {
         // (sliding only on wheels the hand brake holds still: a wheel not yet turned is not locked, and the brake's
         // input is also the axle's own friction, always on)
         const locked = o.last[2] > 0 && Math.abs(w.GetAngularVelocity()) < 0.1;
-        out.push(h, p.GetX() + this.ox, p.GetY() + this.oy, p.GetZ() + this.oz, s, locked ? 0 : 1);
+        out.push(h, this.win, p.GetX() + this.ox, p.GetY() + this.oy, p.GetZ() + this.oz, s, locked ? 0 : 1);
         break;
       }
     }

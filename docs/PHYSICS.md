@@ -3560,17 +3560,26 @@ the sounds of things sliding or rolling: built since, "Sliding and rolling".
 ## Sliding and rolling
 
 What goes along the land is heard for as long as it goes, and throws up the ground's own dust (leftover C, from item
-14). Each frame the session names the things going along the land (`PhysicsSession.rubs`, at most `RUBS.max` 6,
-nearest the player first): where, how fast, rolling or sliding, what each is made of (its kind's matter) and the
-ground's kind where it touched (`MATTER`, as an impact names them).
+14); so is what goes along another thing, a crate shoved over a crate or a cart's load shifting on its deck (leftover
+K). Each frame the session names the things going along the land or another thing (`PhysicsSession.rubs`, at most
+`RUBS.max` 6, nearest the player first): where, how fast, rolling or sliding, what each is made of (its kind's matter)
+and what it goes along: the ground's kind where it touched, or the other thing's matter (`MATTER`, as an impact names
+them).
 
 - `PhysicsWorld.rubs`: each body that touched the land in the last advance (noted in `slip()`, which every contact with
   the land already passes through: the point it last touched), going over `RUB.min` 0.4 m/s. It rolls while its point
   on the land slips under `RUB.roll` 0.35 of its going (`vAt` there: a ball rolling true slips none, a crate pushed
   along all of it). A body on wheels goes by its wheels (they meet the land by casts, not contacts): rolling while they
   turn; sliding while the hand brake holds them still (the brake input is also the axle's own friction, always on).
+- Along another body: each two bodies touching in a step, neither the land, either of them moving and neither an actor
+  or a sensor, noted by the pair in `slip()` too (`touched`: the point, and which is on top by the contact's normal).
+  The one on top goes along the other (the one that moves, if the other is fixed: a ruin's stone, a trunk, a boulder),
+  as fast as its middle goes over the other's surface there; it rolls as on the land, its point there slipping under
+  `RUB.roll` of that. Bodies going together are not heard on each other (a load riding its deck, a cart's own parts).
 - Rocks, props and carts are named, and the camps' wagons (bodies on wheels of no kind: wood). No other body is (a limp
-  body, a splinter).
+  body, a splinter). Along another body a rock is named on what it goes along (the session's `matter`, as an impact's:
+  a rock's kind's, a tree's, a ruin's, the camps' woodwork as wood): the one on top, or a rock under what is no rock of
+  its own (a splinter); on a limp body none.
 - Each game hears what its own engine moves: another player's crate slides here as its puppet does. None is told.
 
 The game's events are `slide` and `roll` (combat/world.ts), sent each tick a thing goes (a: m/s; m, n: what it is
@@ -3586,8 +3595,13 @@ thing on another a pale sawdust); iron striking stone over 4 m/s sparks.
 
 Rulings (2026-12-17):
 
-- Along the land only, not one object along another — cost: a crate pushed over a crate, or a cart's load shifting
-  on its deck, is silent. Upgrade by noting contacts between dynamic bodies as `slip()` notes the land's.
+- Along another body by its contact in the step, as the land's (2026-12-17, leftover K; it was the land only) — cost:
+  side by side, which of two is "on top" is the normal's sign: either may be named (one sound when both are wood).
+- How fast is its middle's going over the other's surface at the point; under `RUB.min` 0.4 m/s it is not heard —
+  cost: a load creeping on its deck slower is silent, as a crate on the land is.
+- The game's voices are by ground (`RUB` in combat/sfx.ts, the game's file): there is none for wood, iron or cloth under
+  a thing, so one going along another plays earth's scrape, pitched by what is on top as on the land (`RUB_BY`) —
+  cost: a crate over a crate sounds as a crate over earth. Its dust is already wood's (sawdust).
 - Each game hears its own engine; no rub is told — cost: a puppet at rest gives its body back (Others see it), so a
   crate another player shoves slides here as its puppet does, a frame behind their word; heard here a little later.
 - Rolling or sliding is read from the touching point's slip, once a frame — cost: a tumbling stone flips between the
@@ -3634,6 +3648,18 @@ Measured:
   wood on earth, up to 3.07 m/s; its voice was kept up 72 times, its loudest gain 0.0689; no page errors. The first try
   shoved the nearest crate: it lies tied in its stack (two joints) and stopped dead. The dust was not looked at in the
   game (the scene is not reachable from the page); only the test above counts it.
+- Along another body (2026-12-17, leftover K): `tests/physicsRubs.test.ts` (3 more): a 0.6 m crate shoved at 2 m/s
+  over a 1.3 m crate: 9 frames wood on wood, sliding, from 1.93 m/s, then still on it (0.18 m on) and heard no more; a
+  cart shoved at 3 m/s from under a 0.5 m crate on its deck: 10 rubs wood on wood, sliding from 2.97 m/s, all at the
+  load (none at the cart's own parts), till it went with the deck at 1.61 m/s; the engine alone, a box shoved at 4 m/s
+  over a fixed slab: 19 rubs in 30 steps, the box on the slab, sliding from 3.81 m/s. Before: none in each.
+- Cost (`bench/physicsRubs.ts`, by the spawn camp, medians of 9 runs, both orders against a copy with the three files
+  as before): at rest 80.5 and 79.1 µs a frame (79.5, 79.2 before); 12 crates shoved over each other, their first
+  second, 239.9 and 251.8 µs (234.0, 234.6), naming 5.3 rubs a frame (2.0).
+- In the game (`bench/physicsSync.ts --sound`, three runs): a camp crate set on the crate shoved along the land and
+  shoved across it at 2 m/s went 0.07 m (the one shoved along the land at 4 m/s went 0.34 m; why things shoved in the
+  game stop so short is not looked into) and was heard 4 ticks, all sliding wood on wood, up to 1.39 m/s; its voice kept
+  up 24 times, its loudest gain 0.0317; no page errors.
 
 ## The limp body
 

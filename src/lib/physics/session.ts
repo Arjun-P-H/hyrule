@@ -60,7 +60,10 @@ const IMPACT = { min: 1.5, every: 0.2, max: 8 };
  * there, a tree, a ruin's stone, another object); 0 and 0 for a splash.
  */
 export type Impact = { x: number; y: number; z: number; speed: number; water: boolean; m: number; n: number };
-/** Something going along the land this frame (rubs): where, how fast (m/s), rolling or sliding, what it is made of and the ground's kind under it (ground.ts MATTER). */
+/**
+ * Something going along the land or another thing this frame (rubs): where, how fast (m/s), rolling or sliding, what it
+ * is made of and what it goes along (ground.ts MATTER: the ground's kind there, or the other thing's matter).
+ */
 export type Rub = { x: number; y: number; z: number; speed: number; roll: boolean; m: number; n: number };
 /** The rubs a frame names: the nearest `max` to the player. */
 const RUBS = { max: 6 };
@@ -1039,19 +1042,23 @@ export class PhysicsSession {
   }
 
   /**
-   * This frame's rubs, nearest (x, z) first: the rocks, props and carts going along the land, each made of what its
-   * kind is (matter) on the ground's kind where it touched, and the camps' wagons (bodies on wheels, of no kind: wood);
-   * no other body (a limp one). Each game hears what its own engine moves (another player's crate slides here as its
-   * puppet), so none is told.
+   * This frame's rubs, nearest (x, z) first: the rocks, props and carts going along the land or along another body, and
+   * the camps' wagons (bodies on wheels, of no kind: wood), each made of what its kind is (matter) on what it goes along
+   * (matter: the ground's kind where it touched, a rock's kind's, a tree's, a ruin's, the camps' woodwork). Along
+   * another rock, the one on top is heard (both are, it the one it goes on); on a limp body none is. Each game hears
+   * what its own engine moves (another player's crate slides here as its puppet), so none is told.
    */
   private rubsNear(x: number, z: number): void {
     const r = this.rubbed, out = this.rubs;
     this.world.rubs(r);
     out.length = 0;
-    for (let k = 0; k < r.length; k += 6) {
-      const b = this.rocks.rock(r[k]);
-      if (!b && !this.world.wheeled(r[k])) continue;
-      out.push({ x: r[k + 1], y: r[k + 2], z: r[k + 3], speed: r[k + 4], roll: r[k + 5] === 1, m: b ? kindMatter(b.kind) : WOOD, n: this.world.ground(r[k + 1], r[k + 3]) });
+    for (let k = 0; k < r.length; k += 7) {
+      let h = r[k], o = r[k + 1], b = this.rocks.rock(h);
+      // (a rock going along what is no rock of its own moving, a crate shoved under a still one, a limp body: the rock)
+      if (!b && !this.world.wheeled(h)) { const c = this.rocks.rock(o); if (!c) continue; [h, o, b] = [o, h, c]; }
+      if (this.limps.some((l) => l.body.has(o))) continue;
+      const rx = r[k + 2], rz = r[k + 4];
+      out.push({ x: rx, y: r[k + 3], z: rz, speed: r[k + 5], roll: r[k + 6] === 1, m: b ? kindMatter(b.kind) : WOOD, n: this.matter(o, this.rocks.rock(o), rx, rz) });
     }
     out.sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
     if (out.length > RUBS.max) out.length = RUBS.max;

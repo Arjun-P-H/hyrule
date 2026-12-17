@@ -79,6 +79,8 @@ export class LimpBody {
   constructor(private readonly w: PhysicsWorld) {}
 
   get live(): boolean { return this.parts.length > 0; }
+  /** Whether engine body h is one of its parts. */
+  has(h: number): boolean { return this.parts.includes(h); }
 
   /** Builds the body from the 17 points `p` moving at `v` (world). False (and nothing built) if they are not numbers. */
   begin(p: Float64Array, v: Float64Array): boolean {

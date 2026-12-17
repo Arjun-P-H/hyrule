@@ -12,7 +12,7 @@ import { trunksNear } from '../src/lib/forest/collision';
 import { PROP_TIER, ROCK_PROP_KIND } from '../src/lib/rocks/tiers';
 import { ROCK_KINDS } from '../src/lib/rocks/models';
 import { addFree, dropRock, freeRocks, looseBody, resetRocks, type RockBody } from '../src/lib/rocks/field';
-import { PHYS, groundAt, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
+import { PHYS, PhysicsWorld, groundAt, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
 import { EARTH, MATTER, MUD, SNOW, STONE, WOOD, groundKind } from '../src/lib/physics/ground';
 import { PhysicsSession, type Rub } from '../src/lib/physics/session';
 import { createHeroState } from '../src/lib/hero/locomotion';
@@ -134,6 +134,60 @@ test('a stone set rolling rolls, stone on earth (one shoved slides); a cart push
     ses.dispose();
   }
 }, 30000);
+
+test('a crate shoved across a bigger crate slides on it, wood on wood, and is heard no more once still on it', async () => {
+  const { ses, seen, run } = await at();
+  const a = put(ROCK_PROP_KIND, 1.3, EX, EZ, 0);
+  await run(60);
+  const b = put(ROCK_PROP_KIND, 0.6, a.x - 0.3, a.z, 2);
+  b.y = a.y + 0.65 + 0.3 + 0.01;
+  seen.length = 0;
+  await run(90);
+  const on = of(seen, b, 0, 90), wood = on.filter((r) => r.n === WOOD);
+  console.log(`a crate shoved at 2 m/s over a 1.3 m crate: ${wood.length} frames wood on wood (${on.length - wood.length} other), the first ${wood.slice(0, 3).map((r) => `${MATTER[r.m]} on ${MATTER[r.n]} ${r.roll ? 'rolling' : 'sliding'} ${r.speed.toFixed(2)} m/s`).join(', ')}; it came to rest ${(b.y - a.y).toFixed(2)} m over the big one's middle, ${(b.x - a.x + 0.3).toFixed(2)} m on`);
+  expect(b.y - a.y).toBeGreaterThan(0.85);
+  expect(wood.length).toBeGreaterThan(5);
+  expect(on.every((r) => r.m === WOOD && r.n === WOOD && !r.roll)).toBe(true);
+  expect(Math.max(...wood.map((r) => r.speed))).toBeGreaterThan(1);
+  expect(seen.slice(-20).every((f) => f.length === 0)).toBe(true);
+  ses.dispose();
+}, 30000);
+
+test('a cart shoved from under its load: the load slides on the deck, wood on wood, till it goes with it; the cart\'s own parts are not heard on each other', async () => {
+  const { ses, seen, run } = await at();
+  expect(ses.cart({ x: EX, y: G(EX, EZ) + PLAYER.groundBias, z: EZ, vx: 0, vz: 0, yaw: 0 })).toBe(true);
+  await run(60);
+  const deck = ses.carted[0], load = put(ROCK_PROP_KIND, 0.5, deck.x, deck.z, 0);
+  load.y = deck.y + 0.1 + 0.25 + 0.02;
+  await run(60);
+  expect(Math.abs(load.y - (deck.y + 0.35))).toBeLessThan(0.05);
+  seen.length = 0;
+  for (const p of ses.carted) { p.vz = 3; p.state = 'rolling'; p.still = 0; }
+  // (where the load was each frame: the cart takes it on)
+  const was: number[][] = [];
+  for (let i = 0; i < 30; i++) { await run(1); was.push([load.x, load.z]); }
+  const all = seen.flat(), wood = all.filter((r) => r.n === WOOD);
+  const offLoad = seen.flatMap((f, i) => f.filter((r) => r.n === WOOD && Math.hypot(r.x - was[i][0], r.z - was[i][1]) > 0.6));
+  console.log(`a cart shoved at 3 m/s from under a 0.5 m crate: ${wood.length} rubs wood on wood (${offLoad.length} away from the load), the first ${wood.slice(0, 3).map((r) => `${r.roll ? 'rolling' : 'sliding'} ${r.speed.toFixed(2)} m/s`).join(', ')}; the load ${(load.z - deck.z).toFixed(2)} m along the deck, going ${Math.hypot(load.vx, load.vz).toFixed(2)} m/s with it at ${Math.hypot(deck.vx, deck.vz).toFixed(2)}`);
+  expect(wood.length).toBeGreaterThan(3);
+  expect(wood.every((r) => r.m === WOOD && !r.roll)).toBe(true);
+  expect(offLoad.length).toBe(0);
+  ses.dispose();
+}, 30000);
+
+test('the engine names a body going along another, either moving or fixed: the one on top first, then what it goes along', () => {
+  const w = new PhysicsWorld(J, PLAYER.gravity), out: number[] = [];
+  const slab = w.addBox(4, 0.25, 4, 0, -0.25, 0, 'static'), box = w.addBox(0.3, 0.3, 0.3, -2, 0.3, 0, 'dynamic');
+  w.advance(DT);
+  w.setVelocity(box, 4, 0, 0);
+  const got: number[][] = [];
+  for (let i = 0; i < 30; i++) { w.advance(DT); w.rubs(out); for (let k = 0; k < out.length; k += 7) got.push(out.slice(k, k + 7)); }
+  console.log(`a box shoved at 4 m/s over a fixed slab: ${got.length} rubs in 30 steps, the first ${got.slice(0, 2).map((r) => `${r[0]} on ${r[1]} ${r[6] ? 'rolling' : 'sliding'} ${r[5].toFixed(2)} m/s`).join(', ')}`);
+  expect(got.length).toBeGreaterThan(5);
+  expect(got.every((r) => r[0] === box && r[1] === slab && r[6] === 0)).toBe(true);
+  expect(got[0][5]).toBeGreaterThan(3);
+  w.dispose();
+});
 
 test('in the game a thing going along the land is a slide or roll event each tick it goes, with what it is and the ground', async () => {
   const { ses, run } = await at();
