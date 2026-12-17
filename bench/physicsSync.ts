@@ -112,8 +112,10 @@ const ZIPRIDE = process.argv.includes('--zip');
 const LATE = process.argv.includes('--late');
 /**
  * --lantern: both players on the platform of the ruin nearest the spawn that has a hanging cage, facing it: its lantern
- * alight in both games (the session's lanterns) and drawn (a screenshot, bench/out/lantern.png); the first player's
- * arrow-like stroke through its chain puts it out in both, with no page errors.
+ * alight in both games (the session's lanterns) and drawn (a screenshot, bench/out/lantern.png); at midnight its light
+ * on the stones and the land round it (lantern-night.png, and lantern-night-off.png with the session's lanternLights
+ * giving none: the pixels it brightens and warms); the first player's arrow-like stroke through its chain puts it out
+ * in both, with no page errors.
  */
 const LANTERN = process.argv.includes('--lantern');
 /**
@@ -548,11 +550,55 @@ try {
     await Bun.write('bench/out/lantern.png', Buffer.from(shot.data, 'base64'));
     // (and at midnight, if the game's clock takes it)
     const day = await evalIn<number>(a.cdp, 'window.__hyrule.clock.days');
-    await evalIn(a.cdp, `window.__hyrule.clock.days = ${Math.floor(day) + 1}`);
+    // (the clock held, or the moon and the sky change between the shots compared)
+    const paused = await evalIn<boolean>(a.cdp, 'window.__hyrule.clock.paused');
+    await evalIn(a.cdp, `(() => { const k = window.__hyrule.clock; k.days = ${Math.floor(day) + 1}; k.paused = true; })()`);
     await Bun.sleep(1500);
     const night = await a.cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
     await Bun.write('bench/out/lantern-night.png', Buffer.from(night.data, 'base64'));
-    await evalIn(a.cdp, `window.__hyrule.clock.days = ${day}`);
+    // (the same, with the session giving the light map no lights: what the cage's light adds)
+    await evalIn(a.cdp, `(() => { const s = ${SES}; s.lanternLights = () => ({ pts: new Float64Array(0), n: 0, version: -1 }); })()`);
+    await Bun.sleep(1000);
+    const dark = await a.cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
+    await Bun.write('bench/out/lantern-night-off.png', Buffer.from(dark.data, 'base64'));
+    // (and a light on the open land 9 m on past the cage, beyond the platform: the land's shader, not the ruin's)
+    const gx = c.x + nx * 9, gz = c.z + nz * 9, gy = elevation(gx, gz, seed, 0) + 1.5;
+    await evalIn(a.cdp, `(() => { const s = ${SES}; s.lanternLights = () => ({ pts: new Float64Array([${gx}, ${gy}, ${gz}, ${CAGE.light}]), n: 1, version: -2 }); })()`);
+    await Bun.sleep(1000);
+    const land = await a.cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
+    await Bun.write('bench/out/lantern-land.png', Buffer.from(land.data, 'base64'));
+    // (none again: what changes between two shots without it, the grass in the wind, the flame's flicker)
+    await evalIn(a.cdp, `(() => { const s = ${SES}; s.lanternLights = () => ({ pts: new Float64Array(0), n: 0, version: -3 }); })()`);
+    await Bun.sleep(1000);
+    const dark2 = await a.cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
+    await evalIn(a.cdp, `delete ${SES}.lanternLights`);
+    // (compared in the page: Chrome's screenshots are RGB PNGs, which bench/lib/image.ts does not read)
+    type Lit = { brighter: number; warm: number; gain: number; px: number };
+    const [{ brighter, warm, gain, px }, onLand, noise] = await evalIn<[Lit, Lit, Lit]>(a.cdp, `(async () => {
+      const read = async (b64) => {
+        const im = await createImageBitmap(await (await fetch('data:image/png;base64,' + b64)).blob());
+        const c = new OffscreenCanvas(im.width, im.height).getContext('2d');
+        c.drawImage(im, 0, 0);
+        return c.getImageData(0, 0, im.width, im.height).data;
+      };
+      const off = await read(${JSON.stringify(dark.data)});
+      const vs = async (b64) => {
+        const on = await read(b64);
+        let brighter = 0, warm = 0, gain = 0;
+        for (let i = 0; i < on.length; i += 4) {
+          const dr = on[i] - off[i], dg = on[i + 1] - off[i + 1], db = on[i + 2] - off[i + 2];
+          if (dr + dg + db > 6) { brighter++; gain += (dr + dg + db) / 3; if (dr - db >= 5) warm++; }
+        }
+        return { brighter, warm, gain, px: on.length / 4 };
+      };
+      return [await vs(${JSON.stringify(night.data)}), await vs(${JSON.stringify(land.data)}), await vs(${JSON.stringify(dark2.data)})];
+    })()`);
+    const say = (l: Lit) => `${(100 * l.brighter / px).toFixed(1)}% of the frame brighter, ${(100 * l.warm / px).toFixed(2)}% clearly warmer (red up 5 levels more than blue), by ${l.brighter ? (l.gain / l.brighter).toFixed(1) : 0} levels on average`;
+    console.log(`lantern at midnight, its light against none: ${say({ brighter, warm, gain, px })}`);
+    console.log(`a light on the land 9 m past the cage against none: ${say(onLand)}`);
+    console.log(`none against none (the noise): ${say(noise)}`);
+    if (warm - noise.warm < 0.05 * px || onLand.warm - noise.warm < 0.002 * px) ok = false;
+    await evalIn(a.cdp, `(() => { const k = window.__hyrule.clock; k.days = ${day}; k.paused = ${paused}; })()`);
     // (an arrow's step across the chain's middle, along the lintel, falling 0.1 m)
     const top = c.under - c.len / 2, ux = Math.cos(c.yaw), uz = -Math.sin(c.yaw);
     const cut = await evalIn<boolean>(a.cdp, `${SES}.cut(${c.x - ux}, ${top + 0.05}, ${c.z - uz}, ${c.x + ux}, ${top - 0.05}, ${c.z + uz})`);

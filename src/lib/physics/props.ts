@@ -560,9 +560,10 @@ const SACK_KIND = ROCK_KINDS.indexOf('sack');
  * `chain` m or more and the cage, swung `swing` rad along the lintel and across it (the way through its gap), keeps
  * `clear` m off the ruin's other stones. A stroke within `hit` m of its upright middle line (a level one, a blade's, taken `up` m over where it runs)
  * pushes it `push` m/s along the stroke (an arrow's step `arrow`), each cage once in `again` s. Named
- * (cellName(CAGE, the ruin's cell x), its cell z). Size 0.9.
+ * (cellName(CAGE, the ruin's cell x), its cell z). Size 0.9. Its lantern's light is `light` strong (gpu/lanterns.ts:
+ * as a hanging lantern of the Eyries, reaching 7 × √light m).
  */
-export const CAGE = { from: QUINTAIN.to, to: QUINTAIN.to + 2 * CELL0, size: [0.6, 1, 0.6], low: 1, chain: 0.5, swing: [0.15, 0.5], clear: 0.2, hit: 0.4, up: 0.9, push: 2, arrow: 1, again: 0.4, prop: 0.9 } as const;
+export const CAGE = { from: QUINTAIN.to, to: QUINTAIN.to + 2 * CELL0, size: [0.6, 1, 0.6], low: 1, chain: 0.5, swing: [0.15, 0.5], clear: 0.2, hit: 0.4, up: 0.9, push: 2, arrow: 1, again: 0.4, prop: 0.9, light: 0.8 } as const;
 const CAGE_KIND = ROCK_KINDS.indexOf('cage');
 /** Where a cage hangs: under (x, z), from the lintel's underside `under` high, on a chain `len` m long; the platform's top; the ruin's yaw. */
 export type CageSite = { x: number; z: number; top: number; under: number; len: number; yaw: number };

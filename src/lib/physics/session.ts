@@ -228,6 +228,8 @@ const breaks = (b: RockBody): boolean => b.tier === PROP_TIER && (b.kind === ROC
  * later frames of the swing that lit it, its blade still passing through it, leave it burning.
  */
 export const BURN = { time: 6, spread: 2, reach: 0.3, again: 0.5 };
+/** The cages' lanterns as lights (lanternLights): given anew when one has moved `moved` m (the map's texel: 1 m). */
+export const LAMP = { moved: 0.25 };
 /** This player's conjured crate's name (ix), picked once a page: a session made anew (the seed changed, back from the clouds) keeps it, so the other players' copy is still the one crate. */
 let myName = 0;
 const NAME_KEY = 'hyrule.conjured';
@@ -1227,6 +1229,30 @@ export class PhysicsSession {
     return out;
   }
   private lit: RockBody[] = [];
+
+  /**
+   * The lanterns alight (lanterns) as lights for the land's and the ruins' shaders (gpu/lanterns.ts, the light map):
+   * world x, y, z of each (its cage's middle) and its strength (CAGE.light), `n` of them. `version` changes when one
+   * comes or goes, or has moved LAMP.moved m from where it was given (the map is made again then).
+   */
+  lanternLights(): { pts: Float64Array; n: number; version: number } {
+    const ls = this.lanterns, o = this.lamps;
+    let anew = ls.length !== o.n;
+    for (let k = 0; k < ls.length && !anew; k++) {
+      const b = ls[k], q = 4 * k;
+      anew = Math.hypot(b.x - o.pts[q], b.y - o.pts[q + 1], b.z - o.pts[q + 2]) >= LAMP.moved;
+    }
+    if (!anew) return o;
+    if (o.pts.length < 4 * ls.length) o.pts = new Float64Array(4 * ls.length + 16);
+    for (let k = 0; k < ls.length; k++) {
+      const b = ls[k], q = 4 * k;
+      o.pts[q] = b.x; o.pts[q + 1] = b.y; o.pts[q + 2] = b.z; o.pts[q + 3] = CAGE.light;
+    }
+    o.n = ls.length;
+    o.version++;
+    return o;
+  }
+  private lamps = { pts: new Float64Array(16), n: 0, version: 0 };
 
   /** Each crate alight, by dt: burning on (afloat: out), setting alight those against it, broken when burnt through. */
   private burn(dt: number): void {

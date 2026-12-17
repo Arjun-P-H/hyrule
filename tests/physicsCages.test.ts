@@ -9,7 +9,7 @@ import { PROP_TIER } from '../src/lib/rocks/tiers';
 import { freeRocks, resetRocks, type RockBody } from '../src/lib/rocks/field';
 import { ruinSitesNear, siteInCell, toBoxLocal } from '../src/lib/ruins';
 import { PHYS, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
-import { PhysicsSession } from '../src/lib/physics/session';
+import { LAMP, PhysicsSession } from '../src/lib/physics/session';
 import { CAGE, cageOf, gateGap, trapOf, type CageSite } from '../src/lib/physics/props';
 import { CombatScene } from '../src/lib/combat/scene';
 import { CombatWorld } from '../src/lib/combat/world';
@@ -172,3 +172,51 @@ describe('a hanging cage in play', () => {
   }, 120000);
 });
 
+
+describe('a hanging cage’s lantern lights the stones round it', () => {
+  const cageNow = () => freeRocks().find((b) => b.tier === PROP_TIER && b.ix >= CAGE.from && b.ix < CAGE.to && Math.hypot(b.x - C.x, b.z - C.z) < 3)!;
+  const nx = Math.sin(C.yaw), nz = Math.cos(C.yaw);
+
+  test('lanternLights: where its lantern is, as strong as CAGE.light; given anew only when it moves LAMP.moved m or goes out', async () => {
+    resetRocks();
+    const h: Hero = { x: C.x - nx * 1.2, y: C.top + PLAYER.groundBias, z: C.z - nz * 1.2, yaw: Math.atan2(nx, nz) };
+    const ses = new PhysicsSession(J, SEED, async (x0, z0, n, s, oy) => sampleWindow(E, x0, z0, n, s, oy), C.x, C.top, C.z);
+    const run = async (n: number, each?: (i: number) => void) => {
+      for (let i = 0; i < n; i++) {
+        each?.(i);
+        ses.frame(DT, C.x, C.top, C.z, h);
+        for (const r of freeRocks()) if (r.state === 'flying' || r.state === 'rolling') ses.stepRock(r, DT);
+        await Promise.resolve();
+      }
+    };
+    await run(120);
+    const cage = cageNow();
+    let L = ses.lanternLights();
+    expect(L.n).toBe(1);
+    expect([L.pts[0], L.pts[1], L.pts[2]]).toEqual([cage.x, cage.y, cage.z]);
+    expect(L.pts[3]).toBe(CAGE.light);
+    const v0 = L.version;
+    // (hanging still: the same)
+    await run(60, () => { L = ses.lanternLights(); });
+    expect(L.version).toBe(v0);
+    // (struck, swinging: given anew each time it has gone LAMP.moved m from where it was given)
+    let news = 0, last = L.version, gap = 0;
+    await run(180, (i) => {
+      if (i < 20) { const fx = Math.sin(h.yaw), fz = Math.cos(h.yaw); ses.cut(h.x + fx * 0.5, h.y + 0.3, h.z + fz * 0.5, h.x + fx * 2.25, h.y + 0.3, h.z + fz * 2.25); }
+      L = ses.lanternLights();
+      if (L.version !== last) { news++; last = L.version; }
+      gap = Math.max(gap, Math.hypot(cage.x - L.pts[0], cage.y - L.pts[1], cage.z - L.pts[2]));
+    });
+    console.log(`struck: its light given anew ${news} times in 3 s, at most ${gap.toFixed(3)} m from the lantern`);
+    expect(news).toBeGreaterThan(1);
+    expect(gap).toBeLessThan(LAMP.moved + 0.05);
+    // (its chain cut: none, given anew)
+    const top = C.under - C.len / 2, ux = Math.cos(C.yaw), uz = -Math.sin(C.yaw), v1 = L.version;
+    ses.cut(C.x - ux, top + 0.05, C.z - uz, C.x + ux, top - 0.05, C.z + uz);
+    await run(30);
+    L = ses.lanternLights();
+    expect(L.n).toBe(0);
+    expect(L.version).not.toBe(v1);
+    ses.dispose();
+  }, 120000);
+});

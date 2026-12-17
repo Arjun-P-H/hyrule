@@ -3093,6 +3093,13 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
   flickering, and a dim warm glow round it, both where the cage is that frame, so they swing with it. By day the flame
   shows; at night the eye's exposure brings the glow out. Its chain cut, it is out. The others see theirs go out as the
   stroke that cut the chain is told ("Others see it").
+- Its light (leftover N): by night it lights the ruin's stones and the land round it, warm, out to 6.3 m. The session
+  gives the lanterns alight as lights (`session.lanternLights()`: each one's place and `CAGE.light` 0.8, as strong as
+  an Eyrie's hanging lantern), anew when one comes, goes out or has moved `LAMP.moved` 0.25 m. The engine hands them
+  to the renderer (`FrameParams.lamps`, `packLamps`, the land world with WebGPU), which joins them to the Eyries'
+  lanterns (`LightJoin`) in the one light map the sky islands already had (`gpu/lanterns.ts`: 256 m round the camera,
+  a metre a texel, each light's weight and height). The land's shader (`shadeGround`) and the ruins' (`fsRuin`) add
+  their colour × `lanternLight(p)`, as the Eyries' buildings do; by day (`lampLevel` 0) it reads nothing.
 - Measured, the tests (`tests/physicsCages.test.ts`), the cage of the first ruin about the spawn with one (a 4.32 m
   chain): at rest 5 s it moved 0.0000 m, 0.000 m off plumb, its foot 0.99 m over the platform. A blade's stroke from
   1.2 m swung it 0.91 m away along the stroke and 0.88 m back past plumb in 4 s. A stroke handed on over 20 frames
@@ -3112,7 +3119,8 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
   - Ruling: an iron chain drawn as a rope is, its mark telling the shader iron. Cost: no links seen.
   - Ruling: the lantern is the scene's flame and glow sprites (as a camp fire's), not a light. A light on the land
     needs the terrain and ruin shaders to read a light map, which only the sky realm's do; that is the renderer's work,
-    for its owner. Cost: at night the ruin's stones under a lantern stay dark.
+    for its owner. Cost: at night the ruin's stones under a lantern stay dark. Done in leftover N: a light in that map,
+    read by the land's and the ruins' shaders (the rulings below).
   - Ruling: alight while the chain holds, out once it is cut; nothing to light it again. Cost: a dropped cage's
     lantern is gone for good.
   - Ruling: its glow dim, about a twentieth of a camp fire's (0.045, 0.022, 0.006, 0.6 m; a camp fire's is 0.9, 0.35,
@@ -3130,11 +3138,49 @@ place is under water as sunk. Not checked: a cart walked or gusted in from a rea
   first player's arrow-like stroke through its chain put it out in both within 2 s, every run; no page errors. Three
   more runs as the glow was dimmed, with screenshots by day and at midnight (`bench/out/lantern*.png`): the same; at
   midnight the dimmest glow a soft warm halo with the cage's bars seen through it, by day the flame alone in the cage.
-- Limits: one cage a ruin; nothing in the cage, and its door does not open. Not tried: the hero walking into it. The
-  lantern's light is its glow only: nothing round it is lit (the land and the ruins have no point lights; the lantern
-  light map, `gpu/lanterns.ts`, is the sky islands' and lights only their buildings), and it is drawn the same by day
-  and by night (the scene has no time of day): only the eye's exposure tells them apart. It does not fall out of a
-  cage that drops, nor set anything alight.
+- Measured, its light (leftover N; `tests/physicsCages.test.ts`, `tests/lanternLights.test.ts`): given once, where
+  the lantern is, 0.8 strong; hanging still, not given anew in 1 s; struck, given anew 12 times in 3 s, at most 0.247
+  m behind the lantern; its chain cut, none, given anew. In the map, a cage's lantern: 0.80 under it, lit 7 texels out,
+  at its own height (4.25 m given, 4.25 read). The game's shader (with the sky islands, as the game's land world is
+  built) has `lanternLight(p)` in `shadeGround` and `fsRuin`, its texture read after the early `lampLevel` return; a
+  shader built without the islands has the stub and no map. In the game (`bun bench/physicsSync.ts --lantern`, the
+  same ruin, the clock held at midnight, a screenshot with the session's `lanternLights` and one with it giving none):
+  the cage's light brightened 44 to 47 % of the frame by 20 levels on average, 36.5 % of the frame clearly warmer (red
+  up 5 levels more than blue; `bench/out/lantern-night.png` against `lantern-night-off.png`): the platform and the
+  pillars' faces round it. A light laid on the open land 9 m past the cage, beyond the platform: 1.07 % of the frame
+  clearly warmer, a pool between the grass blades (`lantern-land.png`); two shots with no light: 0.12 %. No page
+  errors; the chain still cut and the lantern out in both games.
+- Cost of its light: none resolved. In the game by night at the cage (dev build, WebGPU, 1280×720, rAF uncapped,
+  `GPUQueue.submit` counted over 6 s after 6 s; the 6 files N changed swapped in and out of the tree, 3 rounds, both
+  orders): 9.85, 9.91, 9.90 ms a frame with it, 10.07, 9.99, 9.81 without, pair differences −0.22, −0.08, +0.09 ms
+  (median −0.08: under the ±0.2 ms these show). By day not measured (inferred less: the map is not read). CPU:
+  `lanternLights` 0.041 µs a call hanging still (median of 9 × 10,000), 0.17 µs swinging (worst 12 µs of 180 frames);
+  the map made again 107 µs with no Eyrie lanterns about, 150 µs with 50, 253 µs with 200 (medians of 300), about
+  4 times a second while a cage swings, then a 256 KB upload.
+- Rulings, its light (leftover N, 2026-12-17):
+  - Ruling: the cages' lights go into the light map the sky islands already have (`gpu/lanterns.ts`), after the
+    Eyries' lanterns, and the land's and the ruins' shaders read it as the Eyries' buildings do: their colour ×
+    `lanternLight(p)`. No new light system. Cost: its limits are the map's: a face turned away is lit as one turned to
+    it, no shadows (it lights the far side of a pillar), 256 m round the camera and lit within 96 m of it.
+  - Ruling: as strong as an Eyrie's hanging lantern (`CAGE.light` 0.8: out to 6.3 m). Cost: the measure is the
+    Eyries' look, not a lantern's; at midnight it lights the platform and the pillars brightly (the eye's exposure).
+  - Ruling: given anew only when a lantern has moved 0.25 m (`LAMP.moved`), or one comes or goes out. Cost: a swinging
+    cage's light lags it by up to 0.25 m; the map is made again about 4 times a second while it swings (up to 253 µs).
+  - Ruling: by day the map is not read (`lampLevel` 0: back before the texture read). This changes the Eyries'
+    buildings' shader too: the same look (their light was × `lampLevel`, 0), a texture read less by day. Cost: none
+    seen; at dusk the light comes up with the Eyries' (`lampLevel`).
+  - Ruling: only the land's surface and the ruins' stones read it, not the grass blades, rocks, trees, the hero, foes,
+    sprites or the cage. Cost: on grassy land the pool shows between the blades only (1.07 % of the frame against
+    36.5 % on a platform); the cage's own bars are lit by its glow alone.
+  - Ruling: handed on through `FrameParams.lamps` (the engine's `packLamps`, as rocks and horses are), only in the land
+    world with WebGPU, and lit only by renderers built with the islands (the game's land world is; the cloud world's
+    ground does not add it). Cost: a renderer without the islands (the stills benches' land-only variants, the demo)
+    draws no lantern light.
+- Limits: one cage a ruin; nothing in the cage, and its door does not open. Not tried: the hero walking into it. Its
+  flame and glow are drawn the same by day and by night (the scene has no time of day): only the eye's exposure tells
+  them apart. It does not fall out of a cage that drops, nor set anything alight. Its light (leftover N) falls on the
+  land's surface and the ruins' stones only: not the grass blades, rocks, trees, the hero, foes or the cage itself; it
+  lights a face turned from it as one turned to it, and goes through walls (no shadows), as the Eyries' lanterns do.
 
 ## Rockslides
 
