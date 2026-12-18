@@ -1293,10 +1293,32 @@ both games; braked after it, the deck moved 0 mm when they stood up. At 60 frame
 8.21 to 8.26 m. No page errors.
 
 Rulings (2026-12-17, a steady slow frame):
-- A capsule (the hero's, a walking foe's, a horse's) goes its frame's way in even parts over the frame's steps, where
-  the frame put it at its last; a frame of no step leaves its way to the next frame's steps. Cost: within a frame it is
-  behind where the game has the walker, at most the frame's walk less a step's, so a push or a blow within the frame
-  lands up to that much later; a horse's capsule still turns whole at the frame's first step.
+- A capsule (the hero's, a walking foe's, a horse's) went its frame's way in even parts over the frame's steps, where
+  the frame put it at its last (until 2026-12-18, below).
+
+Uneven frames (2026-12-18). In 1 of 6 runs of the seat's bench since, at 60 frames a second, the shafts let go as the
+hauler stopped: the judged pull 6189 N, the hands 0.987 m from the board, in a frame of 16.6 ms. The game's frames are
+uneven, 0.5 to 3 of the engine's steps, and an even part of a frame's way in each of its steps is not the walker's pace:
+a frame of 1.4 steps' time taken in one step walks it at 1.4 times its pace there. In the tests, walked at 2.8 m/s
+over frames of 0.5 to 3 steps, its capsule's pace in a step was up to 2.78 m/s off; the seat bench's cart, ridden,
+hauled at 2.8 m/s over such frames, was let go within 0.6 s (the judged pull 5304 to 5992 N, the engine's up to 82 kN
+in a step); at a steady 60 or 30 frames a second it held. Each capsule now goes where its body was at each step's own
+time: the steps run behind the frames by what is left over (under a step), so each of a frame's steps ends between the
+last frame and this one, and the capsule is put on the way between their places, that far along (`advance` tells each
+step's time, `along` places it). Measured (`tests/physicsHaulFrames.test.ts`): over frames of 0.5 to 2 steps its pace
+in every step is the walker's (0.000 m/s off); hauled over frames of 0.5 to 3 steps the ridden cart is held, the judged
+pull at most 2508 N (2075 at a steady 60, 1839 at 30). In the game (`--seat`, 2 runs as it ran, 1 with each frame held
+to 33 ms): hauled 8.16, 8.18 and 10.60 m in 3 s, never let go, the board 0.88 to 0.89 m from the hero; every check
+passed; no page errors.
+
+Rulings (2026-12-18, uneven frames):
+- A capsule goes where its body was at each step's own time, on its way from the last frame's place to this one's.
+  Cost: it is behind where the game has the walker by what the engine has left over, under a step's walk (4.7 cm at
+  2.8 m/s), so a push or a blow lands up to that much later; a horse's capsule still turns whole at the frame's first
+  step.
+- A frame longer than the engine takes (3 steps with what was left over) is still caught up in its steps, the capsule
+  hurried: up to 27% over its pace, measured at 3.55 steps' time. Cost: a long frame still yanks what is held, that
+  much; spread the catch-up over the frames after if it is seen to.
 
 Not built: the horse's pace slowed by the load. (The others are told of the rope and the shafts, and of the hand brake:
 "Others see it".)

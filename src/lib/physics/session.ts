@@ -459,9 +459,9 @@ export class PhysicsSession {
    * The hero's and walking foes' capsules (BODY), by their body: where each is to be this frame (x, y, z), where the
    * engine's last step put it (px, py, pz), what it stands on, when last placed.
    */
-  private actors = new Map<HeroBody, { h: number; x: number; y: number; z: number; px: number; py: number; pz: number; ride: RockBody | null; seen: number }>();
+  private actors = new Map<HeroBody, { h: number; x: number; y: number; z: number; px: number; py: number; pz: number; fx: number; fy: number; fz: number; ride: RockBody | null; seen: number }>();
   /** The horses' capsules (STEED), by the horse: as the actors, turned along its heading. */
-  private steeds = new Map<HeroBody, { h: number; x: number; y: number; z: number; px: number; py: number; pz: number; qx: number; qy: number; qz: number; qw: number; seen: number }>();
+  private steeds = new Map<HeroBody, { h: number; x: number; y: number; z: number; px: number; py: number; pz: number; fx: number; fy: number; fz: number; qx: number; qy: number; qz: number; qw: number; seen: number }>();
   /** The hero is pushing something (or was a moment ago): the game walks it, so it stays behind what it pushes and does not slide off its face. */
   get pushing(): boolean { return this.clock - this.heroPush.at < 0.25; }
   /** The loose object the hero stands on this frame (its handle), and where their feet are. */
@@ -486,7 +486,7 @@ export class PhysicsSession {
   private weighWake = false;
   private wakeX = 0; private wakeZ = 0;
   // (a limited force, not a kinematic hero: the big crate and a stack must not move by walking)
-  private push = (k: number, n: number): void => {
+  private push = (k: number, n: number, u: number): void => {
     this.rewinds.step(this.propsNow, this.isPuppet);
     // (the banners first: the gust's step counts its time down)
     this.banners.blow(PHYS.dt, this.forces);
@@ -515,17 +515,23 @@ export class PhysicsSession {
     }
     this.shove(this.heroPush);
     for (const p of this.foePush.values()) this.shove(p);
-    // (each capsule goes its frame's way in even parts over the frame's steps: moved all of it in the first step, a
-    // frame of two walked it at twice its pace and stood it still the next, a cart held at the hands yanked then
-    // rammed; hauled at a steady 30 frames a second the shafts let go in 0.23 s, measured)
-    for (const a of this.actors.values()) { this.toward(a, n - k); this.world.moveKinematic(a.h, a.px, a.py, a.pz); }
+    // (each capsule goes where its body was at the step's own time, on its way from the last frame's place to this
+    // one's: its pace in every step is the body's. Moved all of the frame's way in its first step, a frame of two
+    // walked it at twice its pace and stood it still the next; in even parts over the frame's steps, a frame of 0.5
+    // to 3 steps walked it up to 2.8 m/s off a steady 2.8 in a step, and a ridden cart held by its shafts was let go)
+    for (const a of this.actors.values()) { this.along(a, u); this.world.moveKinematic(a.h, a.px, a.py, a.pz); }
     // shortcut: a horse's capsule turns whole at the frame's first step; spread its turn too if a turning horse is seen
     // to yank what it hauls
-    for (const a of this.steeds.values()) { this.toward(a, n - k); this.world.moveKinematic(a.h, a.px, a.py, a.pz, a.qx, a.qy, a.qz, a.qw); }
+    for (const a of this.steeds.values()) { this.along(a, u); this.world.moveKinematic(a.h, a.px, a.py, a.pz, a.qx, a.qy, a.qz, a.qw); }
   };
-  /** Capsule a's place for the engine's next step: `left` steps from where it is to be this frame, an even part of the way. */
-  private toward(a: { x: number; y: number; z: number; px: number; py: number; pz: number }, left: number): void {
-    a.px += (a.x - a.px) / left; a.py += (a.y - a.py) / left; a.pz += (a.z - a.pz) / left;
+  /**
+   * Capsule a's place for the engine's next step: u of the way from the last frame's place (f) to this one's.
+   * shortcut: a frame longer than the engine takes (PHYS.maxSteps with what was left over) is caught up in its steps,
+   * the capsule hurried: up to 27% over its pace at 3.55 steps' time, measured; spread that over the next frames if
+   * it is seen to yank what it holds
+   */
+  private along(a: { x: number; y: number; z: number; px: number; py: number; pz: number; fx: number; fy: number; fz: number }, u: number): void {
+    a.px = a.fx + (a.x - a.fx) * u; a.py = a.fy + (a.y - a.fy) * u; a.pz = a.fz + (a.z - a.fz) * u;
   }
   /**
    * Before the steps: the hero standing on a springy thing (Props.springy) bears on it as a body would, their 70 kg a
@@ -592,16 +598,18 @@ export class PhysicsSession {
   private stand(body: HeroBody, ride: RockBody | null, sat = false): void {
     const y = body.y + BODY.mid - (sat ? SEAT.low : 0);
     let a = this.actors.get(body);
-    if (!a) this.actors.set(body, a = { h: this.world.addActor(BODY.half, BODY.r, body.x, y, body.z), x: body.x, y, z: body.z, px: body.x, py: y, pz: body.z, ride, seen: 0 });
-    else if (Math.hypot(body.x - a.x, y - a.y, body.z - a.z) > BODY.jump) { this.world.teleport(a.h, body.x, y, body.z, 0, 0, 0, 1); a.px = body.x; a.py = y; a.pz = body.z; }
+    if (!a) this.actors.set(body, a = { h: this.world.addActor(BODY.half, BODY.r, body.x, y, body.z), x: body.x, y, z: body.z, px: body.x, py: y, pz: body.z, fx: body.x, fy: y, fz: body.z, ride, seen: 0 });
+    else if (Math.hypot(body.x - a.x, y - a.y, body.z - a.z) > BODY.jump) { this.world.teleport(a.h, body.x, y, body.z, 0, 0, 0, 1); a.px = a.fx = body.x; a.py = a.fy = y; a.pz = a.fz = body.z; }
+    else { a.fx = a.x; a.fy = a.y; a.fz = a.z; }
     a.x = body.x; a.y = y; a.z = body.z; a.ride = ride; a.seen = this.clock;
   }
   /** Horse H's capsule this frame, made the first time: its axis (the capsule's own y) turned level along its heading. */
   private steed(H: HeroBody): void {
     const c = Math.cos(H.yaw / 2) * Math.SQRT1_2, s = Math.sin(H.yaw / 2) * Math.SQRT1_2, y = H.y + STEED.mid;
     let a = this.steeds.get(H);
-    if (!a) this.steeds.set(H, a = { h: this.world.addActor(STEED.half, STEED.r, H.x, y, H.z, c, s, -s, c), x: H.x, y, z: H.z, px: H.x, py: y, pz: H.z, qx: c, qy: s, qz: -s, qw: c, seen: 0 });
-    else if (Math.hypot(H.x - a.x, y - a.y, H.z - a.z) > BODY.jump) { this.world.teleport(a.h, H.x, y, H.z, c, s, -s, c); a.px = H.x; a.py = y; a.pz = H.z; }
+    if (!a) this.steeds.set(H, a = { h: this.world.addActor(STEED.half, STEED.r, H.x, y, H.z, c, s, -s, c), x: H.x, y, z: H.z, px: H.x, py: y, pz: H.z, fx: H.x, fy: y, fz: H.z, qx: c, qy: s, qz: -s, qw: c, seen: 0 });
+    else if (Math.hypot(H.x - a.x, y - a.y, H.z - a.z) > BODY.jump) { this.world.teleport(a.h, H.x, y, H.z, c, s, -s, c); a.px = a.fx = H.x; a.py = a.fy = y; a.pz = a.fz = H.z; }
+    else { a.fx = a.x; a.fy = a.y; a.fz = a.z; }
     a.x = H.x; a.y = y; a.z = H.z; a.qx = c; a.qy = s; a.qz = -s; a.qw = c; a.seen = this.clock;
   }
   private shove(p: Push): void {

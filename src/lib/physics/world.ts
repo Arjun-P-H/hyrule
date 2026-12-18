@@ -1010,17 +1010,20 @@ export class PhysicsWorld {
   // ---- stepping ---------------------------------------------------------------------------------------------
   /**
    * Advances by the frame's dt in fixed 60 Hz steps (at most PHYS.maxSteps: a long frame is not caught up).
-   * `beforeStep` runs ahead of each step, told which (k, from 0) of the frame's n: the place to move kinematic bodies.
-   * Returns the steps taken.
+   * `beforeStep` runs ahead of each step, told which (k, from 0) of the frame's n, and how far through the frame's time
+   * the step ends (u, over 0 to 1: the steps run behind the frames by what is left over): the place to move kinematic
+   * bodies, to where they were at that time. Returns the steps taken.
    */
-  advance(dt: number, beforeStep?: (k: number, n: number) => void): number {
+  advance(dt: number, beforeStep?: (k: number, n: number, u: number) => void): number {
+    const was = this.acc;
     this.acc = Math.min(this.acc + dt, PHYS.maxSteps * PHYS.dt);
+    const span = this.acc - was;
     this.contacts.length = 0; this.blows.length = 0; this.ballHits.length = 0; this.clothTouches.length = 0;
     this.advances++;
     let steps = 0, n = 0;
     for (let a = this.acc; a >= PHYS.dt; a -= PHYS.dt) n++;
     while (this.acc >= PHYS.dt) {
-      if (beforeStep) beforeStep(steps, n);
+      if (beforeStep) beforeStep(steps, n, ((steps + 1) * PHYS.dt - was) / span);
       for (const o of this.balls) if (o && o.roll > 0) this.ballRoll(o);
       if (this.dragged.size) this.drag();
       this.prev.set(this.cur);
