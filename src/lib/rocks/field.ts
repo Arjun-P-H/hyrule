@@ -424,6 +424,8 @@ export type Walker = {
   takes(s: Body): boolean;
   /** Whether rock b is its to meet. */
   owns(b: RockBody): boolean;
+  /** Whether it walks the body though no rock of its is near (another player's body is, say). */
+  crowded?(s: Body): boolean;
   walk(s: Body, feetY: number, radius: number, height: number, walkSlope: number): WalkerMet;
 };
 /** The walker (one at a time), or null. */
@@ -547,6 +549,7 @@ export function collideRocks(s: Body, feetY: number, seed: number, radius: numbe
       rockFloorSlope.gz = (zp - zm) / (2 * e);
     }
   }
+  if (wk && !theirs && wk.crowded?.(s)) theirs = true;
   if (theirs) {
     // (last, so the body ends out of what the walker meets: the engine's bodies move most)
     const r = wk!.walk(s, feetY, radius, height, walkSlope);

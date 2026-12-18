@@ -147,6 +147,15 @@ const STEED = { half: 0.85, r: 0.575, mid: 1.175 };
  * own movement holds it, and the rocks' height fields meet it as before.
  */
 const WALKER = { up: 0.2, down: 0.5, walks: new Set(['ground', 'surf', 'air', 'glide']) } as const;
+/**
+ * Players shove each other (docs/PHYSICS.md, "Players shove each other"). The hero's walker meets other players' bodies
+ * (their capsules here) and walks the hero whenever one stands within `near` m. Pressing into one (their middles within
+ * the two radii and `touch` m, going into them faster than they go away by `least` m/s) tells their game a shove, `share`
+ * of that press and at most `most` m/s, every `every` ms; a shove heard moves the hero that way, easing to nothing over
+ * `hold` s from the last word: each game moves its own hero. Taken only within `within` m of where it was told, its shover
+ * within `reach` m of that.
+ */
+const SHOVE = { near: 1.6, touch: 0.06, least: 0.3, share: 1, most: 3, every: 50, hold: 0.25, within: 1.5, reach: 2 } as const;
 /** Limp bodies the engine moves at once (each ~0.18 ms a step, docs/PHYSICS.md): the hero's and slain foes'; more lie Verlet. */
 const LIMP_MAX = 4;
 /** surfaceAt()'s out for a cart's wheels. */
@@ -181,7 +190,7 @@ const CUT = { rad: 0.4 };
  * hangs within 96), at most `tries` strokes a time (each played again costs 0.5 to 1.3 µs, measured:
  * bench/physicsSyncCost.ts).
  */
-const SAY = { stroke: 10, felled: 11, set: 12, struck: 13, impact: 14, haul: 15, wagon: 16, ask: 17, ball: 18, broke: 19, seat: 20, left: 21, last: 21, leave: 1, reach: 20, most: 256, rope: 0.5, ropes: 8, snap: 1, owed: 256, retry: 0.5, near: 100, tries: 16, gap: 1000 } as const;
+const SAY = { stroke: 10, felled: 11, set: 12, struck: 13, impact: 14, haul: 15, wagon: 16, ask: 17, ball: 18, broke: 19, seat: 20, left: 21, shove: 22, last: 22, leave: 1, reach: 20, most: 256, rope: 0.5, ropes: 8, snap: 1, owed: 256, retry: 0.5, near: 100, tries: 16, gap: 1000 } as const;
 /**
  * The things SAY.set names (each by its key's two numbers, or its part's (ix, iz)), and what its 1 is: down, open, in,
  * up, wound back, let go, on; a raft cast off, a sail raft's sail set (to its 3rd number, the yaw it faces): each raft's
@@ -342,6 +351,17 @@ export class PhysicsSession {
   private met: WalkerMet = { x: 0, y: 0, z: 0, floor: null, top: 0, gx: 0, gz: 0, ceiling: false, walls: [] };
   private walkDt: number = PHYS.dt;
   private walks: Walker;
+  /**
+   * The other players (walkers too) this frame; their bodies' handles here, which the walker meets; each one's going
+   * (m/s, level, from where it was); the shoves the hero presses into them, to be told (where they stand, the push, where
+   * the hero stands, when: press); when shoves were last told; the shove heard (the push, when).
+   */
+  private players: HeroBody[] = [];
+  private playerHandles = new Set<number>();
+  private playerGoing = new Map<HeroBody, { x: number; z: number; vx: number; vz: number }>();
+  private presses = new Map<HeroBody, number[]>();
+  private shoveSentAt = -Infinity;
+  private shoved: { vx: number; vz: number; at: number } | null = null;
   private weigh(b: RockBody): void {
     if (!this.light.delete(b)) return;
     const h = this.rocks.handle(b);
@@ -664,8 +684,9 @@ export class PhysicsSession {
     // (the hero among the loose objects: collideRocks, which its movement calls, leaves them to the engine's character)
     walker.on = this.walks = {
       body: null,
-      takes: (s) => { const h = s as HeroBody; return !this.limping && !h.clinging && !h.riding && WALKER.walks.has(h.move ?? 'ground'); },
+      takes: (s) => this.walking(s as HeroBody),
       owns: (b) => { const h = this.rocks.handle(b); return b.tier === PROP_TIER && h !== undefined && this.slow(h, b); },
+      crowded: (s) => this.crowded(s as HeroBody),
       walk: (s, feetY, r, height, slope) => this.walkHero(s as HeroBody & { vx: number; vz: number }, feetY, r, height, slope),
     };
     // (what the hero stands on, another player's object and a limp body pass)
@@ -698,10 +719,12 @@ export class PhysicsSession {
   private walkHero(s: HeroBody & { vx: number; vz: number }, feetY: number, r: number, height: number, slope: number): WalkerMet {
     const w = this.world, bias = PLAYER.groundBias, move = s.move ?? 'ground';
     if (this.walker < 0) {
-      this.walker = w.addWalker(r, height, slope, WALKER.up, WALKER.down, s.x, feetY - bias, s.z, (h) => { const b = this.rocks.rock(h); return b?.tier === PROP_TIER && this.slow(h, b); });
+      // (a slow loose object, or another player's body)
+      this.walker = w.addWalker(r, height, slope, WALKER.up, WALKER.down, s.x, feetY - bias, s.z, (h) => { const b = this.rocks.rock(h); return b ? b.tier === PROP_TIER && this.slow(h, b) : this.playerHandles.has(h); });
     }
-    // (its own movement takes the hero at most its speed for the longest frame, 3 steps: farther, it was put there)
-    const reach = Math.hypot(s.vx, s.vz) * 3 * PHYS.dt + 0.1;
+    // (its own movement takes the hero at most its speed for the longest frame, 3 steps, and a shove as far: farther, it
+    // was put there)
+    const sv = this.shoved, reach = (Math.hypot(s.vx, s.vz) + (sv ? Math.hypot(sv.vx, sv.vz) : 0)) * 3 * PHYS.dt + 0.1;
     const o = w.walk(this.walker, s.x, feetY - bias, s.z, this.walkDt, move !== 'air' && move !== 'glide', this.walked, reach), m = this.met;
     m.x = o.x; m.y = o.y + bias; m.z = o.z;
     m.floor = o.floor >= 0 ? this.rocks.rock(o.floor) ?? null : null;
@@ -711,7 +734,37 @@ export class PhysicsSession {
       const b = this.rocks.rock(o.walls[k]);
       if (b) m.walls.push({ b, nx: o.walls[k + 1], nz: o.walls[k + 2] });
     }
+    this.press(s, o.x, o.z, r);
     return m;
+  }
+
+  /** Whether hero h walks as the engine's character: not limp, hung, riding, climbing nor swimming (WALKER.walks). */
+  private walking(h: HeroBody): boolean {
+    return !this.limping && !h.clinging && !h.riding && WALKER.walks.has(h.move ?? 'ground');
+  }
+
+  /** Whether another player stands within SHOVE.near of the hero s, or a shove moves them: walked among the bodies then. */
+  private crowded(s: HeroBody): boolean {
+    if (this.shoved) return true;
+    for (const p of this.players) if (Math.hypot(p.x - s.x, p.z - s.z) < SHOVE.near) return true;
+    return false;
+  }
+
+  /**
+   * The hero s, walked to (x, z) (its walker r m round), pressing into another player: their middles within the two radii
+   * and SHOVE.touch, and going into them faster than they go away by SHOVE.least. Their game is told a shove (outgoing):
+   * each game moves its own hero.
+   */
+  private press(s: HeroBody & { vx: number; vz: number }, x: number, z: number, r: number): void {
+    for (const p of this.players) {
+      const dx = p.x - x, dz = p.z - z, d = Math.hypot(dx, dz);
+      if (d > r + BODY.r + SHOVE.touch || d < 1e-6 || Math.abs(p.y - s.y) > 2 * BODY.half) continue;
+      const nx = dx / d, nz = dz / d, g = this.playerGoing.get(p);
+      const into = s.vx * nx + s.vz * nz - (g ? g.vx * nx + g.vz * nz : 0);
+      if (into < SHOVE.least) continue;
+      const u = Math.min(SHOVE.most, SHOVE.share * into);
+      this.presses.set(p, [p.x, p.z, u * nx, u * nz, x, z, this.clock]);
+    }
   }
 
   /** Body s standing on rock b goes with it this step, if it moves: by its velocity there (v + ω × r, level). */
@@ -725,9 +778,10 @@ export class PhysicsSession {
 
   /**
    * Once a frame, ahead of the rocks' steps: (x, y, z) the hero; `foes` the foes' bodies that walked this frame (they push
-   * too) and other players' standing; `horses` the horses (their hooves' height, heading), each shoving what it walks into.
+   * too) and other players' standing; `horses` the horses (their hooves' height, heading), each shoving what it walks into;
+   * `players` which of `foes` are other players (the hero's walker meets them: "Players shove each other").
    */
-  frame(dt: number, x: number, y: number, z: number, hero?: HeroBody, foes?: Iterable<HeroBody>, horses?: Iterable<HeroBody>): void {
+  frame(dt: number, x: number, y: number, z: number, hero?: HeroBody, foes?: Iterable<HeroBody>, horses?: Iterable<HeroBody>, players?: Iterable<HeroBody>): void {
     const w = this.world;
     // (the hero walks among the loose objects as the engine's character from the next frame on: collideRocks)
     this.walks.body = hero ?? null;
@@ -753,6 +807,15 @@ export class PhysicsSession {
       }, () => { this.pending = false; });
     }
     this.clock += dt;
+    // (the other players, and how each goes: from where it was, eased over a tenth of a second; put far, from there anew)
+    this.players.length = 0;
+    if (players) for (const p of players) this.players.push(p);
+    for (const p of this.players) {
+      const g = this.playerGoing.get(p), k = Math.min(1, dt / 0.1);
+      if (!g || Math.hypot(p.x - g.x, p.z - g.z) > BODY.jump) { this.playerGoing.set(p, { x: p.x, z: p.z, vx: 0, vz: 0 }); continue; }
+      g.vx += ((p.x - g.x) / dt - g.vx) * k; g.vz += ((p.z - g.z) / dt - g.vz) * k; g.x = p.x; g.z = p.z;
+    }
+    for (const p of this.playerGoing.keys()) if (!this.players.includes(p)) { this.playerGoing.delete(p); this.presses.delete(p); }
     // (not heard of for a second, or in this hero's hands: this game's own rock again)
     for (const [b, at] of this.puppets) if (this.clock - at > 1 || b.state === 'carried') { this.puppets.delete(b); this.weigh(b); }
     // (every frame: its body can be a new one)
@@ -788,6 +851,8 @@ export class PhysicsSession {
       if (on) this.riders.push([f, on]);
     }
     for (const [f, p] of this.foePush) if (p.seen !== this.clock) this.foePush.delete(f);
+    this.playerHandles.clear();
+    for (const p of this.players) { const a = this.actors.get(p); if (a) this.playerHandles.add(a.h); }
     // (each walker on a rocking stone here, another player or a foe, bears on it as the hero does, where they stand: the
     // stone under them, found down from their middle (another player's game places them, so nothing here walks them onto
     // it); kept awake under them, as under the hero)
@@ -932,6 +997,14 @@ export class PhysicsSession {
     this.splinters.draw();
     // (its next walk is from where the hero ends this frame, whatever else moved it)
     if (this.walker >= 0 && hero) w.placeWalker(this.walker, hero.x, hero.y - PLAYER.groundBias, hero.z);
+    // (a shove heard moves the hero after its walker was put where they stand: its next walk sweeps the way, among what
+    // it meets)
+    const sv = this.shoved;
+    if (sv && hero) {
+      const k = 1 - (this.clock - sv.at) / SHOVE.hold;
+      if (k <= 0 || !this.walking(hero)) this.shoved = null;
+      else { hero.x += sv.vx * k * dt; hero.z += sv.vz * k * dt; }
+    }
   }
 
   /**
@@ -2289,6 +2362,14 @@ export class PhysicsSession {
     io.length = 0;
     const rope = this.hauled && now - this.ropeSentAt >= 50 ? this.haulTold() : null;
     if (rope) { out.push(rope); this.ropeSentAt = now; }
+    // (the shoves the hero presses into others, twenty times a second while pressed: "Players shove each other")
+    if (this.presses.size && now - this.shoveSentAt >= SHOVE.every) {
+      for (const [p, q] of this.presses) {
+        if (this.clock - q[6] > 0.1) { this.presses.delete(p); continue; }
+        out.push([ROCK_MSG.state, 0, 0, 0, SAY.shove, q[0], q[1], q[2], q[3], q[4], q[5], 0, 0, 0, 0, 0, 0, 0]);
+        this.shoveSentAt = now;
+      }
+    }
     if (now - this.sentAt < 100) return out;
     this.sentAt = now;
     const hw = this.hauled && this.hauled.wagon >= 0 ? this.hauled.wagon : -1;
@@ -2548,6 +2629,22 @@ export class PhysicsSession {
       for (let i = 12; i < 18; i++) if (d[i] !== 0) return;
       if (Math.hypot(d[8] - d[5], d[9] - d[6], d[10] - d[7]) > SAY.reach) return;
       if (!this.replay(d) && st === SAY.stroke) this.owe(d);
+      return;
+    }
+    if (st === SAY.shove) {
+      // another player pressing into this one: d[5..6] where the shover sees them stand, d[7..8] the push (m/s, level),
+      // d[9..10] where the shover stands; the rest is 0. The hero takes it standing within SHOVE.within of where it was
+      // told and no other player but the shover (the one nearest where it stands) nearer that
+      if (tier || ix || iz || !(Math.hypot(d[7], d[8]) <= SHOVE.most) || Math.hypot(d[9] - d[5], d[10] - d[6]) > SHOVE.reach) return;
+      for (let i = 11; i < 18; i++) if (d[i] !== 0) return;
+      const h = this.walks.body as HeroBody | null;
+      if (!h || !this.walking(h)) return;
+      const mine = Math.hypot(h.x - d[5], h.z - d[6]);
+      if (mine > SHOVE.within) return;
+      let by: HeroBody | null = null, far = Infinity;
+      for (const p of this.players) { const e = Math.hypot(p.x - d[9], p.z - d[10]); if (e < far) { far = e; by = p; } }
+      for (const p of this.players) if (p !== by && Math.hypot(p.x - d[5], p.z - d[6]) < mine) return;
+      this.shoved = { vx: d[7], vz: d[8], at: this.clock };
       return;
     }
     if (st === SAY.felled) {

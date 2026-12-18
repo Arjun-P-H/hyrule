@@ -53,6 +53,10 @@
  *                                                                   cart is hauled and braked, and finds it there, on its wheels, braked, its rider
  *                                                                   held on its seat (docs/PHYSICS.md, "Rides others see", kept as left).
  *   bun bench/physicsSync.ts --base=http://localhost:3100 --lantern a ruin cage's lantern alight in both games, out in both once its chain is cut.
+ *   bun bench/physicsSync.ts --base=http://localhost:3100 --shove   players shove each other (docs/PHYSICS.md, "Players shove each other"): the
+ *                                                                   first walks into the second for 2.5 s; in the first's game they never come
+ *                                                                   nearer than their two bodies, in the second's own game the second is pushed
+ *                                                                   1 m or more the first's way and stops soon after the first stops.
  */
 import { launchChrome, connectToPage, type CDPSession, type ChromeHandle } from './lib/chrome';
 import { CHARACTERS } from '../src/lib/hero/characters';
@@ -94,6 +98,7 @@ const RUIN = process.argv.includes('--ruin');
 const WORLD = process.argv.includes('--world');
 const REST = process.argv.includes('--rest');
 const SEAT = process.argv.includes('--seat');
+const SHOVE = process.argv.includes('--shove');
 /** --frame=MS: each page's animation frames held to MS ms and more (a busy wait in each), as a loaded machine has them. */
 const FRAME = Number(process.argv.find((a) => a.startsWith('--frame='))?.slice(8) ?? 0);
 /**
@@ -923,6 +928,53 @@ try {
       && hard.thrown && hard.acts.includes('thrown') && hard.lost > 0 && !hard.seated && held === 0,
       `sat again ${sat2}; a crate at 4 m/s: ${soft.acts.join(', ')}, ${soft.lost} quarter(s) lost, seated ${soft.seated}; at 8 m/s: ${hard.acts.join(', ')}, ${hard.lost} lost, seated ${hard.seated}; the owner's game holds ${held} told rider(s)`);
     check('page errors', errs.length === 0, errs.join(' | ') || 'none');
+  } else if (SHOVE) {
+    stones = [];
+    const camp = spawnCamp(seed);
+    if (!camp) throw new Error('no spawn camp');
+    const E = (x: number, z: number) => elevation(x, z, seed, 0);
+    const check = (what: string, good: boolean, how: string) => { console.log(`${what}: ${good ? 'ok' : 'FAILED'}: ${how}`); if (!good) ok = false; };
+    const errs: string[] = [];
+    for (const p of [a, b]) p.cdp.on('Runtime.exceptionThrown', (e) => { errs.push((e as { exceptionDetails: { text: string } }).exceptionDetails.text); });
+    // (level dry land 12 to 150 m from the spawn camp: within 10 % for 1 m either side, 1 m back and 8 m on along +z)
+    let L: [number, number] | null = null;
+    for (let d = 12; d < 150 && !L; d += 2) for (let k = 0; k < 48 && !L; k++) {
+      const x = camp.x + d * Math.cos(k * Math.PI / 24), z = camp.z + d * Math.sin(k * Math.PI / 24);
+      let worst = 0;
+      for (let t = -1; t <= 8; t++) for (const o of [-1, 0, 1]) worst = Math.max(worst, slope(x + o, z + t, seed));
+      if (worst < 0.1 && E(x, z) > waterLevel(x, z, seed) + 1) L = [x, z];
+    }
+    if (!L) throw new Error('no level land');
+    const [X, Z] = L;
+    const stand = (cdp: CDPSession, x: number, z: number, yaw: number) => evalIn(cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${x}; h.y = ${E(x, z) + PLAYER.groundBias}; h.z = ${z}; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = ${yaw}; c.yaw = ${yaw}; c.pitch = 0.1; })()`);
+    const heroIn = (cdp: CDPSession) => evalIn<[number, number]>(cdp, `[window.__hyrule.cam.hero.x, window.__hyrule.cam.hero.z]`);
+    // (the first facing +z, the second 3 m on facing them; 3 s for each to see the other where they stand)
+    await stand(a.cdp, X, Z, 0);
+    await stand(b.cdp, X, Z + 3, Math.PI);
+    await Bun.sleep(3000);
+    const track = `(() => { const c = window.__hyrule.combat, step = c.step, w = window; w.__track = []; c.step = function (dt, i) { const r = step.call(this, dt, i); const h = window.__hyrule.cam.hero, o = c.rivals[0]?.body; w.__track.push([performance.now(), h.x, h.z, o ? o.x : NaN, o ? o.z : NaN]); return r; }; })()`;
+    for (const p of [a, b]) await evalIn(p.cdp, track);
+    const sees = await evalIn<number[] | null>(a.cdp, `(() => { const o = window.__hyrule.combat.rivals[0]?.body; return o ? [o.x, o.z] : null; })()`);
+    check('the first sees the second', !!sees && Math.hypot(sees[0] - X, sees[1] - Z - 3) < 0.5, sees ? `${Math.hypot(sees[0] - X, sees[1] - Z - 3).toFixed(3)} m from where they stand` : 'not at all');
+    const b0 = await heroIn(b.cdp);
+    await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+    await Bun.sleep(2500);
+    await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+    const b1 = await heroIn(b.cdp);
+    await Bun.sleep(500);
+    const b2 = await heroIn(b.cdp);
+    await Bun.sleep(1000);
+    const b3 = await heroIn(b.cdp), a3 = await heroIn(a.cdp);
+    const ta = await evalIn<number[][]>(a.cdp, `window.__track`), tb = await evalIn<number[][]>(b.cdp, `window.__track`);
+    const seen = ta.filter((r) => r[3] === r[3]), least = Math.min(...seen.map((r) => Math.hypot(r[1] - r[3], r[2] - r[4])));
+    const every = (t: number[][], i: number) => t.filter((_, k) => k % 15 === 0).map((r) => (r[i] - (i === 2 || i === 4 ? Z : X)).toFixed(2)).join(' ');
+    console.log(`the first's game, every 15 frames (z from the first's start): the first ${every(ta, 2)}; the second as seen ${every(ta, 4)}`);
+    console.log(`the second's game: the second ${every(tb, 2)}; the first as seen ${every(tb, 4)}`);
+    check('not through them in the first’s game', seen.length > 0 && least >= 0.6, `nearest ${least.toFixed(3)} m between their middles there`);
+    check('pushed in the second’s own game', b1[1] - b0[1] >= 1, `the second went ${(b1[1] - b0[1]).toFixed(2)} m on, ${(b1[0] - b0[0]).toFixed(2)} m aside while the first walked into them; the first ended ${(a3[1] - Z).toFixed(2)} m on`);
+    check('stops once the first stops', Math.hypot(b3[0] - b2[0], b3[1] - b2[1]) < 0.3, `${Math.hypot(b3[0] - b2[0], b3[1] - b2[1]).toFixed(3)} m between 0.5 s and 1.5 s after`);
+    console.log(`page errors: ${errs.length ? errs.join(' | ') : 'none'}`);
+    if (errs.length) ok = false;
   } else if (PROP) {
     // stood at the spawn camp, the first client waits for its objects to have bodies, then reads them from the game
     const camp = spawnCamp(seed);

@@ -58,8 +58,9 @@ export const RUB = { min: 0.4, roll: 0.35 };
 /** Object layers. STATIC: the land, trunks, rocks that never moved. MOVING: dynamic bodies. ACTOR: the kinematic
  *  stand-ins of the hero, foes and beasts, which push MOVING bodies and banners and touch nothing else. CLOTH:
  *  hanging banners, which actors and MOVING bodies hold back (a gust lays one against its pole, a crate): the land
- *  and rays go through them. GHOST: what meets nothing (the hero's weight, PhysicsWorld.addWeight). */
-export const LAYER = { STATIC: 0, MOVING: 1, ACTOR: 2, SENSOR: 3, CLOTH: 4, ROPE: 5, GHOST: 6 } as const;
+ *  and rays go through them. GHOST: what meets nothing (the hero's weight, PhysicsWorld.addWeight). WALKER: no body's:
+ *  the walkers' queries, which meet MOVING bodies and the actors (other players' bodies: the walker's filter picks). */
+export const LAYER = { STATIC: 0, MOVING: 1, ACTOR: 2, SENSOR: 3, CLOTH: 4, ROPE: 5, GHOST: 6, WALKER: 7 } as const;
 const LAYERS = Object.keys(LAYER).length;
 /**
  * Wheels (addWheels): each sprung down from its place by `low` to `high` m (a spring of `hz` Hz, damped `damp` of
@@ -347,6 +348,8 @@ export class PhysicsWorld {
       t.EnableCollision(LAYER.SENSOR, LAYER.MOVING);
       t.EnableCollision(LAYER.SENSOR, LAYER.ACTOR);
       t.EnableCollision(LAYER.CLOTH, LAYER.ACTOR);
+      t.EnableCollision(LAYER.WALKER, LAYER.MOVING);
+      t.EnableCollision(LAYER.WALKER, LAYER.ACTOR);
       return t;
     };
     // (the queries' pairs leave banners out: a ray goes through one, and waking a box leaves one asleep)
@@ -364,6 +367,7 @@ export class PhysicsWorld {
     bp.MapObjectToBroadPhaseLayer(LAYER.CLOTH, bpMove);
     bp.MapObjectToBroadPhaseLayer(LAYER.ROPE, bpMove);
     bp.MapObjectToBroadPhaseLayer(LAYER.GHOST, bpMove);
+    bp.MapObjectToBroadPhaseLayer(LAYER.WALKER, bpMove);
     J.destroy(bpStill); J.destroy(bpMove);
     s.mObjectLayerPairFilter = pair;
     s.mBroadPhaseLayerInterface = bp;
@@ -2593,15 +2597,15 @@ export class PhysicsWorld {
   private walkers: Walker[] = [];
   /** Its filters (only the moving bodies' broad phase and layer) and four vectors for its steps, made with the first. */
   private walkBp: Jolt.SpecifiedBroadPhaseLayerFilter | null = null;
-  private walkOl: Jolt.SpecifiedObjectLayerFilter | null = null;
+  private walkOl: Jolt.DefaultObjectLayerFilter | null = null;
   private walkV: Jolt.Vec3[] = [];
 
   /**
    * A walker: the engine's own character (Jolt's CharacterVirtual), a capsule `r` m round and `height` m tall with its feet
-   * at (x, y, z), that meets the moving bodies `meets` takes (by handle) and nothing else: not the land, nor anything
-   * static. It stands on a face up to `slope` (rise over run), and on an edge till its middle is out past it by its radius
-   * at that slope; it steps up `up` m, and keeps to a floor that falls away by up to `down` m (walk()). It pushes nothing
-   * and weighs on nothing (no strength, no weight): what owns it does that. Returns its handle.
+   * at (x, y, z), that meets the moving bodies and actors `meets` takes (by handle) and nothing else: not the land, nor
+   * anything static. It stands on a face up to `slope` (rise over run), and on an edge till its middle is out past it by
+   * its radius at that slope; it steps up `up` m, and keeps to a floor that falls away by up to `down` m (walk()). It
+   * pushes nothing and weighs on nothing (no strength, no weight): what owns it does that. Returns its handle.
    */
   addWalker(r: number, height: number, slope: number, up: number, down: number, x: number, y: number, z: number, meets: (h: number) => boolean): number {
     const J = this.J, a = Math.atan(slope), cs = new J.CharacterVirtualSettings();
@@ -2612,7 +2616,8 @@ export class PhysicsWorld {
       const bp = new J.BroadPhaseLayer(1);
       this.walkBp = new J.SpecifiedBroadPhaseLayerFilter(bp);
       J.destroy(bp);
-      this.walkOl = new J.SpecifiedObjectLayerFilter(LAYER.MOVING);
+      // (moving bodies and actors: which of them it meets, its body filter says)
+      this.walkOl = new J.DefaultObjectLayerFilter(this.seen, LAYER.WALKER);
       this.walkV = [new J.Vec3(0, 0, 0), new J.Vec3(0, 0, 0), new J.Vec3(0, 0, 0), new J.Vec3(0, 0, 0)];
     }
     this.v.Set(0, half + rr, 0); this.q.Set(0, 0, 0, 1);

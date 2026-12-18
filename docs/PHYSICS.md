@@ -116,8 +116,9 @@ on 2026-12-18 and the better kept, for the game's look and its speed. Only the r
   apart: alike by eye (hanging, its foot's curl, blown back).
 - Not tried, the game's way kept: the hero's walker is Jolt's CharacterVirtual (not the rigid Character); its contacts
   are read in 2 places (`GetActiveContacts`), where callbacks would call into the page for each; bodies' sleep is asked
-  of a few bodies a step, not watched by a listener; one engine character a game, so none to collide with another;
-  floating is already the engine's (`ApplyBuoyancyImpulse`). Vehicles: not used, by the user's word.
+  of a few bodies a step, not watched by a listener; one engine character a game (other players' bodies are actors,
+  which the walker meets since: "Players shove each other"); floating is already the engine's
+  (`ApplyBuoyancyImpulse`). Vehicles: not used, by the user's word.
 
 Rulings (2026-12-18):
 
@@ -284,8 +285,9 @@ session's walker.
 objects, `PROP_TIER`, with an engine body, slower than a blow) to the walker when `s` is the hero the session was given
 last frame and the walker takes it (`takes`): not thrown limp, not clinging, not riding, and on foot, on its shield, in
 the air or gliding (`WALKER.walks`, session.ts). Climbing and swimming, the hero's own movement holds it and the objects
-are met as before. It walks only in a frame with such an object within reach, and runs last in `collideRocks`, after the
-land's and the other rocks' shapes have moved the hero. An object whose fastest point goes at `BODY.min` (2.5 m/s) or
+are met as before. It walks only in a frame with such an object within reach (or another player within 1.6 m, or a
+shove moving the hero: `crowded`), and runs last in `collideRocks`, after the land's and the other rocks' shapes have
+moved the hero. An object whose fastest point goes at `BODY.min` (2.5 m/s) or
 more is a blow: the hero's body in the engine (its actor) takes it and the combat world throws or hurts the hero, as
 before; it is met the old way until it slows (`slow`, session.ts), on both sides of the walker's own filter, as the
 engine's character is pushed by what moves into it and would go with it ahead of the blow (a barrel hurled at 8 m/s hurt
@@ -296,8 +298,9 @@ faces up to 45° (`HERO.walkSlope`). The engine keeps a character's shape its pa
 it by as much, so the capsule is thinner by that and shorter by twice it: as it meets things it is 0.35 m round and 1.7
 m tall, its feet on what it stands on. What touches it lower than r(1 − cos 45°) (0.103 m) over its feet holds it up
 (its supporting volume): on an edge, until its middle is r sin 45° (0.247 m) out past it (0.230 m on a box, whose edges
-the engine rounds 5 cm; 0.240 on a hull). It meets only the moving bodies' layer, and of those only the session's loose
-objects (a body filter): never the land, a foe, a horse or an actor. It pushes nothing and weighs on nothing (no
+the engine rounds 5 cm; 0.240 on a hull). It meets the moving bodies and, since 2026-12-18, the actors (its queries'
+layer, `LAYER.WALKER`), and of those only the session's loose objects and other players' bodies (a body filter: "Players
+shove each other"): never the land, a foe, a horse or the hero's own actor. It pushes nothing and weighs on nothing (no
 strength, no gravity): the hero's push (`judge`/`shove`), weight (`weigh`) and ride (`carry`) are the session's, as
 before. At the end of each frame it is put where the hero then stands (`placeWalker`), so whatever else moved the hero
 (the ride, a climb, a vault) it starts from there; the origin moving moves it too.
@@ -435,6 +438,57 @@ Rulings (each with what it costs if wrong):
 Not built: the land, trees, ruins and bodiless rocks on the engine's character; foes and other players on it; the walker
 pushing or weighing on what it meets (the session's); climbing and swimming on it; the walker in other players' games
 (each walks its own hero).
+
+## Players shove each other
+
+Since 2026-12-18 the hero's walker meets other players' bodies, and pressing into one pushes them. Each game moves only
+its own hero, so the push is told: the shover's game tells the other's a shove, and that game moves its hero.
+
+**In the way.** Another player standing (not lying, limp or dead: the combat world passes them as `frame`'s `players`,
+among its walkers) has a body here already, an actor: their capsule (`BODY`: 0.35 m round, 1.8 m tall) where their own
+game shows them a moment behind. The walker's queries are on a layer of their own (`LAYER.WALKER`, no body's), which
+meets moving bodies and actors, and its body filter takes another player's actor as it takes a slow loose object. So
+the hero stops against another player (their middles 0.700 m apart, walking into them at 4 m/s) and goes round one met
+off its middle (0.3 m off: never nearer than 0.701 m, and past them), as round a crate; a foe or a horse is passed as
+before (the combat world keeps foes apart). The walker now walks whenever another player stands within 1.6 m
+(`SHOVE.near`, `crowded`), not only by a loose object.
+
+**The shove** (`press`, `SAY.shove` 22). Pressing into another player (their middles within the two radii and 6 cm,
+going into them faster than they go away by 0.3 m/s: the hero's speed toward them less theirs, theirs from where they
+were seen, eased over 0.1 s) tells their game, twenty times a second while pressed (`SHOVE.every`), where they stand as
+seen here, the push and where the hero stands. The push is the press (`share` 1), at most 3 m/s, their way. Their game
+takes it if its hero stands within 1.5 m of where it was told and no other player but the shover (the one nearest where
+the shover said it stood) stands nearer there, the shover within 2 m of that, and not while riding, hung, sat, limp,
+climbing or swimming (`walking`). It moves the hero that way, easing to nothing 0.25 s after the last word: after the
+frame's end, so the next walk sweeps the way (a crate behind them stops them). Shoved at 2 m/s by words every 50 ms the
+hero went 0.867 m in 0.5 s and 0.147 m more as it eased, then stood; with a crate 1.3 m ahead it stopped 0.552 m on,
+against it. A shove told for elsewhere, for another nearer, to a rider, too fast, from a shover 2.5 m off, or with a
+name or a tail is not taken (`tests/physicsShove.test.ts`).
+
+So walking into another player at 4 m/s pushes them at 3 m/s at first, then less as they go: once both go, the press is
+the walk less the pushed one's going, so they go at half the walk. Two pressing into each other stand off.
+
+**In the game** (`bench/physicsSync.ts --shove`, two headless Chromes through the relay, 2026-12-18): the first player
+ran 2.5 s at the second, who stood 3 m off. In the first's game they never came nearer than 0.700 m (middle to middle);
+in the second's own game the second was pushed 5.01 m (0.05 m aside), at about 2.5 m/s, the first slowed to the same
+behind them, and stood still from 0.5 s after the first stopped. There the first was seen up to 1.36 m behind the
+second's middle as both went (0.66 m short of touching): the round trip. The walker costs 7.2–8.5 µs a frame while
+another player stands within 1.6 m (`collideRocks`, a bun bench, both orders; 0.7–1.3 µs alone).
+
+Rulings (2026-12-18):
+
+- The shove is told, not simulated here — cost: the one pushed moves a round trip after the shover meets them (their
+  place comes back after that), and in their game the shover is seen that far behind (the push times the delay). Each
+  game owns its hero, as each owns its moving rocks. Upgrade if players feel the lag: show other players ahead of time
+  (net/remoteHeroes.ts).
+- The walker meets the actors the session already has, not Jolt's character-vs-character collision — cost: none seen;
+  the actors are the same capsules that collision would add, one a player, already there for what is thrown at them.
+- A shove is for whoever stands where it was told, not for a name — cost: a third player standing nearer that place
+  than the one meant is shoved instead (the physics channel names no player). Upgrade if crowds shove the wrong one:
+  carry the player's id from the net layer.
+- Foes are left as they were — cost: the engine's walker still passes through a foe; the combat world keeps them apart.
+- A shove moves the hero, not their speed — cost: shoved, they slide without stepping (their legs at rest). Upgrade
+  with a stagger pose (hero/rig.ts).
 
 ## Sticking objects together
 
