@@ -15,7 +15,7 @@ import { ruinSiteAt, toBoxLocal } from '../src/lib/ruins';
 import { PROP_TIER, ROCK_EXTENT } from '../src/lib/rocks/tiers';
 import { ROCK_KINDS } from '../src/lib/rocks/models';
 import { chainLines, collideRocks, freeRocks, laidRocksNear, piecesDrawn, resetRocks, rockTopAt, type RockBody } from '../src/lib/rocks/field';
-import { PHYS, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
+import { PHYS, PhysicsWorld, loadJolt, sampleWindow, type JoltModule } from '../src/lib/physics/world';
 import { PhysicsSession } from '../src/lib/physics/session';
 import { Props, RAIL, cellName } from '../src/lib/physics/props';
 import { railAt, railNear, railTurn } from '../src/lib/physics/rails';
@@ -44,6 +44,29 @@ const along = (b: { x: number; y: number; z: number }) => {
 };
 /** The way along the track at its low end (level, a unit vector). */
 const UX = TRACK.top[3] - TRACK.top[0], UZ = TRACK.top[5] - TRACK.top[2], UL = Math.hypot(UX, UZ), FX = UX / UL, FZ = UZ / UL;
+
+describe('the path joint', () => {
+  test('a cart joined midway up a track starts where it is, not at the track\'s low end', () => {
+    // (a straight track climbing 0.3 m a point from its low end, as the hillside tracks do; the cart set on it at t = 6)
+    const pts: number[] = [], at = [0, 0, 0, 0, 0, 0], pose = new Float64Array(13);
+    for (let i = 0; i < 12; i++) pts.push(10 + 2 * i, 5 + 0.3 * i, 0);
+    railAt(pts, 6, at);
+    const w = new PhysicsWorld(J, PLAYER.gravity), b = w.addBox(0.45, 0.2, 0.3, at[0], at[1], at[2], 'dynamic', ...railTurn(at[3], at[4], at[5]));
+    const j = w.joinRail(b, pts);
+    expect(w.angle(j)).toBeCloseTo(6, 3);
+    // (let go, it rolls back down on the track: its middle on the curve at the joint's fraction every step)
+    let worst = 0;
+    for (let i = 0; i < 120; i++) {
+      w.advance(DT);
+      railAt(pts, w.angle(j), at);
+      w.read(b, pose);
+      worst = Math.max(worst, Math.hypot(pose[0] - at[0], pose[1] - at[1], pose[2] - at[2]));
+    }
+    expect(w.angle(j)).toBeLessThan(5.5);
+    expect(worst).toBeLessThan(0.01);
+    w.dispose();
+  });
+});
 
 describe('a track as made', () => {
   test('tracks climb hillsides in 2 m steps from their low end, each 0.02 to 0.12 up, on dry land, clear of trees, the seed\'s boulders and ruins', () => {

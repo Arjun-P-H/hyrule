@@ -1776,9 +1776,11 @@ export class PhysicsWorld {
       at(nrm).Set(-uz * ty, uz * tx - ux * tz, ux * ty);
       at(bin).Set(ux, 0, uz);
     };
-    const st = new J.PathConstraintSettings(), p = this.bodies[b]!.GetCenterOfMassPosition(), post = this.post(b), q = this.bodies[post]!.GetPosition();
+    // (where the body is, read before post(), as joinRail does)
+    const p = this.bodies[b]!.GetCenterOfMassPosition(), t0 = near(p.GetX() - (x1 - this.ox), p.GetY() - (y1 - this.oy), p.GetZ() - (z1 - this.oz));
+    const st = new J.PathConstraintSettings(), post = this.post(b), q = this.bodies[post]!.GetPosition();
     st.mPath = path;
-    st.mPathFraction = near(p.GetX() - (x1 - this.ox), p.GetY() - (y1 - this.oy), p.GetZ() - (z1 - this.oz));
+    st.mPathFraction = t0;
     // (where it starts on its post: the path is in the post's frame)
     this.v.Set(x1 - this.ox - q.GetX(), y1 - this.oy - q.GetY(), z1 - this.oz - q.GetZ()); st.mPathPosition = this.v;
     st.mRotationConstraintType = J.EPathRotationConstraintType_ConstrainToPath;
@@ -1805,9 +1807,11 @@ export class PhysicsWorld {
       at(nrm).Set(-uz * ty, uz * tx - ux * tz, ux * ty);
       at(bin).Set(ux, 0, uz);
     };
-    const st = new J.PathConstraintSettings(), p = this.bodies[b]!.GetPosition(), post = this.post(b), q = this.bodies[post]!.GetPosition();
+    // (where the body is, read before post(): the binding hands back every GetPosition() in one shared temporary)
+    const p = this.bodies[b]!.GetPosition(), t0 = railNear(pts, p.GetX() + this.ox, p.GetY() + this.oy, p.GetZ() + this.oz);
+    const st = new J.PathConstraintSettings(), post = this.post(b), q = this.bodies[post]!.GetPosition();
     st.mPath = path;
-    st.mPathFraction = railNear(pts, p.GetX() + this.ox, p.GetY() + this.oy, p.GetZ() + this.oz);
+    st.mPathFraction = t0;
     this.v.Set(x1 - this.ox - q.GetX(), y1 - this.oy - q.GetY(), z1 - this.oz - q.GetZ()); st.mPathPosition = this.v;
     st.mRotationConstraintType = J.EPathRotationConstraintType_ConstrainToPath;
     st.mMaxFrictionForce = friction;
