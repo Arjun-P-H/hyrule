@@ -4429,6 +4429,30 @@ Not built:
 - past the points or corners a frame holds (85 banners' worth near the hero), the clothes are not drawn, and their
   wearers lack those parts.
 
+## A hero in a void
+
+A portal's void (`docs/PORTALS.md`) is a floor at the height the hero went in, at the land's own x and z, with nothing
+else: the game draws only the land, the sky, the hero and the portals there, and the land's foes, shots and blows do
+not reach the hero. The engine went on stepping the land's things round the hero, with the hero's body stood among
+them unseen: a crate hurled at 8 m/s at a hero in a veil's void stopped 0.78 m short of their middle, against nothing
+drawn, and their strokes and arrows cut and set alight whatever of the land's they passed through.
+
+A hero in a void is out of the land's engine (`combat/world.ts`): the session is passed no hero, so their body is
+taken out at once, as a foe's not passed is, and a stroke or an arrow cuts nothing. Out again, the body is made anew
+where they stand. Measured in `tests/physicsVoid.test.ts`: the hurled crate flies on 1.00 m past a hero in the void,
+and stops 0.49 m short of one on the land or out of the void again; the session is told none of a stroke's 8 steps or
+an arrow's 11 in the void. The test and the change in `combat/world.ts` are left uncommitted with the portals, the
+owner's work in progress they stand on (a clean checkout has no portals: committed, the test would not build).
+
+- Ruling: the void gets no floor in the engine (Jolt's plane shape, as first offered): nothing of the land's is drawn
+  there to stand on it, the hero's own walk holds them on the void's floor without the engine, and a plane in the one
+  engine all the land's things share would hold up every one of them below it. Costs if wrong: a void with things of
+  its own (none yet) needs a world of its own, not a plane in this one.
+- Ruling: an arrow is judged by where the hero is, not where it was loosed: one loosed on the land a moment before the
+  hero went in cuts nothing more. Costs if wrong: an arrow's last second of flight; tag each shot with its world.
+- Not checked, by the code only: a cart hauled into a void lets go of its rope as the hero's body leaves the engine; a
+  crate carried in and thrown there flies in the land's engine, at the land's x and z, unseen in the void.
+
 ## The game's wiring
 
 The game reaches the engine through a few lines in the owner's files, committed apart from the owner's work in
