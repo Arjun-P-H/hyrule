@@ -136,6 +136,43 @@ Rulings (2026-12-18):
   an island within 6 km of the spawn in either world. Cost: none now; upgrade with the islands' ground and buildings
   if the engine's objects ever go up there (the procedural villain, flying beasts).
 
+## Threads
+
+Jolt can share its step among worker threads: its threads build (`jolt-physics/wasm-compat-multithread`, as many as
+`JoltSettings.mMaxWorkerThreads`). Weighed on 2026-12-18 against the single-thread build the game loads, by
+`bench/physicsThreads.ts`: headless Chrome on 8 cores, the page cross-origin isolated by the bench's own server, the
+game's `PhysicsWorld` on three scenes, each build in both orders; µs an engine step, the median of 30 batches of 10.
+
+| scene | single-thread build | threads build, no workers | threads build, listeners off |
+|---|---|---|---|
+| camp: 30 crates at rest, 2 slimes and a ball hopping | 176–190 | 199–205 | 122–128 (2 workers) |
+| pile: 150 crates falling into a heap, 4 slimes hopping | 296–307 | 338–339 | 172 (3 workers) |
+| jelly: 12 slimes and 4 balls hopping | 872–874 | 988–989 | 323–324 (4 workers) |
+
+That is in the page, where the game steps; in a worker of the page alike (camp's best 107–131). Each scene's best is
+shown: more workers were slower (camp 140–141 with 4, the pile 189–191 with 4). A second run agreed within 10 %
+(camp's, the noisiest) and 3 % (the others). The listeners off the single-thread build changed nothing measurable.
+
+So threads would take 31–33 % off the step at a camp, 42–44 % off a falling heap, 63 % off a crowd of jelly. But the
+game's world cannot step on them:
+
+- The engine calls the game's JS inside its step: the contact listener (impacts, their sounds and blows, what breaks),
+  the soft bodies' contact listener ("What soft bodies touch"), a cart's tyre grip (`VehicleConstraintCallbacksJS`), a
+  zipline's cable and a mine cart's track (`PathConstraintPathJS`). A worker thread has none of the page's JS: the
+  first step with one worker thread failed every time, in the page and in a worker ("Cannot read properties of
+  undefined (reading 'hasOwnProperty')", in Jolt.js's glue for a listener written in JS), the step thrown out
+  (`unwind`) and the engine broken after. With the two listeners off, the scenes above stepped on threads every time.
+- The threads build loads only in a cross-origin isolated page (its memory is a SharedArrayBuffer): COOP and COEP
+  headers on the game's server, and COEP shuts out what the page loads from elsewhere without leave (not checked
+  which).
+- With no worker threads, the threads build is 8–14 % slower than the single-thread build.
+
+Ruling (2026-12-18): the game keeps the single-thread build — cost: what threads would take off the step, about 55–60
+µs a step at a camp, 125–135 in a falling heap, 550 with a dozen slimes and four balls hopping (the game takes 0.5–3
+steps a frame). Upgrade: the engine built anew (Jolt.js by Emscripten, a global install) with its contact listeners in
+C++, each contact written where the page reads it after the step, and the tyre grip and the paths the engine's own;
+then the headers on the game's server. Both are the user's to say.
+
 ## Other players
 
 The engine does not compute the same thing on two machines, so each moving rock has one owner: the player whose game
