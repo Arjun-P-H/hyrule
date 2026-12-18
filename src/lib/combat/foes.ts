@@ -512,7 +512,7 @@ export function freezeFoe(f: Foe): void {
 }
 
 /** Whether foe f is unaware of the hero (a sneakstrike lands ×COMBAT.sneakstrike). */
-export function unaware(f: Foe): boolean {
+function unaware(f: Foe): boolean {
   return !f.roused && f.mind === 'idle';
 }
 

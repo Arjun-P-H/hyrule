@@ -611,8 +611,3 @@ export class CombatScene {
     return fr;
   }
 }
-
-/** The packed hero's sword grip, for tests (camera-relative). */
-export function packedGrip(src: Float32Array): [number, number, number] {
-  return [src[HERO_UNIFORM.gear + GEAR.grip], src[HERO_UNIFORM.gear + GEAR.grip + 1], src[HERO_UNIFORM.gear + GEAR.grip + 2]];
-}

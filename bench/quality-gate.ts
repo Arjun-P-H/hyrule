@@ -24,6 +24,14 @@ const JUSTIFIED: Record<string, string> = {
   'src/lib/rocks/models.ts - RockKind': 'element type of the exported ROCK_KINDS',
   'src/lib/rocks/models.ts - RockModels': 'return type of the exported buildRockModels()',
   'src/lib/rocks/tiers.ts - RockTier': 'element type of the exported ROCK_TIERS',
+  'src/lib/combat/foes.ts - FoeKind': 'element type of the exported FOE_KINDS',
+  'src/lib/combat/foes.ts - FoeMind': 'type of the exported Foe.mind',
+  'src/lib/combat/moves.ts - Move': 'element type of the exported MOVES',
+  'src/lib/combat/projectiles.ts - Landed': 'return type of the exported stepProjectile()',
+  'src/lib/combat/world.ts - HeroAct': 'type of the exported CombatWorld.act',
+  'src/lib/combat/world.ts - Outgoing': 'element type of the exported CombatWorld.outbox',
+  'src/lib/hero/ragdoll.ts - GroundPlane': 'parameter type of the exported Ragdoll.step()',
+  'src/lib/skyworld/heights.ts - IslandHeights': 'type of the exported ISLAND_HEIGHTS and setIslandHeights()',
 };
 
 const q = await runQuality();

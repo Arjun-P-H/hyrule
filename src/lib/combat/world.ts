@@ -176,7 +176,6 @@ const MAX_IN = 32;
 /** In a rock's `struck`: the hero's own throw or push, which never strikes it (foes use bits 0-11). */
 const HERO_BIT = 1 << 30;
 const NO_RIVALS: readonly Rival[] = [];
-const WRAP = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 const round = (v: number, k: number) => Math.round(v * k) / k;
 const P3 = new Float64Array(3);
 const P3B = new Float64Array(3);
@@ -2562,5 +2561,3 @@ function smooth(e0: number, e1: number, x: number): number {
   const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
   return t * t * (3 - 2 * t);
 }
-
-export { WRAP as wrapAngle };
