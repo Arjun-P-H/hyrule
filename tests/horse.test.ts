@@ -350,7 +350,9 @@ describe('a horse at peace, and in the way of things', () => {
       expect(Math.hypot(h.x - t!.x, h.z - t!.z)).toBeGreaterThan(t!.r + 0.3);
     }
     expect(detoured).toBe(true);
-    expect(far).toBeGreaterThan(8); // gone on its way, not stuck at the trunk
+    // gone on its way, not stuck at the trunk: it set off 4 m from it, and a detour's new spot may lie past the trunk
+    // (its wander ends 5.9 m off at the nearest; 6.27 m in 1000 runs, where the old 8 m failed 9.3 % of them)
+    expect(far).toBeGreaterThan(5);
   });
 });
 
