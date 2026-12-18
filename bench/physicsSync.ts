@@ -900,6 +900,9 @@ try {
     await behind();
     await Bun.sleep(500);
     const took = await evalIn<boolean>(a.cdp, `${SES}.haul(window.__hyrule.cam.hero)`);
+    // (in hand: the cart key's hint is to let go)
+    await Bun.sleep(300);
+    const holding = await promptIn(a.cdp);
     const from = (await deckIn(a.cdp))!;
     await evalIn(a.cdp, 'window.__track = []');
     await evalIn(b.cdp, 'window.__track = []');
@@ -970,8 +973,10 @@ try {
     check('standing', !sb2 && !sa2 && hipB2 > 0.7 && hipA2 > 0.7, `seated in their own game ${sb2}, the hips ${hipB2.toFixed(2)} m over the feet; drawn in the owner's: seated ${sa2}, ${hipA2.toFixed(2)} m`);
     await Bun.write('bench/out/seat-tracks.json', JSON.stringify(tracks));
     hints.push(await promptIn(b.cdp));
-    check('hint', !hints[0].includes('|Sit') && hints[1].includes('E|Sit') && hints[2].includes('E|Stand up') && !hints[3].includes('Stand up'),
-      `the owner by the board "${hints[0]}"; the rider beside the deck "${hints[1]}", sat "${hints[2]}", stood up "${hints[3]}"`);
+    // (by the board, its brake set: the action key lets it off, the cart key takes it; taken, the cart key lets go)
+    check('hint', !hints[0].includes('|Sit') && hints[0].includes('E|Let off the brake') && hints[0].includes("'  Haul") && holding.includes("'|Let go")
+      && hints[1].includes('E|Sit') && hints[2].includes('E|Stand up') && !hints[3].includes('Stand up'),
+      `the owner by the board "${hints[0]}", the cart in hand "${holding}"; the rider beside the deck "${hints[1]}", sat "${hints[2]}", stood up "${hints[3]}"`);
     check('stood up', !still && !cl && left === 0 && set && y4 - y3 > 0.005 && moved4 < 0.02, `seated ${still}, clinging ${cl}; the owner's game holds ${left} told rider(s); its deck (braked again: ${set}) ${((y4 - y3) * 1000).toFixed(1)} mm higher, moved ${(moved4 * 1000).toFixed(0)} mm`);
     // (sat again, then this player's crate thrown at them in their own game from their left, at its highest as it meets them
     // (as tests/physicsCart.test.ts throws it): at 4 m/s a knock and they stay on; at 8 m/s thrown limp off it, and the

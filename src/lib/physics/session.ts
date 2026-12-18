@@ -1562,18 +1562,27 @@ export class PhysicsSession {
   haul(hero: HeroBody): boolean {
     if (this.seat) return false;
     if (this.hauled) { this.letHaul(); return true; }
+    const take = this.haulTarget(hero);
+    take?.();
+    return !!take;
+  }
+  /** Whether the cart key would do anything here (haul): let go of what is in hand, or take something in reach. */
+  canHaul(hero: HeroBody): boolean {
+    return !this.seat && (!!this.hauled || this.haulTarget(hero) !== null);
+  }
+  /** What the cart key would take in hand (haul), as the taking, done when called; null if nothing is in reach. */
+  private haulTarget(hero: HeroBody): (() => void) | null {
     // (the board is the cart's last part, CART_PARTS' iz 6)
     const a = this.actors.get(hero), board = this.myCart[5], reach = hero.riding ? HAUL.ride : HAUL.reach;
-    if (!a) return false;
+    if (!a) return null;
     const hb = board && !this.myCart.some((b) => b.state === 'carried') ? this.rocks.handle(board) : undefined;
-    if (board && hb !== undefined && Math.hypot(a.x - board.x, a.y - board.y, a.z - board.z) <= reach) {
+    if (board && hb !== undefined && Math.hypot(a.x - board.x, a.y - board.y, a.z - board.z) <= reach) return () => {
       const d = Math.hypot(a.x - board.x, a.y - board.y, a.z - board.z), len = Math.max(HAUL.least, d), shafts = !hero.riding;
       // (on foot by its shafts, held where the hands are; from the saddle by a rope; taken, its hand brake is let off)
       const j = shafts ? this.world.joinHold(a.h, hb, a.x, a.y, a.z, SHAFT.aside) : this.world.joinRope(a.h, hb, a.x, a.y, a.z, board.x, board.y, board.z, len);
       this.hauled = { j, a: hero, hb, len, f: 0, hx: a.x, hy: a.y, hz: a.z, wagon: -1, shafts };
       if (this.braked) this.brakeCart(false);
-      return true;
-    }
+    };
     // (else a mine cart by its end nearer the hands, half way up: its model's 0.55 along)
     for (const m of this.mines.keys()) {
       const h = this.rocks.handle(m), e = 0.55 * m.size;
@@ -1582,15 +1591,13 @@ export class PhysicsSession {
       const [x, y, z] = pf ? f : k, d = Math.hypot(a.x - x, a.y - y, a.z - z);
       if (d > reach) continue;
       const len = Math.max(HAUL.mine, d);
-      this.hauled = { j: this.world.joinRope(a.h, h, a.x, a.y, a.z, x, y, z, len), a: hero, hb: h, len, f: 0, hx: a.x, hy: a.y, hz: a.z, wagon: -1, mine: { b: m, p: [pf ? e : -e, 0, 0] } };
-      return true;
+      return () => { this.hauled = { j: this.world.joinRope(a.h, h, a.x, a.y, a.z, x, y, z, len), a: hero, hb: h, len, f: 0, hx: a.x, hy: a.y, hz: a.z, wagon: -1, mine: { b: m, p: [pf ? e : -e, 0, 0] } }; };
     }
     // (else a camp's wagon by its pole's end)
     const p = this.wagons.pole(a.x, a.y, a.z, reach);
-    if (!p) return false;
+    if (!p) return null;
     const d = Math.hypot(a.x - p.at[0], a.y - p.at[1], a.z - p.at[2]), len = Math.max(HAUL.least, d);
-    this.hauled = { j: this.world.joinRope(a.h, p.h, a.x, a.y, a.z, p.at[0], p.at[1], p.at[2], len), a: hero, hb: p.h, len, f: 0, hx: a.x, hy: a.y, hz: a.z, wagon: p.h };
-    return true;
+    return () => { this.hauled = { j: this.world.joinRope(a.h, p.h, a.x, a.y, a.z, p.at[0], p.at[1], p.at[2], len), a: hero, hb: p.h, len, f: 0, hx: a.x, hy: a.y, hz: a.z, wagon: p.h }; };
   }
   get hauling(): boolean { return this.hauled !== null; }
   /** This player's cart's hand brake on or off, and the others told (a lever's thing, by its deck's name). */
@@ -1773,10 +1780,14 @@ export class PhysicsSession {
     // (a cart's seat, from beside its deck nearer its middle than its board)
     if (this.sit(hero)) return true;
     // (this player's cart's hand brake, from beside its board, held or not)
-    const deck = this.myCart[0], board = this.myCart[5];
-    if (!deck || !board || Math.hypot(board.x - hero.x, board.z - hero.z) > HAUL.reach || Math.abs(board.y - hero.y) > 1.5) return false;
+    if (!this.canBrake(hero)) return false;
     this.brakeCart(!this.braked);
     return true;
+  }
+  /** Whether the action key's last reach (pull) is this player's cart's hand brake: from beside its board. */
+  canBrake(hero: HeroBody): boolean {
+    const deck = this.myCart[0], board = this.myCart[5];
+    return !!deck && !!board && Math.hypot(board.x - hero.x, board.z - hero.z) <= HAUL.reach && Math.abs(board.y - hero.y) <= 1.5;
   }
 
   /**

@@ -1397,7 +1397,7 @@ Measured (`tests/physicsCart.test.ts`): on a grid round the cart (0.4 m apart, 2
 sat the hero at 22 and not at 95, and `canSit` said otherwise at none; sat, false; just stood up, false, and true once
 `SEAT.again` (0.5 s) had passed. `canSit` 0.136 µs a call beside the seat, 0.115 µs 3 m off (medians of 9 × 10,000).
 In the game (`bun bench/physicsSync.ts --seat`, the whole HUD on, 2 runs): the owner behind the board, where the key
-is the brake, no prompt; the rider beside the deck `E|Sit`, sat `E|Stand up`, stood up `E|Sit` (the seat free again);
+is the brake, no prompt (since 2026-12-18 it names the brake, below); the rider beside the deck `E|Sit`, sat `E|Stand up`, stood up `E|Sit` (the seat free again);
 every other seat check as before; no page errors.
 
 Rulings (2026-12-17, the hint):
@@ -1408,10 +1408,27 @@ Rulings (2026-12-17, the hint):
   prompt names the pickup, though the key takes it and, by the code's order, sits them too (not tried).
 - The key is named E, as the game's other prompts name it. Cost: rebound, the hint still says E (as theirs do).
 - Stand up names the action key; the jump key stands them up too, unnamed. Cost: none seen; the prompt has room for one.
-- Only the seat has a hint: by the board nothing says the key is the brake, nor that the cart key hauls or makes a
-  cart. Cost: the brake and the haul are learnt as before.
 
-Not built: a hint for the brake and the haul; a puppet's corrections eased in (a rider on another's cart is snapped with
+The brake and the haul (2026-12-18): by its board the prompt names the action key's brake, `E|Set the brake` or
+`E|Let off the brake`, with `'  Haul` beside it when the cart key would take the cart (`'`, Quote, its own key); the
+cart in hand, `'|Let go`; by a camp wagon's pole or a mine cart's end, `'|Haul`, last, when no other key is named. The
+session says so as for the seat: `canBrake` is the brake's own test of reach, which `pull` now asks, and `canHaul` the
+haul's own search (`haulTarget`, which returns the taking, done only by `haul`), so a hint and its key cannot differ.
+Measured (`tests/physicsHints.test.ts`): by the board both true, the key setting and letting off the brake; 2.5 m
+behind it, neither; in hand, `canHaul` true and the key lets go; by a camp wagon's pole, false until the hero's body is
+made there, then true, `canBrake` false. `canHaul` 0.177 µs a call by the board, 0.154 µs out of reach; `canBrake`
+0.025 µs (medians of 9 × 10,000). In the game (`--seat`, 1 run): by the board, its brake set,
+`E|Let off the brake  ·  '  Haul`; the cart in hand, `'|Let go`; every other check as before; no page errors. The
+prompt's lines are in `engineCore.ts`, left uncommitted with the owner's work there.
+
+Rulings (2026-12-18, the brake's and the haul's hints):
+- The brake's hint comes after Sit and before a rock's, where `pull` reaches it, the haul named beside it; the lone
+  haul last, after the shield's. Cost: guarding by a wagon's pole, the prompt says Shield surf, not Haul.
+- Hauling, the prompt is Let go before all but a carried thing and the horse's, a colossus's and a flurry's. Cost: a
+  pickup in reach while hauling is not named (the action key still takes it).
+- The cart key is named `'`, its default. Cost: rebound, the hint still says `'` (as E for the action key).
+
+Not built: a puppet's corrections eased in (a rider on another's cart is snapped with
 it). (The seat kept for a player who joins later is built: leftover J, "Rides others see".)
 
 #### Sitting
