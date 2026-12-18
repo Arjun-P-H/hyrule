@@ -1824,7 +1824,9 @@ export class PhysicsSession {
       if (h === undefined) continue;
       this.world.read(h, B);
       this.world.setVelocity(h, B[7] + fx * dv, B[8], B[9] + fz * dv, B[10], B[11], B[12]);
+      this.rocks.own(b);
     }
+    this.sayNow();
     // (a sail raft's sail set square to the hero's facing)
     if (g.sail) this.setSail(g, hero.yaw);
     return true;
@@ -1861,9 +1863,18 @@ export class PhysicsSession {
       if (h === undefined) continue;
       this.world.read(h, B);
       this.world.setVelocity(h, B[7] + fx * dv, B[8], B[9] + fz * dv, B[10], B[11], B[12]);
+      this.rocks.own(b);
     }
+    this.sayNow();
     return true;
   }
+
+  /**
+   * A ride pushed by this player (cast off, poled, pulled): what moves is told in the next frame's word, not up to
+   * 100 ms on. Its parts the rider's own (rocks.own): woken by the water, a neighbour's waking was told only once it had
+   * gone 0.25 m (PASSIVE_MOVE), the others' copy that far behind ("Rides others see").
+   */
+  private sayNow(): void { this.sentAt = -Infinity; }
 
   /**
    * A sail raft's sail turned about its mast to face `yaw` (its own z that way, upright), and lashed to it again there.

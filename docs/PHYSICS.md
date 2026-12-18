@@ -4865,8 +4865,8 @@ cable motor. In the other game no one rode it, so it pulled the trolley back up 
   at its post 4 s on). Upgrade by stamping the word with when it was said.
 - Measured (`tests/physicsRides.test.ts`): the zipline's worst during the ride 0.34 → 0.17 m, which is one frame of
   its going (0.057 m at 3.4 m/s, 0.097 at 5.8, 0.163 at 10; 0.000 on each frame a word lands): the frame a puppet
-  loses at each word, as its end was before (0.168 m). The sail raft's 0.25 m and the ferry's 0.30 are not a joint's
-  (the wind, the pull's push at each press, untold): not looked into.
+  loses at each word, as its end was before (0.168 m). The sail raft's 0.25 m and the ferry's 0.30 were not a joint's:
+  they came from the press's push, untold (since "A ride's own push", below).
 - In the game (`bun bench/physicsSync.ts --zip`, 3 runs, the zipline 250 m from the spawn): ridden 32.7 to 33.0 m,
   the other player's motor free or braked in all 40 reads of each (never back), their trolley from the rider's (both
   stamped by the one clock, carried on to the rider's stamp) a middle read of 0.039 to 0.167 m, at worst 0.167 to
@@ -4886,8 +4886,20 @@ place, a new session with the shared state cleared, its hero on the bank, given 
 | Zipline, 3 s | 20.17 m | 27 | 0.168 m | 0.34 m | went on 6.98 m, down its cable |
 | Rope swing, 2 s | 1.10 m | 20 | 0.066 m | 0.08 m | swung on 1.98 m |
 | Raft cast off, 10 s | 13.38 m | 501 | 0.02 m | 0.03 m (was 0.72) | 16.15 → 20.02 m off its stake (was → 11.14) |
-| Sail raft, 10 s | 10.55 m | 687 | 0.02 m | 0.25 m (was 0.45) | 15.36 → 18.01 m; sail 5.0° off (was 28.0°) |
-| Ferry pulled, 10 s | 13.65 m | 593 | 0.01 m | 0.30 m | 0.58 m |
+| Sail raft, 10 s | 10.55 m | 712 | 0.02 m | 0.12 m (was 0.25, 0.45) | 15.36 → 18.01 m; sail 4.5° off (was 28.0°) |
+| Ferry pulled, 10 s | 13.65 m | 610 | 0.01 m | 0.21 m (was 0.30) | 0.58 m |
+
+A ride's own push (2026-12-18). The sail raft's worst (0.25 m) and the ferry's (0.30) came at the ride's start: for 12
+frames after the press the rider's game told nothing of its parts. Woken by the water, they were taken for a
+neighbour's waking, told only once they had gone 0.25 m (`PASSIVE_MOVE`), and the others' copy stayed where it was
+till then. A press that pushes a ride (cast off, poled, pulled) now makes its parts the rider's own (`rocks.own`) and
+has them told in the next frame's word (`sayNow`), not up to 100 ms on. Measured (`tests/physicsRides.test.ts`): the
+word 17 ms after the press tells the sail raft's middle log going 1.17 m/s and the ferry's 2.34 (before, nothing); at
+worst, a word each 100 ms as the test says them, 0.12 m and 0.21 m off (0.25, 0.30 before). In a scratch copy saying a
+word each frame after its step, as the game does: 0.03 and 0.11 m (the ferry's ring, between words).
+
+Ruling (2026-12-18): a ride's push is told at once. Cost: one word more at each press (the next follows 100 ms after
+it), at most one a frame.
 
 A later joiner told the cast-off and a sail set 60° off the wind (as the relay keeps them): 10 s on its sail raft was
 9.09 m from its stake (moored: 5.20), its sail 0.7° off the yaw told (moored: 60.0°); before, 5.20 m and 60.0°. Told

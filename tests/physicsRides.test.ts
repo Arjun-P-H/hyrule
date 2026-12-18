@@ -233,6 +233,32 @@ describe('a ride another player takes moves in this game with them', () => {
     expect(Math.max(...r.off)).toBeLessThan(0.5);
     expect(r.worst).toBeLessThan(0.5);
   }, 120000);
+
+  // (the game says what is moving each frame, ten times a second; a ride's push is the rider's own, not a neighbour's
+  // waking it: told at once, not 0.25 m on)
+  test("a ride's own push is told in the next frame's word: a sail raft cast off, a ferry pulled", async () => {
+    const sail = nearest(sailAt), ferry = nearest(ferryAt);
+    const rides = [
+      { what: 'sail raft', ix: cellName(SAIL, sail.cx), iz: sail.cz * 8 + 2, at: sail.s.stake, yaw: Math.atan2(WX, WZ) },
+      { what: 'ferry', ix: cellName(FERRY, ferry.cx), iz: ferry.cz * 8 + 2, at: ferry.s.posts[0], yaw: Math.atan2(ferry.s.ux, ferry.s.uz) },
+    ];
+    for (const { what, ix, iz, at, yaw } of rides) {
+      const g = await game(at[0], at[2], hero(at[0], at[2]));
+      await g.run(120);
+      const mid = named(ix, iz)!;
+      g.h.x = mid.x; g.h.z = mid.z; g.h.y = onTop(mid); g.on = true;
+      await g.run(30);
+      g.h.yaw = yaw;
+      g.ses.outgoing(1e6);
+      expect(g.ses.pull(g.h)).toBe(true);
+      await g.run(1);
+      const word = g.ses.outgoing(1e6 + 17).find((d) => (d[4] === 0 || d[4] === 1) && d[1] === PROP_TIER && d[2] === ix && d[3] === iz);
+      console.log(`${what}: the word 17 ms after the press ${word ? `tells its middle log going ${Math.hypot(word[12], word[14]).toFixed(2)} m/s` : 'tells nothing of it'}`);
+      expect(word).toBeDefined();
+      expect(Math.hypot(word![12], word![14])).toBeGreaterThan(1);
+      g.ses.dispose();
+    }
+  }, 120000);
 });
 
 describe('told as a lever\'s thing', () => {
