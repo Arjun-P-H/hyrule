@@ -180,9 +180,9 @@ WebGPU, uncapped, the hero in play 20 s a run; each build three times in both or
 | camp: walking among foes, 55 bodies (50 awake) and a ball | 0.230, 0.260 | 0.270, 0.290 | 0.300, 0.310 |
 
 The mean step at the camp was level (0.282 and 0.369 single, 0.276 and 0.355 with 2 workers). So threads take about
-0.22 ms off a step where five slimes gather, and make the usual step at a camp 0.03–0.04 ms slower: there it is many
-small jobs over rigid bodies, and handing them out costs what it saves (the bench's camp had two slimes, its crates
-asleep).
+0.22 ms off a step where five slimes gather, and make the usual step at a camp 0.03–0.04 ms slower. Why was not
+profiled; likely the camp's step is many small jobs over 50 awake rigid bodies, and handing them out costs what it
+saves (the bench's camp, which threads sped up, had 2 slimes and a ball hopping and its 30 crates at rest).
 
 Ruling (2026-12-18, the game's own loop): the game keeps the single-thread build, and the engine is not built anew —
 the plan's gate wanted at least 0.15 ms off at the slime field and at most 0.02 ms on at the camp, in both orders, and
