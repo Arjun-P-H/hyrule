@@ -4044,9 +4044,22 @@ Measured:
   as before): at rest 80.5 and 79.1 µs a frame (79.5, 79.2 before); 12 crates shoved over each other, their first
   second, 239.9 and 251.8 µs (234.0, 234.6), naming 5.3 rubs a frame (2.0).
 - In the game (`bench/physicsSync.ts --sound`, three runs): a camp crate set on the crate shoved along the land and
-  shoved across it at 2 m/s went 0.07 m (the one shoved along the land at 4 m/s went 0.34 m; why things shoved in the
-  game stop so short is not looked into) and was heard 4 ticks, all sliding wood on wood, up to 1.39 m/s; its voice kept
-  up 24 times, its loudest gain 0.0317; no page errors.
+  shoved across it at 2 m/s went 0.07 m (the one shoved along the land at 4 m/s went 0.34 m: as short as the game's
+  gravity has them, below) and was heard 4 ticks, all sliding wood on wood, up to 1.39 m/s; its voice kept up 24
+  times, its loudest gain 0.0317; no page errors.
+
+Why shoved things stop short (2026-12-18). The world's gravity is the game's, 22 m/s² (2.24 times the Earth's), so
+friction 0.5 slows a thing sliding on level ground at 11 m/s²: shoved at 4 m/s, a crate goes 0.73 m, not the 1.63 m it
+would under 9.81 (on a level crate at 2 m/s, 0.18 m: the test above). The bench shoves its crate level, away from the
+camp, where the land rises 0.28 m a metre: up that slope it is slowed at 16.5 m/s². In a scratch test (not kept), the
+same crate at the same place, shoved at 4 m/s: level into the slope as the bench does, 0.33 m (the game's 0.34 m, in
+each of 8 runs since leftover C; in the 2 before, a crate tied into its stack did not move); up along the land 0.46 m
+(0.47 by friction and gravity alone); down it 1.52 m (1.51); across it 1.82 m. On the flattest ground near the camp it
+slowed at 11.8 m/s², not turning (0.00 to 0.06 rad/s), and went 0.61 m. So nothing but friction stops it.
+
+Ruling (2026-12-18): things keep the engine's friction 0.5 under the game's gravity. Cost: a blow sends a crate
+skidding about half as far as the same speed would on Earth (0.73 m from 4 m/s on level ground); lower the props'
+friction (0.25: 1.45 m) if blows are seen to send them too short.
 
 ## The limp body
 
