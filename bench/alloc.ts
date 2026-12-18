@@ -8,6 +8,8 @@
  * window containing any GC (which would free the garbage and hide it) is
  * dropped. A positive control (one escaping object per tick) must register or
  * the run fails. V8's sampling heap profiler supplies per-frame attribution.
+ * A window is cut to fit half the semispace when the twin allocates too much
+ * per tick for the ticks asked (at 55 KB/tick, 20 000 ticks would be 1.1 GB).
  *
  * Why V8 and not Bun: JSC NaN-boxes doubles, so float-heavy code never
  * allocates there; V8 boxes a double (16-byte HeapNumber) whenever it crosses
@@ -57,7 +59,7 @@ import { Session } from 'node:inspector/promises';
 import v8 from 'node:v8';
 const [,, modPath, ticksArg] = process.argv;
 const m = await import(modPath);
-const TICKS = Number(ticksArg);
+let TICKS = Number(ticksArg);
 const SEED = 1337, SX = 2016, SZ = -2592, YAW = 2.056;
 const inp = { forward: 0, strafe: 0, jump: false, sprint: false, yaw: 0 };
 function script(i) {
@@ -105,6 +107,10 @@ async function bytesPerOp(fn, ops) {
   return { median: vals[Math.floor(vals.length / 2)], valid: vals.length };
 }
 
+// a window over half the 128 MB semispace would hold a scavenge (dropped) and its profile outgrow a string
+const probe = await bytesPerOp(() => walk(200, true), 200);
+TICKS = Math.min(TICKS, Math.floor(64e6 / probe.median));
+
 const ctl = await bytesPerOp(() => walk(TICKS, true), TICKS);
 const tick = await bytesPerOp(() => walk(TICKS, false), TICKS);
 const el = await bytesPerOp(() => elev(TICKS), TICKS);
@@ -142,7 +148,7 @@ export async function runAllocTrace(rev = WORKTREE, ticks = 20_000): Promise<All
   if (!(r.ctl.median > r.tick.median + 16)) throw new Error('alloc positive control not detected — method invalid');
   return {
     rev: rev === WORKTREE ? 'WORKTREE' : await resolveRev(rev),
-    ticks,
+    ticks: r.ticks,
     controlBytesPerTick: r.ctl.median,
     bytesPerTick: r.tick.median,
     bytesPerSecondAt60Hz: r.tick.median * 60,
