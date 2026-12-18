@@ -167,11 +167,28 @@ game's world cannot step on them:
   which).
 - With no worker threads, the threads build is 8–14 % slower than the single-thread build.
 
-Ruling (2026-12-18): the game keeps the single-thread build — cost: what threads would take off the step, about 55–60
-µs a step at a camp, 125–135 in a falling heap, 550 with a dozen slimes and four balls hopping (the game takes 0.5–3
-steps a frame). Upgrade: the engine built anew (Jolt.js by Emscripten, a global install) with its contact listeners in
-C++, each contact written where the page reads it after the step, and the tyre grip and the paths the engine's own;
-then the headers on the game's server. Both are the user's to say.
+Then weighed in the game itself (2026-12-18, the gate of docs/superpowers/plans/2026-12-18-engine-threads.md), before
+building the engine anew: scratch production builds of the game, the stock threads build swapped in by URL, the
+listeners, the paths and the tyre grip off in both builds so that both run the same physics; headless Chrome,
+WebGPU, uncapped, the hero in play 20 s a run; each build three times in both orders. The engine's time in
+`advance()`, ms a step, the median of the runs' medians, one order's and then the other's. The slime field is at
+(1300.5, −5475.8), where the window holds 5 slimes, the most it holds anywhere within 2 km of spawn.
+
+| scene | single-thread build | threads build, 2 workers | 3 workers |
+|---|---|---|---|
+| slime field: 5 slimes hopping by the hero | 0.605, 0.600 | 0.380, 0.370 | 0.360, 0.385 |
+| camp: walking among foes, 55 bodies (50 awake) and a ball | 0.230, 0.260 | 0.270, 0.290 | 0.300, 0.310 |
+
+The mean step at the camp was level (0.282 and 0.369 single, 0.276 and 0.355 with 2 workers). So threads take about
+0.22 ms off a step where five slimes gather, and make the usual step at a camp 0.03–0.04 ms slower: there it is many
+small jobs over rigid bodies, and handing them out costs what it saves (the bench's camp had two slimes, its crates
+asleep).
+
+Ruling (2026-12-18, the game's own loop): the game keeps the single-thread build, and the engine is not built anew —
+the plan's gate wanted at least 0.15 ms off at the slime field and at most 0.02 ms on at the camp, in both orders, and
+the camp failed it. Cost: about 0.22 ms a step (1.3 % of a 60 Hz frame) where five slimes gather. Upgrade: if a scene
+the game makes often steps soft bodies for 0.5 ms or more, rerun the plan's gate (its Task 1) first; going on needs
+the engine built anew with the contact listeners, the paths and the tyre grip in C++, and the COOP and COEP headers.
 
 ## Other players
 
