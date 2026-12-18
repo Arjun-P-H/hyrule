@@ -128,6 +128,13 @@ Rulings (2026-12-18):
 - The limp body takes neither — cost: its bones stretch up to 2.7 cm limp and 2.6 cm with tone, as before.
 - Cloth keeps the distance bend — cost: a fold of a crumpled cloth may flip to its mirror (the distance bend cannot
   tell them apart); the game's cloths hang flat or are held taut, and none was seen to.
+- The sky islands' buildings get no engine shape (Jolt's mesh shape, weighed 2026-12-18): nothing the engine moves is
+  ever up there. The clouds have no camps (`spawnCamp`, `campsNear`), no rocks (`bodyIn`, `rocks/field.ts`), no
+  conjured crate or cart (`session.ts`); horses and colossi are the land's; the hero goes limp only when they or a
+  heavy rock or crate throw them; and the engine has no ground under an island at all (its window is the land's), so
+  what it moves is kept off them (an island's tree is not felled, an island's ruin is not in a drop). No ruin stood on
+  an island within 6 km of the spawn in either world. Cost: none now; upgrade with the islands' ground and buildings
+  if the engine's objects ever go up there (the procedural villain, flying beasts).
 
 ## Other players
 
