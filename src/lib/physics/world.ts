@@ -212,6 +212,13 @@ class Tape {
  * running (gravity still moves it a little within each step: unslept, it would creep down a slope).
  */
 const BALL = { radius: 0.02, stiff: 0, bend: 0.1, passes: 5, damping: 1, friction: 0.6, rest: 15 } as const;
+/**
+ * A slime's jelly (addSlime): its skin's edges' compliance (stretch and shear) and its bends', soft, so its volume holds
+ * it up; `spoke`, the compliance of an edge from its middle point to each of its skin's (with none, a capsule walked
+ * through it pushed its skin past its middle, the tetrahedra turned inside out and the solver blew up; with these, in
+ * 12 settings measured, it never did); `passes`, the solver's per step (at 5 it blew up as often).
+ */
+const JELLY = { stiff: 1e-3, bend: 1, passes: 10, spoke: 3e-4 } as const;
 /** A rope (addRope): its body, its points' base in the engine's heap and how many, where it was made (its body's
  *  frame), where its ends are held, whether its far end is loose, its points at the last two steps (world m). */
 type Strand = { body: Jolt.Body; base: number; n: number; ax: number; ay: number; az: number; ends: Float64Array; loose: boolean; prev: Float64Array; cur: Float64Array; ground: Float64Array; still: number };
@@ -2357,8 +2364,24 @@ export class PhysicsWorld {
    * Returns its handle.
    */
   addBall(r: number, x: number, y: number, z: number, mass: number, pressure: number, roll = 0): number {
-    const J = this.J, { pts, faces } = icosphere(1), n = pts.length / 3;
-    const ss = new J.SoftBodySharedSettings(), v = new J.SoftBodySharedSettingsVertex();
+    return this.addRound(r, x, y, z, mass, pressure, roll, -1, BALL);
+  }
+
+  /**
+   * A slime of radius `r` m about (x, y, z) (docs/PHYSICS.md, "Slimes"): a ball's skin, soft (JELLY), round a 43rd point
+   * at its middle tied to each of its skin's, each face's tetrahedron with that point kept to its rest volume (the
+   * engine's volume constraints, `give` their compliance, 0 hard) and no gas: squashed, it bulges. `mass` kg in all;
+   * `roll` as a ball's. A ball in all else (readBall and the rest; its middle point is in no face). Returns its handle.
+   */
+  addSlime(r: number, x: number, y: number, z: number, mass: number, give: number, roll = 0): number {
+    return this.addRound(r, x, y, z, mass, 0, roll, give, JELLY);
+  }
+
+  /** A ball (give < 0) or a slime (give ≥ 0, a middle point held to each face's volume), as addBall and addSlime. */
+  private addRound(r: number, x: number, y: number, z: number, mass: number, pressure: number, roll: number, give: number, skin: { stiff: number; bend: number; passes: number; spoke?: number }): number {
+    const J = this.J, { pts, faces } = icosphere(1), core = give >= 0;
+    if (core) pts.push(0, 0, 0);
+    const n = pts.length / 3, ss = new J.SoftBodySharedSettings(), v = new J.SoftBodySharedSettingsVertex();
     for (let i = 0; i < n; i++) {
       v.mPosition.x = pts[3 * i] * r; v.mPosition.y = pts[3 * i + 1] * r; v.mPosition.z = pts[3 * i + 2] * r;
       v.mInvMass = n / mass;
@@ -2371,14 +2394,24 @@ export class PhysicsWorld {
       J.destroy(face);
     }
     const at = new J.SoftBodySharedSettingsVertexAttributes();
-    at.mCompliance = BALL.stiff; at.mShearCompliance = BALL.stiff; at.mBendCompliance = BALL.bend;
+    at.mCompliance = skin.stiff; at.mShearCompliance = skin.stiff; at.mBendCompliance = skin.bend;
     ss.CreateConstraints(at, 1, J.SoftBodySharedSettings_EBendType_Distance, 0.1);
     J.destroy(at);
+    if (core) {
+      for (let f = 0; f < faces.length; f += 3) {
+        const t = new J.SoftBodySharedSettingsVolume(n - 1, faces[f], faces[f + 1], faces[f + 2], give);
+        ss.mVolumeConstraints.push_back(t);
+        J.destroy(t);
+      }
+      ss.CalculateVolumeConstraintVolumes();
+      for (let i = 0; i < n - 1; i++) { const e = new J.SoftBodySharedSettingsEdge(n - 1, i, skin.spoke ?? 0); ss.mEdgeConstraints.push_back(e); J.destroy(e); }
+      ss.CalculateEdgeLengths();
+    }
     ss.Optimize();
     this.rv.Set(x - this.ox, y - this.oy, z - this.oz);
     this.q.Set(0, 0, 0, 1);
     const cs = new J.SoftBodyCreationSettings(ss, this.rv, this.q, LAYER.MOVING);
-    cs.mUpdatePosition = false; cs.mNumIterations = BALL.passes; cs.mAllowSleeping = true; cs.mPressure = pressure;
+    cs.mUpdatePosition = false; cs.mNumIterations = skin.passes; cs.mAllowSleeping = true; cs.mPressure = pressure;
     cs.mVertexRadius = BALL.radius; cs.mLinearDamping = BALL.damping; cs.mFriction = BALL.friction; cs.mUserData = 0;
     const body = this.bi.CreateSoftBody(cs);
     J.destroy(cs);

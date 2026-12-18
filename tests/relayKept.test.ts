@@ -69,6 +69,18 @@ test('keeps a banner set alight (23) by where it hangs, its first only, marked a
   expect([...k.all()]).toEqual([late(lit), late(other)]);
 });
 
+test('keeps a slime burst (24, its health d[14] 0) by its name, d[2], d[3] and d[5]; a slime moving, whole or hurt, not at all', () => {
+  const k = new WorldKept();
+  // (cell (210, 233), its first slime: hopping whole, hurt, then burst; its second burst)
+  const hop = msg(24, 210, 233, 0, 20160.4, 31.2, 22368.9, 1.5, 4.2, 0.3, 6.1, 0, 3), hurt = msg(24, 210, 233, 0, 20161, 31, 22369, 0, 0, 0, 6, 1, 1);
+  const burst = msg(24, 210, 233, 0, 20161, 31.2, 22369.4, 0, 0, 0, 5.9, 1, 0), other = msg(24, 210, 233, 1, 20162, 31, 22370, 0, 0, 0, 7, 1, 0);
+  expect(k.take(hop)).toBe(false);
+  expect(k.take(hurt)).toBe(false);
+  expect(k.take(burst)).toBe(true);
+  expect(k.take(other)).toBe(true);
+  expect([...k.all()]).toEqual([burst, other]);
+});
+
 test('keeps at most its bound, the oldest going first; cleared, keeps nothing', () => {
   const k = new WorldKept(3);
   for (let i = 0; i < 5; i++) k.take(msg(11, i, 0));

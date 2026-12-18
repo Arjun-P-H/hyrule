@@ -57,6 +57,8 @@
  *                                                                   first walks into the second for 2.5 s; in the first's game they never come
  *                                                                   nearer than their two bodies, in the second's own game the second is pushed
  *                                                                   1 m or more the first's way and stops soon after the first stops.
+ *   bun bench/physicsSync.ts --base=http://localhost:3100 --slime   slimes (docs/PHYSICS.md, "Slimes"): the first player stands by the slimes nearest
+ *                                                                   the spawn, which hop at them and bite; then strikes the nearest till it bursts.
  */
 import { launchChrome, connectToPage, type CDPSession, type ChromeHandle } from './lib/chrome';
 import { CHARACTERS } from '../src/lib/hero/characters';
@@ -74,6 +76,7 @@ import { GROUND, MATTER, WOOD, groundKind } from '../src/lib/physics/ground';
 import { BANNER, bannerSites, type BannerSite } from '../src/lib/physics/banners';
 import { CAGE, DRAW, LOGAN, PLATE, Props, RAFT, ZIP, cageOf, cellName, loganAt, raftAt, standardOf } from '../src/lib/physics/props';
 import { ballSite } from '../src/lib/physics/balls';
+import { SLIME, slimeSites } from '../src/lib/physics/slimes';
 import { WIND } from '../src/lib/physics/forces';
 import { WAGON, wagonOf } from '../src/lib/physics/wagons';
 import { FELL } from '../src/lib/physics/felling';
@@ -116,6 +119,14 @@ const RIDE = process.argv.includes('--ride');
  * under 0.5 m); no page errors.
  */
 const ZIPRIDE = process.argv.includes('--zip');
+/**
+ * --slime: the slimes nearest the spawn camp; the first player stands 4 m from their spot, the second 12 m: for 8 s
+ * they hop at the first and bite (its health down at least a quarter), the other player's slimes going with the first's
+ * (each read in both every 250 ms: a middle read under 0.2 m, at most 2 over 0.5 m), drawn (a screenshot then,
+ * bench/out/slimes.png); then the first strikes the nearest (J, from 1 m, facing it; at most 8 swings) till it bursts,
+ * gone in the other player's game too within 2 s; no page errors.
+ */
+const SLIMES = process.argv.includes('--slime');
 const LATE = process.argv.includes('--late');
 /**
  * --lantern: both players on the platform of the ruin nearest the spawn that has a hanging cage, facing it: its lantern
@@ -758,6 +769,74 @@ try {
         await c.chrome.close();
       }
     }
+  } else if (SLIMES) {
+    stones = [];
+    const E = (x: number, z: number) => elevation(x, z, seed, 0), SES = 'window.__hyrule.combat.rockPhysics';
+    const sp = spawnCamp(seed);
+    if (!sp) throw new Error('no spawn camp');
+    // (the slimes' spot nearest the spawn camp, found as the game finds it)
+    let group: ReturnType<typeof slimeSites> = [];
+    const x0 = Math.floor(sp.x / SLIME.cell), z0 = Math.floor(sp.z / SLIME.cell);
+    for (let cx = x0 - 8; cx <= x0 + 8; cx++) for (let cz = z0 - 8; cz <= z0 + 8; cz++) {
+      const g = slimeSites(cx, cz, seed);
+      if (g.length && (!group.length || Math.hypot(g[0].hx - sp.x, g[0].hz - sp.z) < Math.hypot(group[0].hx - sp.x, group[0].hz - sp.z))) group = g;
+    }
+    if (!group.length) throw new Error('no slimes near the spawn');
+    const { hx, hz } = group[0], n = group.length;
+    const errs: string[] = [];
+    for (const p of [a, b]) p.cdp.on('Runtime.exceptionThrown', (e) => { errs.push((e as { exceptionDetails: { text: string } }).exceptionDetails.text); });
+    const stand = (cdp: CDPSession, x: number, z: number, yaw = 0) => evalIn(cdp, `(() => { const c = window.__hyrule.cam, h = c.hero; h.x = ${x}; h.y = ${E(x, z) + PLAYER.groundBias}; h.z = ${z}; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = ${yaw}; c.yaw = ${yaw}; })()`);
+    type Seen = Record<string, { x: number; y: number; z: number }>;
+    const seen = (cdp: CDPSession) => evalIn<Seen>(cdp, `(() => { const s = ${SES}.slimes, o = {}; for (const [k, q] of s.out) { const m = s.world.ballState(q.b, new Float64Array(6)); o[k] = { x: m[0], y: m[1], z: m[2] }; } return o; })()`);
+    // (both facing the spot, -x)
+    await stand(a.cdp, hx + 4, hz, -Math.PI / 2);
+    await stand(b.cdp, hx + 12, hz, -Math.PI / 2);
+    for (const p of [a, b]) await waitFor(p.cdp, `${SES}.slimes.out.size === ${n}`, 'the slimes in play', 30_000);
+    await Bun.sleep(1000);
+    const h0 = await evalIn<number>(a.cdp, `window.__hyrule.combat.health`);
+    let h1 = h0, worst = 0, reads = 0;
+    const gaps: number[] = [];
+    for (const until = Date.now() + 8000; Date.now() < until;) {
+      await Bun.sleep(250);
+      const [p, q, health] = await Promise.all([seen(a.cdp), seen(b.cdp), evalIn<number>(a.cdp, `window.__hyrule.combat.health`)]);
+      h1 = Math.min(h1, health);
+      reads++;
+      for (const k of Object.keys(p)) if (q[k]) { gaps.push(Math.hypot(p[k].x - q[k].x, p[k].y - q[k].y, p[k].z - q[k].z)); worst = Math.max(worst, gaps[gaps.length - 1]); }
+    }
+    const midGap = [...gaps].sort((u, v) => u - v)[gaps.length >> 1] ?? Infinity, far = gaps.filter((g) => g > 0.5).length;
+    mkdirSync('bench/out', { recursive: true });
+    const shot = await a.cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
+    await Bun.write('bench/out/slimes.png', Buffer.from(shot.data, 'base64'));
+    // (the nearest struck from 1 m, facing it, till it bursts: it hops and is knocked, so aimed again each swing)
+    const target = await (async () => { const p = await seen(a.cdp), h = await evalIn<number[]>(a.cdp, `[window.__hyrule.cam.hero.x, window.__hyrule.cam.hero.z]`); return Object.keys(p).sort((u, v) => Math.hypot(p[u].x - h[0], p[u].z - h[1]) - Math.hypot(p[v].x - h[0], p[v].z - h[1]))[0]; })();
+    let swings = 0, burst = false;
+    const each: string[] = [];
+    while (!burst && swings < 8) {
+      // (a bite's knock leaves the hero hurt a moment, when no swing comes: as a player would, it is waited out)
+      for (const until = Date.now() + 1500; Date.now() < until && (await evalIn<string>(a.cdp, `window.__hyrule.combat.act`)) === 'hurt';) await Bun.sleep(50);
+      const t = (await seen(a.cdp))[target];
+      if (!t) { burst = true; break; }
+      const h = await evalIn<number[]>(a.cdp, `[window.__hyrule.cam.hero.x, window.__hyrule.cam.hero.z]`), dx = h[0] - t.x, dz = h[1] - t.z, d = Math.hypot(dx, dz) || 1;
+      await stand(a.cdp, t.x + dx / d, t.z + dz / d, Math.atan2(-dx, -dz));
+      await Bun.sleep(300);
+      // (where it is as the key goes down, and what the hero is doing)
+      const [act, hy, hx2, hz2] = await evalIn<[string, number, number, number]>(a.cdp, `[window.__hyrule.combat.act, window.__hyrule.cam.hero.yaw, window.__hyrule.cam.hero.x, window.__hyrule.cam.hero.z]`), u = (await seen(a.cdp))[target];
+      await tap(a.cdp, 'KeyJ', 'j', 74);
+      swings++;
+      await Bun.sleep(700);
+      const left = await evalIn<number>(a.cdp, `${SES}.slimes.health.get(${JSON.stringify(target)}) ?? ${SLIME.health}`);
+      const off = u ? Math.hypot(u.x - hx2, u.z - hz2) : NaN, side = u ? Math.atan2(u.x - hx2, u.z - hz2) - hy : NaN;
+      each.push(`${act} ${off.toFixed(2)} m ${((((side + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) * 180 / Math.PI).toFixed(0)}° → ${left}`);
+      burst = !(await seen(a.cdp))[target];
+    }
+    console.log(`slime: the swings (the hero's act, the slime's distance and bearing off their facing as the key went down → its health after): ${each.join('; ')}`);
+    const t1 = Date.now();
+    let theirs = true;
+    while (burst && theirs && Date.now() - t1 < 2000) { theirs = !!(await seen(b.cdp))[target]; if (theirs) await Bun.sleep(100); }
+    const late = (Date.now() - t1) / 1000;
+    const good = h0 - h1 >= SLIME.quarters && reads >= 24 && midGap < 0.2 && far <= 2 && burst && !theirs && !errs.length;
+    console.log(`slime: ${good ? 'ok' : 'FAILED'}: ${n} slimes ${Math.hypot(hx - sp.x, hz - sp.z).toFixed(0)} m from the spawn; the first player bitten, health −${h0 - h1} quarters in 8 s; the other player's slimes a middle ${midGap.toFixed(3)} m from the first's (worst ${worst.toFixed(2)}, ${far} of ${gaps.length} over 0.5 m); struck ${swings} times: ${burst ? 'burst' : 'whole'}, the other player's ${theirs ? 'still there 2 s on' : `gone ${late.toFixed(2)} s on`}; page errors: ${errs.length ? errs.join(' | ') : 'none'}`);
+    if (!good) ok = false;
   } else if (ZIPRIDE) {
     stones = [];
     const E = (x: number, z: number) => elevation(x, z, seed, 0), SES = 'window.__hyrule.combat.rockPhysics';

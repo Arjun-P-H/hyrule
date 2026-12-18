@@ -2828,7 +2828,7 @@ Made at the owner's word (2026-12-16), not committed:
 **Pressure soft bodies.** `PhysicsWorld.addBall(r, x, y, z, mass, pressure, roll)` is the engine's soft body closed
 round a gas: an icosphere of 42 points and 80 faces on a sphere of radius r, its edges and bends kept by the
 engine's distance constraints, filled at `pressure`. `readBall` gives its points (between steps, as bodies are),
-`ballFaces` its faces, `pushBall` sets every point's velocity (and wakes it), `removeBall` takes it out. Its points
+`ballFaces` its faces, `pushBall` adds to every point's velocity (and wakes it), `removeBall` takes it out. Its points
 are kept relative to where it was made, so the origin moving (`rebase`) moves the body, not the points.
 
 Rulings (each with what it costs):
@@ -2894,6 +2894,106 @@ of the speed it landed at (point damping and the contact's mass scale did not st
 had no stiffness against shear.
 
 shortcuts in the code: drawn as cloth.
+
+## Slimes
+
+**Volume soft bodies.** `PhysicsWorld.addSlime(r, x, y, z, mass, give, roll)` is a ball's skin (42 points, 80 faces)
+round a 43rd point at its middle, with no gas: each face and that point make a tetrahedron the engine keeps at its rest
+volume (its volume constraints, `give` their compliance, 0 hard), and an edge (a spoke) ties the middle point to each
+skin point. Its skin is soft (JELLY in world.ts: stretch and shear compliance 1e-3, bend 1), so its volume is what holds
+it up: pressed flat, it bulges. A ball in all else (readBall, pushBall, setBall, removeBall; its middle point is in no
+face, so the cloth pass draws its skin only).
+
+Rulings (each with what it costs):
+- skin compliance 1e-3, bend 1: with 1e-4 a plate did not squash it at all. Cost: it sags at rest, 0.64 m tall and
+  0.71 m wide for its 0.70 m;
+- spokes, compliance 3e-4: with none, a capsule walked through it pushed its skin through its middle point, the
+  tetrahedra turned inside out and the solver blew up (points 1e9 m off). Of 18 settings measured with spokes (1e-4,
+  3e-4, 1e-3; volume compliance 0 or 1e-6; 8, 10, 12 passes), one blew up (1e-3 with 1e-6 and 8 passes; 1e-3 blew up
+  at 20 passes too): 3e-4 is the middle of what held. Cost: the spokes stiffen it, 0.64 m tall where 1e-4 gave 0.65;
+- 10 solver passes a step (the ball's 5 blew up as often);
+- volume compliance 0 (hard) in the game: 1e-6 kept 0.86–0.91 of its volume pressed, 0 kept 0.94–0.98.
+
+Measured (tests/physicsSlime.test.ts), r 0.35 m, 12 kg:
+- at rest 0.639 m tall, 0.708 m wide; pressed by a plate to 60 % of its height, 0.343 m tall and 0.835 m wide, 0.963
+  of its volume kept; let go, 0.640 m tall again;
+- with its volume let go (compliance 1e3) the same press leaves it 0.711 m wide, 0.702 of its volume;
+- a capsule walked through it at 3 and 6 m/s, through its middle and 0.2 and 0.4 m off, then landed on it at 4 m/s:
+  its points at most 0.463 m from their middle, its volume at least 0.957 of its own; 2 s on, 0.656 m tall and 0.999
+  of its volume.
+
+**The creatures.** slimes.ts: `slimeSites(cx, cz, seed)` gives a spot in about half the 96 m cells (hashed), on land 0.3
+m over the water and no steeper than 0.35, with 1–3 slimes 1.4 m about it. `Slimes` puts each in the world within 48 m
+of the hero where the land's window holds its place (about 31 m round the hero), and takes it out once the window leaves
+it. Each hops every 1–2.2 s (hashed per hop), 4.5 m/s up and up to 2.2 m/s along: at the hero within 10 m, else to a
+hashed point within 5 m of its spot; from the land only. One against the hero (its middle within 0.85 m of the hero's
+middle line, between their feet and head) bites them: a quarter heart, knocked 3 m/s, once each 2 s at most. The session
+gives these as `bites`; combat hurts the hero by them (combat/world.ts, its `hurt`). A stroke (the session's `cut`)
+strikes it: a blade's (level) as a swing, its middle within 0.7 m of the stroke's line on the level and from 0.7 m under
+the line to 1.2 m over it; an arrow's step within 0.35 m of its middle. Struck, it is knocked 3 m/s along the stroke and
+2.5 up, and loses one of its 3 health, at most once each 0.3 s; with none left it bursts, gone for the session. Drawn as
+cloth, kind 4 (the cape's teal).
+
+**Others see them.** The game of the hero nearest a slime moves it. Each game tells the slimes it moves (`SAY.slime`,
+24) every 100 ms while they move and once more at rest: the middle, the points' mean velocity, its hero's distance, at
+rest or not, its health left. A burst is told too. The other games put it where it is told, moving as told; hurt there,
+it is hurt here (the least health told is kept); burst there, it bursts here. The relay keeps a burst
+(src/lib/net/relayKept.mjs), so a player who joins later finds it gone.
+
+Rulings:
+- a blade strikes a slime as a swing, not on the stroke's line (knee high, along the facing): combat strikes foes in
+  the move's arc and reach, and on the line 3 of 6 swings taken while the hero stood free missed one hopping before
+  them in the game (a slime mid-hop is over the line). Cost: a swing strikes one up to 0.7 m beside where the blade's
+  line passes;
+- a bite once each 2 s a slime: at once a second, against 0.85 s of the hero being unhurt after a blow and 0.42 s of
+  stagger, the hero stood hurt at 6 of 8 presses of the attack key in the game. Cost: a slime stuck to the hero hurts
+  them a quarter heart each 2 s, no faster;
+- a game leaves a slime alone while another player it knows of is nearer it, even when their game tells nothing (the
+  slime resting there). Deciding only by the words, as balls do, the other game's copy hopped away on its own once the
+  mover's game had been silent 1 s. Measured: with another player by the spot and nothing told, the slimes went
+  0.00 m in 6 s; without the rule, 3.62 m. Cost: two players about as near can both move it for a moment, each game's
+  view of the other a tenth of a second late;
+- its health and its burst told: a stroke played in the other game strikes the copy there, where that game has it, and
+  can miss it; the slime would be left whole there. Cost: one more word a burst;
+- only bursts kept by the relay, not where each slime is: a later joiner meets them at their spots, and the mover's
+  game puts them right as they move. Cost: one resting where it was knocked is at its spot for the joiner till it moves;
+- not heard landing: heard as a ball (leather, the wrong sound), the two slimes by the spawn camp made 2 impacts a
+  second (landing at 3.7 m/s, 24–25 m from a crate test's crate, in the second it was to hear none), each told to the
+  others. Cost: they hop without a sound.
+
+Measured (tests/physicsSlimes.test.ts; the spot nearest the spawn camp, 37.5 m off, 2 slimes):
+- 709 spots in 1600 cells about the origin;
+- with the hero 25 m off they hopped up to 3.62 m in 6 s, at most 3.06 m from their spot, each at least 0.995 of its
+  volume;
+- the hero standing 6 m from their spot: the first bite came 5.28 s on (one in 6 s; they came to 0.67 m);
+- two strokes knocked one 0.48 and 0.66 m along the stroke in 0.2 s; the third burst it, and it stayed gone;
+- a blade's stroke struck one 0.6 m beside its middle and 0.9 m under it, not 1.1 m beside, 1.6 m under or 1 m over;
+  an arrow's step 0.6 m beside it missed;
+- the other game, told 113 words (the mover's slimes moving, then one burst by three strokes), ended with the same
+  slime left, 0.00 m from the mover's; nonsense words (a slime past the eighth, 60 m/s, more health than a slime has, a
+  burst of a cell with no spot) moved or burst none.
+
+On the CPU (throwaway script, one machine, an engine step's mean time over an empty world's, two runs): asleep 0 µs;
+one hopping every 0.5 s 71–84 µs (a ball of its size and mass 29–31), four 275–283 (balls 109–110); one pressed under
+a capsule 76–93 (a ball 34–35). The 10 passes and its 80 volume constraints and 42 spokes make it about 2.4 balls. Not
+measured: the GPU cost.
+
+In the game (bench/physicsSync.ts --slime, 3 runs; two players, the first 4 m from the spot nearest the spawn camp,
+the second 12 m): the first bitten 3–4 quarters in 8 s; the second player's slimes a middle 0.006–0.010 m from the
+first's (worst 0.15–0.21 m; none of 64 reads over 0.5 m); the nearest struck burst in 4 presses each run (each swing
+taken while not hurt struck: 9 of 9), gone in the second player's game by the next read; no page errors. Drawn
+(bench/out/slimes.png): two round turquoise blobs, squashed as they land.
+
+shortcuts in the code: not heard; one taken out comes back at its spot; one not in play is not put where it is told;
+drawn as cloth.
+
+Not built:
+- slimes splitting, merging, or carrying anything inside;
+- a jelly look or sound: drawn as cloth (teal), not heard landing;
+- slimes kept where they went across sessions: a new session finds them at their spots, and those burst whole again;
+- hopping off a crate or a rock: they hop from the land only;
+- biting anything but the hero: foes, horses and other players' heroes in this game are not bitten here (another
+  player is bitten in their own game).
 
 ## Camp pots
 

@@ -25,6 +25,7 @@ import { vnoise } from '../noise';
 import { Banners, breeze } from './banners';
 import { Trebuchets } from './trebuchets';
 import { Balls } from './balls';
+import { Slimes, type Bite } from './slimes';
 import { Hanging } from './hanging';
 import { Pots } from './pots';
 import { portalPass, type PortalPair } from './portalPass';
@@ -190,7 +191,7 @@ const CUT = { rad: 0.4 };
  * hangs within 96), at most `tries` strokes a time (each played again costs 0.5 to 1.3 µs, measured:
  * bench/physicsSyncCost.ts).
  */
-const SAY = { stroke: 10, felled: 11, set: 12, struck: 13, impact: 14, haul: 15, wagon: 16, ask: 17, ball: 18, broke: 19, seat: 20, left: 21, shove: 22, burn: 23, last: 23, leave: 1, reach: 20, most: 256, rope: 0.5, ropes: 8, snap: 1, owed: 256, retry: 0.5, near: 100, tries: 16, gap: 1000 } as const;
+const SAY = { stroke: 10, felled: 11, set: 12, struck: 13, impact: 14, haul: 15, wagon: 16, ask: 17, ball: 18, broke: 19, seat: 20, left: 21, shove: 22, burn: 23, slime: 24, last: 24, leave: 1, reach: 20, most: 256, rope: 0.5, ropes: 8, snap: 1, owed: 256, retry: 0.5, near: 100, tries: 16, gap: 1000 } as const;
 /**
  * The things SAY.set names (each by its key's two numbers, or its part's (ix, iz)), and what its 1 is: down, open, in,
  * up, wound back, let go, on; a raft cast off, a sail raft's sail set (to its 3rd number, the yaw it faces): each raft's
@@ -296,6 +297,9 @@ export class PhysicsSession {
   private capes: Capes;
   private trebs: Trebuchets;
   private balls: Balls;
+  private slimes: Slimes;
+  /** This frame's bites of the hero by the slimes (docs/PHYSICS.md, "Slimes"), for combat to hurt them. */
+  get bites(): readonly Bite[] { return this.slimes.bites; }
   private hanging: Hanging;
   private pots: Pots;
   private wagons: Wagons;
@@ -442,6 +446,7 @@ export class PhysicsSession {
   private ropeSentAt = -Infinity;
   private wagonOut: number[][] = [];
   private ballOut: number[][] = [];
+  private slimeOut: number[][] = [];
   /** What each lever's thing is to be (`what:a,b`: LEVER, its name), as set here or told by the others: kept to each frame (keepTold). */
   private told = new Map<string, { what: number; a: number; b: number; v: number; key: string; y: number }>();
   /** The yaw each sail raft's sail was last set to here (trim). */
@@ -686,6 +691,7 @@ export class PhysicsSession {
     this.capes = new Capes(this.world, breeze);
     this.trebs = new Trebuchets(this.world, seed);
     this.balls = new Balls(this.world, seed);
+    this.slimes = new Slimes(this.world, seed);
     this.hanging = new Hanging(this.world);
     this.world.beyond = (x, z) => elevation(x, z, seed, 0);
     this.pots = new Pots(this.world, seed);
@@ -834,6 +840,7 @@ export class PhysicsSession {
     this.banners.near(x, z);
     this.trebs.near(x, z);
     this.balls.near(x, z);
+    this.slimes.near(x, z);
     this.pots.near(x, z);
     this.wagons.near(x, z);
     for (let k = 0; k < this.wagons.moving(this.rolling).length; k += 2) this.obstacles.near(this.rolling[k], this.rolling[k + 1]);
@@ -946,10 +953,11 @@ export class PhysicsSession {
     }
     // (a ball's meetings, as the engine told them: leather on what it met (a body: leather too); told to the others
     // when this game moves it, one another player's game moves being theirs to tell)
+    // shortcut: a slime's meetings are not heard (a ball's leather is the wrong sound, at each hop); give jelly a sound
     const bh = w.ballHits;
     for (let k = 0; k < bh.length && this.impacts.length < IMPACT.max; k += 6) {
       const b = bh[k], h = bh[k + 1];
-      if (bh[k + 5] < IMPACT.min || this.balls.isTheirs(b, this.clock) || this.clock - (this.ballHeard.get(b) ?? -Infinity) < IMPACT.every) continue;
+      if (bh[k + 5] < IMPACT.min || this.slimes.has(b) || this.balls.isTheirs(b, this.clock) || this.clock - (this.ballHeard.get(b) ?? -Infinity) < IMPACT.every) continue;
       this.ballHeard.set(b, this.clock);
       const n = w.isActor(h) ? CLOTH : this.matter(h, this.rocks.rock(h), bh[k + 2], bh[k + 4]);
       this.impacts.push({ x: bh[k + 2], y: bh[k + 3], z: bh[k + 4], speed: bh[k + 5], water: false, m: CLOTH, n });
@@ -1019,6 +1027,9 @@ export class PhysicsSession {
     this.banners.burn(this.clock);
     this.banners.draw();
     this.balls.draw();
+    // (the slimes hop and bite after the steps, the hero's own: none in a portal's void, where combat gives no hero)
+    this.slimes.act(dt, hero, this.clock, this.players);
+    this.slimes.draw();
     this.trebs.draw();
     this.pots.draw();
     this.wagons.draw();
@@ -2432,6 +2443,7 @@ export class PhysicsSession {
     const hw = this.hauled && this.hauled.wagon >= 0 ? this.hauled.wagon : -1;
     for (const s of this.wagons.states(this.wagonOut, this.clock, hw)) out.push([ROCK_MSG.state, 0, s[0], s[1], SAY.wagon, ...s.slice(2)]);
     for (const s of this.balls.states(this.ballOut, this.clock)) out.push([ROCK_MSG.state, 0, s[0], s[1], SAY.ball, ...s.slice(2), 0, 0, 0, 0, 0]);
+    for (const s of this.slimes.states(this.slimeOut, this.clock)) out.push([ROCK_MSG.state, 0, s[0], s[1], SAY.slime, ...s.slice(2), 0, 0, 0]);
     for (const b of this.owned) {
       const moving = b.state === 'flying' || b.state === 'rolling', gone = !free.includes(b);
       if (moving && !gone && !this.puppets.has(b)) continue;
@@ -2497,7 +2509,7 @@ export class PhysicsSession {
    */
   cut(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, fire = false): boolean {
     // (both looked at: a stroke can tear a banner and loose a trebuchet)
-    const o = this.owing, fired = o ? null : this.trebs.cut(x0, y0, z0, x1, y1, z1, CUT.rad), dropped = this.pots.cut(x0, y0, z0, x1, y1, z1, CUT.rad), struck = !o && this.strike(x0, y0, z0, x1, y1, z1);
+    const o = this.owing, fired = o ? null : this.trebs.cut(x0, y0, z0, x1, y1, z1, CUT.rad), dropped = this.pots.cut(x0, y0, z0, x1, y1, z1, CUT.rad), struck = !o && this.strike(x0, y0, z0, x1, y1, z1), slimed = !o && this.slimes.strike(x0, y0, z0, x1, y1, z1, this.clock);
     // (a crate it meets breaks: a blade's stroke is level, an arrow's step is not)
     const smashed = !o && this.smash(x0, y0, z0, x1, y1, z1, y0 === y1 ? CUT.rad : BREAK.arrow, fire);
     // (another player's stroke chops nothing here: their felling is told as it falls, and their strokes come bunched)
@@ -2505,7 +2517,8 @@ export class PhysicsSession {
     // (a banner a fire stroke tore here catches, told to the others: their replay of the stroke only tears it)
     const tore = this.banners.cut(x0, y0, z0, x1, y1, z1, fire && !this.replaying, this.clock);
     if (fired) this.tellTreb(fired, true);
-    const torn = tore || !!fired || dropped || struck || smashed || chopped, passing = !!fired || struck || smashed;
+    // (a slime it meets is struck: told as a stroke that struck, played in the others' games, the same hit in each)
+    const torn = tore || !!fired || dropped || struck || smashed || chopped || slimed, passing = !!fired || struck || smashed || slimed;
     const r = this.stuck.ropeAt(x0, y0, z0, x1, y1, z1, CUT.rad);
     // (a log trap's rope: its catch rope lets it go; one it hangs from goes, and that end falls)
     // shortcut: a cut hanging rope is gone whole, not left hanging; hang it if it should be seen
@@ -2791,6 +2804,15 @@ export class PhysicsSession {
       this.balls.follow(ix, iz, d.slice(5, 13), this.clock);
       return;
     }
+    if (st === SAY.slime) {
+      // a slime their game moves or burst: (ix, iz) its spot's cell, d[5] its number there, d[6..8] its middle, d[9..11]
+      // its points' mean velocity, d[12] how far their player is from it, d[13] 1 at rest, d[14] its health left; the
+      // rest is 0
+      if (tier || !Number.isInteger(d[5]) || d[5] < 0 || d[5] >= 8) return;
+      for (let i = 15; i < 18; i++) if (d[i] !== 0) return;
+      this.slimes.follow(ix, iz, d[5], d.slice(6, 15), this.clock);
+      return;
+    }
     if (st === SAY.wagon) {
       // a camp's wagon their game moves: (ix, iz) its camp's x and z rounded, d[5..17] its place, quaternion, velocity, turning
       if (!tier) this.wagons.follow(ix, iz, d.slice(5), this.clock);
@@ -2935,6 +2957,7 @@ export class PhysicsSession {
     this.capes.dispose();
     this.trebs.dispose();
     this.balls.dispose();
+    this.slimes.dispose();
     this.pots.dispose();
     this.wagons.dispose();
     this.world.dispose();

@@ -7,7 +7,8 @@
  * d[2], d[3]), a player sat on a cart's seat or got up (20, by its deck's player, d[2]) and a ride as it was left
  * (21, by d[1], d[2], d[3]), each kept by name, its latest only; a banner set alight (23, by where its top row starts,
  * d[5..7]: it burns once, so its first word only, kept marked as told long ago: d[16] 1, burnt through for a later
- * joiner). At most `most` (the oldest go): under the 512
+ * joiner); a slime burst (24, its word with no health left, d[14] 0: by d[2], d[3], d[5]). At most `most` (the oldest
+ * go): under the 512
  * combat messages a joiner's game holds till its next frame (src/lib/net/session.ts INBOX_MAX). A game asks for them
  * (17, its seed in d[5]) when it first sends, so it has them once it can take them, after its world is made anew for
  * the seed it joined.
@@ -39,7 +40,9 @@ export class WorldKept {
     const key = st === 7 || st === 9 || st === 10 || st === 11 || st === 19 ? d.join(',')
       : st === 12 ? `12,${d[2]},${d[3]},${d[5]}`
         : st === 16 || st === 18 ? `${st},${d[2]},${d[3]}`
-          : st === 20 ? `20,${d[2]}` : st === 21 ? `21,${d[1]},${d[2]},${d[3]}` : st === 23 ? `23,${d[5]},${d[6]},${d[7]}` : null;
+          : st === 20 ? `20,${d[2]}` : st === 21 ? `21,${d[1]},${d[2]},${d[3]}` : st === 23 ? `23,${d[5]},${d[6]},${d[7]}`
+            // (a slime's burst only: one moving is where its game puts it, and its game tells it again as it moves)
+            : st === 24 && d[14] === 0 ? `24,${d[2]},${d[3]},${d[5]}` : null;
     if (key === null) return false;
     if (st === 23 && this.list.has(key)) return true;
     const kept = d.slice();

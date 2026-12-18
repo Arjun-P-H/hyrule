@@ -246,7 +246,8 @@ test('a puppet not heard of for a second is this game’s own rock again', async
 });
 
 /** What the session sends now, its ask of the relay for what lasts (kind 17: docs/PHYSICS.md "Others see it") left out. */
-const rocksSent = (ses: PhysicsSession, now: number) => ses.outgoing(now).filter((d) => d[4] !== 17);
+// (not the ask, nor the slimes by the spawn camp: they hop)
+const rocksSent = (ses: PhysicsSession, now: number) => ses.outgoing(now).filter((d) => d[4] !== 17 && d[4] !== 24);
 
 /** A session at the spawn camp, its window there, stepped as combat does for 'frames' frames. */
 async function campSession(frames: number): Promise<{ ses: PhysicsSession; camp: { x: number; z: number }; y: number }> {
