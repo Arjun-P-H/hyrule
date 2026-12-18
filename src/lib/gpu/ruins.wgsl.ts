@@ -5,7 +5,7 @@
  * keep out of them.
  *
  * Needs, from the raster shader: u (Frame), vnoise, the light API (sky.wgsl.ts),
- * sunVisibility, heroShadowAt, surfaceFog, display, underwater, project().
+ * sunVisibility, heroShadowAt, surfaceFog, display, underwater, project(), lanternLight (lanterns.ts or none).
  */
 
 export const MAX_RUIN_BOXES = 1024;
@@ -146,7 +146,8 @@ fn fsRuin(i: ROut) -> @location(0) vec4f {
   if (sun > 0.0) { sun = min(sun, heroShadowAt(i.rel)); }
   let ramp = smoothstep(-0.1, 0.45, dot(n, keyDir()));
   let amb = skyAmb(n, 0.3 + 0.25 * max(n.y, 0.0)) + bounceCol(vec3f(0.07, 0.075, 0.04)) * (1.0 - abs(n.y));
-  var col = albedo * (keyCol(p.y) * 0.6 * ramp * sun + amb) * ao + glow(emissive);
+  // (and a cage's lantern by night: lanterns.ts)
+  var col = albedo * (keyCol(p.y) * 0.6 * ramp * sun + amb + lanternLight(p)) * ao + glow(emissive);
   col = surfaceFog(col, dist, p.y, rd);
   return display(col);
 }

@@ -14,7 +14,7 @@
  * plazas, bridge decks, stairs, ledges and roofs. Rocks (rocks/field.ts) stop
  * it by their own shape and bear it on their tops.
  *
- * The same body carries the Bokoblins (combat/foes.ts), steered by their AI
+ * The same body carries the raiders (combat/foes.ts), steered by their AI
  * through the optional HeroInput fields (a heading to face, a speed factor,
  * no climbing), and the combat layer (combat/heroCombat.ts) launches it into
  * dodges and knockbacks and puts it on the shield to surf.
@@ -50,6 +50,7 @@ export type HeroState = {
   surfing: boolean;                 // on the shield: surfing on the ground, or in the air after a surf jump
   riding: boolean;                  // on a horse (horse/horses.ts places it on the saddle; its own steps stand aside)
   clinging: boolean;                // holding on to a colossus (colossus/colossi.ts places it; its own steps stand aside)
+  seated: boolean;                  // on a cart's seat (physics/session.ts holds it there, clinging; the rig sits it)
   jumpHeld: boolean;                // jumps, the glider and climb jumps fire on the press
   surge: number;                    // metres of climb-jump surge left
   ground: number;                   // E under the root at the last sample
@@ -90,6 +91,10 @@ export type HeroState = {
   mx: number; my: number; mz: number; // where the vault started
 };
 
+/** Armor movement perks: multipliers on the stamina spends, the glide's steering and the swim; every field 1 is bare. */
+export type MovePerks = { spend: number; climb: number; glideDrain: number; glideTurn: number; swimSpeed: number; swimCost: number };
+export const NO_PERKS: MovePerks = { spend: 1, climb: 1, glideDrain: 1, glideTurn: 1, swimSpeed: 1, swimCost: 1 };
+
 export type HeroInput = {
   forward: number; strafe: number;  // −1..1, camera-relative
   sprint: boolean;
@@ -104,7 +109,18 @@ export type HeroInput = {
   noClimb?: boolean;
   /** Walk instead of run on foot (the walk key held); absent: run. */
   walk?: boolean;
+  /** The worn armor's movement perks; absent: none. */
+  perks?: MovePerks;
+  /**
+   * Inside a portal void (combat/portals.ts): y set (Shadowveil), a flat floor at that height, nothing else
+   * (no climbing, trees, water or land); y null (the Abyssal rift), the real land with no trees, rocks or
+   * structures, its water solid at the surface. Absent: the world.
+   */
+  voidFloor?: { y: number | null };
 };
+
+// the void the body being stepped is in (updateHero's input.voidFloor), read by the ground samples below
+let inVoid: { y: number | null } | null = null;
 
 export type HeroAction =
   | 'idle' | 'walk' | 'run' | 'sprint' | 'sneak' | 'tired' | 'slide'
@@ -246,6 +262,7 @@ export function firstPersonGround(p: PlayerState, feetY: number, seed: number): 
 }
 
 function sampleGround(s: HeroState, seed: number): void {
+  if (inVoid) { s.touch = null; s.bump = 0; s.perch = null; sampleSurface(s, seed); return; }
   const tree = collideTrees(s, s.y, seed);
   s.touch = touched;
   const onTop = perched;
@@ -269,6 +286,7 @@ function sampleGround(s: HeroState, seed: number): void {
 }
 
 function sampleSurface(s: HeroState, seed: number): void {
+  if (inVoid) { voidSurface(s, inVoid.y, seed); return; }
   const f = skyFloorUnder(s.x, s.y, s.z, seed);
   s.spring = f && 'spring' in f ? f.spring : 0;
   if (f) {
@@ -303,6 +321,18 @@ function sampleSurface(s: HeroState, seed: number): void {
   s.gx = (elevation(s.x + GRAD_H, s.z, seed, 0) - e) / GRAD_H;
   s.gz = (elevation(s.x, s.z + GRAD_H, seed, 0) - e) / GRAD_H;
   s.ground = e;
+}
+
+/** The ground in a void (HeroInput.voidFloor): the flat floor, or the land with its water solid at the surface. */
+function voidSurface(s: HeroState, y: number | null, seed: number): void {
+  s.spring = 0; s.flowX = 0; s.flowZ = 0; s.water = -Infinity;
+  if (y !== null) { s.ground = y; s.gx = 0; s.gz = 0; return; }
+  surfaceAt(s.x, s.z, seed, SURF);
+  const e = SURF[0], w = SURF[1];
+  if (w > e) { s.ground = w; s.gx = 0; s.gz = 0; return; }
+  s.ground = e;
+  s.gx = (elevation(s.x + GRAD_H, s.z, seed, 0) - e) / GRAD_H;
+  s.gz = (elevation(s.x, s.z + GRAD_H, seed, 0) - e) / GRAD_H;
 }
 
 function deepWater(s: HeroState): boolean {
@@ -503,6 +533,11 @@ function rocksFor(x: number, z: number, seed: number): void {
 
 /** The top of the solid at (x, z) for a body at height y: the ground (a sky island's top under y), or a rock standing there if higher; −∞ over the void. */
 function solidTop(x: number, z: number, y: number, seed: number): number {
+  if (inVoid) {
+    if (inVoid.y !== null) return inVoid.y;
+    surfaceAt(x, z, seed, SURF); // (the rift walks on water: its top, not the lakebed)
+    return Math.max(SURF[0], SURF[1]);
+  }
   const f = skyFloorUnder(x, y + 2, z, seed);
   let top = f ? floorHeight(f, x, z) : elevation(x, z, seed, 0);
   if (top !== top) top = -Infinity;
@@ -742,6 +777,15 @@ function vaultLedge(s: HeroState, dx: number, dz: number, feet: number, len: num
   if (solidTop(s.x + dx * len, s.z + dz * len, y, seed) < y) return false;
   if (!touchAt(s.x, s.z, y, dx, dz, len, seed)) return false;
   const cx = SPOT[0], cz = SPOT[1];
+  // a face, not a slope: on the way in to the knee the solid rises somewhere steeper than walkable (a slope is walked up)
+  const d = Math.hypot(cx - s.x, cz - s.z);
+  let h = y, face = false;
+  for (let t = 0.1; !face && t < d + 0.1; t += 0.1) {
+    const k = solidTop(cx - dx * t, cz - dz * t, y, seed);
+    face = h - k > 0.1 * HERO.walkSlope;
+    h = k;
+  }
+  if (!face) return false;
   // its top: a little way in from its face, and level there
   const ix = cx + dx * 0.35, iz = cz + dz * 0.35;
   const top = solidTop(ix, iz, feet + REACH_UP, seed);
@@ -1015,6 +1059,7 @@ export function placeHero(
   s.surfing = false;
   s.riding = false;
   s.clinging = false;
+  s.seated = false;
   leaveClimb(s);
   s.skydive = false; s.dive = 0; s.flare = 0; s.recover = 0; s.rolling = false;
   s.jumpHeld = true; // a Space still held from the previous mode must not fire
@@ -1037,7 +1082,7 @@ export function createHeroState(x: number, z: number, yaw: number, seed: number)
   const s: HeroState = {
     x, y: 0, z, vx: 0, vy: 0, vz: 0, yaw: 0, move: 'ground',
     stamina: 1, exhausted: false, rest: 0,
-    sprinting: false, sneaking: false, sliding: false, surfing: false, riding: false, clinging: false, jumpHeld: false,
+    sprinting: false, sneaking: false, sliding: false, surfing: false, riding: false, clinging: false, seated: false, jumpHeld: false,
     surge: 0, ground: 0, gx: 0, gz: 0, water: LANDS.sea, flowX: 0, flowZ: 0, impact: 0, landings: 0, spring: 0,
     skydive: false, dive: 0, flare: 0, recover: 0, rolling: false,
     tree: null, wall: false, wallNX: 0, wallNZ: 1, wallInv: 0, wallFX: NaN, wallFY: NaN, wallFZ: NaN, wallTick: 0, climbVA: 0, climbVS: 0, touch: null, bump: 0, perch: null, climbX: 0, climbZ: 0, climbR: 0, climbTaper: 0, climbLeanX: 0, climbLeanZ: 0, climbTaperDown: 0, climbLeanDownX: 0, climbLeanDownZ: 0, climbTop: 0, grip: 0, slip: 0, mantle: 0, mx: 0, my: 0, mz: 0,
@@ -1086,6 +1131,11 @@ function skydive(s: HeroState, input: HeroInput, wx: number, wz: number, mag: nu
 
 /** One tick of hero locomotion (any dt; the engine caps it at 50 ms). */
 export function updateHero(s: HeroState, input: HeroInput, dt: number, seed: number): void {
+  inVoid = input.voidFloor ?? null;
+  try { moveHero(s, input, dt, seed); } finally { inVoid = null; }
+}
+
+function moveHero(s: HeroState, input: HeroInput, dt: number, seed: number): void {
   if (s.riding || s.clinging) { if (s.riding) s.jumpHeld = input.jump; return; }
   // Camera-relative wish direction, unit length (diagonals are not faster).
   let wx = 0, wz = 0, mag = 0;
@@ -1100,9 +1150,10 @@ export function updateHero(s: HeroState, input: HeroInput, dt: number, seed: num
   const jumpPressed = input.jump && !s.jumpHeld;
   s.jumpHeld = input.jump;
   const fresh = !s.exhausted && s.stamina > 0; // stamina actions allowed
-  const climbs = fresh && !input.noClimb;
+  const climbs = fresh && !input.noClimb && !(inVoid && inVoid.y !== null); // (nothing to climb on the Shadowveil floor)
   const face = input.face ?? NaN;
   const scale = input.speedScale ?? 1;
+  const pk = input.perks ?? NO_PERKS;
   let spend = 0;
   s.sprinting = false;
   s.sliding = false;
@@ -1267,7 +1318,7 @@ export function updateHero(s: HeroState, input: HeroInput, dt: number, seed: num
     }
 
     case 'glide': {
-      spend += HERO.staminaGlide * dt;
+      spend += HERO.staminaGlide * pk.glideDrain * dt;
       if (jumpPressed || !fresh) s.move = 'air'; // fold the glider (also when the wheel runs dry)
       const tx = mag > 0 ? wx * HERO.glideSpeed * mag : Math.sin(s.yaw) * HERO.glideDrift;
       const tz = mag > 0 ? wz * HERO.glideSpeed * mag : Math.cos(s.yaw) * HERO.glideDrift;
@@ -1275,7 +1326,7 @@ export function updateHero(s: HeroState, input: HeroInput, dt: number, seed: num
       s.vx += (tx - s.vx) * k;
       s.vz += (tz - s.vz) * k;
       s.vy += (-HERO.glideSink - s.vy) * approach(3.0, dt);
-      if (mag > 0) turnToward(s, Math.atan2(wx, wz), HERO.turnRate * 0.35, dt);
+      if (mag > 0) turnToward(s, Math.atan2(wx, wz), HERO.turnRate * 0.35 * pk.glideTurn, dt);
       s.x += s.vx * dt;
       s.y += s.vy * dt;
       s.z += s.vz * dt;
@@ -1307,7 +1358,7 @@ export function updateHero(s: HeroState, input: HeroInput, dt: number, seed: num
         }
         s.wall = true;
       }
-      spend += climbSurface(s, input, wx, wz, mag, jumpPressed, fresh, dt, seed);
+      spend += climbSurface(s, input, wx, wz, mag, jumpPressed, fresh, dt, seed) * pk.climb;
       break;
     }
 
@@ -1317,10 +1368,10 @@ export function updateHero(s: HeroState, input: HeroInput, dt: number, seed: num
       // (a jump beside a floating crate or barrel hauls the swimmer up on to it; docs/PHYSICS.md "Water")
       if (jumpPressed && climbFloater(s, seed)) break;
       const dash = input.sprint && fresh && mag > 0;
-      const speed = dash ? HERO.swimDashSpeed : s.exhausted ? HERO.swimSpeed * 0.6 : HERO.swimSpeed;
+      const speed = (dash ? HERO.swimDashSpeed : s.exhausted ? HERO.swimSpeed * 0.6 : HERO.swimSpeed) * pk.swimSpeed;
       if (dash) {
         s.sprinting = true;
-        spend += HERO.staminaSwimDash * dt;
+        spend += HERO.staminaSwimDash * pk.swimCost * dt;
       }
       const k = approach(3.0, dt);
       s.vx += (wx * speed * mag - s.vx) * k;
@@ -1347,6 +1398,7 @@ export function updateHero(s: HeroState, input: HeroInput, dt: number, seed: num
   if (s.move !== 'ground') { s.recover = 0; s.rolling = false; }
 
   if (spend > 0) {
+    spend *= pk.spend;
     s.stamina -= spend;
     s.rest = 0;
     if (s.stamina <= 0) {

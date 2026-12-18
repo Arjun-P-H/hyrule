@@ -92,6 +92,7 @@ import {
   PARAM_TABLE,
   PLAYER,
   QUALITY_PRESETS,
+  SPAWN,
   type ParamRow,
   type PresetId,
 } from '@/lib/constants';
@@ -501,7 +502,7 @@ export default function Home() {
                 Relief map — computed live by the CPU twin
               </CardTitle>
               <CardDescription className="font-mono text-[11px] text-stone-500">
-                seed {seed} · spawn (2016, −2592) · ±1.8 km
+                seed {seed} · spawn ({SPAWN.x}, {SPAWN.z}) · ±1.8 km
               </CardDescription>
             </CardHeader>
             <CardContent className="px-0">

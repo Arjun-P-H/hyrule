@@ -6,7 +6,7 @@ import { J } from '../src/lib/hero/rig';
 import { CombatWorld, createCombatInput, type CombatEventType, type CombatInput } from '../src/lib/combat/world';
 import { HERO_HEAD, MSG, OUTCOME, pvpQuarters, rivalJoint, type Rival } from '../src/lib/combat/pvp';
 import { MOVES, COMBO } from '../src/lib/combat/moves';
-import { WEAPON, WEAPONS } from '../src/lib/combat/weapons';
+import { ARMOR, WEAPON, WEAPONS } from '../src/lib/combat/weapons';
 import { RemoteHeroes, SEND_INTERVAL, encodeSnapshot } from '../src/lib/net/remoteHeroes';
 import type { NetLink } from '../src/lib/net/link';
 import { plantInCell } from '../src/lib/forest/placement';
@@ -173,7 +173,7 @@ class Duel {
 
 const has = (s: Side, type: CombatEventType) => s.log.some((e) => e.type === type);
 const firstAt = (s: Side, type: CombatEventType) => s.log.find((e) => e.type === type)?.t ?? NaN;
-const swordBlow = () => pvpQuarters(WEAPONS[WEAPON.master].damage * MOVES[COMBO[0]].damage);
+const swordBlow = () => pvpQuarters(WEAPONS[WEAPON.hades].damage * MOVES[COMBO[0]].damage);
 
 /** A duel warmed up: each player has seen the other a while. */
 function duel(latency = 40, gap = 1.6): Duel {
@@ -189,7 +189,7 @@ describe('PvP — the sword', () => {
     expect(d.rival(d.b)).toBeDefined();
     d.press(d.a, 'attack');
     d.run(1.2);
-    expect(swordBlow()).toBe(4); // (the Master Sword's slash: one heart)
+    expect(swordBlow()).toBe(4); // (the Hades's slash: one heart)
     expect(d.b.w.health).toBe(FULL - swordBlow());
     expect(has(d.b, 'hurt')).toBe(true);
     // the blow went out once, as the swing reached its window; b took it no sooner than its view of a
@@ -235,7 +235,20 @@ describe('PvP — the sword', () => {
     d.a.inp.attack = false;
     d.run(1.4);
     expect(has(d.a, 'spin')).toBe(true);
-    expect(d.b.w.health).toBe(FULL - pvpQuarters(WEAPONS[WEAPON.master].damage * MOVES[4].damage));
+    expect(d.b.w.health).toBe(FULL - pvpQuarters(WEAPONS[WEAPON.hades].damage * MOVES[4].damage));
+  });
+
+  it('stormcaller: a charged spin on a rival player deals the bare damage (powers act on foes only)', () => {
+    const d = duel();
+    d.a.w.armorOn = d.a.w.armors.findIndex((c) => c.kind === ARMOR.storm);
+    d.a.hero.yaw = -Math.PI / 2;
+    d.a.inp.camYaw = -Math.PI / 2;
+    d.a.inp.attack = true;
+    d.run(1.3);
+    d.a.inp.attack = false;
+    d.run(1.4);
+    expect(has(d.a, 'spin')).toBe(true);
+    expect(d.b.w.health).toBe(FULL - pvpQuarters(WEAPONS[WEAPON.hades].damage * MOVES[4].damage));
   });
 
   it('a fight with another player holds the hearts back (guarded blows too); out of it they return', () => {
@@ -351,7 +364,7 @@ describe('PvP — the shield and dodges', () => {
     expect(d.b.w.act).toBe('flurry');
     d.run(2.0);
     expect(d.a.w.act).toBe('guard');
-    expect(d.a.w.health).toBeLessThanOrEqual(FULL - pvpQuarters(WEAPONS[WEAPON.master].damage));
+    expect(d.a.w.health).toBeLessThanOrEqual(FULL - pvpQuarters(WEAPONS[WEAPON.hades].damage));
     // (what a answered: hits, and slips while it was still reeling — never a block)
     const answers = d.a.sent.filter((m) => m.d[0] === MSG.result).map((m) => m.d[4]);
     expect(answers).toContain(OUTCOME.hit);
@@ -443,9 +456,9 @@ describe('PvP — arrows and throws', () => {
     d.run(0.5);
     d.a.inp.throw = false;
     d.run(2.0);
-    expect(d.a.sent.find((m) => m.d[0] === MSG.shot)?.d[10]).toBe(WEAPON.master);
-    expect(d.b.w.health).toBe(FULL - pvpQuarters(WEAPONS[WEAPON.master].damage * COMBAT.throwDamage));
-    expect(d.a.w.pickups.some((p) => p.live && p.kind === 'weapon' && p.weapon === WEAPON.master)).toBe(true);
+    expect(d.a.sent.find((m) => m.d[0] === MSG.shot)?.d[10]).toBe(WEAPON.hades);
+    expect(d.b.w.health).toBe(FULL - pvpQuarters(WEAPONS[WEAPON.hades].damage * COMBAT.throwDamage));
+    expect(d.a.w.pickups.some((p) => p.live && p.kind === 'weapon' && p.weapon === WEAPON.hades)).toBe(true);
     expect(d.b.w.pickups.some((p) => p.live)).toBe(false);
     expect(d.b.w.weapons.length).toBe(1); // (b never gains a's sword)
   });

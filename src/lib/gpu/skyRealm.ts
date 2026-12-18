@@ -128,9 +128,14 @@ export class SkyRealm {
   private data = new ArrayBuffer(REALM_LAYOUT.bytes);
   private ubuf: GPUBuffer;
   private u = new ArrayBuffer(REALM_FRAME_BYTES);
+  /** The uniform moved to the portal view's camera (portalView.ts: its group 0 binds it). */
+  readonly viewUbuf: GPUBuffer;
+  private viewU = new ArrayBuffer(REALM_FRAME_BYTES);
   private uf = new Float32Array(this.u);
   private ui = new Int32Array(this.u);
   private uu = new Uint32Array(this.u);
+  private viewUu = new Uint32Array(this.viewU);
+  private viewF = new Float32Array(this.viewU);
   private polarIdx: GPUBuffer[] = [];
   private polarCount: number[] = [];
   private farIdx: GPUBuffer;
@@ -212,6 +217,7 @@ export class SkyRealm {
     const d = device;
     this.buf = d.createBuffer({ size: REALM_LAYOUT.bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.ubuf = d.createBuffer({ size: REALM_FRAME_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.viewUbuf = d.createBuffer({ size: REALM_FRAME_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const upload = (data: Uint32Array<ArrayBuffer>) => {
       const b = d.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
       d.queue.writeBuffer(b, 0, data);
@@ -583,6 +589,14 @@ export class SkyRealm {
     this.device.queue.writeBuffer(this.ubuf, 0, this.u);
   }
 
+  /** The portal view's uniform, its camera (dx, dy, dz) m from this frame's (after setFrame). */
+  setView(dx: number, dy: number, dz: number): void {
+    this.viewUu.set(this.uu); // (bit for bit: the uniform holds integers too)
+    const F = this.viewF;
+    F[0] -= dx; F[1] -= dy; F[2] -= dz; F[16] -= dx; F[17] -= dy; F[18] -= dz;
+    this.device.queue.writeBuffer(this.viewUbuf, 0, this.viewU);
+  }
+
   /** Append w to instance list `list` (while it has room). */
   private put(list: number, w: number): void {
     const n = this.listN, L = this.lists[list];
@@ -701,7 +715,7 @@ export class SkyRealm {
   }
 
   destroy(): void {
-    for (const b of [this.buf, this.ubuf, ...this.polarIdx, this.farIdx, this.ringFull, ...this.ringHoles, this.archIdx, this.lakeIdx, this.ringCache, ...this.ringJobs]) b.destroy();
+    for (const b of [this.buf, this.ubuf, this.viewUbuf, ...this.polarIdx, this.farIdx, this.ringFull, ...this.ringHoles, this.archIdx, this.lakeIdx, this.ringCache, ...this.ringJobs]) b.destroy();
     for (const t of this.shadows) t.destroy();
     for (const b of this.masks) b.destroy();
     this.districtTex.destroy();

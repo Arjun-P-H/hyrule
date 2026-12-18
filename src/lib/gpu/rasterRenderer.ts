@@ -14,25 +14,28 @@
 
 import { HydroBuffer, hydroBufferFor } from './hydroBuffer';
 import { GroundTextures, groundTexturesFor } from './groundTex';
-import { CAMERA, LIGHT, MAX_WORLD_H, RUINS } from '../constants';
+import { CAMERA, LIGHT, MAX_WORLD_H, PORTALS, RUINS } from '../constants';
 import { CombatGpu } from './combatGpu';
 import { cornersScissor, sphereScissor } from './scissor';
 import { HERO_UNIFORM } from '../hero/rig';
 import { ClipmapCache, type PassTimestamps } from './clipmapCache';
 import { FRAME_BYTES, meshBytes, rasterShader } from './terrain.wgsl';
 import { HERO_BOX, HERO_BYTES, packHeroOthers, packHeroWgsl } from './hero.wgsl';
+import { capesFrame, wearGarb } from '../physics/capes';
 import { BLADE_BYTES, BLADE_SEGS, bladeVerts, GRASS_FAR_RING, grassBytes } from './grass.wgsl';
 import { SkyRealm } from './skyRealm';
 import { Structures } from './structures';
 import { Fauna } from './fauna';
 import { Motes } from './motes';
-import { LanternMap } from './lanterns';
+import { LanternMap, LightJoin } from './lanterns';
+import { PortalGpu, type PortalDraw } from './portals';
+import { PortalView, facesCamera } from './portalView';
 import { MAX_RUIN_BOXES, MAX_RUIN_SITES, RUIN_BOX_BYTES, RUIN_SITES_BYTES } from './ruins.wgsl';
 import { ruinSitesNear } from '../ruins';
 import { MAX_PUFFS, PUFF_BYTES, PUFF_VERTS } from './puffs.wgsl';
 import { billowsNear, puffChainsNear, type Puff, type PuffChain } from '../skyworld/puffs';
 import { hash01 } from '../terrainMath';
-import { DEFAULT_DAYS, MAX_REMOTE_HEROES, floatingOrigin, packFrame, type FrameParams, type TerrainRendererLike, type TerrainVariant } from './frame';
+import { DEFAULT_DAYS, MAX_REMOTE_HEROES, REMOTE_SLOTS, floatingOrigin, packFrame, type FrameParams, type TerrainRendererLike, type TerrainVariant } from './frame';
 import { boxInView, RING_BLOCK, ringBlockOrder, ringIndices, ringLayout } from './rings';
 import { SCENE_FORMAT, TemporalResolve } from './taa';
 import { Forest } from './forest';
@@ -80,10 +83,12 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
   private heroBuf: GPUBuffer;
   private heroData = new Float32Array(HERO_BYTES / 4);
   private heroScissor: [number, number, number, number] | null = null;
+  /** The hero blocks whose clothes are cloth this frame (clothGarb). */
+  private caped: Float32Array[] = [];
   // other players' heroes (multiplayer): a block each, drawn by the hero pass with group 0 pointing at it
   private remoteBufs: GPUBuffer[] = [];
-  private remoteData = Array.from({ length: MAX_REMOTE_HEROES }, () => new Float32Array(HERO_BYTES / 4));
-  private remoteScissor: Array<[number, number, number, number] | null> = new Array(MAX_REMOTE_HEROES).fill(null);
+  private remoteData = Array.from({ length: REMOTE_SLOTS }, () => new Float32Array(HERO_BYTES / 4));
+  private remoteScissor: Array<[number, number, number, number] | null> = new Array(REMOTE_SLOTS).fill(null);
   private remoteBinds: GPUBindGroup[][] = []; // [slot][version of group 0]
   private bindVersion = 0;
   private bind!: GPUBindGroup;
@@ -102,6 +107,9 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
   private fullCount = 0;
   private holeCount = 0;
   private holes: Array<[number, number]> = [];
+  /** This frame's portal void (FrameParams.voidMode, voidFloor). */
+  private voidMode = 0;
+  private voidFloor = 0;
   // variant.diag: one index buffer per ring, rebuilt by ringTris when the ring moves, its cells block by
   // block (rings.ts ringBlockOrder); each frame only the blocks in view are drawn (ringInView).
   private diagPipe: GPUComputePipeline | null = null;
@@ -155,8 +163,21 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
   private motes: Motes | null = null;
   // the lanterns' light round the camera (with the realm)
   private lanterns: LanternMap | null = null;
+  /** The Eyries' lanterns and the ruin cages' (FrameParams.lamps) as one list for the light map. */
+  private lights = new LightJoin();
   // combat (variant.combat): the foes, what flies and flares
   private combat: CombatGpu | null = null;
+  // the portals (with combat): rings, flames and their glow on the ground
+  private portals: PortalGpu | null = null;
+  // the live view through the nearest linked portal facing the camera (with TAA): its target, blocks and group 0s
+  private pview: PortalView | null = null;
+  private portalBinds: GPUBindGroup[] = [];
+  private portalComputeBinds: GPUBindGroup[] = [];
+  private portalOn = false;
+  private portalRemoteBinds: GPUBindGroup[][] = []; // [slot][version of group 0]
+  // the view pass's camera for the rings' culls (updated in place), and its draws (made once: no closure a frame)
+  private portalVw = { tx: 0, ty: 0, x: 0, y: 0, z: 0 };
+  private readonly portalDraw = (pass: GPURenderPassEncoder) => this.drawPortalView(pass);
   private seenDistricts = 0;
   private seenPlants = 0;
   // ruins (variant.ruins): boxes of the sites near the camera, and the site list for the scatters
@@ -200,7 +221,7 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
     this.cache = new ClipmapCache(device, clip, variant.genDpScale, { blend: variant.blend, mode: variant.sky === 'cycle' ? 'path' : 'classic' }, variant.world);
     this.frameBuf = device.createBuffer({ size: FRAME_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.heroBuf = device.createBuffer({ size: HERO_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    for (let k = 0; k < MAX_REMOTE_HEROES; k++) {
+    for (let k = 0; k < REMOTE_SLOTS; k++) {
       this.remoteBufs.push(device.createBuffer({ size: HERO_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
     }
     this.meshData = new ArrayBuffer(meshBytes(this.rings));
@@ -230,7 +251,7 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
     if (islands) this.fauna = new Fauna(d);
     if (islands) this.motes = new Motes(d);
     if (islands) this.lanterns = new LanternMap(d);
-    if (v.combat) this.combat = new CombatGpu(d);
+    if (v.combat) { this.combat = new CombatGpu(d); this.portals = new PortalGpu(d); }
     const ruins = !!v.ruins;
     const puffs = !!v.puffs;
     const t0 = performance.now();
@@ -278,6 +299,7 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
     const depthState = (write: boolean, compare: GPUCompareFunction): GPUDepthStencilState => ({ format: 'depth32float', depthWriteEnabled: write, depthCompare: compare });
     const multisample: GPUMultisampleState = { count: v.taa ? 1 : v.msaa ?? 1 };
     if (v.taa) {
+      if (this.portals) this.pview = new PortalView(d, SCENE_FORMAT, meshBytes(this.rings), HERO_BYTES, REMOTE_SLOTS);
       this.taa = new TemporalResolve(d, this.format);
       this.taa.halfPrecision = !v.taaF32;
       // Sharpen what is upscaled; at 1:1 the resolved image is left soft (closest to supersampling).
@@ -376,6 +398,7 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
     await this.fauna?.init(shaders, layout, target, depthState(true, 'greater'), multisample);
     await this.motes?.init(shaders, layout, target, depthState(true, 'greater'), multisample);
     await this.combat?.init(shaders, layout, target, depthState(true, 'greater'), multisample);
+    await this.portals?.init(shaders, layout, target, depthState(true, 'greater'), multisample);
     await this.rocks?.init(shaders, computeLayout, layout, target, depthState(true, 'greater'), multisample, this.forest?.shadowLayout ?? null);
     await Promise.all([this.horses, this.colossi].map((g) => g?.init(shaders, layout, target, depthState(true, 'greater'), multisample, this.forest?.shadowLayout ?? null)));
     await this.modelIsles?.init(shaders, layout, target, depthState(true, 'greater'), multisample, !!this.forest);
@@ -488,11 +511,22 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
       this.computeBinds[which] = cb;
       this.binds[which] = renderEntries.length ? d.createBindGroup({ layout, entries: [...shared, ...renderEntries] }) : cb;
       // The same group with another player's hero in binding 5 (only the hero pass draws with it).
-      for (let k = 0; k < MAX_REMOTE_HEROES; k++) {
+      for (let k = 0; k < REMOTE_SLOTS; k++) {
         (this.remoteBinds[k] ??= [])[which] = d.createBindGroup({
           layout,
           entries: [...shared, ...renderEntries].map((e) => (e.binding === 5 ? { binding: 5, resource: { buffer: this.remoteBufs[k] } } : e)),
         });
+      }
+      if (this.pview) {
+        const pv = this.pview, swap: Record<number, GPUBuffer | undefined> = { 0: pv.frameBuf, 4: pv.meshBuf, 5: pv.heroBuf, 8: this.forest?.viewUbuf, 11: this.realm?.viewUbuf };
+        const moved = (es: GPUBindGroupEntry[]) => es.map((e) => (swap[e.binding] ? { binding: e.binding, resource: { buffer: swap[e.binding]! } } : e));
+        this.portalComputeBinds[which] = d.createBindGroup({ layout: computeLayout, entries: moved(shared) });
+        this.portalBinds[which] = d.createBindGroup({ layout, entries: moved([...shared, ...renderEntries]) });
+        // (and with each other player's hero, moved to the view's camera, in binding 5)
+        for (let k = 0; k < REMOTE_SLOTS; k++) {
+          swap[5] = pv.remoteBufs[k];
+          (this.portalRemoteBinds[k] ??= [])[which] = d.createBindGroup({ layout, entries: moved([...shared, ...renderEntries]) });
+        }
       }
     }
     [this.computeBind, this.bind] = [this.computeBinds[0], this.binds[0]];
@@ -537,7 +571,10 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
     const start = v.morphStart * k;
     // (and 1 / the outermost ring's reach: where the land, and the water with it, end)
     f[8] = start; f[9] = 1 / (k - 1 - start); f[10] = this.rings - 1; f[11] = 1 / (k * s0 * v.stride * 2 ** (this.rings - 1));
-    const ringsAt = 12, centerAt = ringsAt + 4 * this.rings, texAt = centerAt + 4 * this.rings;
+    this.voidMode = fp.voidMode ?? 0; this.voidFloor = this.voidMode === 1 ? fp.voidFloor ?? 0 : 0;
+    f[12] = this.voidMode; f[13] = this.voidFloor;
+    f[16] = f[17] = f[18] = f[19] = 0; // (no oblique near plane: portalView.ts sets one)
+    const ringsAt = 20, centerAt = ringsAt + 4 * this.rings, texAt = centerAt + 4 * this.rings;
     const layout = ringLayout(fp.x, fp.z, s0, k, v.stride, this.rings);
     this.holes.length = 0;
     for (let r = 0; r < layout.length; r++) {
@@ -588,8 +625,10 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
     // Hero: WGSL block, and the pixels it can cover (its bounding sphere's, cut down to its box's).
     const H = this.heroData;
     this.heroScissor = null;
+    this.caped.length = 0;
     if (fp.hero && fp.hero[HERO_UNIFORM.bound + 3] > 0) {
       packHeroWgsl(fp.hero, H);
+      H[3] = this.clothGarb(fp, fp.hero);
       const s = sphereScissor(F, H[96], H[97], H[98], H[99], f0 / aspect, f0, W, Hh);
       this.heroScissor = s && boxScissor(F, H, f0 / aspect, f0, W, Hh, s);
     } else {
@@ -599,13 +638,19 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
     packHeroOthers(fp.remotes, H, fp.combat?.shadows, fp.combat?.nShadows ?? 0);
     this.device.queue.writeBuffer(this.heroBuf, 0, H);
     this.combat?.setFrame(fp.combat, F, f0 / aspect, f0, W, Hh);
-    // Other players: the same, a block each.
-    for (let k = 0; k < MAX_REMOTE_HEROES; k++) {
-      const src = fp.remotes?.[k];
+    this.portalOn = !!this.pview && !this.voidMode && this.pickPortal(fp, F, W, Hh);
+    if (this.portalOn) { this.portals!.setView(this.pview!.colorView); this.pview!.setOthers(H); }
+    this.portals?.setFrame(fp.portals, fp.x, fp.y, fp.z, F, fp.tanHalf, aspect);
+    // Other players, then the travellers: the same, a block each.
+    for (let k = 0; k < REMOTE_SLOTS; k++) {
+      // (in a portal void the travellers are not drawn: only players in the same void, whom fp.remotes already holds alone)
+      const src = k < MAX_REMOTE_HEROES ? fp.remotes?.[k] : this.voidMode ? null : fp.travellers?.[k - MAX_REMOTE_HEROES];
       this.remoteScissor[k] = null;
-      if (!src || !(src[HERO_UNIFORM.bound + 3] > 0)) continue;
+      if (!src || !(src[HERO_UNIFORM.bound + 3] > 0)) { if (this.portalOn) this.pview!.setRemote(k, null); continue; }
       const R = this.remoteData[k];
       packHeroWgsl(src, R);
+      R[3] = this.clothGarb(fp, src);
+      if (this.portalOn) this.pview!.setRemote(k, R);
       const s = sphereScissor(F, R[96], R[97], R[98], R[99], f0 / aspect, f0, W, Hh);
       this.remoteScissor[k] = s && boxScissor(F, R, f0 / aspect, f0, W, Hh, s);
       if (this.remoteScissor[k]) this.device.queue.writeBuffer(this.remoteBufs[k], 0, R);
@@ -645,14 +690,20 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
     const plants = this.modelIsles?.plantsVersion ?? 0;
     if (this.forest && plants !== this.seenPlants) { this.seenPlants = plants; this.forest.invalidate(); }
     if (this.forest) this.forest.setFrame(fp, this.sky?.rig.key);
-    this.rocks?.setFrame(fp);
+    if (this.portalOn) {
+      const c = this.pview!.cam;
+      this.forest?.setView(c.x, c.y, c.z);
+    }
+    this.rocks?.setFrame(fp, this.caped);
+    capesFrame();
     this.horses?.setFrame(fp.horses);
     this.colossi?.setFrame(fp.colossi);
     this.modelIsles?.setFrame(fp, ox, oz);
     if (this.realm) this.realm.setFrame(fp, ox, oz, this.sky?.rig.key ?? CLASSIC_SUN);
-    this.structures?.setFrame(fp, ox, oz);
-    if (this.structures && this.lanterns) {
-      const L = this.structures.lanternPoints();
+    if (this.realm && this.portalOn) { const c = this.pview!.cam; this.realm.setView(c.x - fp.x, c.y - fp.y, c.z - fp.z); }
+    this.structures?.setFrame(fp, ox, oz, null, this.portalOn ? this.pview!.params : null);
+    if (this.lanterns) {
+      const L = this.lights.join(this.structures?.lanternPoints() ?? null, fp.lamps ?? null);
       this.lanterns.update(L.pts, L.n, L.version, fp.x, fp.y, fp.z, ox, oz);
     }
     this.fauna?.setFrame(fp, ox, oz);
@@ -661,6 +712,34 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
       const which = (this.forest ? this.forest.sampled() : 0) + 2 * (this.sky ? this.sky.sampled() : 0) + 4 * (this.realm ? this.realm.sampled() : 0);
       [this.computeBind, this.bind] = [this.computeBinds[which], this.binds[which]];
       this.bindVersion = which;
+    }
+  }
+
+  /**
+   * The portal to see through (view = 0 on it, its partner found by seed): linked, within PORTALS.viewRange, its
+   * front toward the camera, in view; the nearest. Its view's blocks written; false when there is none.
+   */
+  private pickPortal(fp: FrameParams, F: Float32Array, W: number, H: number): boolean {
+    const list = fp.portals;
+    if (!list?.length) return false;
+    // Nearest first, without sorting: each round takes the nearest beyond the last one tried.
+    for (let after = -1; ;) {
+      let best = -1, bd = PORTALS.viewRange ** 2;
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i];
+        if (!p.linked || !facesCamera(p, fp.x, fp.z)) continue;
+        const d = (p.x - fp.x) ** 2 + (p.y - fp.y) ** 2 + (p.z - fp.z) ** 2;
+        if (d > after && d < bd) { best = i; bd = d; }
+      }
+      if (best < 0) return false;
+      after = bd;
+      const p = list[best];
+      for (let i = 0; i < list.length; i++) {
+        const q = list[i];
+        if (i === best || !q.linked || q.seed !== p.seed) continue;
+        if (this.pview!.setCamera(fp, p, q, F, this.meshF32, W, H)) { p.view = 0; return true; }
+        break;
+      }
     }
   }
 
@@ -676,7 +755,7 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
     // Other players' heroes: each traced in its own rectangle, with its block in group 0. (They
     // cast no shadow on the world: the world's shading reads the player's own hero only.)
     let rebound = false;
-    for (let k = 0; k < MAX_REMOTE_HEROES; k++) {
+    for (let k = 0; k < REMOTE_SLOTS; k++) {
       const r = this.remoteScissor[k];
       if (!r) continue;
       pass.setBindGroup(0, this.remoteBinds[k][this.bindVersion]);
@@ -694,12 +773,12 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
    * box: its cells, a cell wider each way (the morph moves vertices up to a cell), every height the
    * land can take (−300 m … MAX_WORLD_H + 200 m).
    */
-  private drawRingInView(pass: GPURenderPassEncoder, r: number): void {
+  private drawRingInView(pass: GPURenderPassEncoder, r: number, vw = this.view, F = this.basis): void {
     const k = this.variant.k, nb = (2 * k) / RING_BLOCK, s0 = this.variant.clip.spacing0;
-    const a = this.ringAt, vw = this.view, F = this.basis, order = this.blockOrder;
+    const a = this.ringAt, order = this.blockOrder;
     const cx = a[5 * r], cz = a[5 * r + 1], step = a[5 * r + 2];
     const hx = k / 2 + a[5 * r + 3], hz = k / 2 + a[5 * r + 4];
-    const ly = -300 - vw.y, hy = MAX_WORLD_H + 200 - vw.y;
+    const ly = Math.min(-300, this.voidFloor - 1) - vw.y, hy = Math.max(MAX_WORLD_H + 200, this.voidFloor + 1) - vw.y;
     const per = RING_BLOCK * RING_BLOCK * 6;
     let run = -1;
     for (let sl = 0; sl <= order.length; sl++) {
@@ -723,11 +802,11 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
   }
 
   /** Every ring's cells in view (the pipeline set says what they carry: the ground, or the water's surface). */
-  private drawRings(pass: GPURenderPassEncoder): void {
+  private drawRings(pass: GPURenderPassEncoder, vw = this.view, F = this.basis): void {
     if (this.diagPipe) {
       for (let r = 0; r < this.rings; r++) {
         pass.setIndexBuffer(this.ringIdx[r], 'uint32');
-        this.drawRingInView(pass, r);
+        this.drawRingInView(pass, r, vw, F);
       }
       return;
     }
@@ -855,6 +934,7 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
       }
       cp.end();
     }
+    if (this.portalOn) this.encodePortalView(enc);
     const pass = enc.beginRenderPass({
       colorAttachments: [this.taa
         ? { view: this.taa.sceneView!, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }
@@ -865,34 +945,32 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
       ...(ts ? { timestampWrites: { querySet: ts.querySet, beginningOfPassWriteIndex: ts.begin, endOfPassWriteIndex: ts.end } } : stamped('render')),
     });
     pass.setBindGroup(0, this.bind);
-    const skip = this.variant.skip;
-    const drawn = (what: NonNullable<RasterVariant['skip']>[number]) => !skip || !skip.includes(what);
     // Leaf cards' depth first: every opaque draw then skips what lies behind leaves.
-    if (drawn('forest')) this.forest?.drawCardDepth(pass);
+    if (this.drawn('forest')) this.forest?.drawCardDepth(pass);
     // The hero next: it writes its own depth from its shader, so whatever lies behind it, drawn after,
     // is hidden before it is shaded (drawn later it would have every tile under it shaded first).
-    if (!this.variant.heroLate) this.drawHero(pass, drawn('hero'));
+    if (!this.variant.heroLate) this.drawHero(pass, this.drawn('hero'));
     // (the foes likewise: traced bodies that write their own depth)
-    if (drawn('combat')) this.combat?.drawFoes(pass);
+    if (this.drawn('combat')) this.combat?.drawFoes(pass);
     pass.setPipeline(this.terrainPipe);
-    if (drawn('terrain')) this.drawRings(pass);
-    if (this.ruinPipe && this.ruinBoxCount && drawn('ruins')) {
+    if (this.drawn('terrain')) this.drawRings(pass);
+    if (this.ruinPipe && this.ruinBoxCount && this.drawn('ruins')) {
       pass.setPipeline(this.ruinPipe);
       pass.draw(36, this.ruinBoxCount);
     }
-    if (this.puffPipe && this.puffCount && drawn('puffs')) {
+    if (this.puffPipe && this.puffCount && this.drawn('puffs')) {
       pass.setPipeline(this.puffPipe);
       pass.draw(PUFF_VERTS, this.puffCount);
     }
-    if (drawn('realm')) this.realm?.draw(pass);
-    if (drawn('structures')) this.structures?.draw(pass);
-    if (drawn('modelIsles')) this.modelIsles?.draw(pass);
-    if (drawn('fauna')) this.fauna?.draw(pass);
-    if (drawn('combat')) this.combat?.drawParts(pass);
-    if (drawn('forest')) this.forest?.draw(pass);
-    if (drawn('rocks')) this.rocks?.draw(pass);
-    if (drawn('horses')) { this.horses?.draw(pass); this.colossi?.draw(pass); }
-    if (this.grassPipe && this.grassFarPipe && this.drawBind && this.drawFarBind && this.argsBuf && drawn('grass')) {
+    if (this.drawn('realm')) this.realm?.draw(pass);
+    if (this.drawn('structures')) this.structures?.draw(pass);
+    if (this.drawn('modelIsles')) this.modelIsles?.draw(pass);
+    if (this.drawn('fauna')) this.fauna?.draw(pass);
+    if (this.drawn('combat')) this.combat?.drawParts(pass);
+    if (this.drawn('forest')) this.forest?.draw(pass);
+    if (this.drawn('rocks')) this.rocks?.draw(pass);
+    if (this.drawn('horses')) { this.horses?.draw(pass); this.colossi?.draw(pass); }
+    if (this.grassPipe && this.grassFarPipe && this.drawBind && this.drawFarBind && this.argsBuf && this.drawn('grass')) {
       pass.setPipeline(this.grassPipe);
       pass.setBindGroup(1, this.drawBind);
       pass.drawIndirect(this.argsBuf, 0);
@@ -900,15 +978,15 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
       pass.setBindGroup(1, this.drawFarBind);
       pass.drawIndirect(this.argsBuf, 16);
     }
-    if (this.variant.heroLate) this.drawHero(pass, drawn('hero'));
+    if (this.variant.heroLate) this.drawHero(pass, this.drawn('hero'));
     // The leaf cards' colour, where their depth survived (no discard: one leaf a pixel).
-    if (drawn('forest')) this.forest?.drawCardColour(pass);
-    if (drawn('sky')) {
+    if (this.drawn('forest')) this.forest?.drawCardColour(pass);
+    if (this.drawn('sky')) {
       pass.setPipeline(this.skyPipe);
       pass.draw(3);
     }
     // Blended passes last: water over the lake bed, the sky's lakes and streams, its falls and their mist, then the effects.
-    if (drawn('water')) {
+    if (this.drawn('water')) {
       // The water's surface: the rings' cells that hold water (their lists), or the rings whole.
       pass.setPipeline(this.waterPipe);
       if (this.waterArgs && this.waterBind) {
@@ -918,24 +996,84 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
         this.drawRings(pass);
       }
     }
-    if (drawn('realm')) {
+    if (this.drawn('realm')) {
       this.realm?.drawWater(pass);
       this.realm?.drawFalls(pass);
     }
-    if (drawn('modelIsles')) {
+    if (this.drawn('modelIsles')) {
       this.modelIsles?.drawWater(pass);
       this.modelIsles?.drawFalls(pass);
     }
     // the Eyries' light and air: the Gyre's Eye, forge smoke, the Thread
-    if (drawn('structures')) this.structures?.drawEffects(pass);
-    if (drawn('fauna')) this.motes?.draw(pass);
+    if (this.drawn('structures')) this.structures?.drawEffects(pass);
+    // the portals' rings and the light they pool on the ground (none in view: nothing encoded)
+    if (this.drawn('portals')) this.portals?.draw(pass);
+    if (this.drawn('fauna')) this.motes?.draw(pass);
     // combat's sparks, smoke, trails and flames
-    if (drawn('combat')) this.combat?.drawSprites(pass);
+    if (this.drawn('combat')) this.combat?.drawSprites(pass);
     pass.end();
     if (this.taa) {
       const c = this.cam;
       this.taa.setCamera(c.yaw, c.pitch, c.x, c.y, c.z, c.tanHalf);
       this.taa.encode(enc, target);
+    }
+  }
+
+  /** Which of hero block `b`'s clothes are cloth this frame (physics/capes.ts GARB bits), drawn with the rocks: noted for them if any. */
+  private clothGarb(fp: FrameParams, b: Float32Array): number {
+    const bits = this.rocks && fp.rocks && this.drawn('rocks') ? wearGarb(b, fp.x, fp.y, fp.z) : 0;
+    if (bits) this.caped.push(b);
+    return bits;
+  }
+
+  /** Is `what` drawn (the variant's skip list; in a portal void only the ground's grid, the sky's haze, the heroes and the portals)? */
+  private drawn(what: NonNullable<RasterVariant['skip']>[number]): boolean {
+    const skip = this.variant.skip;
+    return (!skip || !skip.includes(what)) && (this.voidMode <= 0 || what === 'terrain' || what === 'sky' || what === 'hero' || what === 'portals');
+  }
+
+  /**
+   * The far side through the portal picked (pickPortal), from its camera: the ground, the structures, the trees, the
+   * other players and travellers, the sky and the water. (No grass, ground cover, puffs, ruins, motes, fauna, combat,
+   * rocks, horses or sky realm: their caches and culls are the main camera's. Nor the hero: it stands on the near side.)
+   */
+  private encodePortalView(enc: GPUCommandEncoder): void {
+    const pv = this.pview!, vw = this.portalVw;
+    if (this.drawn('forest')) this.forest?.encodeView(enc, this.portalComputeBinds[this.bindVersion]);
+    vw.tx = this.view.tx; vw.ty = this.view.ty; vw.x = pv.cam.x; vw.y = pv.cam.y; vw.z = pv.cam.z;
+    pv.encode(enc, this.portalBinds[this.bindVersion], this.portalDraw);
+  }
+
+  private drawPortalView(pass: GPURenderPassEncoder): void {
+    const pv = this.pview!, vw = this.portalVw;
+    const forest = this.drawn('forest') && this.forest?.useView(true) ? this.forest : null;
+    forest?.drawCardDepth(pass);
+    if (this.drawn('hero')) {
+      pass.setPipeline(this.heroPipe);
+      let rebound = false;
+      for (let k = 0; k < REMOTE_SLOTS; k++) {
+        const r = pv.remoteScissor[k];
+        if (!r) continue;
+        pass.setBindGroup(0, this.portalRemoteBinds[k][this.bindVersion]);
+        pass.setScissorRect(r[0], r[1], r[2], r[3]);
+        pass.draw(3);
+        rebound = true;
+      }
+      if (rebound) { pass.setBindGroup(0, this.portalBinds[this.bindVersion]); const s = pv.scissor; pass.setScissorRect(s[0], s[1], s[2], s[3]); }
+    }
+    pass.setPipeline(this.terrainPipe);
+    if (this.drawn('terrain')) this.drawRings(pass, vw, pv.basis);
+    if (this.drawn('structures')) this.structures?.drawView(pass);
+    if (forest) { forest.draw(pass); forest.drawCardColour(pass); forest.useView(false); }
+    if (this.drawn('sky')) { pass.setPipeline(this.skyPipe); pass.draw(3); }
+    if (this.drawn('water')) {
+      pass.setPipeline(this.waterPipe);
+      if (this.waterArgs && this.waterBind) {
+        pass.setBindGroup(1, this.waterBind);
+        for (let r = 0; r < this.rings; r++) pass.drawIndirect(this.waterArgs, 16 * r);
+      } else {
+        this.drawRings(pass, vw, pv.basis);
+      }
     }
   }
 
@@ -1005,6 +1143,8 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
     this.fauna?.destroy();
     this.motes?.destroy();
     this.lanterns?.destroy();
+    this.portals?.destroy();
+    this.pview?.destroy();
     this.combat?.destroy();
     this.meshBuf?.destroy();
     this.fullIdx?.destroy();

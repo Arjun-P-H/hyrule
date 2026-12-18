@@ -1,8 +1,8 @@
 /**
- * Combat in WGSL: the Bokoblins and what flies and flares (combat/world.ts,
+ * Combat in WGSL: the raiders and what flies and flares (combat/world.ts,
  * drawn by gpu/combatGpu.ts).
  * ---------------------------------------------------------------------------
- * A Bokoblin is a signed-distance body round its rig's joints, as the hero is
+ * A raider is a signed-distance body round its rig's joints, as the hero is
  * (hero.wgsl.ts), sphere-traced in its own scissored full-screen pass (one
  * uniform block a foe, at a dynamic offset): a pot-bellied trunk, a big round
  * head with a pig's snout, long ears, one horn and two tusks, thick limbs, a
@@ -56,7 +56,7 @@ export function packFoeWgsl(src: Float32Array, rx: number, ry: number, rz: numbe
   }
   for (let k = 0; k < 4; k++) out[o + F_BOUND + k] = src[HERO_UNIFORM.bound + k];
   out[o + F_MISC] = scale; out[o + F_MISC + 1] = src[HERO_UNIFORM.misc + 1]; out[o + F_MISC + 2] = flash; out[o + F_MISC + 3] = kind;
-  // the box round every part, in its unit space (as packHeroWgsl's, with a Bokoblin's bulk)
+  // the box round every part, in its unit space (as packHeroWgsl's, with a raider's bulk)
   for (let c = 0; c < 3; c++) { out[o + F_LO + c] = Infinity; out[o + F_HI + c] = -Infinity; }
   for (let j = 0; j < HERO_JOINTS - 1; j++) {
     const pad = jointPad(j, 0) + 0.06;
@@ -136,7 +136,7 @@ fn foeBox(o: vec3f, d: vec3f) -> vec2f {
   return vec2f(max(max(n.x, n.y), n.z), min(min(x.x, x.y), x.z));
 }
 
-// Distance to the Bokoblin (unit space) and the material id: 1 skin, 2 cloth, 3 horn and tusks,
+// Distance to the raider (unit space) and the material id: 1 skin, 2 cloth, 3 horn and tusks,
 // then the gear's (hero.wgsl.ts).
 fn foeMap(p: vec3f) -> vec2f {
   let pel = foe.j[0].xyz;

@@ -93,6 +93,23 @@ const Equipment = React.memo(function Equipment({ store }: { store: CombatHudSto
           {s.bow && <WearBar wear={s.bowWear} />}
         </div>
       </div>
+      <div className={ROW} data-hud="armor">
+        <span className={s.armor ? '' : 'opacity-30'}><ItemIcon cat="armor" kind={Math.max(0, s.armorKind)} /></span>
+        <div className="flex flex-col">
+          <span className="font-semibold">{s.armor ?? 'No armor'}</span>
+          {s.armor && <span className="text-[10px] uppercase tracking-wider text-amber-300" data-power>{s.armorPower}</span>}
+        </div>
+        {s.portalLeft >= 0 && (
+          // (the own portal pair's light: 1 Hz, quickening to 6 Hz over its last 5 s)
+          <span
+            className="ml-1 h-2 w-2 rounded-full bg-violet-400 animate-pulse"
+            style={{ animationDuration: `${1 / (s.portalLeft > 5 ? 1 : 7 - s.portalLeft)}s` }}
+            data-portal
+            role="img"
+            aria-label={`Portal: ${s.portalLeft} s left`}
+          />
+        )}
+      </div>
       {s.food > 0 && (
         <div className={ROW} data-hud="food">
           <ItemIcon cat="food" kind={0} />

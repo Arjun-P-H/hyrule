@@ -1601,3 +1601,22 @@ test('a player who joins later finds another player\'s cart where it was left: w
   expect(B.joints).toBe(5);
   B.dispose();
 }, 60000);
+
+
+test('a player coming into the world takes nothing out of play here: the body made for them looks at this world, not seed 0', async () => {
+  const { ses, parts } = await carted();
+  const n = freeRocks().length;
+  const sp = hero(3), s = createHeroState(sp.x, sp.z, 0, SEED), inbox: Array<[string, number, number[]]> = [['c', 0, encodeSnapshot(s, 0, [])]];
+  const link = {
+    inWorld: () => true, peers: () => new Map([['c', 0]]), peerName: (id: string) => id,
+    drain: (take: (id: string, at: number, d: number[]) => void) => { for (const [id, at, d] of inbox) take(id, at, d); inbox.length = 0; },
+    sendState: () => {}, drainCombat: () => {}, sendCombat: () => {}, takeClock: () => null, sendClock: () => {}, keepsClock: () => false,
+  };
+  new RemoteHeroes().update(link as never, 100, 1 / 60, 0, SEED);
+  await step(ses, 30);
+  const out = parts.filter((b) => !freeRocks().includes(b)).length;
+  console.log(`a player came: ${freeRocks().length} of ${n} objects in play, the cart's parts out of play ${out}`);
+  expect(out).toBe(0);
+  expect(freeRocks().length).toBe(n);
+  ses.dispose();
+}, 30000);

@@ -76,7 +76,7 @@ export const MOVES: readonly Move[] = [
   // a throw: wound up behind the head (held at u = THROW_HOLD while the key is), released over the top
   move({ name: 'throw', dur: 0.62, hit: [1, 1], chain: 1, lunge: 0, lungeAt: [0, 0], damage: 0, reach: 0, arc: 0, knock: 0, heavy: false,
     keys: [[0, 40, 30, 0.3, 0.04, 14], [0.36, 150, 116, 0.32, 0.15, 48], [0.56, 0, 32, 0.52, 0.05, -12], [0.76, -12, -40, 0.5, -0.05, -32], [1, -12, -40, 0.45, -0.05, -20]] }),
-  // a Bokoblin's overhead smash: raised high (the tell), held a beat, brought down
+  // a raider's overhead smash: raised high (the tell), held a beat, brought down
   move({ name: 'smash', dur: 1.45, hit: [0.62, 0.76], chain: 1, lunge: 2.4, lungeAt: [0.6, 0.72], damage: 1, reach: 2.35, arc: 48, knock: 6, heavy: false,
     keys: [[0, 34, -40, 0.34, -0.08, 8], [0.46, 26, 124, 0.34, 0.16, 24], [0.58, 22, 120, 0.34, 0.16, 24], [0.68, 2, 4, 0.56, 0, 0], [0.76, 0, -50, 0.52, -0.1, 0], [1, 10, -46, 0.4, -0.1, 6]] }),
   // … and its sideways sweep

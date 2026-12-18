@@ -29,7 +29,7 @@ import { HERO_SHAPE as P, PLAYER, CLIMB, SKYDIVE } from '../constants';
 import { DEFAULT_DRESS } from './characters';
 import { climbClearance, snapToClimbed, type HeroState } from './locomotion';
 import { MOVE, MOVES, SWING_CHANNELS, bladeDir, swingAt } from '../combat/moves';
-import { BOW_MODEL, MODEL, SHIELD_MODEL } from '../combat/weapons';
+import { ARMOR_MODEL, BOW_MODEL, MODEL, SHIELD_MODEL } from '../combat/weapons';
 
 /** Joint indices, mirrored by the u_hero_j[] reads in demoShader.ts. */
 export const J = {
@@ -42,7 +42,7 @@ export const J = {
 } as const;
 export const HERO_JOINTS = 18;
 
-/** Float32Array layout read by the engine's uniform uploads (dress: the tunic's rgb, then a pad; gear: GEAR). */
+/** Float32Array layout read by the engine's uniform uploads (dress: the tunic's rgb, then the armor on the body (ARMOR_MODEL); gear: GEAR). */
 export const HERO_UNIFORM = { joints: 0, torso: 54, head: 63, bound: 72, misc: 76, dress: 80, gear: 84, length: 120 } as const;
 
 /**
@@ -72,6 +72,7 @@ export type CombatPose = {
   shield: boolean;  // carries a shield
   shieldModel: number; // which one (combat/weapons.ts SHIELD_MODEL), while it is carried
   bowModel: number; // the bow drawn (BOW_MODEL); 0: none to draw
+  armorModel: number; // the armor on the body (ARMOR_MODEL); 0: none
   act: PoseAct;
   move: number;     // the swing (combat/moves.ts MOVES) of a 'swing' or 'throw'; −1 none
   u: number;        // how far through the swing (0..1); seconds into any other act
@@ -93,7 +94,8 @@ export type CombatPose = {
 
 export function createCombatPose(): CombatPose {
   return {
-    weapon: MODEL.sword, armed: false, shield: true, shieldModel: SHIELD_MODEL.hylian, bowModel: BOW_MODEL.traveler, act: 'none', move: -1, u: 0,
+    weapon: MODEL.sword, armed: false, shield: true, shieldModel: SHIELD_MODEL.sunward, bowModel: BOW_MODEL.larkwood, armorModel: ARMOR_MODEL.none,
+    act: 'none', move: -1, u: 0,
     pitch: 0, draw: -1, glow: 0, spin: 0, flip: 0, roll: 0, rock: 0, rockHalf: 0, rockHand: false, rockFwd: 0.6, rockLow: 0.3,
     rag: null, ragW: 0,
   };
@@ -102,8 +104,8 @@ export function createCombatPose(): CombatPose {
 /** The pose of a hero at peace: sword and shield on the back (what callers without a combat layer draw). */
 const AT_PEACE = createCombatPose();
 
-const POSES = 8; // ground, air, glide, climb, swim, surf, skydive, ride
-const W_GROUND = 0, W_AIR = 1, W_GLIDE = 2, W_CLIMB = 3, W_SWIM = 4, W_SURF = 5, W_SKY = 6, W_RIDE = 7;
+const POSES = 9; // ground, air, glide, climb, swim, surf, skydive, ride, sit
+const W_GROUND = 0, W_AIR = 1, W_GLIDE = 2, W_CLIMB = 3, W_SWIM = 4, W_SURF = 5, W_SKY = 6, W_RIDE = 7, W_SIT = 8;
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
 
@@ -181,6 +183,7 @@ export type HeroRig = {
   frames: Float64Array; // torso then head frame: columns right, up, forward (hero-local)
   bound: Float64Array;  // hero-local centre xyz, radius
   gear: Float64Array;   // GEAR layout, hero-local
+  armor: number;        // the armor on the body (ARMOR_MODEL), as the pose last had it
 };
 
 export function createHeroRig(): HeroRig {
@@ -199,6 +202,7 @@ export function createHeroRig(): HeroRig {
     frames: new Float64Array(18),
     bound: new Float64Array(4),
     gear: new Float64Array(GEAR.length),
+    armor: ARMOR_MODEL.none,
   };
 }
 
@@ -321,40 +325,59 @@ function toe(o: Float64Array, ankle: number, t: number, dx: number, dy: number, 
   set(o, t, o[3 * ankle] + dx, o[3 * ankle + 1] + dy, o[3 * ankle + 2] + dz);
 }
 
+/** The gait at ground speed v (m/s) on a grade g (rise per metre ahead): half the stance foot's sweep under the hips (m;
+ * shorter steps on a grade, or the foot down the slope ahead drags the hips down to it), and a foot's share of the stride down. */
+const strideOf = (v: number, g: number) => Math.min(0.46, 0.33 + 0.016 * v) / (1 + 1.0 * Math.abs(g));
+const dutyOf = (v: number) => 0.62 - 0.37 * smoothstep(1.5, 5.4, v) - 0.04 * smoothstep(5.4, 8.6, v);
+const LEG = new Float64Array(6); // per leg: fore-aft, swing lift, out to the side
+
 /** Stance feet on the plane y = a·x + b·z (the terrain at the root, hero-local). */
 function poseGround(r: HeroRig, o: Float64Array, a: number, b: number): void {
   const v = r.speed;
   const amp = smoothstep(0.15, 1.2, v);
   const run = smoothstep(2.0, 6.5, v);
-  const L = Math.min(0.62, 0.22 + 0.055 * v) * amp * (1 - 0.45 * r.crouch);
-  const duty = 0.62 - 0.28 * smoothstep(1.5, 6.0, v);
-  const lift = amp * (0.07 + 0.15 * run);
+  const L = strideOf(v, b) * amp;
+  const duty = dutyOf(v);
+  // running, a foot lands under the body and pushes off well behind it
+  const back = 0.25 * L * run;
+  const lift = amp * (0.07 + 0.18 * run + 0.1 * r.sprint);
+  // the swing is highest early running (the heel kicks up behind), mid-swing walking
+  const kick = 1 - 0.4 * run;
   const breathe = (1 - amp) * 0.006 * Math.sin(r.time * 2.3);
   const twist = 0.1 * amp * Math.cos(r.phase);
+  // walking, the hips are lowest as a foot lands; running, at mid-stance, and highest in the flight between
   let pelvisY = P.pelvisH - 0.3 * r.crouch - r.land - 0.08 * r.slide
-    - amp * (0.018 + 0.035 * run) * (0.5 + 0.5 * Math.cos(2 * r.phase));
+    - amp * (0.018 + 0.05 * run) * (0.5 + 0.5 * Math.cos(2 * (r.phase - run * Math.PI * duty)));
   const reach = 0.985 * (P.thigh + P.shin);
-  let footFwdL = 0, footFwdR = 0, liftL = 0, liftR = 0;
+  const below = (k: number) => {
+    const hx = LEG[3 * k + 2] - (k === 0 ? -P.hipW : P.hipW), fz = LEG[3 * k];
+    return Math.sqrt(Math.max(0, reach * reach - hx * hx - fz * fz));
+  };
   for (let k = 0; k < 2; k++) {
-    const side = k === 0 ? -1 : 1;
-    let u = (r.phase + (side > 0 ? Math.PI : 0)) / TAU;
+    let u = (r.phase + (k === 1 ? Math.PI : 0)) / TAU;
     u -= Math.floor(u);
     let fz: number, fl: number;
     if (u < duty) {
-      fz = L * (1 - 2 * u / duty);
+      fz = L * (1 - 2 * u / duty) - back;
       fl = 0;
     } else {
       const t = (u - duty) / (1 - duty);
-      fz = -L + 2 * L * t * t * (3 - 2 * t);
-      fl = lift * Math.sin(Math.PI * t);
+      fz = -L + 2 * L * t * t * (3 - 2 * t) - back;
+      fl = lift * Math.sin(Math.PI * Math.pow(t, kick));
     }
-    const fx = side * P.hipW * (0.85 + 0.6 * r.slide);
-    const fy = a * fx + b * fz + P.ankleH + fl;
-    set(o, side < 0 ? J.ankleL : J.ankleR, fx, fy, fz);
-    if (side < 0) { footFwdL = L > 1e-4 ? fz / L : 0; liftL = fl; } else { footFwdR = L > 1e-4 ? fz / L : 0; liftR = fl; }
-    // Lower the pelvis until this foot is reachable.
-    const hx = fx - side * P.hipW;
-    pelvisY = Math.min(pelvisY, fy + Math.sqrt(Math.max(0, reach * reach - hx * hx - fz * fz)) + P.hipDrop);
+    LEG[3 * k] = fz; LEG[3 * k + 1] = fl; LEG[3 * k + 2] = (k === 0 ? -1 : 1) * P.hipW * (0.85 + 0.6 * r.slide);
+    // A planted foot ahead of the hips holds them down to its reach (the rest lift to theirs, below).
+    if (u < duty && fz >= 0) pelvisY = Math.min(pelvisY, a * LEG[3 * k + 2] + b * fz + P.ankleH + below(k) + P.hipDrop);
+  }
+  let footFwdL = 0, footFwdR = 0, dropL = 0, dropR = 0;
+  for (let k = 0; k < 2; k++) {
+    const fz = LEG[3 * k], fl = LEG[3 * k + 1], fx = LEG[3 * k + 2];
+    // pushing off or in the air, a foot out of the hips' reach rises (the heel first) rather than pull them down
+    const base = a * fx + b * fz + P.ankleH + fl;
+    const rise = Math.max(0, pelvisY - P.hipDrop - below(k) - base);
+    set(o, k === 0 ? J.ankleL : J.ankleR, fx, base + rise, fz);
+    const fwd = L > 1e-4 ? (fz + back) / L : 0, drop = rise + Math.min(0.06, fl * 0.5);
+    if (k === 0) { footFwdL = fwd; dropL = drop; } else { footFwdR = fwd; dropR = drop; }
   }
   set(o, J.pelvis, 0, pelvisY, 0);
   const lean = r.lean + 0.3 * r.crouch + 0.25 * r.tired - 0.15 * r.slide;
@@ -367,9 +390,11 @@ function poseGround(r: HeroRig, o: Float64Array, a: number, b: number): void {
   inTorso(o, J.hipR, J.pelvis, P.hipW, -P.hipDrop, 0);
   ik(o, J.hipL, J.kneeL, J.ankleL, P.thigh, P.shin, -0.1, 0, 1);
   ik(o, J.hipR, J.kneeR, J.ankleR, P.thigh, P.shin, 0.1, 0, 1);
-  // Toes follow the ground plane in stance and point down in the swing.
-  toe(o, J.ankleL, J.toeL, 0, b * P.footLen - 0.035 - Math.min(0.06, liftL * 0.5), P.footLen);
-  toe(o, J.ankleR, J.toeR, 0, b * P.footLen - 0.035 - Math.min(0.06, liftR * 0.5), P.footLen);
+  // Toes follow the ground plane in stance, stay down as the heel rises, and point down in the swing (the foot keeps its length).
+  const dl = Math.min(0.14, 0.035 + dropL), dr = Math.min(0.14, 0.035 + dropR), f2 = P.footLen * P.footLen + 0.035 * 0.035;
+  const zl = Math.sqrt(f2 - dl * dl), zr = Math.sqrt(f2 - dr * dr);
+  toe(o, J.ankleL, J.toeL, 0, b * zl - dl, zl);
+  toe(o, J.ankleR, J.toeR, 0, b * zr - dr, zr);
   torsoFrame(o, Math.sin(-1.4 * twist), 0, Math.cos(-1.4 * twist));
   upperBody(o, 0.05 - 0.25 * r.tired);
   const armAmp = amp * (0.32 + 0.5 * run + 0.25 * r.sprint) * (1 - 0.6 * r.tired);
@@ -552,6 +577,29 @@ function poseRide(r: HeroRig, o: Float64Array): void {
     const sh = side < 0 ? J.shoulderL : J.shoulderR, ha = side < 0 ? J.handL : J.handR;
     set(o, ha, side * 0.11, 1.12 + 0.05 * Math.cos(lean), 0.36 + 0.1 * lean);
     ik(o, sh, side < 0 ? J.elbowL : J.elbowR, ha, P.upperArm, P.forearm, side * 0.6, -0.6, -0.5);
+  }
+}
+
+/**
+ * On a cart's seat (physics/session.ts holds the root on the deck's top, facing its board): sitting on the boards, the
+ * knees up and the feet flat out before them, the hands on the knees, leaning back a little.
+ */
+function poseSit(o: Float64Array): void {
+  const lean = -0.12;
+  set(o, J.pelvis, 0, 0.14, -0.05);
+  set(o, J.chest, 0, 0.14 + Math.cos(lean) * P.spine, -0.05 + Math.sin(lean) * P.spine);
+  torsoFrame(o, 0, 0, 1);
+  inTorso(o, J.hipL, J.pelvis, -P.hipW, -P.hipDrop, 0);
+  inTorso(o, J.hipR, J.pelvis, P.hipW, -P.hipDrop, 0);
+  upperBody(o, 0.15);
+  for (let k = 0; k < 2; k++) {
+    const side = k === 0 ? -1 : 1;
+    const ank = side < 0 ? J.ankleL : J.ankleR, kn = side < 0 ? J.kneeL : J.kneeR, ha = side < 0 ? J.handL : J.handR;
+    set(o, ank, side * 0.16, P.ankleH, 0.55);
+    ik(o, side < 0 ? J.hipL : J.hipR, kn, ank, P.thigh, P.shin, side * 0.15, 1, 0.2);
+    toe(o, ank, side < 0 ? J.toeL : J.toeR, side * 0.02, -0.04, P.footLen * 0.85);
+    set(o, ha, o[3 * kn] - side * 0.01, o[3 * kn + 1] + 0.06, o[3 * kn + 2] - 0.04);
+    ik(o, side < 0 ? J.shoulderL : J.shoulderR, side < 0 ? J.elbowL : J.elbowR, ha, P.upperArm, P.forearm, side * 0.6, -0.5, -0.4);
   }
 }
 
@@ -1301,8 +1349,8 @@ function poseCombat(r: HeroRig, s: HeroState, c: CombatPose, o: Float64Array, dt
     backDir(g, GEAR.flat, 0, 0, 1);
     g[GEAR.flat + 3] = 0;
   }
-  // (a shield carried with no model named is the Hylian one)
-  const sm = c.shieldModel > 0 ? c.shieldModel : SHIELD_MODEL.hylian;
+  // (a shield carried with no model named is the Sunward Bulwark one)
+  const sm = c.shieldModel > 0 ? c.shieldModel : SHIELD_MODEL.sunward;
   if (!c.shield) {
     setv(g, GEAR.shield, 0, 0, 0, 0);
     setv(g, GEAR.shieldX, 1, 0, 0, 0);
@@ -1532,6 +1580,7 @@ function rotXZ(t: number, roll: number): Float64Array {
  * the blended hero-local skeleton, gear, frames and bounding sphere.
  */
 export function updateHeroRig(r: HeroRig, s: HeroState, dt: number, pose: CombatPose = AT_PEACE): void {
+  r.armor = pose.armorModel;
   const hv = Math.sqrt(s.vx * s.vx + s.vz * s.vz);
   const snap = r.snap;
   r.snap = false;
@@ -1541,7 +1590,7 @@ export function updateHeroRig(r: HeroRig, s: HeroState, dt: number, pose: Combat
   // (skydiving until the ground is landTTI away: then upright, feet first, to land)
   const tti = (s.y - PLAYER.groundBias - s.ground) / Math.max(1e-3, -s.vy);
   const sky = s.move === 'air' && s.skydive && tti > SKYDIVE.landTTI;
-  const target = s.riding ? W_RIDE : s.move === 'surf' || (s.move === 'air' && s.surfing) ? W_SURF
+  const target = s.riding ? W_RIDE : s.seated ? W_SIT : s.move === 'surf' || (s.move === 'air' && s.surfing) ? W_SURF
     : sky ? W_SKY : s.move === 'ground' ? W_GROUND : s.move === 'air' ? W_AIR
       : s.move === 'glide' ? W_GLIDE : s.move === 'climb' ? W_CLIMB : W_SWIM;
   let sum = 0;
@@ -1597,10 +1646,6 @@ export function updateHeroRig(r: HeroRig, s: HeroState, dt: number, pose: Combat
   const bankT = -Math.max(-52 * DEG, Math.min(52 * DEG, yawRate * hv / PLAYER.gravity * 1.35));
   r.skyBank += (bankT - r.skyBank) * follow(snap, 8, dt);
 
-  // Gait: stance feet move backward at the ground speed, so they stay planted.
-  const L = Math.min(0.62, 0.22 + 0.055 * r.speed);
-  const duty = 0.62 - 0.28 * smoothstep(1.5, 6.0, r.speed);
-  r.phase = (r.phase + Math.PI * r.speed * duty / L * dt) % TAU;
   r.climbPhase = (r.climbPhase + (Math.abs(s.vy) + hv) * 3.5 * dt) % TAU;
   r.swimPhase = (r.swimPhase + (1.6 + 0.9 * hv) * dt * (s.sprinting ? 1.6 : 1)) % TAU;
 
@@ -1608,6 +1653,10 @@ export function updateHeroRig(r: HeroRig, s: HeroState, dt: number, pose: Combat
   const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
   const ga = s.gx * cy - s.gz * sy; // rise per metre along local x (right)
   const gb = s.gx * sy + s.gz * cy; // along local z (forward)
+  const grounded = s.move === 'ground' || s.move === 'surf';
+
+  // Gait: stance feet move backward at the ground speed, so they stay planted.
+  r.phase = (r.phase + Math.PI * r.speed * dutyOf(r.speed) / strideOf(r.speed, grounded ? gb : 0) * dt) % TAU;
 
   // On a trunk the holds move with the climb (not while vaulting onto the top: they are left as they were).
   if (s.move === 'climb' && s.climbR > 0) {
@@ -1622,7 +1671,6 @@ export function updateHeroRig(r: HeroRig, s: HeroState, dt: number, pose: Combat
   }
 
   const out = r.local, o = r.pose;
-  const grounded = s.move === 'ground' || s.move === 'surf';
   out.fill(0);
   for (let i = 0; i < POSES; i++) {
     const w = r.weights[i];
@@ -1635,6 +1683,7 @@ export function updateHeroRig(r: HeroRig, s: HeroState, dt: number, pose: Combat
     else if (i === W_SWIM) poseSwim(r, o);
     else if (i === W_SKY) poseSkydive(r, o, hv, s.vy);
     else if (i === W_RIDE) poseRide(r, o);
+    else if (i === W_SIT) poseSit(o);
     else poseSurf(r, o, grounded ? ga : 0, grounded ? gb : 0);
     if (i !== W_GLIDE) {
       // Only the glide pose places the canopy; the others park it over the hands.
@@ -1857,7 +1906,7 @@ export function packHeroUniforms(
   out[od] = dress[0];
   out[od + 1] = dress[1];
   out[od + 2] = dress[2];
-  out[od + 3] = 0;
+  out[od + 3] = r.armor;
   const g = r.gear;
   for (let v = 0; v < GEAR.length / 4; v++) {
     const i = 4 * v, o = HERO_UNIFORM.gear + i;

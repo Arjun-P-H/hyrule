@@ -5,23 +5,25 @@ import { X } from 'lucide-react';
 import { usePouch, type PouchCommand, type PouchState, type PouchStore } from '@/lib/combat/pouch';
 import { keyHint, normalizeCode, type Bindings } from '@/lib/engine/keybinds';
 import { HeartRow } from './CombatHud';
-import { ItemIcon, type IconCat } from './ItemIcon';
+import { ItemIcon, PowerBadge, type IconCat } from './ItemIcon';
 
 /**
- * The inventory, after Breath of the Wild's pause menu: tabs for the weapons, bows, shields and food
- * carried, a grid of what is in each, and the selected item's details with what can be done with it
- * (equip, put away, drop, eat). Opened with the inventory key; behind it the world stands still
- * (alone in the world) and the hero shows what it wears. Mouse or keys: arrows / WASD move, Q / E (or
+ * The inventory, laid out as a wardrobe: tabs for the weapons, bows, shields, armor and food carried, a grid
+ * of what is in each on the left (armor as portraits of the costumes, each with its power's badge), the
+ * live hero in the clear middle (the camera turns to face it, hero/camera.ts), and the selected item's card
+ * at the bottom right with what can be done with it (equip, put away, drop, eat). Opened with the inventory
+ * key; behind it the world stands still (alone in the world) and the hero shows what it wears. Mouse or keys: arrows / WASD move, Q / E (or
  * Tab) change tabs, Enter equips or eats, X drops, I or Esc closes. The pouch comes from the engine
  * (combat/pouch.ts) and every action goes back to it as a command.
  */
 
-type Tab = 'weapon' | 'bow' | 'shield' | 'food';
+type Tab = 'weapon' | 'bow' | 'shield' | 'armor' | 'food';
 
 const TABS: readonly { id: Tab; label: string }[] = [
   { id: 'weapon', label: 'Weapons' },
   { id: 'bow', label: 'Bows' },
   { id: 'shield', label: 'Shields' },
+  { id: 'armor', label: 'Armor' },
   { id: 'food', label: 'Food' },
 ];
 const COLS = 5;
@@ -55,7 +57,7 @@ function entriesOf(s: PouchState, tab: Tab): Entry[] {
       wear: -1, max: -1, equipped: false, keeps: true, count: f.count,
     }));
   }
-  const list = tab === 'weapon' ? s.weapons : tab === 'bow' ? s.bows : s.shields;
+  const list = tab === 'weapon' ? s.weapons : tab === 'bow' ? s.bows : tab === 'armor' ? s.armor : s.shields;
   return list.map((it) => ({
     cat: tab, kind: it.kind, index: it.index, name: it.name, info: it.info, stat: it.stat,
     wear: it.wear, max: it.max, equipped: it.equipped, keeps: it.keeps, count: 1,
@@ -63,14 +65,18 @@ function entriesOf(s: PouchState, tab: Tab): Entry[] {
 }
 
 const used = (s: PouchState, tab: Tab): [number, number] =>
-  tab === 'food' ? [s.food.length, 0] : tab === 'weapon' ? [s.weapons.length, s.slots.weapon] : tab === 'bow' ? [s.bows.length, s.slots.bow] : [s.shields.length, s.slots.shield];
+  tab === 'food' ? [s.food.length, 0] : tab === 'weapon' ? [s.weapons.length, s.slots.weapon] : tab === 'bow' ? [s.bows.length, s.slots.bow]
+    : tab === 'armor' ? [s.armor.length, s.slots.armor] : [s.shields.length, s.slots.shield];
 
 const PANEL = 'rounded-2xl border border-stone-700/80 bg-stone-950/85 p-4 shadow-2xl backdrop-blur-md';
+// dark at the sides and edges for the text, light across the middle where the live hero stands
+const SHADE = 'linear-gradient(to right, rgb(12 10 9 / 0.85), rgb(12 10 9 / 0.2) 40%, rgb(12 10 9 / 0.1) 62%, rgb(12 10 9 / 0.7)), linear-gradient(to bottom, rgb(12 10 9 / 0.5), transparent 20%, transparent 78%, rgb(12 10 9 / 0.75))';
 const keep = (e: React.MouseEvent) => e.preventDefault(); // (a click does not take the keyboard from the screen)
 
 function Slot({ entry, selected, onSelect, onUse, slot }: { entry: Entry | null; selected: boolean; onSelect: () => void; onUse: () => void; slot: number }) {
   if (!entry) return <div aria-hidden className="aspect-square rounded-lg border border-stone-800/70 bg-stone-900/40" />;
   const frac = entry.wear < 0 ? 1 : entry.wear / Math.max(entry.max, 1);
+  const armor = entry.cat === 'armor';
   return (
     <button
       type="button"
@@ -83,9 +89,12 @@ function Slot({ entry, selected, onSelect, onUse, slot }: { entry: Entry | null;
       onMouseMove={onSelect}
       onClick={onSelect}
       onDoubleClick={onUse}
-      className={`relative aspect-square rounded-lg border transition-colors ${selected ? 'border-amber-300 bg-stone-800 ring-2 ring-amber-300/60' : 'border-stone-700/80 bg-stone-900/70 hover:border-stone-500'} ${frac < 0.2 ? 'animate-pulse' : ''}`}
+      className={`relative aspect-square rounded-lg transition-colors ${selected ? 'border-2 border-amber-300 bg-amber-950/60 shadow-[0_0_12px_rgba(252,211,77,0.45)]' : 'border border-stone-700/80 bg-stone-900/70 hover:border-stone-500'} ${frac < 0.2 ? 'animate-pulse' : ''}`}
     >
-      <span className="flex h-full w-full items-center justify-center"><ItemIcon cat={entry.cat} kind={entry.kind} size={40} /></span>
+      {armor
+        ? <span className="absolute inset-0.5 overflow-hidden rounded-md"><ItemIcon cat="armor" kind={entry.kind} size={64} /></span>
+        : <span className="flex h-full w-full items-center justify-center"><ItemIcon cat={entry.cat} kind={entry.kind} size={40} /></span>}
+      {armor && <span className="absolute left-0.5 top-0.5"><PowerBadge kind={entry.kind} size={11} /></span>}
       {entry.equipped && <span aria-hidden className="absolute -right-1 -top-1 flex size-4 items-center justify-center rounded-full bg-emerald-400 text-[10px] font-bold text-stone-950">✓</span>}
       {entry.cat === 'food' && <span className="absolute bottom-0.5 right-1.5 font-mono text-[11px] font-bold text-stone-100 drop-shadow">×{entry.count}</span>}
       {entry.wear >= 0 && (
@@ -106,7 +115,7 @@ export default function InventoryScreen({ store, command, onClose, bindings }: {
   const s = usePouch(store);
   const [tab, setTab] = useState<Tab>('weapon');
   // the selected place in each tab (−1: not chosen yet: the one in hand)
-  const [sel, setSel] = useState<Record<Tab, number>>({ weapon: -1, bow: -1, shield: -1, food: 0 });
+  const [sel, setSel] = useState<Record<Tab, number>>({ weapon: -1, bow: -1, shield: -1, armor: -1, food: 0 });
   const [note, setNote] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
 
@@ -195,14 +204,15 @@ export default function InventoryScreen({ store, command, onClose, bindings }: {
       aria-modal="true"
       aria-label="Inventory"
       data-inventory
-      className="absolute inset-0 z-40 flex flex-col bg-gradient-to-b from-stone-950/85 via-stone-950/30 to-stone-950/90 text-stone-100 outline-none animate-in fade-in duration-150 pointer-events-auto"
+      className="absolute inset-0 z-40 flex flex-col text-stone-100 outline-none animate-in fade-in duration-150 pointer-events-auto"
+      style={{ backgroundImage: SHADE }}
     >
       <header className="flex flex-wrap items-center justify-between gap-3 px-4 pt-4 sm:px-8 sm:pt-6">
         <div className="flex items-center gap-3">
           <span className="font-serif text-lg tracking-wide text-amber-50">Inventory</span>
           {s && <HeartRow health={s.health} hearts={s.hearts} />}
         </div>
-        <div role="tablist" aria-label="Inventory tabs" className="flex gap-1 rounded-full border border-stone-700/80 bg-stone-950/80 p-1">
+        <div role="tablist" aria-label="Inventory tabs" className="flex max-w-full gap-1 overflow-x-auto rounded-full border border-stone-700/80 bg-stone-950/80 p-1 [scrollbar-width:none]">
           {TABS.map((t) => (
             <button
               key={t.id}
@@ -212,7 +222,7 @@ export default function InventoryScreen({ store, command, onClose, bindings }: {
               data-tab={t.id}
               onMouseDown={keep}
               onClick={() => { setTab(t.id); setNote(null); }}
-              className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 font-mono text-xs transition-colors ${tab === t.id ? 'bg-amber-300 font-bold text-stone-900' : 'text-stone-300 hover:bg-stone-800'}`}
+              className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 font-mono text-xs transition-colors ${tab === t.id ? 'bg-amber-300 font-bold text-stone-900' : 'text-stone-300 hover:bg-stone-800'}`}
             >
               <ItemIcon cat={t.id} kind={0} size={16} />
               <span>{t.label}</span>
@@ -231,7 +241,7 @@ export default function InventoryScreen({ store, command, onClose, bindings }: {
         </button>
       </header>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-auto px-4 py-4 sm:px-8 md:grid-cols-[minmax(18rem,24rem)_1fr_minmax(16rem,22rem)]">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-auto px-4 py-4 sm:px-8 md:grid-cols-[minmax(18rem,26rem)_1fr_minmax(16rem,22rem)]">
         <section className={`${PANEL} self-start`} aria-label={TABS.find((t) => t.id === tab)?.label}>
           <div className="mb-3 flex items-baseline justify-between">
             <h2 className="font-serif text-xl text-amber-50">{TABS.find((t) => t.id === tab)?.label}</h2>
@@ -252,20 +262,20 @@ export default function InventoryScreen({ store, command, onClose, bindings }: {
 
         <div aria-hidden className="hidden md:block" />
 
-        <aside className={`${PANEL} self-start`} aria-live="polite" data-details>
+        <aside className={`${PANEL} self-start md:self-end`} aria-live="polite" data-details>
           {entry ? (
             <div className="flex flex-col gap-3">
               <div className="flex items-center gap-3">
-                <ItemIcon cat={entry.cat} kind={entry.kind} size={56} />
+                <span className="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-lg"><ItemIcon cat={entry.cat} kind={entry.kind} size={56} /></span>
                 <div className="min-w-0">
                   <h2 className="font-serif text-xl leading-tight text-amber-50" data-name>{entry.name}</h2>
+                  {tab === 'armor' && entry.stat && <span className="mt-0.5 flex items-center gap-1.5 font-mono text-xs text-amber-200"><PowerBadge kind={entry.kind} size={12} />{entry.stat}</span>}
                   {entry.equipped && <span className="font-mono text-[11px] text-emerald-300">Equipped</span>}
                 </div>
               </div>
-              <p className="font-mono text-xs leading-relaxed text-stone-300">{entry.info}</p>
+              <p className="font-mono text-xs leading-relaxed text-stone-300">{entry.info.replace('{power}', keyHint(bindings, 'power') || 'the armor power key')}</p>
               <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 font-mono text-xs">
-                <dt className="text-stone-400">{tab === 'food' ? 'Effect' : 'Stats'}</dt>
-                <dd className="text-right text-stone-100">{entry.stat}</dd>
+                {tab !== 'armor' && <><dt className="text-stone-400">{tab === 'food' ? 'Effect' : 'Stats'}</dt><dd className="text-right text-stone-100">{entry.stat}</dd></>}
                 {tab !== 'food' && <><dt className="text-stone-400">Durability</dt><dd className="text-right text-stone-100">{durability}</dd></>}
                 {tab === 'food' && <><dt className="text-stone-400">Kept</dt><dd className="text-right text-stone-100">× {entry.count}</dd></>}
               </dl>
@@ -307,7 +317,7 @@ export default function InventoryScreen({ store, command, onClose, bindings }: {
         </aside>
       </div>
 
-      <footer className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 px-4 pb-4 font-mono text-[11px] text-stone-400 sm:px-8">
+      <footer className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 px-4 pb-4 font-mono text-[11px] text-stone-300 drop-shadow sm:px-8">
         <span><strong className="text-stone-200">←↑↓→</strong> Select</span>
         <span><strong className="text-stone-200">Q / E</strong> Tabs</span>
         <span><strong className="text-stone-200">Enter</strong> {tab === 'food' ? 'Eat' : 'Equip'}</span>

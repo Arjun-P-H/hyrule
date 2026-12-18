@@ -33,7 +33,8 @@ const ORIGINAL: Record<ActionId, readonly string[]> = {
   right: ['KeyD', 'ArrowRight'],
   sprint: ['Shift'],
   jump: ['Space'],
-  crouch: ['KeyC', 'Control'],
+  walk: ['Control'], // (new with walking: Ctrl sneaked before)
+  crouch: ['KeyC'],
   whistle: ['KeyZ'], // (added with the horses)
   lookUp: [], // (the camera turned with the mouse alone)
   lookDown: [],
@@ -45,6 +46,7 @@ const ORIGINAL: Record<ActionId, readonly string[]> = {
   throw: ['KeyG'],
   interact: ['KeyE'],
   swap: ['KeyX'],
+  power: ['KeyB'], // (new with the armor powers)
   rewind: ['KeyY'], // (new with rewinding an object)
   gust: ['KeyP'], // (new with the gust and the float)
   float: ['KeyO'],
@@ -86,7 +88,7 @@ describe('rebindable controls: the defaults', () => {
     const old: Record<string, ActionId> = {
       KeyW: 'forward', ArrowUp: 'forward', KeyS: 'back', ArrowDown: 'back', KeyA: 'left', ArrowLeft: 'left',
       KeyD: 'right', ArrowRight: 'right', ShiftLeft: 'sprint', ShiftRight: 'sprint', Space: 'jump', KeyC: 'crouch',
-      ControlLeft: 'crouch', ControlRight: 'crouch', KeyQ: 'aim', KeyE: 'interact', KeyG: 'throw', KeyX: 'swap',
+      ControlLeft: 'walk', ControlRight: 'walk', KeyQ: 'aim', KeyE: 'interact', KeyG: 'throw', KeyX: 'swap',
       KeyJ: 'attack', KeyK: 'guard', KeyF: 'toggleMode', KeyV: 'toggleView', KeyR: 'respawn', KeyT: 'fastTime',
       KeyH: 'toggleHud', KeyM: 'map', KeyN: 'mute', Equal: 'hudMore', NumpadAdd: 'hudMore', Minus: 'hudLess', NumpadSubtract: 'hudLess',
     };
@@ -246,6 +248,17 @@ describe('rebindable controls: the saved keys', () => {
     expect(parseBindings({ ...saved, mute: ['KeyU', null] }).map).toEqual(['KeyM', null]);
   });
 
+  it('move Ctrl from sneaking to walking in keys saved before walking, and only those', () => {
+    const saved = Object.fromEntries(ids.filter((id) => id !== 'walk').map((id) => [id, DEFAULT_BINDINGS[id]]));
+    const b = parseBindings({ ...saved, crouch: ['KeyC', 'Control'] });
+    expect(b.crouch).toEqual(['KeyC', null]);
+    expect(b.walk).toEqual(['Control', null]);
+    // saved since: Ctrl stays where the player put it
+    const after = parseBindings({ ...saved, walk: [null, null], crouch: ['KeyC', 'Control'] });
+    expect(after.crouch).toEqual(['KeyC', 'Control']);
+    expect(after.walk).toEqual([null, null]);
+  });
+
   it('count the left and right Shift as the one key', () => {
     expect(parseBindings({ sprint: ['ShiftRight', null] }).sprint).toEqual(['Shift', null]);
   });
@@ -263,7 +276,7 @@ describe('rebindable controls: what the engine reads', () => {
     expect(heldMask(DEFAULT_KEYMAP, new Set(['KeyW', 'ArrowUp']))).toBe(HELD.forward);
     expect(heldMask(DEFAULT_KEYMAP, new Set(['ArrowUp']))).toBe(HELD.forward); // (W let go)
     expect(heldMask(DEFAULT_KEYMAP, new Set(['KeyC']))).toBe(HELD.crouch);
-    expect(heldMask(DEFAULT_KEYMAP, new Set(['Control']))).toBe(HELD.crouch);
+    expect(heldMask(DEFAULT_KEYMAP, new Set(['Control']))).toBe(HELD.walk);
   });
 
   it('ignores keys that press nothing and the one-shot keys', () => {
@@ -370,7 +383,7 @@ describe('rebindable controls: looking with keys', () => {
     for (const [id, code] of [['lookUp', 'KeyI'], ['lookLeft', 'KeyJ'], ['lookDown', 'KeyK'], ['lookRight', 'KeyL']] as const) b = bindKey(b, id, 0, code).bindings;
     expect(lookKeys(b)).toBe('IJKL');
     expect(b.attack).toEqual([null, null]); // (J and K were taken from attack and shield)
-    b = clearSlot(b, 'crouch', 1); // Ctrl given up on purpose: not Key Look's to bring back
+    b = clearSlot(b, 'walk', 0); // Ctrl given up on purpose: not Key Look's to bring back
     const off = lookWithoutKeys(b);
     expect(looksWithKeys(off)).toBe(false);
     expect(off.forward).toEqual(['KeyW', 'ArrowUp']);
@@ -378,6 +391,7 @@ describe('rebindable controls: looking with keys', () => {
     expect(off.left).toEqual(['KeyA', 'ArrowLeft']);
     expect(off.right).toEqual(['KeyD', 'ArrowRight']);
     expect(off.crouch).toEqual(['KeyC', null]);
+    expect(off.walk).toEqual([null, null]);
     expect(off.attack).toEqual([null, null]);
     const codes = codesOf(off);
     expect(new Set(codes).size).toBe(codes.length);
@@ -501,5 +515,16 @@ describe('rebindable controls: the saved bindings store', () => {
     expect(throwing.get().bindings).toEqual(DEFAULT_BINDINGS);
     throwing.set(next);
     expect(throwing.get().bindings).toEqual(next);
+  });
+});
+
+describe('rebindable controls: the armor power', () => {
+  it('the power key is B and rebindable', () => {
+    expect(DEFAULT_BINDINGS.power).toEqual(['KeyB', null]);
+    expect(DEFAULT_KEYMAP.get('KeyB')).toBe('power');
+    expect(heldMask(DEFAULT_KEYMAP, new Set(['KeyB']))).toBe(HELD.power);
+    const { bindings } = bindKey(DEFAULT_BINDINGS, 'power', 0, 'KeyU');
+    expect(heldMask(compileKeymap(bindings), new Set(['KeyU']))).toBe(HELD.power);
+    expect(heldMask(compileKeymap(bindings), new Set(['KeyB']))).toBe(0);
   });
 });

@@ -1,13 +1,13 @@
 /**
- * Foes: Bokoblin camps placed by hash, and the Bokoblins' minds.
+ * Foes: raider camps placed by hash, and the raiders' minds.
  * ---------------------------------------------------------------------------
  * One candidate camp per FOE.campCell square of the land, at a hashed spot on
  * level, dry ground clear of the ruins; a fire in its middle and two to four
- * Bokoblins round it (red near the spawn, blue and black farther out), the
+ * raiders round it (red near the spawn, blue and black farther out), the
  * bigger camps with an archer. A camp a few dozen metres up the rise ahead of
  * the spawn is always there, for a first fight.
  *
- * A Bokoblin is a hero body (hero/locomotion.ts) and rig (hero/rig.ts) driven
+ * A raider is a hero body (hero/locomotion.ts) and rig (hero/rig.ts) driven
  * by its AI through HeroInput and a CombatPose: it idles and wanders round
  * its fire; sees the hero in its view cone (not as far when the hero sneaks)
  * or hears it close, and after a moment of noticing is roused (a jump of
@@ -44,9 +44,9 @@ export type FoeKind = {
 };
 
 export const FOE_KINDS: readonly FoeKind[] = [
-  { name: 'Red Bokoblin', hp: 26, damage: 4, weapon: WEAPON.club, skin: [0.33, 0.055, 0.04], scale: 0.92, pace: 1, speed: 1, food: [FOOD.apple, FOOD.shroom], shield: SHIELD.boko, bow: BOW.boko },
-  { name: 'Blue Bokoblin', hp: 60, damage: 6, weapon: WEAPON.spiked, skin: [0.035, 0.085, 0.27], scale: 0.97, pace: 1.12, speed: 1.06, food: [FOOD.shroom, FOOD.meat], shield: SHIELD.wooden, bow: BOW.boko },
-  { name: 'Black Bokoblin', hp: 120, damage: 8, weapon: WEAPON.bone, skin: [0.032, 0.026, 0.045], scale: 1.04, pace: 1.24, speed: 1.12, food: [FOOD.meat, FOOD.prime], shield: SHIELD.traveler, bow: BOW.soldier },
+  { name: 'Emberling', hp: 26, damage: 4, weapon: WEAPON.club, skin: [0.33, 0.055, 0.04], scale: 0.92, pace: 1, speed: 1, food: [FOOD.apple, FOOD.shroom], shield: SHIELD.bonehide, bow: BOW.crookwood },
+  { name: 'Frostfang', hp: 60, damage: 6, weapon: WEAPON.spiked, skin: [0.035, 0.085, 0.27], scale: 0.97, pace: 1.12, speed: 1.06, food: [FOOD.shroom, FOOD.meat], shield: SHIELD.wooden, bow: BOW.crookwood },
+  { name: 'Duskhulk', hp: 120, damage: 8, weapon: WEAPON.bone, skin: [0.032, 0.026, 0.045], scale: 1.04, pace: 1.24, speed: 1.12, food: [FOOD.meat, FOOD.prime], shield: SHIELD.wayfarer, bow: BOW.ironridge },
 ];
 
 export type Camp = {
@@ -184,6 +184,9 @@ export type Foe = {
   lastSwing: number;       // the hero's swing that last struck it (one blow a swing)
   rest: number;            // s it waits (circling) before it may swing again
   rng: number;             // its random stream's state
+  burn: number;            // s left alight (Kindling, the Emberhide's power)
+  burnRate: number;        // hp a second it burns away
+  frozen: number;          // s left frozen solid (Frostbite, the Frostscale's power): dazed, held still
 };
 
 /** What a foe's mind asks of the world (combat/world.ts). */
@@ -194,6 +197,8 @@ export interface FoeWorld {
   /** The hero is sneaking / sprinting (harder / easier to notice). */
   readonly heroSneaking: boolean;
   readonly heroSprinting: boolean;
+  /** × the range foes see and hear the hero at (Nightstalker: COMBAT.stalk; else 1). */
+  readonly heroStalk: number;
   /** Foes swinging at the hero now (FOE.attackers at once; a foe starting its swing counts itself in). */
   attackers: number;
   /** The foe's blow lands now: the world resolves a guard, a parry, a dodge or a hit. */
@@ -221,7 +226,7 @@ export function createFoe(slot: number): Foe {
     input: { forward: 0, strafe: 0, sprint: false, jump: false, sneak: false, camYaw: 0, face: NaN, speedScale: 1, noClimb: true },
     hp: 0, mind: 'idle', t: 0, homeX: 0, homeZ: 0, goalX: 0, goalZ: 0,
     aware: 0, unseen: 0, roused: false, move: -1, u: 0, struck: false, circle: 1,
-    weapon: -1, flash: 0, draw: 0, lastSwing: -1, rest: 0, rng: 0,
+    weapon: -1, flash: 0, draw: 0, lastSwing: -1, rest: 0, rng: 0, burn: 0, burnRate: 0, frozen: 0,
   };
 }
 
@@ -245,7 +250,7 @@ export function wakeFoe(f: Foe, c: Camp, k: number, seed: number, exact = false)
   f.aware = 0; f.unseen = 0; f.roused = false;
   f.move = -1; f.u = 0; f.struck = false; f.circle = k % 2 ? 1 : -1;
   f.weapon = kind.weapon;
-  f.flash = 0; f.draw = 0; f.lastSwing = -1; f.rest = 0;
+  f.flash = 0; f.draw = 0; f.lastSwing = -1; f.rest = 0; f.burn = 0; f.burnRate = 0; f.frozen = 0;
   f.rng = (Math.imul(c.key | 0, 2654435761) ^ (k * 40503) ^ seed) | 0;
   f.rig.snap = true;
   const p = f.pose;
@@ -311,6 +316,7 @@ export function stepFoe(f: Foe, w: FoeWorld, dt: number): void {
   f.t += dt;
   f.flash = Math.max(0, f.flash - dt);
   f.rest = Math.max(0, f.rest - dt);
+  f.frozen = f.mind === 'stun' ? Math.max(0, f.frozen - dt) : 0;
   const dx = h.x - s.x, dz = h.z - s.z;
   const dist = Math.hypot(dx, dz);
   const toHero = Math.atan2(dx, dz);
@@ -323,8 +329,8 @@ export function stepFoe(f: Foe, w: FoeWorld, dt: number): void {
 
   // Senses: seen in the cone (not as far when the hero sneaks), heard close by (farther if it sprints).
   if (f.mind !== 'dead' && f.mind !== 'down') {
-    const sight = w.heroSneaking ? FOE.sightSneak : FOE.sight;
-    const hear = w.heroSprinting ? FOE.hearing * 2 : w.heroSneaking ? FOE.hearing * 0.4 : FOE.hearing;
+    const sight = (w.heroSneaking ? FOE.sightSneak : FOE.sight) * w.heroStalk;
+    const hear = (w.heroSprinting ? FOE.hearing * 2 : w.heroSneaking ? FOE.hearing * 0.4 : FOE.hearing) * w.heroStalk;
     const dy = Math.abs(h.y - s.y);
     const senses = w.heroAlive && dy < 25 && (dist < hear || (dist < sight && ahead > Math.cos(FOE.cone)));
     if (senses) {
@@ -444,7 +450,7 @@ export function stepFoe(f: Foe, w: FoeWorld, dt: number): void {
     case 'stun': {
       p.act = 'stun'; p.u = f.t;
       halt(f, NaN);
-      if (f.t > FOE.stun) setMind(f, f.archer ? 'shoot' : 'chase');
+      if (f.t > FOE.stun && f.frozen <= 0) setMind(f, f.archer ? 'shoot' : 'chase');
       break;
     }
     case 'down': {
@@ -461,7 +467,8 @@ export function stepFoe(f: Foe, w: FoeWorld, dt: number): void {
     }
   }
   updateHero(s, f.input, dt, w.seed);
-  updateHeroRig(f.rig, s, dt, p);
+  // (frozen solid: its body held in the pose the ice caught it in)
+  if (f.frozen <= 0) updateHeroRig(f.rig, s, dt, p);
 }
 
 /** A blow (or an arrow) takes `damage` from foe f: it flinches, is knocked down or dies. True when it dies of it. */
@@ -496,6 +503,12 @@ export function dazeFoe(f: Foe): void {
   setMind(f, 'stun');
   f.move = -1;
   f.draw = 0;
+}
+
+/** Foe f's blow reached the hero in the Frostscale (Frostbite): dazed and frozen solid, its swing broken off. */
+export function freezeFoe(f: Foe): void {
+  dazeFoe(f);
+  if (f.mind === 'stun') f.frozen = COMBAT.freeze;
 }
 
 /** Whether foe f is unaware of the hero (a sneakstrike lands ×COMBAT.sneakstrike). */

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { FOE, SPAWN } from '../src/lib/constants';
+import { FOE } from '../src/lib/constants';
 import { campsNear } from '../src/lib/combat/foes';
 import { plantInCell } from '../src/lib/forest/placement';
 import { CELL } from '../src/lib/forest/species';
@@ -9,6 +9,8 @@ import { archipelagoInCell, type Archipelago } from '../src/lib/skyworld/archipe
 import { islandAt, skyGround } from '../src/lib/skyworld/realm';
 import { worldOf, worldSeed } from '../src/lib/world';
 
+// The spawn these tests were written on: seed 1337's old demo spawn (the default spawn moved with the default seed).
+const SPAWN = { x: 2648, z: -4031 };
 const L = 1337, C = worldSeed(1337, 'clouds');
 
 /** The first n archipelagos round the origin under seed s, with their cells. */

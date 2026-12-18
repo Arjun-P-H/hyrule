@@ -65,8 +65,10 @@ import { advanceClock, createSkyClock, hourOf, setHour } from '@/lib/sky/clock';
 import { landName } from '@/lib/sky/air';
 import { MAX_REMOTE_HEROES, type FrameParams } from '@/lib/gpu/frame';
 import { characterOf } from '@/lib/hero/characters';
+import { TravellerCast } from '@/lib/hero/travellerCast';
+import { realSeconds } from '@/lib/hero/travellers';
 import type { ClockState, NetLink } from '@/lib/net/link';
-import { RemoteHeroes, SEND_INTERVAL, encodeSnapshot, type RemoteHero } from '@/lib/net/remoteHeroes';
+import { RemoteHeroes, SEND_INTERVAL, encodeSnapshot, worldCode, type RemoteHero } from '@/lib/net/remoteHeroes';
 import { ambientTemp, createNoiseMeter, heroNoise, landingLoudness, noisePulse, stepNoise, walkNoise } from '@/lib/map/gauges';
 import { MAP_PEERS, type MapHudState } from '@/lib/map/mapHud';
 import { CombatWorld, createCombatInput, type CombatEvent, type Pickup } from '@/lib/combat/world';
@@ -74,11 +76,13 @@ import { rivalJoint } from '@/lib/combat/pvp';
 import { CombatScene } from '@/lib/combat/scene';
 import { CombatSfx } from '@/lib/combat/sfx';
 import { FOE_KINDS, foeJoint } from '@/lib/combat/foes';
-import { BOWS, SHIELDS, WEAPONS, itemName } from '@/lib/combat/weapons';
+import { ARMORS, BOWS, SHIELDS, WEAPONS, itemName } from '@/lib/combat/weapons';
 import type { CombatHudState, CombatHudStore } from '@/lib/combat/hud';
 import { readPouch, type PouchCommand, type PouchStore } from '@/lib/combat/pouch';
 import type { CombatFrame } from '@/lib/gpu/frame';
 import type { PhysicsSession } from '@/lib/physics/session';
+import { portalFade, type PortalDraw } from '@/lib/gpu/portals';
+import { surfaceY, type Portal } from '@/lib/combat/portals';
 import { J } from '@/lib/hero/rig';
 import { DEFAULT_KEYMAP, HELD, heldMask, normalizeCode, type Keymap } from './keybinds';
 import { createKeyLook, stepKeyLook } from './keyLook';
@@ -90,6 +94,7 @@ import {
   HERO_CAMERA,
   HORSE,
   COLOSSUS,
+  PORTALS,
   QUALITY_PRESETS,
   type PresetId,
 } from '@/lib/constants';
@@ -129,6 +134,8 @@ export type EngineInputs = {
   net?: Ref<NetLink | null>;
   /** Foes wake round the hero (false: a peaceful world, e.g. for benchmarks). */
   foes?: Ref<boolean>;
+  /** Travellers walk the land (false: none; ?travellers=0). */
+  travellers?: Ref<boolean>;
   /** The combat HUD's channel (hearts, weapon, arrows, markers). */
   combatHud?: CombatHudStore | null;
   /** Which action each key presses (keybinds.ts); the default keys when absent. */
@@ -206,6 +213,7 @@ type DrawState = {
   packHero: () => Float32Array;
   /** Pack the other players' heroes for this camera (multiplayer; none without). */
   packRemotes: () => readonly Float32Array[];
+  packTravellers: () => readonly (Float32Array | null)[] | null;
   /** Pack combat (the foes, what flies and flares) for this camera; null when there is none to draw. */
   packCombat: () => CombatFrame | null;
   /** The rocks the CPU owns round the hero (rocks/field.ts), for the frame drawn from ds's camera. */
@@ -214,6 +222,14 @@ type DrawState = {
   packHorses: () => HorseFrame | null;
   /** The colossi round the hero (colossus/colossi.ts), for the frame drawn from ds's camera. */
   packColossi: () => ColossusFrame | null;
+  /** The ruin cages' lanterns alight, as lights (physics/session.ts lanternLights); null with nothing to light by. */
+  packLamps: () => { pts: Float64Array; n: number; version: number } | null;
+  /** The portal void the hero is in (combat/portals.ts): 0 none, 1 veil (a flat grid at voidFloor), 2 rift (the grid on the land). */
+  voidMode: 0 | 1 | 2;
+  /** The veil's floor, world y (m). */
+  voidFloor: number;
+  /** The portals to draw this frame (combat/portals.ts pairs, one entry a standing portal). */
+  portals: PortalDraw[];
 };
 
 type View = {
@@ -255,6 +271,26 @@ function linkProgram(gl: WebGL2RenderingContext, vs: WebGLShader, fs: WebGLShade
   return prog;
 }
 
+// The GL shader's portals (demoShader.ts u_portal_*): the nearest 4 within PORTALS.viewRange, chunk-local.
+const glPortalA = new Float32Array(16), glPortalB = new Float32Array(16), glPortalS = new Uint32Array(5); // [4]: the count
+const glPortalOrder: PortalDraw[] = [];
+function packGlPortals(ds: DrawState): number {
+  const near = glPortalOrder;
+  near.length = 0;
+  for (const p of ds.portals) if ((p.x - ds.x) ** 2 + (p.z - ds.z) ** 2 < PORTALS.viewRange ** 2) near.push(p);
+  if (near.length > 4) near.sort((a, b) => (a.x - ds.x) ** 2 + (a.z - ds.z) ** 2 - ((b.x - ds.x) ** 2 + (b.z - ds.z) ** 2));
+  const n = Math.min(near.length, 4);
+  for (let k = 0; k < n; k++) {
+    const p = near[k];
+    const i = k * 4;
+    glPortalA[i] = p.x - ds.ox; glPortalA[i + 1] = p.y; glPortalA[i + 2] = p.z - ds.oz; glPortalA[i + 3] = p.yaw;
+    glPortalB[i] = p.kind; glPortalB[i + 1] = p.linked ? 1 : 0; glPortalB[i + 2] = p.fade; glPortalB[i + 3] = 0;
+    glPortalS[k] = p.seed >>> 0;
+  }
+  glPortalS[4] = n;
+  return n;
+}
+
 function uniformLocations(gl: WebGL2RenderingContext, prog: WebGLProgram) {
   const U = (n: string) => gl.getUniformLocation(prog, n);
   return {
@@ -274,9 +310,16 @@ function uniformLocations(gl: WebGL2RenderingContext, prog: WebGLProgram) {
     heroBound: U('u_hero_bound'),
     heroMisc: U('u_hero_misc'),
     heroDress: U('u_hero_dress'),
+    heroArmor: U('u_hero_armor'),
     heroGear: U('u_hero_gear'),
     hydro: U('u_hydro'),
     hydroHead: U('u_hydro_head'),
+    voidMode: U('u_void_mode'),
+    voidFloor: U('u_void_floor'),
+    portalN: U('u_portal_n'),
+    portalA: U('u_portal_a'),
+    portalB: U('u_portal_b'),
+    portalS: U('u_portal_s'),
   };
 }
 
@@ -437,6 +480,14 @@ function createGlView(canvas: HTMLCanvasElement, initialMode: CamMode): View {
       }
 
       gl.uniform1f(u.time, ds.time);
+      gl.uniform1i(u.voidMode, ds.voidMode);
+      gl.uniform1f(u.voidFloor, ds.voidFloor);
+      gl.uniform1i(u.portalN, packGlPortals(ds));
+      if (glPortalS[4]) {
+        gl.uniform4fv(u.portalA, glPortalA);
+        gl.uniform4fv(u.portalB, glPortalB);
+        gl.uniform4ui(u.portalS, glPortalS[0], glPortalS[1], glPortalS[2], glPortalS[3]);
+      }
 
       if (ds.lx !== lastCamX || ds.y !== lastCamY || ds.lz !== lastCamZ) {
         lastCamX = ds.lx;
@@ -473,6 +524,7 @@ function createGlView(canvas: HTMLCanvasElement, initialMode: CamMode): View {
         gl.uniform4fv(u.heroBound, heroViews.bound);
         gl.uniform4fv(u.heroMisc, heroViews.misc);
         gl.uniform3fv(u.heroDress, heroViews.dress);
+        gl.uniform1f(u.heroArmor, hb[HERO_UNIFORM.dress + 3]);
         gl.uniform4fv(u.heroGear, heroViews.gear);
       }
 
@@ -530,10 +582,15 @@ function createGpuView(canvas: HTMLCanvasElement, gpu: GpuBackend): View {
       fp.renderScale = ds.renderScale;
       fp.hero = ds.thirdPerson ? ds.packHero() : null;
       fp.remotes = ds.packRemotes();
+      fp.travellers = ds.packTravellers();
       fp.combat = ds.thirdPerson ? ds.packCombat() : null;
       fp.rocks = ds.packRocks();
       fp.horses = ds.packHorses();
       fp.colossi = ds.packColossi();
+      fp.lamps = ds.packLamps();
+      fp.voidMode = ds.voidMode;
+      fp.voidFloor = ds.voidFloor;
+      fp.portals = ds.portals;
       ds.basisDirty = false;
       gpu.draw(fp);
     },
@@ -668,8 +725,52 @@ export function startEngine(
     let physics: PhysicsSession | null = null;
     let physicsWanted = true, physicsGone = false;
     // (development builds: the hero, the camera and the fight on window.__hyrule, for scripted checks in a browser)
-    if (process.env.NODE_ENV === 'development') (window as unknown as { __hyrule?: object }).__hyrule = { cam, combat, rig, freeRocks, get horses() { return horses; }, get colossi() { return colossi; } };
+    if (process.env.NODE_ENV === 'development') (window as unknown as { __hyrule?: object }).__hyrule = { cam, combat, rig, freeRocks, get horses() { return horses; }, get colossi() { return colossi; }, get travellers() { return travellers; }, get clock() { return clock; }, get seed() { return seedNow(); }, get portalPair() { return forcedPair; } };
     if (inputs.kit?.current) combat.stock();
+    // (development builds: ?void=1 or ?void=2 draws the veil's or the rift's look without a portal, for screenshots; the floor follows the hero)
+    const voidParam = process.env.NODE_ENV === 'development' ? new URLSearchParams(window.location.search).get('void') : null;
+    const forcedVoid = voidParam === '1' ? 1 : voidParam === '2' ? 2 : 0;
+    // (development builds: ?portal=1 a veil, 2 a rift, 3 a linked veil pair, drawn 7 m ahead of the camera for screenshots;
+    //  4 a linked pair standing still, the first 7 m ahead of where the camera first was, facing away, the second 300 m
+    //  to its right, turned 1 rad: the live view's (portalView.ts); drawn only, never in combat.portals, so walking into one does nothing)
+    const portalParam = process.env.NODE_ENV === 'development' ? new URLSearchParams(window.location.search).get('portal') : null;
+    const forcedPortal = portalParam === '1' ? 1 : portalParam === '2' ? 2 : portalParam === '3' ? 3 : portalParam === '4' ? 4 : 0;
+    let forcedPair: Portal[] | null = null;
+    const portalPool: PortalDraw[] = [];
+    const putPortal = (n: number, p: Portal, y: number, kind: 0 | 1, linked: boolean, fade: number, seed: number): number => {
+      const d = portalPool[n] ?? (portalPool[n] = { x: 0, y: 0, z: 0, yaw: 0, kind: 0, linked: false, fade: 1, seed: 0, view: -1 });
+      d.x = p.x; d.y = y; d.z = p.z; d.yaw = p.yaw; d.kind = kind; d.linked = linked; d.fade = fade; d.seed = seed; d.view = -1;
+      return n + 1;
+    };
+    // This frame's portals: in a void only its own pair's first portal (on the veil's floor); otherwise every pair's.
+    const listPortals = (out: PortalDraw[], floor: number) => {
+      const pv = combat.portals.void, now = combat.time;
+      let n = 0;
+      for (const pair of combat.drawPortals()) {
+        if (pv && pair.id !== pv.pair) continue;
+        const left = pair.expires - now, linked = !!pair.b;
+        const kind = pair.kind === 'rift' ? 1 : 0;
+        n = putPortal(n, pair.a, pv && pv.kind === 'veil' ? floor : pair.a.y, kind, linked, portalFade(left, linked, false), pair.id);
+        if (pair.b && !pv) n = putPortal(n, pair.b, pair.b.y, kind, true, portalFade(left, true, true), pair.id);
+      }
+      if (forcedPortal === 4) {
+        if (!forcedPair) {
+          const yaw = cam.yaw, s = Math.sin(yaw), c = Math.cos(yaw), seed = seedNow();
+          forcedPair = [{ x: ds.x + s * 7, y: 0, z: ds.z + c * 7, yaw }, { x: ds.x + s * 7 + c * 300, y: 0, z: ds.z + c * 7 - s * 300, yaw: yaw + 1 }];
+          for (const p of forcedPair) p.y = surfaceY(p.x, p.z, seed);
+        }
+        for (const p of forcedPair) n = putPortal(n, p, p.y, 0, true, 1, 0x5eed);
+      } else if (forcedPortal) {
+        const yaw = cam.yaw, s = Math.sin(yaw), c = Math.cos(yaw), seed = seedNow();
+        for (let k = 0; k < (forcedPortal === 3 ? 2 : 1); k++) {
+          const off = forcedPortal === 3 ? (k ? 1.6 : -1.6) : 0;
+          const x = ds.x + s * 7 + c * off, z = ds.z + c * 7 - s * off;
+          n = putPortal(n, { x, y: 0, z, yaw: yaw + Math.PI }, forcedVoid === 1 ? floor : surfaceY(x, z, seed), forcedPortal === 2 ? 1 : 0, forcedPortal === 3, 1, 0x5eed + k);
+        }
+      }
+      out.length = 0;
+      for (let k = 0; k < n; k++) out.push(portalPool[k]);
+    };
     const combatScene = new CombatScene();
     const sfx = new CombatSfx();
     const combatIn = createCombatInput();
@@ -681,6 +782,8 @@ export function startEngine(
     // Colossi: Herod roaming the land (colossus/colossi.ts): its blows on the hero, the shaking ground.
     const colossi = new Colossi();
     const colossusFrame = createColossusFrame();
+    // The travellers: the land's walkers, posed from the sky clock (hero/travellerCast.ts; WebGPU draws them).
+    const travellers = new TravellerCast();
     if (gpu) loadModel(COLOSSUS_URL).then((m) => colossi.setModel(m), (e) => console.warn('colossi: not loaded —', e));
     // (the hero's blows, arrows and throws strike them all: combat.beasts, set each tick)
     const beasts: Array<Horse | Colossus> = [];
@@ -714,6 +817,7 @@ export function startEngine(
     let seedSeen = seedRef.current;
     const arrive = (to: World) => {
       world = to;
+      combat.portals.leave(); // (the engine moves the hero: out of any portal void)
       const e = exitOf(world, seedRef.current);
       placeHero(cam.hero, e.x, e.y + PLAYER.groundBias, e.z, 0, 0, 0, e.yaw, seedNow());
       cam.yaw = e.yaw;
@@ -733,13 +837,14 @@ export function startEngine(
           case 'hit': shake = Math.max(shake, 0.05); noisePulse(noise, 0.7); break;
           case 'crit': shake = Math.max(shake, 0.07); noisePulse(noise, 0.8); say('Headshot'); break;
           case 'sneak': shake = Math.max(shake, 0.08); say('Sneakstrike'); break;
+          case 'shatter': shake = Math.max(shake, 0.08); noisePulse(noise, 0.8); say('Shatter'); break;
           case 'hurt': shake = Math.max(shake, 0.14); noisePulse(noise, 0.75); break;
           case 'block': shake = Math.max(shake, 0.06); noisePulse(noise, 0.8); break;
           case 'parry': shake = Math.max(shake, 0.08); noisePulse(noise, 0.9); say('Perfect Guard'); break;
           case 'dodge': if (e.a === 2) say('Perfect Dodge'); break;
           case 'flurry': say('Flurry Rush'); break;
           case 'break': noisePulse(noise, 0.9); say(`${itemName(e.a)} broke!`); break;
-          case 'return': say('The Master Sword returned'); break;
+          case 'return': say('The Hades returned'); break;
           case 'pickup': if (e.a >= 0) say(`Got ${itemName(e.a)}`); break;
           case 'swap': say(WEAPONS[e.a].name); break;
           case 'empty':
@@ -761,8 +866,8 @@ export function startEngine(
       if (banner && combatTime > bannerUntil) banner = null;
     };
 
-    /** What a lying weapon, shield or bow is called. */
-    const pickName = (p: Pickup) => (p.kind === 'shield' ? SHIELDS : p.kind === 'bow' ? BOWS : WEAPONS)[p.weapon].name;
+    /** What a lying weapon, shield, bow or piece of armor is called. */
+    const pickName = (p: Pickup) => (p.kind === 'shield' ? SHIELDS : p.kind === 'bow' ? BOWS : p.kind === 'armor' ? ARMORS : WEAPONS)[p.weapon].name;
 
     /** The combat HUD's state (published when it changes, at most every 50 ms). */
     const publishCombatHud = (now: number) => {
@@ -772,8 +877,10 @@ export function startEngine(
       const kind = c ? WEAPONS[c.kind] : null;
       const sh = w.shieldOn >= 0 ? w.shields[w.shieldOn] : null, bw = w.bowOn >= 0 ? w.bows[w.bowOn] : null;
       const shk = sh ? SHIELDS[sh.kind] : null, bwk = bw ? BOWS[bw.kind] : null;
+      const ar = w.armorOn >= 0 ? w.armors[w.armorOn] : null, ark = ar ? ARMORS[ar.kind] : null;
       const left = (g: { wear: number } | null, max: number) => (!g || g.wear === Infinity ? 1 : Math.round((g.wear / max) * 20) / 20);
       const pick = w.nearestPickup();
+      const ownPair = w.portals.own();
       const horsePrompt = world === 'land' ? horses.prompt(cam.hero) : null;
       // (the colossus fighting the hero, nearest first)
       let boss: Colossus | null = null;
@@ -794,6 +901,10 @@ export function startEngine(
         bow: bwk ? bwk.name : null,
         bowKind: bw ? bw.kind : -1,
         bowWear: left(bw, bwk ? bwk.durability : 1),
+        armor: ark ? ark.name : null,
+        armorKind: ar ? ar.kind : -1,
+        armorPower: ark ? ark.power : '',
+        portalLeft: ownPair ? Math.ceil(ownPair.expires - w.time) : -1,
         food: w.food.reduce((a, b) => a + b, 0),
         arrows: w.arrows,
         aiming: w.act === 'aim',
@@ -801,10 +912,21 @@ export function startEngine(
         charge: Math.round(w.charge * 10) / 10,
         prompt: horsePrompt ? horsePrompt : colossi.cling ? (colossi.cling.top ? 'Space|Let go' : 'Click|Stab  ·  Space  Let go') : w.flurryWait > 0 ? 'Click|Flurry Rush'
           : w.act === 'carry' ? 'Click|Throw  ·  E  Put down'
+          // (a cart or a wagon in hand, docs/PHYSICS.md "Carts": the cart key lets go)
+          : physics?.hauling && w.act !== 'dead' ? "'|Let go"
+          // (a cart's seat, docs/PHYSICS.md "The seat": as the key takes it, after a pickup and before a rock)
+          : cam.hero.seated ? 'E|Stand up'
           : pick >= 0 ? `E|${w.canTake(pick) ? 'Pick up' : 'No room for'} ${pickName(w.pickups[pick])}`
+            : w.act === 'idle' && cam.hero.move === 'ground' && !cam.hero.surfing && physics?.canSit(cam.hero) ? 'E|Sit'
+            // (this player's cart's hand brake by its board, as the action key reaches it after the seat; the cart key
+            // takes the cart there too)
+            : w.act === 'idle' && cam.hero.move === 'ground' && !cam.hero.surfing && physics?.canBrake(cam.hero)
+              ? `E|${physics.braked ? 'Let off the brake' : 'Set the brake'}${physics.canHaul(cam.hero) ? "  ·  '  Haul" : ''}`
             : (stoneHint = w.stoneHint()) ? `E|${stoneHint}`
             : cam.hero.surfing ? 'E|Step off the shield'
-              : w.act === 'guard' && cam.hero.move === 'ground' ? (w.lockedBody() ? 'Space + A/D/S|Dodge' : 'E|Shield surf') : null,
+              : w.act === 'guard' && cam.hero.move === 'ground' ? (w.lockedBody() ? 'Space + A/D/S|Dodge' : 'E|Shield surf')
+              // (a camp wagon's pole or a mine cart's end in reach, when no other key is named)
+              : w.act !== 'dead' && physics?.canHaul(cam.hero) ? "'|Haul" : null,
         banner,
         bannerId,
         dead: w.act === 'dead',
@@ -883,6 +1005,8 @@ export function startEngine(
     /** Drop into third person with the hero's root (feet) at x, y, z. */
     const enterHero = (x: number, y: number, z: number, vx: number, vy: number, vz: number) => {
       placeHero(cam.hero, x, y, z, vx, vy, vz, cam.yaw, seedNow());
+      // (out of a portal void it was in; a mere view switch keeps the planted pair)
+      if (combat.portals.void) combat.portals.leave();
       cam.mode = 'hero';
       cam.onFoot = 'hero';
       cam.pitch = HERO_CAMERA.pitch;
@@ -1218,16 +1342,18 @@ export function startEngine(
       time: 0, fov: 0, seed: 0, marchSteps: 0, shadowSteps: 0,
       yaw: 0, pitch: 0, basis: new Float32Array(9), basisDirty: true,
       x: 0, y: 0, z: 0, lx: 0, lz: 0, ox: 0, oz: 0,
-      thirdPerson: false, renderScale: 1, days: clock.days,
+      thirdPerson: false, renderScale: 1, days: clock.days, voidMode: 0, voidFloor: 0, portals: [],
       packHero: () => {
         packHeroUniforms(rig, cam.hero, ds.x, ds.y, ds.z, heroBuf, characterOf(charRef?.current ?? 0).dress);
         return heroBuf;
       },
       packRemotes: () => (netRef?.current ? remotes.pack(ds.x, ds.y, ds.z, MAX_REMOTE_HEROES) : NO_REMOTES),
+      packTravellers: () => (gpu && world === 'land' && (inputs.travellers?.current ?? true) ? travellers.pack(ds.x, ds.y, ds.z) : null),
       packCombat: () => (gpu ? combatScene.pack(combat, ds.x, ds.y, ds.z) : null),
       packRocks: () => packRocks(ds.x, ds.z, rockFrame, ds.time),
       packHorses: () => (gpu && world === 'land' ? horses.pack(ds.x, ds.y, ds.z, horseFrame) : null),
       packColossi: () => (gpu && world === 'land' ? colossi.pack(ds.x, ds.y, ds.z, colossusFrame) : null),
+      packLamps: () => (gpu && world === 'land' ? physics?.lanternLights() ?? null : null),
     };
 
     // Multiplayer: other players' heroes, this player's snapshot (the hero, or the first-person /
@@ -1245,8 +1371,10 @@ export function startEngine(
       else if (d[0] === ROCK_MSG.state) { if (physics) physics.receive(d); }
       else if (cam.mode === 'hero') combat.receive(id, d);
     };
+    // (the S.world code: the clouds, else the land or the portal void this player is in)
+    const worldHere = () => world === 'clouds' ? 1 : worldCode(combat.portals.void?.pair ?? null);
     const netIn = (net: NetLink, now: number, dt: number) => {
-      remotes.update(net, now, dt, world);
+      remotes.update(net, now, dt, worldHere(), seedNow());
       combat.rivals = net.inWorld() ? remotes.list() : NO_RIVALS;
       net.drainCombat(takeCombat);
     };
@@ -1275,7 +1403,7 @@ export function startEngine(
           h.ground = fly || !cam.player.grounded ? h.y - 50 : h.y - PLAYER.groundBias;
           h.gx = 0; h.gz = 0;
         }
-        net.sendState(cam.mode === 'hero' ? encodeSnapshot(h, now, snap, combat.pose, combat.health, combat.hearts, world) : encodeSnapshot(h, now, snap, undefined, undefined, undefined, world));
+        net.sendState(cam.mode === 'hero' ? encodeSnapshot(h, now, snap, combat.pose, combat.health, combat.hearts, worldHere()) : encodeSnapshot(h, now, snap, undefined, undefined, undefined, worldHere()));
       }
       // The world's clock: when changed here (T held: a few times a second), and now and then from its keeper.
       if ((clockDirty && now - sentClockAt > 250) || (net.keepsClock() && now - sentClockAt > 2000)) {
@@ -1442,7 +1570,7 @@ export function startEngine(
       const strKey = ((keyMask & HELD.right) ? 1 : 0) - ((keyMask & HELD.left) ? 1 : 0);
       const sprint = (keyMask & HELD.sprint) !== 0;
       const jump = (keyMask & HELD.jump) !== 0;
-      const descend = (keyMask & HELD.crouch) !== 0;
+      const descend = (keyMask & (HELD.crouch | HELD.walk)) !== 0; // (Ctrl still descends in flight)
       // The look keys turn the view, as the mouse does (behind the lobby they wait with the rest).
       if (!blocked) stepKeyLook(keyLook, keyMask, dt, sensitivityRef.current, cam);
       if (keyLook.dirY !== 0) lookAt = now;
@@ -1493,12 +1621,14 @@ export function startEngine(
         ci.sprint = sprint;
         ci.jump = jump;
         ci.sneak = (keyMask & HELD.crouch) !== 0;
+        ci.walk = (keyMask & HELD.walk) !== 0;
         ci.attack = mouseAttack || (keyMask & HELD.attack) !== 0;
         ci.guard = mouseGuard || (keyMask & HELD.guard) !== 0;
         ci.aim = (keyMask & HELD.aim) !== 0;
         ci.throw = (keyMask & HELD.throw) !== 0;
         ci.action = (keyMask & HELD.interact) !== 0;
         ci.swap = (keyMask & HELD.swap) !== 0;
+        ci.power = (keyMask & HELD.power) !== 0;
         ci.rewind = (keyMask & HELD.rewind) !== 0;
         ci.gust = (keyMask & HELD.gust) !== 0;
         ci.float = (keyMask & HELD.float) !== 0;
@@ -1513,7 +1643,7 @@ export function startEngine(
           hi.forward = fwdKey; hi.strafe = strKey; hi.camYaw = cam.yaw;
           hi.sprint = sprint; hi.jump = jump; hi.sneak = ci.sneak;
           const down = combat.act === 'dead' || combat.act === 'thrown' || combat.act === 'rising';
-          hi.action = !blocked && ci.action && !down; hi.whistle = !blocked && (keyMask & HELD.whistle) !== 0;
+          hi.action = !blocked && ci.action && !down && !combat.portals.void; hi.whistle = !blocked && (keyMask & HELD.whistle) !== 0; // (no mounting a horse of the land from a void)
           horses.step(blocked ? 0 : dt, cam.hero, hi, hourOf(clock.days));
           if (horses.tookAction) ci.action = false;
           if (horses.event === 'tamed') say('Tamed!');
@@ -1523,9 +1653,11 @@ export function startEngine(
           }
           if (horses.riding) {
             ci.forward = ci.strafe = 0;
-            ci.sprint = ci.jump = ci.sneak = ci.attack = ci.guard = ci.aim = ci.throw = ci.swap = ci.rewind = ci.gust = ci.float = ci.conjure = ci.cart = false;
+            ci.sprint = ci.jump = ci.sneak = ci.attack = ci.guard = ci.aim = ci.throw = ci.swap = ci.power = ci.rewind = ci.gust = ci.float = ci.conjure = ci.cart = false;
           }
         }
+        // The travellers walk their routes at the sky clock's real second (on every client that shares the clock).
+        if (gpu && world === 'land' && (inputs.travellers?.current ?? true)) travellers.step(seedNow(), realSeconds(clock.days, clock.dayMinutes), blocked ? 0 : dt, cam.hero.x, cam.hero.z);
         // (the view: last frame's eye and the way through the screen's centre, for the bow and throws)
         ci.eyeX = tp.x; ci.eyeY = tp.y; ci.eyeZ = tp.z;
         const cpv = Math.cos(tp.pitch);
@@ -1542,11 +1674,11 @@ export function startEngine(
             // (one player thinks for them all in multiplayer: the world's first; the others are hunted too)
             colossi.authority = !net || !net.inWorld() || net.keepsClock();
             const others = combat.rivals.filter((r) => r.pose.act !== 'dead').map((r) => ({ x: r.body.x, y: r.body.y - PLAYER.groundBias, z: r.body.z }));
-            colossi.step(dt, cam.hero.x, cam.hero.y - PLAYER.groundBias, cam.hero.z, combat.act === 'dead', others);
+            colossi.step(dt, cam.hero.x, cam.hero.y - PLAYER.groundBias, cam.hero.z, combat.unreachable, others); // (a hero in a void is lost to them)
             // climbing one: grabbing hold (in the air touching it, or pushing into it), climbing, stabbing, letting go
             const down = combat.act === 'dead' || combat.act === 'thrown' || combat.act === 'rising' || combat.act === 'hurt';
             if (colossi.cling && down) colossi.release(cam.hero);
-            if (!colossi.cling && !down && !horses.riding) {
+            if (!colossi.cling && !down && !horses.riding && !combat.portals.void) {
               const sn = Math.sin(cam.yaw), cs = Math.cos(cam.yaw);
               colossi.grab(cam.hero, sn * fwdKey + cs * strKey, cs * fwdKey - sn * strKey, dt);
             }
@@ -1573,7 +1705,7 @@ export function startEngine(
               horses.dismount(cam.hero, true);
               combat.throwHero(cam.hero.vx, cam.hero.vy, cam.hero.vz, rig.local);
             } else horses.seat(cam.hero);
-          } else if (world === 'land' && combat.act !== 'thrown' && combat.act !== 'rising' && combat.act !== 'dead'
+          } else if (world === 'land' && combat.act !== 'thrown' && combat.act !== 'rising' && !combat.unreachable
             && horses.collideHero(cam.hero, RK3)) {
             // (run down by a horse: flung)
             combat.throwHero(RK3[0], RK3[1], RK3[2], rig.local);
@@ -1587,11 +1719,11 @@ export function startEngine(
             for (const C of colossi.vanished) for (let k = -1; k <= 1; k++) combat.effect('vanish', C.x + Math.sin(C.yaw) * (8 + 8 * k), C.y + 4, C.z + Math.cos(C.yaw) * (8 + 8 * k), C.yaw);
             if (colossi.roused) say(COLOSSUS.name);
             const ch = colossi.hit;
-            if (ch && combat.act !== 'dead') {
+            if (ch && !combat.unreachable) {
               if (horses.riding) horses.dismount(cam.hero, true);
               combat.smashHero(ch.q, ch.vx, ch.vy, ch.vz, rig.local);
             }
-            if (!horses.riding && combat.act !== 'thrown' && combat.act !== 'dead') colossi.collideHero(cam.hero);
+            if (!horses.riding && combat.act !== 'thrown' && !combat.unreachable) colossi.collideHero(cam.hero);
           }
           // (only the cloud world has a ring: the land's is gone while that world is inactive)
           if (world === 'clouds') {
@@ -1625,7 +1757,8 @@ export function startEngine(
           const d = want - cam.yaw;
           cam.yaw += (d - 2 * Math.PI * Math.round(d / (2 * Math.PI))) * (1 - Math.exp(-HERO_CAMERA.lockRate * dt));
         }
-        updateHeroCamera(tp, cam.hero, cam.yaw, cam.pitch, dt, s, combat.act === 'aim' || combat.act === 'throw');
+        const cv = combat.portals.void;
+        updateHeroCamera(tp, cam.hero, cam.yaw, cam.pitch, dt, s, combat.act === 'aim' || combat.act === 'throw', cv && cv.kind === 'veil' ? cv.floorY - PLAYER.groundBias : NaN, menu);
         // (never seeing from inside a colossus, nor its stone between the eye and the hero)
         if (world === 'land' && colossi.list.length && cam.mode === 'hero') colossi.clearView(cam.hero.x, cam.hero.y + 1.5, cam.hero.z, tp, 0.5);
         if (!frozen) {
@@ -1734,6 +1867,10 @@ export function startEngine(
       ds.thirdPerson = cam.mode === 'hero';
       ds.renderScale = p.resScale * auto.scale;
       ds.days = clock.days;
+      const pv = combat.portals.void;
+      ds.voidMode = pv ? (pv.kind === 'veil' ? 1 : 2) : forcedVoid;
+      ds.voidFloor = pv ? pv.floorY : cam.hero.y;
+      listPortals(ds.portals, ds.voidFloor);
       placeMarkers();
       view.draw(ds);
 

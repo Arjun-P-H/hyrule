@@ -3,7 +3,7 @@
 The `/game` page now starts in third person: a green-tunic hero modelled on the classic *Legend of
 Zelda* look, with open-world Zelda locomotion (run, sprint, sneak, jump, paraglide, climb, swim,
 shield surf, a stamina wheel) and *Tears of the Kingdom* combat — the sword, the shield, the bow,
-throws, dodges, Bokoblin camps — described in [`COMBAT.md`](COMBAT.md). **V** switches to the
+throws, dodges, raider camps — described in [`COMBAT.md`](COMBAT.md). **V** switches to the
 existing first-person controller and back; **F** still takes off into free flight and lands in
 whichever view was last used on foot.
 
@@ -17,7 +17,7 @@ whichever view was last used on foot.
 | C | Sneak · climbing: slide down · on a treetop, stepping to its edge: climb down onto the trunk |
 | Mouse (click to lock) | Orbit the camera · wheel: zoom 1.6 – 11 m |
 | Left / right button, Q, G, E, X | Attack, shield, bow, throw, action (surf, pick up), next weapon: [`COMBAT.md`](COMBAT.md) |
-| I | Inventory: equip weapons, shields and bows, eat food ([`INVENTORY.md`](INVENTORY.md)) |
+| I | Inventory: equip weapons, shields, bows and armor, eat food ([`INVENTORY.md`](INVENTORY.md)) |
 | V | First person (and back) |
 | F | Free flight (F again lands the hero where the camera is) |
 | R | Respawn |
@@ -49,7 +49,7 @@ Nothing here is a mesh or a texture: the zero-mesh / zero-texture invariant hold
   shield: gravity along the slope, little friction, the input turning the slide). Constants: `HERO`
   in `constants.ts`. In third person it runs inside the combat world (`combat/world.ts`), which
   steers it through `HeroInput`'s optional fields (a heading to face, a speed factor, no climbing);
-  the Bokoblins walk on the same code.
+  the raiders walk on the same code.
 - **Animation** — `src/lib/hero/rig.ts`. An 18-joint skeleton posed every frame: a gait cycle whose
   stance feet move backwards at exactly the ground speed (so they stay planted), placed on the
   terrain plane at the root with two-bone IK for knees and elbows; air (tuck / fall / skydive),
@@ -71,7 +71,7 @@ Nothing here is a mesh or a texture: the zero-mesh / zero-texture invariant hold
   stays 0.45 m above the ground and the water; the view is re-aimed from the final eye to the target.
 - **Rendering** — `heroMap()` in `demoShader.ts` (and `gpu/hero.wgsl.ts`): capsules, tapered
   capsules, a capped cone (tunic skirt), boxes, a dome shell (paraglider) around the joints, the
-  gear (sword or club, shield, bow and arrow) in its own frames, with material ids and procedural
+  gear (sword or club, shield, bow and arrow) in its own frames, the armor costume (helm, pauldrons, torso, arms and legs, replacing the cap, sleeves and boots), with material ids and procedural
   detail (eyes, belt buckle, shield rim / emblem / crest, boot and gauntlet splits, canopy stripes).
   `main()` sphere-traces the hero inside its bounding sphere **before** the terrain and caps the
   terrain march at the hit, so hero pixels skip most of the terrain march; the few samples between the
@@ -112,7 +112,7 @@ the stick never jerk the body. A grab's slip and a climb jump move at once. Stam
 | A wall easing below `HERO.climbExitSlope` | The hero walks onto it, its feet where they were |
 | The ground | Climbing down onto it steps off |
 
-Trunks shorter than 2 m (stumps, saplings) and cacti are not climbed, and Bokoblins never climb.
+Trunks shorter than 2 m (stumps, saplings) and cacti are not climbed, and raiders never climb.
 
 **Walls and rocks.** The land's ground (in the cloud world, the cloud sea's: its steep heaps are climbed as cliffs are; or a sky island's top) and the rocks standing on it are treated as one
 solid under one surface: `solidTop`, their highest top at a point (a rock's top is its own height grid,

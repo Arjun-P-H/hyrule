@@ -638,11 +638,16 @@ fn treeShadowAt(p: vec3f) -> f32 {${spec.shadowRes ? '' : ' return 1.0;'}
 ${placementWGSL(islands, modelPlants)}
 @group(1) @binding(23) var<storage, read_write> forestSlots: array<vec4u>;
 @group(1) @binding(24) var<storage, read_write> forestTiles: array<vec4i>;
+// (two a tile: its job (x, z, slot), then its felled cells: bit row × 8 + column, the land's in x and y, the islands' in
+// z and w; forest/felled.ts felledMask)
 @group(1) @binding(25) var<storage, read> forestJobs: array<vec4i>;
 
 @compute @workgroup_size(8, 8)
 fn forestGen(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_id) lid: vec3u) {
-  let job = forestJobs[wg.x];
+  let job = forestJobs[2u * wg.x];
+  let cut = bitcast<vec4u>(forestJobs[2u * wg.x + 1u]);
+  let bit = lid.y * 8u + lid.x;
+  let felled = (select(cut.xz, cut.yw, bit >= 32u) >> vec2u(bit & 31u)) & vec2u(1u);
   let slot = u32(job.z);
   if (lid.x == 0u && lid.y == 0u) { forestTiles[slot] = vec4i(job.x, job.y, 0, 0); }
   let cell = job.xy * F_TILE_CELLS + vec2i(lid.xy);
@@ -651,8 +656,8 @@ fn forestGen(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_id) lid
   // The cell's corner, chunk-local.
   let corner = u.camPos.xz + vec2f(job.xy - forest.camTile.xy) * F_TILE + vec2f(lid.xy) * F_CELL - forest.camOff.xy;
   let i = slot * 64u + lid.y * 8u + lid.x;
-  forestSlots[i] = plantAt(cell.x, cell.y, vec2f(lid.xy), corner + jit * F_CELL, hash3(cell.x, cell.y, u.seed + 7104));
-  forestSlots[F_SLOTS + i] = skyPlantAt(cell.x, cell.y, vec2f(lid.xy), corner, hash3(cell.x, cell.y, u.seed + 7304));
+  forestSlots[i] = select(plantAt(cell.x, cell.y, vec2f(lid.xy), corner + jit * F_CELL, hash3(cell.x, cell.y, u.seed + 7104)), vec4u(0u), felled.x != 0u);
+  forestSlots[F_SLOTS + i] = select(skyPlantAt(cell.x, cell.y, vec2f(lid.xy), corner, hash3(cell.x, cell.y, u.seed + 7304)), vec4u(0u), felled.y != 0u);
 }
 
 // ---- culling and levels of detail ---------------------------------------------------

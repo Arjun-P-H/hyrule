@@ -3,7 +3,7 @@
 The third-person hero fights after *Tears of the Kingdom*: a sword combo, a charged spin, jump and
 dash attacks and sneakstrikes; a shield that guards, parries (a Perfect Guard) and locks onto a
 foe; side hops and backflips that open a Flurry Rush when timed; a bow with bullet time in the
-air; throwing the weapon in hand; shield surfing. Bokoblin camps wait round the land, the first a
+air; throwing the weapon in hand; shield surfing. Raider camps wait round the land, the first a
 few dozen metres up the rise ahead of the spawn. Hearts, weapons that wear out, arrows and hearts
 dropped by beaten foes, a lock-on reticle, the foes' hearts, "!" and "?" over their heads. The shield and the bow
 are carried like weapons, and food is kept to be eaten: [the inventory](INVENTORY.md). In
@@ -13,7 +13,7 @@ Foes, arrows, sparks and smoke are drawn by the WebGPU renderer (Chrome / Edge),
 players; on the WebGL2 fallback the hero still draws, swings and aims with its weapons, but no
 camps wake. `?foes=0` in the URL is a peaceful world (the benchmarks play in one).
 
-![The hero's combat poses, a Bokoblin, and a fight at the spawn's camp](combat-contact-sheet.jpg)
+![The hero's combat poses, a raider, and a fight at the spawn's camp](combat-contact-sheet.jpg)
 
 ## Controls (third person)
 
@@ -31,7 +31,8 @@ Click the view first: the mouse is locked, and its buttons fight from then on.
 | E | Pick up a weapon lying near · with none: lift the rock ahead (a stone in one hand, a bigger one overhead in both) or push a boulder into a roll ([GROUND.md](GROUND.md#rocks)) |
 | Carrying a rock: left button (or J) or G | Throw it along the view (drawn to a foe near the crosshair) · E puts it down |
 | X | Next weapon carried |
-| I | Inventory: equip weapons, shields and bows, eat ([`INVENTORY.md`](INVENTORY.md)) |
+| B | The armor's power (a Shadowveil portal, an Abyssal rift; nothing in other armor): [`PORTALS.md`](PORTALS.md) |
+| I | Inventory: equip weapons, shields, bows and armor, eat ([`INVENTORY.md`](INVENTORY.md)) |
 | M | Sounds off / on |
 | + / − (numpad too) | The HUD one step more / less: everything ↔ the essentials ↔ nothing. The game starts on the essentials (the hearts, the minimap with its temperature and sound gauges, the clock, and what the fight is read by: the stamina wheel, the bow's crosshair, the foes' markers, banners, Game Over); the buttons, panels, settings, prompts, the gear in hand and the key banner come with +, and − twice from there hides everything |
 | R | Respawn (after a Game Over the hero is back at the spawn by itself) |
@@ -43,16 +44,17 @@ defaults; each can be changed under Engine Settings → Controls (the mouse butt
 
 | | |
 | :--- | :--- |
-| Hearts | 5 containers, in quarters; out of a fight for 9 s they come back (0.6 quarter/s); Bokoblins drop hearts; food restores them ([`INVENTORY.md`](INVENTORY.md)) |
-| Pouch | 8 weapons, 6 shields, 5 bows, up to 999 of each food; the Master Sword, the Hylian Shield and the Traveler's Bow (never wearing out), 30 arrows and 3 Apples to start. No shield: no guard; no bow: no draw |
-| Master Sword | 12 a blow, never wears out; thrown, it finds its way back after 9 s |
-| Boko Clubs | dropped by Bokoblins: Boko Club 7 (14 blows), Spiked 11 (18), Dragonbone 17 (22), each swinging slower |
+| Hearts | 5 containers, in quarters; out of a fight for 9 s they come back (0.6 quarter/s); raiders drop hearts; food restores them ([`INVENTORY.md`](INVENTORY.md)) |
+| Pouch | 8 weapons, 6 shields, 5 bows, 11 pieces of armor, up to 999 of each food; the Hades, the Sunward Bulwark and the Larkwood Bow (never wearing out), 30 arrows, 3 Apples and all eleven armors (none worn) to start. No shield: no guard; no bow: no draw |
+| Armor | a power, no defense: Emberhide **Kindling** (hits burn ⅓ more over 3 s, the fire spreads) · Frostscale **Frostbite** (a foe that strikes freezes 2.5 s, the next hit × 3) · Duskplate **Nightstalker** (foes sense at ⅓, a sneakstrike kills) · Aether **Boundless** (stamina spends × ⅔, climbing × 0.6) · Stormcaller **Stormcharge** (charging × 2, the charged spin × 1.5 on foes) · Tide Strider **Tideborn** (swim × 1.5, costs × 0.5) · Skysoarer **Windrider** (glide drain × 0.5, steering × 1.6) · Radiant Saint **Dawnmend** (hearts back after 3.6 s, at 1.2 quarters/s) · Shadowveil **Veilwalk** and Abyssal Vanguard **Abyss Rift** (B: portals and voids, [`PORTALS.md`](PORTALS.md)) · Terra Titan: none — [`INVENTORY.md`](INVENTORY.md) |
+| Hades | 12 a blow, never wears out; thrown, it finds its way back after 9 s |
+| Clubs | dropped by raiders: Bramblewood Cudgel 7 (14 blows), Thornspike 11 (18), Boneshatter 17 (22), each swinging slower |
 | Swings | combo ×1, ×1, ×1.1, thrust ×1.6 (knocks down) · spin ×2 all round · jump ×2 · dash ×1.3 · Flurry Rush 6 cuts |
 | Bow | 30 arrows to start (99 at most), 15 at full draw, ×2 and a daze on the head; drop made up for to where the crosshair meets the ground or a foe |
 | Perfect Guard | the shield raised within 0.24 s of the blow; Perfect dodge: within 0.26 s of a side hop or backflip |
-| Bokoblins | red 26 HP, 1 heart a blow · blue 60, 1½ · black 120, 2 · an archer's arrow ½; one swings at a time, the others circling, each resting 1.3–2.8 s after its swing |
+| Raiders: Emberling 26 HP, 1 heart a blow · Frostfang 60, 1½ · Duskhulk 120, 2 · an archer's arrow ½; one swings at a time, the others circling, each resting 1.3–2.8 s after its swing |
 | Senses | seen 32 m in a ±69° cone (13 m when sneaking), heard 6 m all round (12 m sprinting); noticing takes 0.75 s (×2.5 sneaking) |
-| Another player's blows | ⅓ quarter heart a point of damage, at least a quarter, at most 3 hearts: the Master Sword's slash 1 heart, its thrust 1½, a spin or a jump attack 2, a full-draw arrow 1¼ (a headshot 2½), the thrown sword 2 · no sneakstrikes · a Perfect Guard dazes the attacker 0.9 s |
+| Another player's blows | ⅓ quarter heart a point of damage, at least a quarter, at most 3 hearts: the Hades's slash 1 heart, its thrust 1½, a spin or a jump attack 2, a full-draw arrow 1¼ (a headshot 2½), the thrown sword 2 · no sneakstrikes · a Perfect Guard dazes the attacker 0.9 s |
 
 All of them sit in `COMBAT` and `FOE` (`src/lib/constants.ts`), `WEAPONS` (`combat/weapons.ts`),
 `FOE_KINDS` (`combat/foes.ts`) and `MOVES` (`combat/moves.ts`).
@@ -95,13 +97,13 @@ back the hearts' return like a fight with foes. Foes stay each player's own.
   life cycle and the pace: a hit-stop on a blow that lands, the world slowed through a Flurry Rush
   or bullet time. Deterministic for a given input stream; pools made once, nothing allocated per
   tick. Events (a blow, a parry, a foe's alarm…) feed the sounds, effects and HUD.
-- **The pouch** — shields, bows and food sit in the combat world beside the weapons (`shields` / `shieldOn`, `bows` /
-  `bowOn`, `food`); [`INVENTORY.md`](INVENTORY.md) has its rules, tables and the screen that changes it.
+- **The pouch** — shields, bows, armor and food sit in the combat world beside the weapons (`shields` / `shieldOn`, `bows` /
+  `bowOn`, `armors` / `armorOn`, `food`); [`INVENTORY.md`](INVENTORY.md) has its rules, tables and the screen that changes it.
 - **Swings** — `combat/moves.ts`. Each swing is a few keys (blade yaw and pitch, hand reach and
   lift, torso twist) on a cubic Hermite through them, plus when it strikes, how far, how wide and
   what it does. The combat world times blows from them, the rig poses the arm along them.
 - **Foes** — `combat/foes.ts`. Camps by hash on level dry ground (`campInCell`, the spawn's
-  `spawnCamp`), waking within 120 m. A Bokoblin is a hero body and rig steered by its mind: idle and
+  `spawnCamp`), waking within 120 m. A raider is a hero body and rig steered by its mind: idle and
   wander, notice, a jump of surprise, chase, wait its turn, wind up (the tell), swing; archers keep
   their distance; flinch, daze, knockdown, death and smoke.
 - **Projectiles** — `combat/projectiles.ts`. Ballistic arrows and tumbling thrown weapons against
@@ -113,10 +115,10 @@ back the hearts' return like a fight with foes. Foes stay each player's own.
   roll, a knockdown. Out of it come the **gear frames** (`GEAR`: the weapon's grip, axis and flat,
   the shield's centre and face, the bow's grip, limbs and aim), packed with the joints.
 - **Shaders** — the hero's signed-distance body (`gpu/hero.wgsl.ts`, `demoShader.ts` for WebGL2)
-  draws the gear from those frames: the Master Sword (or a Boko club: wooden, spiked, bone), the
-  Hylian Shield (its emblem in its own frame), the bow and its arrow — or whichever other shield and bow the
+  draws the gear from those frames: the Hades (or a club: wooden, spiked, bone), the
+  Sunward Bulwark (its emblem in its own frame), the bow and its arrow — or whichever other shield and bow the
   pouch has in hand ([`INVENTORY.md`](INVENTORY.md)); a charged blade glows. The
-  Bokoblin (`gpu/combat.wgsl.ts`) is its own distance body over the same rig — pot belly, big head,
+  raider (`gpu/combat.wgsl.ts`) is its own distance body over the same rig — pot belly, big head,
   snout, ears, horn, tusks, loincloth — traced in its unit space (the ray taken to it by 1 / its
   scale), one scissored full-screen pass per foe with its block at a dynamic offset. Parts (lit
   boxes: arrows, weapons, a camp's logs and stones) and sprites (blended: sparks, smoke, the slash's
@@ -169,7 +171,7 @@ Rush through the attacker's shield (5 → 3), slashes until *Game Over — Felle
 Apple M1, headless Chrome (WebGPU, Metal), Medium preset, 1280×720, the dev build, the play
 session's scripted run up to the spawn's camp, uncapped frames (interleaved, both orders):
 
-| | foes off | foes on (two Bokoblins fighting) |
+| | foes off | foes on (two raiders fighting) |
 | :--- | :--- | :--- |
 | Frames per second | 212.8 | 206.4 (−3 %) |
 | CPU per tick, p50 / p95 | 0.5 / 0.65 ms | 0.6 / 0.85 ms |

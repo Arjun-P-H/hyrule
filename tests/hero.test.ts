@@ -1,15 +1,16 @@
 import { describe, it, expect } from 'bun:test';
 import { elevation, slope, waterLevel } from '../src/lib/terrainMath';
-import { DEFAULT_SEED, HERO, HERO_CAMERA, HERO_SHAPE, PLAYER, SPAWN, CLIMB, SKYDIVE } from '../src/lib/constants';
+import { DEFAULT_SEED, HERO, PERKS, HERO_CAMERA, HERO_SHAPE, PLAYER, SPAWN, CLIMB, SKYDIVE } from '../src/lib/constants';
 import {
-  createHeroState, heroAction, placeHero, climbClearance, updateHero, type HeroInput, type HeroState,
+  createHeroState, heroAction, placeHero, climbClearance, updateHero, NO_PERKS, type HeroInput, type HeroState, type MovePerks,
 } from '../src/lib/hero/locomotion';
 import { trunkSection, trunksNear, type Trunk } from '../src/lib/forest/collision';
 import { rockBodiesNear, rockTopAt, type RockBody } from '../src/lib/rocks/field';
-import { createHeroRig, updateHeroRig, packHeroUniforms, J, GEAR, HERO_JOINTS, HERO_UNIFORM, type HeroRig } from '../src/lib/hero/rig';
+import { createCombatPose, createHeroRig, updateHeroRig, packHeroUniforms, J, GEAR, HERO_JOINTS, HERO_UNIFORM, type HeroRig } from '../src/lib/hero/rig';
+import { ARMOR_MODEL } from '../src/lib/combat/weapons';
 import { createHeroCamera, updateHeroCamera } from '../src/lib/hero/camera';
 import { TERRAIN_FS, minifyGlsl, withHero } from '../src/components/terrain/demoShader';
-import { HERO_BOX, HERO_BYTES, packHeroWgsl } from '../src/lib/gpu/hero.wgsl';
+import { HERO_BOX, HERO_BYTES, HERO_DRESS, packHeroWgsl } from '../src/lib/gpu/hero.wgsl';
 import { transformShader } from '../bench/gpu/runner';
 import { plantInCell } from '../src/lib/forest/placement';
 import { CELL } from '../src/lib/forest/species';
@@ -78,6 +79,17 @@ const WALL = findSpot((x, z) => {
   return true;
 }, 2);
 const WALL_UP = (() => { const [gx, gz] = gradAt(WALL[0], WALL[1]); return Math.atan2(gx, gz); })();
+// (steep but walkable: 0.72–0.92 at the spot and every metre of the 8 m up it, no tree or rock on the way)
+const STEEP = findSpot((x, z) => {
+  const m = slope(x, z, SEED);
+  if (m < 0.72 || m > 0.92) return false;
+  const [gx, gz] = gradAt(x, z), l = Math.hypot(gx, gz);
+  for (let k = 1; k <= 8; k++) {
+    const px = x + (gx / l) * k, pz = z + (gz / l) * k, q = slope(px, pz, SEED);
+    if (q < 0.6 || q > 0.95 || rockBodiesNear(px, pz, SEED, 1.5, []).length) return false;
+  }
+  return clearOfTrees(x, z, 10);
+}, 3);
 
 function input(over: Partial<HeroInput> = {}): HeroInput {
   return { forward: 0, strafe: 0, sprint: false, jump: false, sneak: false, camYaw: 0, ...over };
@@ -114,6 +126,15 @@ describe('Hero locomotion — ground', () => {
     expect(heroAction(s)).toBe('run');
   });
 
+  it('the walk key walks at HERO.walkSpeed; let go, it runs again', () => {
+    const s = createHeroState(FLAT[0], FLAT[1], FLAT_YAW, SEED);
+    run(s, 1.2, input({ forward: 1, walk: true, camYaw: FLAT_YAW }));
+    expect(hspeed(s)).toBeCloseTo(HERO.walkSpeed, 1);
+    expect(heroAction(s)).toBe('walk');
+    run(s, 1.2, input({ forward: 1, camYaw: FLAT_YAW }));
+    expect(hspeed(s)).toBeCloseTo(HERO.runSpeed, 1);
+  });
+
   it('diagonal input is not faster than straight input', () => {
     const s = createHeroState(FLAT[0], FLAT[1], FLAT_YAW, SEED);
     run(s, 1.2, input({ forward: 1, strafe: 1, camYaw: FLAT_YAW - Math.PI / 4 }));
@@ -130,6 +151,17 @@ describe('Hero locomotion — ground', () => {
     expect(hspeed(s)).toBeCloseTo(HERO.sneakSpeed, 1);
     expect(heroAction(s)).toBe('sneak');
     expect(maxGap).toBeLessThan(1e-9);
+  });
+
+  it('walking up or across a steep but walkable slope never vaults: a slope is no ledge', () => {
+    const [gx, gz] = gradAt(STEEP[0], STEEP[1]), up = Math.atan2(gx, gz);
+    for (const yaw of [up, up + 0.6]) {
+      const s = createHeroState(STEEP[0], STEEP[1], yaw, SEED);
+      let vaults = 0, was = 0;
+      run(s, 1.5, input({ forward: 1, camYaw: yaw }), () => { if (s.mantle > 0 && was === 0) vaults++; was = s.mantle; });
+      expect(vaults).toBe(0);
+      expect(s.move).toBe('ground');
+    }
   });
 
   it('jumps on the press (≈ v²/2g apex), never auto-repeats while Space is held', () => {
@@ -399,8 +431,16 @@ const LOW_ROCK = findRock(0.6, 0.85, 0.6);
 
 describe('Hero locomotion — climbing walls and rocks', () => {
   const atWall = () => createHeroState(WALL[0] - Math.sin(WALL_UP) * 0.3, WALL[1] - Math.cos(WALL_UP) * 0.3, WALL_UP, SEED);
-  /** The hold's distance from the wall: where the solid's top stands at the root against the hips' height. */
-  const offWall = (s: HeroState) => Math.abs(solidAt(s.x, s.z) - (s.y - BIAS + 0.9));
+  /**
+   * The hold's distance from the wall: the hips' gap to the solid's top, measured straight out from the surface
+   * (a vertical gap grows with the face's slope: on a near-vertical rock, a 2 mm step sideways reads as 4 cm up).
+   */
+  const offWall = (s: HeroState) => {
+    const h = 1e-3;
+    const gx = (solidAt(s.x + h, s.z) - solidAt(s.x - h, s.z)) / (2 * h);
+    const gz = (solidAt(s.x, s.z + h) - solidAt(s.x, s.z - h)) / (2 * h);
+    return Math.abs(solidAt(s.x, s.z) - (s.y - BIAS + 0.9)) / Math.sqrt(1 + gx * gx + gz * gz);
+  };
 
   it('pushing into a wall grabs it and climbs it at upSpeed along the surface, held where the hips meet it, facing it', () => {
     const s = atWall();
@@ -529,8 +569,15 @@ describe('Hero locomotion — climbing walls and rocks', () => {
     expect(vaulted).toBe(true);
     expect(worst).toBeLessThan(0.02);
     expect(s.move).toBe('ground');
-    // (standing on the rock: its top under the feet, well over the land)
-    expect(Math.abs(top - rockTopAt(BOULDER, s.x, s.z))).toBeLessThan(0.05);
+    // (standing on the rock, its top under the feet, well over the land). A body rests on the highest of its support
+    // points (collideRocks: the middle and four points round it), so on a sloped top its feet sit between the rock's
+    // height at the middle and its highest point within the body's radius (0.35 m, locomotion's HERO_RADIUS).
+    let footTop = -Infinity;
+    for (let i = -7; i <= 7; i++) for (let j = -7; j <= 7; j++) {
+      if (Math.hypot(i, j) * 0.05 <= 0.35) footTop = Math.max(footTop, rockTopAt(BOULDER, s.x + i * 0.05, s.z + j * 0.05));
+    }
+    expect(top).toBeGreaterThan(rockTopAt(BOULDER, s.x, s.z) - 1e-3);
+    expect(top).toBeLessThan(footTop + 1e-3);
     expect(top - elevation(s.x, s.z, SEED, 0)).toBeGreaterThan(1.5);
   });
 
@@ -826,6 +873,64 @@ describe('Hero locomotion — swimming', () => {
   });
 });
 
+describe('Hero locomotion — armor movement perks', () => {
+  const perk = (p: Partial<MovePerks>): MovePerks => ({ ...NO_PERKS, ...p });
+  const used = (s: HeroState) => 1 - s.stamina;
+
+  it('aether perk: a climb spends at most 0.6 / 1.5 of the stamina it does bare', () => {
+    const go = (perks: MovePerks) => {
+      const s = createHeroState(WALL[0] - Math.sin(WALL_UP) * 0.3, WALL[1] - Math.cos(WALL_UP) * 0.3, WALL_UP, SEED);
+      run(s, 2, () => input({ forward: 1, camYaw: s.yaw, perks }));
+      expect(s.move).toBe('climb');
+      return used(s);
+    };
+    const bare = go(NO_PERKS), worn = go(perk(PERKS.aether));
+    expect(bare).toBeGreaterThan(0.05);
+    expect(worn / bare).toBeLessThanOrEqual(0.41);
+  });
+
+  it('sky perk: a glide spends half the stamina and turns 90° in less time', () => {
+    const go = (perks: MovePerks) => {
+      const s = createHeroState(FLAT[0], FLAT[1], FLAT_YAW, SEED);
+      placeHero(s, s.x, s.ground + 60, s.z, 0, 0, 0, FLAT_YAW, SEED);
+      s.jumpHeld = false;
+      run(s, 0.3, input({ perks }));
+      updateHero(s, input({ jump: true, perks }), DT, SEED);
+      expect(s.move).toBe('glide');
+      const s0 = s.stamina;
+      let t90 = 0;
+      for (; t90 < 3 && Math.abs(Math.atan2(Math.sin(s.yaw - FLAT_YAW - Math.PI / 2), Math.cos(s.yaw - FLAT_YAW - Math.PI / 2))) > 0.05; t90 += DT) {
+        updateHero(s, input({ forward: 1, camYaw: FLAT_YAW + Math.PI / 2, perks }), DT, SEED);
+      }
+      run(s, 1.5, input({ forward: 1, camYaw: FLAT_YAW + Math.PI / 2, perks }));
+      return { spent: (s0 - s.stamina) / (t90 + 1.5), t90 }; // (per second: the turn takes a different time)
+    };
+    const bare = go(NO_PERKS), worn = go(perk(PERKS.sky));
+    expect(worn.spent / bare.spent).toBeGreaterThan(0.48);
+    expect(worn.spent / bare.spent).toBeLessThan(0.52);
+    expect(worn.t90).toBeLessThan(bare.t90);
+  });
+
+  it('tide perk: a swim covers 1.5x the distance and a swim dash spends half', () => {
+    const yaw = Math.atan2(DEEP[0] - SPAWN.x, DEEP[1] - SPAWN.z);
+    const go = (perks: MovePerks, sprint: boolean) => {
+      const s = createHeroState(DEEP[0], DEEP[1], 0, SEED);
+      run(s, 3, input({ perks }));
+      const x0 = s.x, z0 = s.z;
+      run(s, 1.5, input({ forward: 1, sprint, camYaw: yaw, perks }));
+      expect(s.move).toBe('swim');
+      return { d: Math.hypot(s.x - x0, s.z - z0), spent: used(s) };
+    };
+    const bare = go(NO_PERKS, false), worn = go(perk(PERKS.tide), false);
+    expect(worn.d / bare.d).toBeGreaterThan(1.425);
+    expect(worn.d / bare.d).toBeLessThan(1.575);
+    const bd = go(NO_PERKS, true), wd = go(perk(PERKS.tide), true);
+    // (the dash itself is faster too, so compare per second spent: cost halves)
+    expect(wd.spent / bd.spent).toBeGreaterThan(0.45);
+    expect(wd.spent / bd.spent).toBeLessThan(0.55);
+  });
+});
+
 describe('Hero locomotion — determinism and robustness', () => {
   const script = (t: number): HeroInput => input({
     forward: Math.sin(t * 1.3) > -0.3 ? 1 : 0,
@@ -921,6 +1026,51 @@ describe('Hero rig (procedural animation)', () => {
     expect(samples).toBeGreaterThan(5);
     // the hero covers ≈ 9 cm per frame; a planted foot moves ≲ 1 cm per frame
     expect(drift / samples).toBeLessThan(0.015);
+  });
+
+  it('the run leaves the ground between steps (the hips highest then) and the walk never does', () => {
+    for (const walk of [false, true]) {
+      const s = createHeroState(FLAT[0], FLAT[1], FLAT_YAW, SEED);
+      const r = createHeroRig();
+      const inp = input({ forward: 1, walk, camYaw: FLAT_YAW });
+      for (let i = 0; i < 90; i++) { updateHero(s, inp, DT, SEED); updateHeroRig(r, s, DT); }
+      let flight = 0, n = 0, upHips = 0, downHips = 0, kick = 0;
+      for (let i = 0; i < 120; i++) {
+        updateHero(s, inp, DT, SEED);
+        updateHeroRig(r, s, DT);
+        const lift = (j: number) => { const a = worldJoint(r, s, j); return a[1] - elevation(a[0], a[2], SEED, 0) - HERO_SHAPE.ankleH; };
+        const l = lift(J.ankleL), rr = lift(J.ankleR), hips = r.local[3 * J.pelvis + 1];
+        kick = Math.max(kick, l, rr);
+        n++;
+        if (Math.min(l, rr) > 0.02) { flight++; upHips += hips; } else downHips += hips;
+      }
+      if (walk) { expect(flight).toBe(0); continue; }
+      // a jog's flight is about a third to a half of the stride; the heel kicks up behind
+      expect(flight / n).toBeGreaterThan(0.25);
+      expect(flight / n).toBeLessThan(0.6);
+      expect(kick).toBeGreaterThan(0.15);
+      expect(upHips / flight).toBeGreaterThan(downHips / (n - flight));
+    }
+  });
+
+  it('the hips stay up running up and down a steep slope (shorter steps on a grade)', () => {
+    const [gx, gz] = gradAt(STEEP[0], STEEP[1]), up = Math.atan2(gx, gz);
+    for (const yaw of [up, up + Math.PI]) {
+      const s = createHeroState(STEEP[0], STEEP[1], yaw, SEED);
+      const r = createHeroRig();
+      const inp = input({ forward: 1, camYaw: yaw });
+      let low = Infinity, sink = 0;
+      for (let i = 0; i < 100; i++) {
+        updateHero(s, inp, DT, SEED);
+        updateHeroRig(r, s, DT);
+        if (i < 40 || s.move !== 'ground') continue;
+        low = Math.min(low, r.local[3 * J.pelvis + 1]);
+        for (const j of [J.ankleL, J.ankleR]) { const a = worldJoint(r, s, j); sink = Math.min(sink, a[1] - elevation(a[0], a[2], SEED, 0) - HERO_SHAPE.ankleH); }
+      }
+      // (the hips stood at 0.93: before, the foot down the slope dragged them to ≈ 0.3)
+      expect(low).toBeGreaterThan(0.7);
+      expect(sink).toBeGreaterThan(-0.03);
+    }
   });
 
   it('on a trunk: spec-length strides, planted holds put in the world, one diagonal pair always on the bark, limbs in reach and off it', () => {
@@ -1239,6 +1389,75 @@ describe('Hero third-person camera', () => {
   });
 });
 
+describe('Hero wardrobe camera', () => {
+  const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
+  const settle = (yaw: number, orbit: number) => {
+    const s = createHeroState(FLAT[0], FLAT[1], 0, SEED);
+    s.yaw = yaw;
+    const c = createHeroCamera();
+    updateHeroCamera(c, s, orbit, HERO_CAMERA.pitch, DT, SEED);
+    for (let i = 0; i < 240; i++) updateHeroCamera(c, s, orbit, HERO_CAMERA.pitch, DT, SEED, false, NaN, true);
+    return { s, c };
+  };
+
+  it('faces the hero once settled in the wardrobe view', () => {
+    const { s, c } = settle(0.7, 0.7);
+    expect(c.ward).toBeCloseTo(1, 3);
+    expect((c.x - s.x) * Math.sin(0.7) + (c.z - s.z) * Math.cos(0.7)).toBeGreaterThan(0);
+    expect(Math.hypot(c.x - c.tx, c.y - c.ty, c.z - c.tz)).toBeCloseTo(HERO_CAMERA.wardDistance, 2);
+  });
+
+  it('eases back to the orbit after the wardrobe closes', () => {
+    const { s, c } = settle(0.7, 0.7);
+    const [x, y, z] = [c.x, c.y, c.z];
+    updateHeroCamera(c, s, 0.7, HERO_CAMERA.pitch, DT, SEED, false, NaN, false);
+    expect(c.ward).toBeGreaterThan(0);
+    expect(c.ward).toBeLessThan(1);
+    expect(Math.hypot(c.x - x, c.y - y, c.z - z)).toBeLessThan(0.5);
+    for (let i = 0; i < 240; i++) updateHeroCamera(c, s, 0.7, HERO_CAMERA.pitch, DT, SEED);
+    expect(c.ward).toBe(0);
+    const plain = createHeroCamera();
+    updateHeroCamera(plain, s, 0.7, HERO_CAMERA.pitch, DT, SEED);
+    expect(Math.abs(wrap(c.yaw - plain.yaw))).toBeLessThan(1e-3);
+  });
+
+  it('takes the short way round the yaw wrap', () => {
+    const s = createHeroState(FLAT[0], FLAT[1], 0, SEED);
+    s.yaw = Math.PI - 0.05;
+    const c = createHeroCamera();
+    const orbit = -Math.PI + 0.05;
+    updateHeroCamera(c, s, orbit, HERO_CAMERA.pitch, DT, SEED);
+    let prev = c.yaw, worst = 0;
+    for (let i = 0; i < 240; i++) {
+      updateHeroCamera(c, s, orbit, HERO_CAMERA.pitch, DT, SEED, false, NaN, true);
+      worst = Math.max(worst, Math.abs(wrap(c.yaw - prev)));
+      prev = c.yaw;
+    }
+    expect(worst).toBeLessThan(0.3);
+  });
+
+  it('does not jump when the orbit sweeps past behind the hero during the close', () => {
+    // (the point opposite the wardrobe's target: the short way round flips sides there)
+    const { s, c } = settle(0.7, 0.7);
+    const opposite = 0.7 + HERO_CAMERA.wardTurn;
+    let prev = c.yaw, worst = 0;
+    for (let i = 0; i <= 40; i++) {
+      updateHeroCamera(c, s, opposite - 0.4 + 0.02 * i, HERO_CAMERA.pitch, DT, SEED);
+      worst = Math.max(worst, Math.abs(wrap(c.yaw - prev)));
+      prev = c.yaw;
+    }
+    expect(worst).toBeLessThan(0.3);
+  });
+
+  it('a snap jumps straight into the wardrobe view', () => {
+    const s = createHeroState(FLAT[0], FLAT[1], 0, SEED);
+    const c = createHeroCamera();
+    c.snap = true;
+    updateHeroCamera(c, s, 0, HERO_CAMERA.pitch, DT, SEED, false, NaN, true);
+    expect(c.ward).toBe(1);
+  });
+});
+
 describe('Hero ↔ shader contract (demoShader.ts heroMap)', () => {
   const glsl = new Map<string, number>();
   for (const m of TERRAIN_FS.matchAll(/const\s+(?:float|int)\s+([^;]+);/g)) {
@@ -1266,6 +1485,22 @@ describe('Hero ↔ shader contract (demoShader.ts heroMap)', () => {
     expect(TERRAIN_FS).toContain('uniform vec3  u_hero_dress;');
     expect(TERRAIN_FS).toContain(`uniform vec4  u_hero_gear[${GEAR.length / 4}];`);
     expect(TERRAIN_FS).toContain(`u_hero_j[${J.glider}]`);
+    expect(TERRAIN_FS).toContain('uniform float u_hero_armor;');
+  });
+
+  it('the armor on the body rides in the dress’s w: the rig takes it from the pose, and both renderers’ blocks carry it', () => {
+    const s = createHeroState(FLAT[0], FLAT[1], FLAT_YAW, SEED);
+    const r = createHeroRig();
+    const src = new Float32Array(HERO_UNIFORM.length);
+    const out = new Float32Array(HERO_BYTES / 4);
+    updateHeroRig(r, s, DT, { ...createCombatPose(), armorModel: ARMOR_MODEL.frostscale });
+    packHeroUniforms(r, s, s.x, s.y, s.z, src);
+    packHeroWgsl(src, out);
+    expect([src[HERO_UNIFORM.dress + 3], out[HERO_DRESS + 3]]).toEqual([ARMOR_MODEL.frostscale, ARMOR_MODEL.frostscale]);
+    updateHeroRig(r, s, DT); // (bare: the pose at peace)
+    packHeroUniforms(r, s, s.x, s.y, s.z, src);
+    packHeroWgsl(src, out);
+    expect([src[HERO_UNIFORM.dress + 3], out[HERO_DRESS + 3]]).toEqual([ARMOR_MODEL.none, ARMOR_MODEL.none]);
   });
 
   it('the hero is gated on the bound radius, so first person runs the unchanged terrain path', () => {
@@ -1323,5 +1558,40 @@ describe('Hero ↔ shader contract (demoShader.ts heroMap)', () => {
         expect(transformShader(fs, kind).length).toBeGreaterThan(fs.length * 0.9);
       }
     }
+  });
+});
+
+describe('Hero locomotion — in a void', () => {
+  it('Shadowveil void movement ignores a mountain in the way; rift movement climbs it and walks on water', () => {
+    const atFoot = () => createHeroState(WALL[0] - Math.sin(WALL_UP) * 0.3, WALL[1] - Math.cos(WALL_UP) * 0.3, WALL_UP, SEED);
+    // Shadowveil: a flat floor at the height it was entered, straight through the mountain
+    const veil = atFoot();
+    const floor = veil.y - BIAS, x0 = veil.x, z0 = veil.z;
+    const moves = new Set<string>();
+    run(veil, 2, () => input({ forward: 1, camYaw: WALL_UP, voidFloor: { y: floor } }), () => moves.add(veil.move));
+    expect([...moves]).toEqual(['ground']);
+    expect(veil.y).toBeCloseTo(floor + BIAS, 3);
+    expect(Math.hypot(veil.x - x0, veil.z - z0)).toBeGreaterThan(HERO.runSpeed * 1.5);
+    // the rift: the real land, so the wall is climbed
+    const rift = atFoot();
+    run(rift, 0.3, input({ forward: 1, camYaw: WALL_UP, voidFloor: { y: null } }));
+    expect(rift.move).toBe('climb');
+    // and the water is solid at its surface
+    const lake = createHeroState(DEEP[0], DEEP[1], 0, SEED);
+    run(lake, 2, input({ voidFloor: { y: null } }));
+    expect(lake.move).toBe('ground');
+    expect(lake.y).toBeCloseTo(waterLevel(lake.x, lake.z, SEED) + BIAS, 2);
+  });
+
+  it('the camera keeps to the Shadowveil floor under a hill, not the hilltop', () => {
+    const s = createHeroState(WALL[0] - Math.sin(WALL_UP) * 0.3, WALL[1] - Math.cos(WALL_UP) * 0.3, WALL_UP, SEED);
+    const floor = s.y - BIAS;
+    run(s, 2, input({ forward: 1, camYaw: WALL_UP, voidFloor: { y: floor } }));
+    expect(elevation(s.x, s.z, SEED, 0)).toBeGreaterThan(floor + 3); // (inside the hill)
+    const c = createHeroCamera();
+    for (let k = 0; k < 30; k++) updateHeroCamera(c, s, WALL_UP + Math.PI, -0.24, DT, SEED, false, floor);
+    expect(c.y).toBeGreaterThanOrEqual(floor + HERO_CAMERA.clearance - 1e-9);
+    expect(c.y).toBeLessThan(s.y - BIAS + HERO_CAMERA.targetH + HERO_CAMERA.distance);
+    expect(c.boom).toBeCloseTo(HERO_CAMERA.distance, 3);
   });
 });

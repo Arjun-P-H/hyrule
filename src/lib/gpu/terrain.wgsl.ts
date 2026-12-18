@@ -18,6 +18,7 @@ import { worldWGSL, wgslF32 as f } from './worldgen.wgsl';
 import type { World } from '../world';
 import { HERO_WGSL, NO_HERO_WGSL } from './hero.wgsl';
 import { combatWGSL } from './combat.wgsl';
+import { portalsWGSL } from './portals.wgsl';
 import { rocksWGSL } from './rocks.wgsl';
 import { horsesWGSL } from './horses.wgsl';
 import { colossusWGSL } from './colossus.wgsl';
@@ -73,7 +74,7 @@ export const clipBytes = (levels: number) => 16 * (levels + 1);
 export const GEN_BYTES = 48;
 export const PROBE_BYTES = 32;
 /** Raster mesh uniform block: 3 vec4, then per ring a corner and a centre vec4, then rings + 1 texture offsets. */
-export const meshBytes = (rings: number) => 16 * (3 + 2 * rings + rings + 1);
+export const meshBytes = (rings: number) => 16 * (5 + 2 * rings + rings + 1);
 
 /**
  * The colour arithmetic's types: hf / hv3 are f16 / vec3<f16> where the
@@ -139,6 +140,37 @@ struct Frame {
   jitter: vec2f,       // TAA projection jitter (NDC); 0 without TAA
 };
 @group(0) @binding(0) var<uniform> u: Frame;
+`;
+
+/**
+ * The portal void's look (combat/portals.ts; spec §4, §4b): a dark floor of faint dots and thin teal lines
+ * (1 m minor, 8 m major, fading with distance) under teal haze. Fixed display colours: the void keeps no
+ * time of day. demoShader.ts (GLSL) draws the same.
+ */
+const VOID_WGSL = /* wgsl */ `
+const VOID_LINE: vec3f = vec3f(0.12, 0.85, 0.78);
+const VOID_BASE: vec3f = vec3f(0.006, 0.010, 0.013);
+fn voidSky(rd: vec3f) -> vec3f {
+  return mix(vec3f(0.05, 0.26, 0.28), vec3f(0.004, 0.025, 0.035), sqrt(max(rd.y, 0.0)));
+}
+// Lines \`period\` m apart and w m wide at g: the share of the pixel (footprint fw, m) they cover; thinner than
+// the pixel they dim rather than alias, and where they crowd under it they are gone.
+fn voidLines(g: vec2f, fw: vec2f, period: f32, w: f32) -> f32 {
+  let d = abs(fract(g / period + 0.5) - 0.5) * period;
+  let ww = max(vec2f(w), fw);
+  let c = (1.0 - smoothstep(0.5 * (ww - fw), 0.5 * (ww + fw), d)) * (w / ww);
+  return max(c.x, c.y) * (1.0 - smoothstep(0.2, 0.5, max(fw.x, fw.y) / period));
+}
+// g: chunk-local x/z (the origin is a multiple of 8 m, so the grid's phase is the world's).
+fn voidGround(g: vec2f, fw: vec2f, tS: f32, rd: vec3f) -> vec4f {
+  let minor = 0.3 * voidLines(g, fw, 1.0, 0.03) * (1.0 - smoothstep(15.0, 70.0, tS));
+  let major = voidLines(g, fw, 8.0, 0.07) * (1.0 - smoothstep(60.0, 450.0, tS));
+  let q = length(fract(g) - 0.5);
+  let fm = max(fw.x, fw.y);
+  let dots = 0.25 * (1.0 - smoothstep(0.03, 0.03 + fm, q)) * (1.0 - smoothstep(0.1, 0.3, fm));
+  let col = VOID_BASE + VOID_LINE * max(max(minor, major), dots);
+  return vec4f(pow(mix(col, voidSky(rd), 1.0 - exp(-tS / 220.0)), vec3f(1.0 / 2.2)), 1.0);
+}
 `;
 
 function heightSourceWGSL(opts: TerrainShaderOptions): string {
@@ -862,8 +894,8 @@ ${opts.grass ? grassWGSL(opts.grass, islands) : NO_TINT_WGSL}
 ${opts.forest ? forestWGSL(opts.forest.spec, opts.forest.bounds, islands, !!opts.modelIsles && !islands) : 'fn treeShadowAt(p: vec3f) -> f32 { return 1.0; }'}
 ${opts.ruins ? RUIN_SITES_WGSL + RUINS_WGSL : 'fn inRuinSite(xz: vec2f) -> bool { return false; }'}
 ${opts.puffs ? PUFFS_WGSL : ''}
-${islands ? skyRealmWGSL(!!opts.clip) + WATERFALLS_WGSL + structuresWGSL(!!opts.forest) + effectsWGSL() + faunaWGSL() + motesWGSL() + lanternsWGSL() : 'fn skyShadowAt(p: vec3f) -> f32 { return 1.0; }'}
-${opts.combat ? combatWGSL() : ''}
+${islands ? skyRealmWGSL(!!opts.clip) + WATERFALLS_WGSL + structuresWGSL(!!opts.forest) + effectsWGSL() + faunaWGSL() + motesWGSL() + lanternsWGSL() : 'fn skyShadowAt(p: vec3f) -> f32 { return 1.0; }\nfn lanternLight(p: vec3f) -> vec3f { return vec3f(0.0); }'}
+${opts.combat ? combatWGSL() + portalsWGSL() : ''}
 ${opts.rocks ? rocksWGSL(!!opts.forest && opts.forest.spec.shadowRes > 0) : ''}
 ${opts.horses ? horsesWGSL(!!opts.forest && opts.forest.spec.shadowRes > 0) + colossusWGSL(!!opts.forest && opts.forest.spec.shadowRes > 0) : ''}
 ${opts.modelIsles ? modelIslesWGSL({ forest: !!opts.forest, falls: !islands }) + (islands ? '' : WATERFALLS_WGSL) : ''}
@@ -872,6 +904,8 @@ struct Mesh {
   cam: vec4f,                        // camera rel. the reference lattice point: x, y (height), z; spacing0
   proj: vec4f,                       // f/aspect, f, near, unused
   morph: vec4f,                      // morph start (cells from the ring centre), 1/morph width, last ring, 1/reach (m)
+  vd: vec4f,                         // the portal void: mode (0 none, 1 veil, 2 rift), the veil's floor y (m), unused ×2
+  clip: vec4f,                       // a portal's view (portalView.ts): its far portal's plane, normal x, z, offset; slope k (0: none)
   rings: array<vec4i, ${opts.rings}>,    // corner (level-0 units rel. reference) x, z; level-0 units per cell; clipmap level
   center: array<vec4f, ${opts.rings}>,   // ring centre (level-0 units rel. reference) x, z
   texOff: array<vec4f, ${opts.rings + 1}>, // per clipmap level: reference / 2^l mod n (x, z), 2^-l, unused
@@ -1170,6 +1204,8 @@ fn shadeGround(p: vec3f, rd: vec3f, tS: f32, gc: GroundCache, ddx: vec3f, ddy: v
   // (cloud: less fill, so its shaded flanks stay shaded under the exposure)
   let ambTerm = albedo * skyAmb(n, 0.22 + 0.28 * max(n.y, 0.0)) * heroAOAt(p - u.camPos) * cav * select(1.0, 0.55, CLOUD_WORLD);
   var col = sunTerm + ambTerm + glow;
+  // (the ruin cages' and the Eyries' lanterns by night, on the land: lanterns.ts)
+  if (!CLOUD_WORLD) { col += albedo * lanternLight(p); }
   // The far forest over the ground (once the ground is lit, so little else is held meanwhile): its
   // canopy by its cover, broken into crowns while they are bigger than a pixel.
   if (canopyFar) {
@@ -1204,6 +1240,8 @@ fn shadeGround(p: vec3f, rd: vec3f, tS: f32, gc: GroundCache, ddx: vec3f, ddy: v
   return col;
 }
 
+${VOID_WGSL}
+
 fn meshHeight(P: vec2f, l: i32) -> f32 {
   let o = mesh.texOff[l];
   return textureSampleLevel(hTex, hSamp, (P * o.z + o.xy + 0.5) * CLIP_INV_N, l, 0.0).r;
@@ -1226,8 +1264,10 @@ struct TOut {
 
 fn project(rel: vec3f) -> vec4f {
   let v = rel * u.basis; // (right, up, forward) components
-  // reversed-Z, infinite far; the TAA jitter shifts the image by u.jitter (NDC)
-  return vec4f(v.x * mesh.proj.x + u.jitter.x * v.z, v.y * mesh.proj.y + u.jitter.y * v.z, mesh.proj.z, v.z);
+  // reversed-Z, infinite far; the TAA jitter shifts the image by u.jitter (NDC). Seen through a portal, an oblique
+  // near plane on the far portal's: z = w − k·(distance past it), so what stands behind that portal is clipped.
+  let z = select(mesh.proj.z, v.z - mesh.clip.w * (mesh.clip.x * rel.x + mesh.clip.y * rel.z + mesh.clip.z), mesh.clip.w != 0.0);
+  return vec4f(v.x * mesh.proj.x + u.jitter.x * v.z, v.y * mesh.proj.y + u.jitter.y * v.z, z, v.z);
 }
 
 // The water mesh's height at a lattice point (ground, water): the water where it stands; where it is dry,
@@ -1257,6 +1297,12 @@ fn ringVertex(vi: u32, ring: u32, water: bool, flatTo: f32) -> TOut {
     // triangles meet the land gently instead of plunging under the bank)
     h = waterVertexH(meshGW(Pm, R.w), flatTo);
     if (mu > 0.0) { h = mix(h, waterVertexH(meshGW(Pm, R.w + 1), flatTo), mu); }
+  } else if (mesh.vd.x > 0.5) {
+    // The portal void: the veil's floor, flat; the rift's on the land, its water solid at the surface (portals.ts surfaceY).
+    let gw = meshGW(Pm, R.w);
+    h = max(gw.x, gw.y);
+    if (mu > 0.0) { let g1 = meshGW(Pm, R.w + 1); h = mix(h, max(g1.x, g1.y), mu); }
+    if (mesh.vd.x < 1.5) { h = mesh.vd.y; }
   } else {
     h = meshHeight(Pm, R.w);
     if (mu > 0.0) { h = mix(h, meshHeight(Pm, R.w + 1), mu); }
@@ -1282,6 +1328,7 @@ fn fsTerrain(i: TOut) -> @location(0) vec4f {
   let ro = u.camPos;
   let tS = length(i.rel);
   let rd = i.rel / tS;
+  if (mesh.vd.x > 0.5) { return voidGround((ro + i.rel).xz, abs(ddx.xz) + abs(ddy.xz), tS, rd); }
   if (ro.y < u.camWater) { return underwater(rd); }
   if (STUB_SHADE) { return vec4f(0.3, 0.45, 0.2, 1.0); }
   // Shade on the cached surface under the mesh point: the triangles cut
@@ -1531,7 +1578,9 @@ struct HeroOut {
 
 @fragment
 fn fsHero(@builtin(position) fc: vec4f) -> HeroOut {
-  if (hero.bound.w <= 0.0 || u.camPos.y < u.camWater) { discard; }
+  // In a void (mesh.vd.x > 0) the hidden world neither hides the hero under its water nor shades it.
+  let inVoid = mesh.vd.x > 0.5;
+  if (hero.bound.w <= 0.0 || (u.camPos.y < u.camWater && !inVoid)) { discard; }
   let rd = cameraRay(fc.xy);
   let hit = heroTrace(rd);
   let tH = hit.x;
@@ -1540,12 +1589,16 @@ fn fsHero(@builtin(position) fc: vec4f) -> HeroOut {
   let n = heroNormal(pr, tH);
   var sh = 0.0;
   if (dot(n, keyDir()) > 0.0) {
-    sh = softShadow(u.camPos + pr + n * 0.05, u.footprint) * treeShadowAt(u.camPos + pr) * skyShadowAt(u.camPos + pr);
+    if (inVoid) { sh = 1.0; } else {
+      sh = softShadow(u.camPos + pr + n * 0.05, u.footprint) * treeShadowAt(u.camPos + pr) * skyShadowAt(u.camPos + pr);
+    }
     if (sh > 0.0) { sh = min(sh, heroShadow(pr + n * 0.03)); }
   }
   var o: HeroOut;
   o.color = display(heroShade(rd, tH, hit.y, n, sh));
-  o.depth = CAMERA_NEAR / dot(pr, u.basis[2]);
+  // (project()'s z / w: through a portal, the oblique near plane's depth, or the world drawn after would cover the hero)
+  let p = project(pr);
+  o.depth = p.z / p.w;
   return o;
 }
 
@@ -1559,6 +1612,7 @@ fn vsSky(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4f {
 @fragment
 fn fsSky(@builtin(position) fc: vec4f) -> @location(0) vec4f {
   let rd = cameraRay(fc.xy);
+  if (mesh.vd.x > 0.5) { return vec4f(pow(voidSky(rd), vec3f(1.0 / 2.2)), 1.0); }
   if (u.camPos.y < u.camWater) { return underwater(rd); }
   return display(worldHaze(shadeSky(u.camPos, rd), 1e6, rd));
 }

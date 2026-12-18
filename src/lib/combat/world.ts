@@ -19,14 +19,18 @@
  *     made up for); in the air the world slows (bullet time) on stamina.
  *   - throw (G held): the weapon in hand wound up, thrown on release; it
  *     tumbles, strikes for twice its damage and lies where it comes down.
- *   - the action key picks up a weapon, shield or bow lying near; swap (X) changes weapons.
+ *   - the action key picks up a weapon, shield, bow or piece of armor lying near; swap (X) changes weapons.
  *   - rocks (combat/stones.ts, rocks/field.ts): with nothing to pick up, the action key lifts the rock
  *     ahead — a stone in one hand, a bigger one overhead in both — and attack or throw hurls it along
  *     the view (the action key puts it down); a boulder is pushed instead, and rolls on down the slopes.
  *     A thrown stone or a rolling boulder strikes the foes in its way.
- *   - the pouch (the inventory screen, combat/pouch.ts): shields and bows are carried, worn and
+ *   - the pouch (the inventory screen, combat/pouch.ts): shields, bows and armor are carried, worn and
  *     equipped like weapons (with no shield in hand the right button guards nothing, with no bow Q
  *     draws nothing), and food is kept to be eaten there. Pouch calls act at once.
+ *   - the armor on the body turns no blows and never wears: each piece lends a power of its own, on
+ *     raiders only (`power`): the Emberhide's blows and arrows set foes alight (Kindling), a foe whose
+ *     blow reaches the hero in the Frostscale freezes solid and the next hit shatters it (Frostbite), and
+ *     in the Duskplate foes sense the hero from a third as far and a sneakstrike fells any (Nightstalker).
  * Weapons other than the sword wear out and break. Hearts in quarters: a blow
  * staggers the hero and knocks it back; at none it falls, and the engine
  * puts it back at the spawn. Out of a fight hearts come back slowly.
@@ -45,22 +49,23 @@
  * them as onto foes. Foes stay each player's own.
  */
 
-import { COMBAT, FOE, HERO, PLAYER } from '../constants';
-import { heroPushes, launchHero, startSurf, stopSurf, updateHero, type HeroInput, type HeroState } from '../hero/locomotion';
+import { COMBAT, FOE, HERO, PERKS, PLAYER } from '../constants';
+import { heroPushes, launchHero, NO_PERKS, placeHero, startSurf, stopSurf, updateHero, type HeroInput, type MovePerks, type HeroState } from '../hero/locomotion';
 import { createCombatPose, J, type CombatPose } from '../hero/rig';
 import { elevation, surfaceAt } from '../terrainMath';
 import { Ragdoll, type Solids } from '../hero/ragdoll';
 import { FoeLimp } from './foeLimp';
 import { COMBO, MOVE, MOVES, THROW_HOLD, THROW_RELEASE } from './moves';
-import { BOW, BOWS, FOOD, FOODS, ITEM_CODE, MODEL, SHIELD, SHIELDS, WEAPON, WEAPONS, type Carried } from './weapons';
+import { ARMORS, ARMOR_MODEL, BOW, BOWS, FOOD, FOODS, ITEM_CODE, MODEL, SHIELD, SHIELDS, WEAPON, WEAPONS, type Carried } from './weapons';
 import {
-  FOE_KINDS, campsNear, createFoe, dazeFoe, foeHead, foeJoint, harmFoe, sneakMultiplier, stepFoe, wakeFoe,
+  FOE_KINDS, campsNear, createFoe, dazeFoe, foeHead, foeJoint, freezeFoe, harmFoe, sneakMultiplier, stepFoe, wakeFoe,
   type Camp, type Foe, type FoeWorld,
 } from './foes';
 import { aimAt, createProjectile, segmentsMeet, stepProjectile, STUCK_LIFE, type Projectile } from './projectiles';
 import { STONE, stoneClass, stoneNear } from './stones';
 import { dropRock, freeRocks, movedRock, stepRock, takeRock, type RockBody } from '../rocks/field';
 import { PROP_TIER, ROCK_EXTENT } from '../rocks/tiers';
+import { Portals, PORTAL_MSG, surfaceY, type Pair } from './portals';
 import { HERO_HEAD, MSG, MSG_MAX, OUTCOME, pvpQuarters, rivalGuards, rivalJoint, type Rival } from './pvp';
 
 export type CombatInput = {
@@ -70,6 +75,7 @@ export type CombatInput = {
   throw: boolean;
   action: boolean;   // pick up, step onto the shield
   swap: boolean;     // the next weapon
+  power: boolean;    // the armor's power (B: a Shadowveil portal, the Abyssal rift)
   rewind: boolean;   // rewind the crate or barrel the view points at (Y, docs/PHYSICS.md)
   gust: boolean;     // a gust of wind before the hero (P, docs/PHYSICS.md)
   float: boolean;    // float the crate or barrel the view points at (O, docs/PHYSICS.md)
@@ -90,7 +96,7 @@ export type CombatInput = {
 
 export function createCombatInput(): CombatInput {
   return {
-    attack: false, guard: false, aim: false, throw: false, action: false, swap: false, rewind: false, gust: false, float: false, conjure: false, cart: false, jump: false, sprint: false, sneak: false, walk: false,
+    attack: false, guard: false, aim: false, throw: false, action: false, swap: false, power: false, rewind: false, gust: false, float: false, conjure: false, cart: false, jump: false, sprint: false, sneak: false, walk: false,
     forward: 0, strafe: 0, camYaw: 0, camPitch: 0, eyeX: 0, eyeY: 0, eyeZ: 0, dirX: 0, dirY: 0, dirZ: 1,
   };
 }
@@ -111,9 +117,10 @@ export type CombatEventType =
   | 'throw' | 'alert' | 'down' | 'poof' | 'pickup' | 'hurt' | 'die' | 'break' | 'surf' | 'charged' | 'spin'
   | 'draw' | 'swap' | 'return' | 'empty' | 'defeat' | 'parried' | 'equip' | 'eat'
   | 'vanish' // a slain beast gone in a drift of motes (a: its heading)
-  | 'impact' // an object that struck the land, a tree, a wall or another (a: how fast it closed, m/s; docs/PHYSICS.md, "Impacts")
+  | 'impact' // an object that struck the land, a tree, a wall or another (a: how fast it closed, m/s; m, n: what met; docs/PHYSICS.md, "Impacts")
+  | 'slide' | 'roll' // an object going along the land this tick, each tick it goes (a: m/s; m: what it is made of, n: the ground; docs/PHYSICS.md, "Sliding and rolling")
   | 'quake'   // something colossal meeting the ground (colossus/colossi.ts; a: the dust's reach, m)
-  | 'shatter'; // a crate or barrel that broke on what it struck (docs/PHYSICS.md)
+  | 'ignite' | 'freeze' | 'shatter'; // the armor's powers: a foe set alight, frozen solid, its ice shattered
 
 /**
  * A big animal the hero's blows, arrows and throws strike (set each tick as `beasts`): a horse (horse/horses.ts) is
@@ -128,12 +135,13 @@ type Beast = {
 };
 const BEAST_HALF = 0.85, BEAST_R = 0.5, BEAST_LOW = 0.6, BEAST_HIGH = 1.75;
 
-export type CombatEvent = { type: CombatEventType; x: number; y: number; z: number; a: number };
+/** An event: its type, where, its amount (`a`), and for an impact what met (`m` what struck, `n` what it met: physics/ground.ts MATTER; else 0). */
+export type CombatEvent = { type: CombatEventType; x: number; y: number; z: number; a: number; m: number; n: number };
 
 export type Pickup = {
   live: boolean;
-  kind: 'weapon' | 'arrows' | 'heart' | 'shield' | 'bow' | 'food';
-  weapon: number;   // the item: a WEAPONS, SHIELDS, BOWS or FOODS index (by kind)
+  kind: 'weapon' | 'arrows' | 'heart' | 'shield' | 'bow' | 'food' | 'armor';
+  weapon: number;   // the item: a WEAPONS, SHIELDS, BOWS, FOODS or ARMORS index (by kind)
   wear: number;
   count: number;    // arrows, food, or quarters of a heart
   x: number; y: number; z: number;
@@ -142,13 +150,13 @@ export type Pickup = {
   age: number;
 };
 
-/** What the pouch carries in lists: weapons, shields and bows. */
-export type PouchCat = 'weapon' | 'shield' | 'bow';
+/** What the pouch carries in lists: weapons, shields, bows and armor. */
+export type PouchCat = 'weapon' | 'shield' | 'bow' | 'armor';
 
 /** What a cleared camp leaves by its fire (by the camp's hash). */
 const SPOILS: ReadonlyArray<readonly [PouchCat, number]> = [
-  ['shield', SHIELD.wooden], ['shield', SHIELD.traveler], ['shield', SHIELD.lid], ['shield', SHIELD.boko],
-  ['bow', BOW.boko], ['bow', BOW.soldier],
+  ['shield', SHIELD.wooden], ['shield', SHIELD.wayfarer], ['shield', SHIELD.lid], ['shield', SHIELD.bonehide],
+  ['bow', BOW.crookwood], ['bow', BOW.ironridge],
 ];
 
 type CampLife = { camp: Camp; awake: boolean; cleared: boolean; clearedAt: number; slots: number[] };
@@ -181,6 +189,13 @@ const RISE_TIME = 1.35;
 /** Lying on the back in the knockdown pose, the pelvis is this far from the feet (the root), head-ward (m). */
 const LIE_REACH = 0.8;
 
+const PERK_OF: Record<number, MovePerks> = {
+  [ARMOR_MODEL.aether]: { ...NO_PERKS, ...PERKS.aether },
+  [ARMOR_MODEL.sky]: { ...NO_PERKS, ...PERKS.sky },
+  [ARMOR_MODEL.tide]: { ...NO_PERKS, ...PERKS.tide },
+};
+const perksOf = (power: number): MovePerks => PERK_OF[power] ?? NO_PERKS;
+
 export class CombatWorld implements FoeWorld {
   seed: number;
   readonly hero: HeroState;
@@ -191,7 +206,7 @@ export class CombatWorld implements FoeWorld {
   /** The foes and what flies stand still (an overlay such as the multiplayer lobby is open); the hero does not. */
   paused = false;
   /** Rocks on the move as bodies of a physics engine (physics/session.ts), when one runs; else rocks/field.ts stepRock(). */
-  rockPhysics: { isPuppet?(b: RockBody): boolean; frame(dt: number, x: number, y: number, z: number, hero?: { x: number; y: number; z: number; yaw: number }, foes?: Iterable<{ x: number; y: number; z: number; yaw: number }>, horses?: Iterable<{ x: number; y: number; z: number; yaw: number }>): void; readonly pushing?: boolean; stick?(b: RockBody): void; rewindAt?(ex: number, ey: number, ez: number, dx: number, dy: number, dz: number): boolean; gust?(hero: { x: number; y: number; z: number; yaw: number }): boolean; floatAt?(ex: number, ey: number, ez: number, dx: number, dy: number, dz: number): boolean; conjure?(hero: { x: number; y: number; z: number; yaw: number }): boolean; cart?(hero: { x: number; y: number; z: number; yaw: number }): boolean; haul?(hero: { x: number; y: number; z: number; yaw: number; riding?: boolean }): boolean; readonly hauling?: boolean; pull?(hero: { x: number; y: number; z: number; yaw: number }): boolean; letGo?(hero: { x: number; y: number; z: number; yaw: number }): boolean; rides?(b: RockBody): boolean; readonly solids?: Solids; limpSolids?(): Solids; cut?(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean; readonly passed?: RockBody | null; readonly broke?: RockBody | null; readonly impacts?: readonly { x: number; y: number; z: number; speed: number; water: boolean }[]; readonly blows?: readonly { on: object; b: RockBody; x: number; z: number; speed: number }[]; portals?: readonly { a: { x: number; y: number; z: number; yaw: number }; b: { x: number; y: number; z: number; yaw: number } | null }[]; stepRock(b: RockBody, dt: number): 'water' | 'ground' | 'rest' | null } | null = null;
+  rockPhysics: { isPuppet?(b: RockBody): boolean; readonly bites?: readonly { x: number; z: number; quarters: number; knock: number }[]; frame(dt: number, x: number, y: number, z: number, hero?: { x: number; y: number; z: number; yaw: number }, foes?: Iterable<{ x: number; y: number; z: number; yaw: number }>, horses?: Iterable<{ x: number; y: number; z: number; yaw: number }>, players?: Iterable<{ x: number; y: number; z: number; yaw: number }>): void; readonly pushing?: boolean; stick?(b: RockBody): void; rewindAt?(ex: number, ey: number, ez: number, dx: number, dy: number, dz: number): boolean; gust?(hero: { x: number; y: number; z: number; yaw: number }): boolean; floatAt?(ex: number, ey: number, ez: number, dx: number, dy: number, dz: number): boolean; conjure?(hero: { x: number; y: number; z: number; yaw: number }): boolean; cart?(hero: { x: number; y: number; z: number; yaw: number }): boolean; haul?(hero: { x: number; y: number; z: number; yaw: number; riding?: boolean }): boolean; readonly hauling?: boolean; pull?(hero: { x: number; y: number; z: number; yaw: number }): boolean; letGo?(hero: { x: number; y: number; z: number; yaw: number }): boolean; rides?(b: RockBody): boolean; readonly solids?: Solids; limpSolids?(): Solids; cut?(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, fire?: boolean): boolean; ignite?(x: number, y: number, z: number, r: number): boolean; readonly alight?: Iterable<RockBody>; readonly clothFlames?: readonly number[]; readonly lanterns?: readonly RockBody[]; spoils?(b: RockBody): boolean; readonly passed?: RockBody | null; readonly broke?: RockBody | null; readonly impacts?: readonly { x: number; y: number; z: number; speed: number; water: boolean; m?: number; n?: number }[]; readonly rubs?: readonly { x: number; y: number; z: number; speed: number; roll: boolean; m: number; n: number }[]; readonly blows?: readonly { on: object; b: RockBody; x: number; z: number; speed: number }[]; boardBlows?: readonly { on: object; b: RockBody; x: number; y: number; z: number; speed: number }[]; portals?: readonly { a: { x: number; y: number; z: number; yaw: number }; b: { x: number; y: number; z: number; yaw: number } | null }[]; stepRock(b: RockBody, dt: number): 'water' | 'ground' | 'rest' | null } | null = null;
 
   // ---- the hero ----
   hearts: number = COMBAT.hearts;
@@ -209,15 +224,18 @@ export class CombatWorld implements FoeWorld {
   struck = 0;          // foe slots this swing has struck (bits)
   armed = false;
   peace = 99;          // s since the last fight
-  readonly weapons: Carried[] = [{ kind: WEAPON.master, wear: Infinity }];
+  readonly weapons: Carried[] = [{ kind: WEAPON.hades, wear: Infinity }];
   equipped = 0;
   swordAway = -1;      // the pickup slot the thrown sword lies in (−1: it is carried)
   arrows: number = COMBAT.arrows;
-  // the rest of the pouch: shields (the one on the arm: shieldOn, −1 none), bows (bowOn) and food (a count per FOODS entry)
-  readonly shields: Carried[] = [{ kind: SHIELD.hylian, wear: Infinity }];
+  // the rest of the pouch: shields (the one on the arm: shieldOn, −1 none), bows (bowOn), armor (the piece on the body:
+  // armorOn, −1 none; all armors carried, the body bare) and food (a count per FOODS entry)
+  readonly shields: Carried[] = [{ kind: SHIELD.sunward, wear: Infinity }];
   shieldOn = 0;
-  readonly bows: Carried[] = [{ kind: BOW.traveler, wear: Infinity }];
+  readonly bows: Carried[] = [{ kind: BOW.larkwood, wear: Infinity }];
   bowOn = 0;
+  readonly armors: Carried[] = ARMORS.map((a, kind) => ({ kind, wear: a.durability })); // all carried from the start
+  armorOn = -1;
   readonly food: number[] = FOODS.map((_, i) => (i === FOOD.apple ? COMBAT.startApples : 0));
   private surfT = 0;   // s on the shield since it last wore
   draw = 0;
@@ -244,6 +262,10 @@ export class CombatWorld implements FoeWorld {
   private foeLimp = new FoeLimp();
   /** The bodies of the foes on their feet this frame: they push crates as the hero does. */
   private walkers: HeroState[] = [];
+  /** Of the walkers, the other players' bodies (the physics' walker meets them: they shove each other). */
+  private players: HeroState[] = [];
+  /** The camps whose fire is lit this frame (stepStones: what burns). */
+  private readonly lit: Camp[] = [];
   /** The horses among the beasts this frame (rockPhysics.frame: each a body in the engine). */
   private steeds: Beast[] = [];
   /** The objects that struck the hero heavily or a foe this frame through the engine: half their speed given up after the step. */
@@ -292,6 +314,12 @@ export class CombatWorld implements FoeWorld {
   heroAlive = true;
   heroSneaking = false;
   heroSprinting = false;
+  heroStalk = 1;
+  // shortcut: a random id for this player's portal pairs (NetLink has no self id); a 1 in 16 M clash, upgrade when it gets one
+  /** The Shadowveil portals and the Abyssal rift: this player's pair, the others', and the void the hero is in. */
+  readonly portals = new Portals(1 + Math.floor(Math.random() * 0xfffffe));
+  private readonly voidFloor: { y: number | null } = { y: null };
+  private readonly portalIn: number[] = [];
 
   // ---- other players (multiplayer, pvp.ts) ----
   /** The other players as this one sees them (set by the engine every frame; none when alone). */
@@ -323,7 +351,7 @@ export class CombatWorld implements FoeWorld {
     for (let k = 0; k < MAX_PICKUPS; k++) {
       this.pickups.push({ live: false, kind: 'arrows', weapon: 0, wear: 0, count: 0, x: 0, y: 0, z: 0, vy: 0, yaw: 0, age: 0 });
     }
-    for (let k = 0; k < MAX_EVENTS; k++) this.events.push({ type: 'swing', x: 0, y: 0, z: 0, a: 0 });
+    for (let k = 0; k < MAX_EVENTS; k++) this.events.push({ type: 'swing', x: 0, y: 0, z: 0, a: 0, m: 0, n: 0 });
     for (let k = 0; k < MAX_OUT; k++) this.outbox.push({ to: null, d: [] });
     for (let k = 0; k < MAX_IN; k++) this.inbox.push({ live: false, from: null, open: false, d: new Float64Array(MSG_MAX) });
   }
@@ -356,10 +384,10 @@ export class CombatWorld implements FoeWorld {
     return segmentsMeet(ax, ay, az, bx, by, bz, B.x - fx, y, B.z - fz, B.x + fx, y, B.z + fz, 0.5 * (BEAST_HIGH - BEAST_LOW) + pad);
   }
 
-  private emit(type: CombatEventType, x: number, y: number, z: number, a = 0): void {
+  private emit(type: CombatEventType, x: number, y: number, z: number, a = 0, m = 0, n = 0): void {
     if (this.eventCount >= MAX_EVENTS) return;
     const e = this.events[this.eventCount++];
-    e.type = type; e.x = x; e.y = y; e.z = z; e.a = a;
+    e.type = type; e.x = x; e.y = y; e.z = z; e.a = a; e.m = m; e.n = n;
   }
 
   /** The weapon in hand (null: none). */
@@ -376,7 +404,10 @@ export class CombatWorld implements FoeWorld {
     const s = this.hero;
     this.heroAlive = this.act !== 'dead';
     this.heroSneaking = s.sneaking;
-    this.heroSprinting = s.sprinting;
+    // (Nightstalker: sensed from a third as far, and a sprint makes no more noise than a walk)
+    const stalking = this.power() === ARMOR_MODEL.duskplate;
+    this.heroSprinting = s.sprinting && !stalking;
+    this.heroStalk = stalking ? COMBAT.stalk : 1;
 
     // Pace: a hit-stop all but stops everything; a rush slows the world, not the hero; bullet time both.
     // (Another player is never slowed: a rush after slipping its blow waits at full pace.)
@@ -390,6 +421,7 @@ export class CombatWorld implements FoeWorld {
     const dtw = dt * this.worldScale, dth = dt * this.heroScale;
     this.heroDt = dth;
 
+    const px = s.x, pz = s.z;
     if (inp.gust && !this.prev.gust && this.act !== 'dead' && this.rockPhysics?.gust?.(this.hero)) this.emit('swing', s.x, s.y + 1.2, s.z, 0);
     if (inp.conjure && !this.prev.conjure && this.act !== 'dead' && this.act !== 'carry' && this.rockPhysics?.conjure) {
       this.emit(this.rockPhysics.conjure(this.hero) ? 'poof' : 'empty', s.x, s.y + 1.2, s.z, 1);
@@ -406,7 +438,12 @@ export class CombatWorld implements FoeWorld {
     if (inp.rewind && !this.prev.rewind && this.act !== 'dead' && this.rockPhysics?.rewindAt) {
       this.emit(this.rockPhysics.rewindAt(inp.eyeX, inp.eyeY, inp.eyeZ, inp.dirX, inp.dirY, inp.dirZ) ? 'thud' : 'empty', s.x, s.y + 1.2, s.z, 1);
     }
+    const power = this.power();
+    if (inp.power && !this.prev.power && this.act !== 'dead' && (power === ARMOR_MODEL.shadowveil || power === ARMOR_MODEL.abyssal)) {
+      this.portals.plant(power === ARMOR_MODEL.shadowveil ? 'veil' : 'rift', s, this.time, this.seed);
+    }
     this.stepHero(dt, dth, inp);
+    this.stepPortals(px, pz);
     this.stepRivals();
     this.stepCamps();
     this.attackers = 0;
@@ -415,6 +452,7 @@ export class CombatWorld implements FoeWorld {
       if (!f.live || this.paused) continue;
       this.foeLimp.step(f, dtw, this.seed, this.rockPhysics);
       stepFoe(f, this, dtw);
+      if (f.burn > 0) this.stepFire(f, dtw);
       if (f.mind === 'dead' && f.t > FOE.corpse) this.vanish(f);
     }
     if (this.act === 'swing' || this.act === 'flurry') this.swingHits();
@@ -424,7 +462,7 @@ export class CombatWorld implements FoeWorld {
 
     const p = this.prev;
     p.attack = inp.attack; p.guard = inp.guard; p.aim = inp.aim; p.throw = inp.throw;
-    p.action = inp.action; p.swap = inp.swap; p.jump = inp.jump; p.rewind = inp.rewind; p.gust = inp.gust; p.float = inp.float; p.conjure = inp.conjure; p.cart = inp.cart;
+    p.action = inp.action; p.swap = inp.swap; p.jump = inp.jump; p.power = inp.power; p.rewind = inp.rewind; p.gust = inp.gust; p.float = inp.float; p.conjure = inp.conjure; p.cart = inp.cart;
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -450,12 +488,15 @@ export class CombatWorld implements FoeWorld {
     hi.face = NaN; hi.speedScale = 1; hi.noClimb = false;
     // (hauling the cart: a walk, no sprint)
     if (this.rockPhysics?.hauling) { hi.speedScale = HAUL_PACE; hi.sprint = false; }
+    hi.perks = perksOf(this.power());
 
     const free = s.move === 'ground' || s.move === 'air' || s.move === 'surf';
     const fresh = !s.exhausted && s.stamina > 0;
     const c = this.carried();
     const kind = c ? WEAPONS[c.kind] : null;
     this.checkLock();
+    // The shield and the lock-on are one button: letting go of it de-toggles the lock too.
+    if (!inp.guard) { this.lock = -1; this.lockRival = null; }
 
     // Climbing, gliding and swimming put the weapons away and end what the arms were doing (a rock in them falls).
     if (!free && this.stone) this.releaseStone(0, 0, 0);
@@ -538,7 +579,7 @@ export class CombatWorld implements FoeWorld {
         hi.speedScale = 0.35; hi.sprint = false;
         hi.face = this.lockYaw(NaN);
         const was = this.charge;
-        this.charge = Math.min(1, this.charge + dth / COMBAT.chargeFull);
+        this.charge = Math.min(1, this.charge + dth * (this.power() === ARMOR_MODEL.storm ? PERKS.storm.charge : 1) / COMBAT.chargeFull);
         if (was < 1 && this.charge >= 1) this.emit('charged', s.x, s.y + 1.2, s.z);
         s.stamina = Math.max(0, s.stamina - COMBAT.staminaCharge * dt);
         s.rest = 0;
@@ -745,14 +786,58 @@ export class CombatWorld implements FoeWorld {
     for (const f of this.foes) if (f.live && f.roused && f.mind !== 'dead') { fighting = true; break; }
     if (fighting) this.peace = Math.min(this.peace, 1);
     this.regen = fighting || this.act === 'dead' ? 0 : this.regen + dt;
-    if (this.regen > COMBAT.regenDelay && this.health < this.hearts * 4) {
-      this.health = Math.min(this.hearts * 4, this.health + COMBAT.regenRate * dt);
+    const saint = this.power() === ARMOR_MODEL.radiant;
+    if (this.regen > COMBAT.regenDelay * (saint ? PERKS.radiant.delay : 1) && this.health < this.hearts * 4) {
+      this.health = Math.min(this.hearts * 4, this.health + COMBAT.regenRate * (saint ? PERKS.radiant.rate : 1) * dt);
     }
 
+    const v = this.portals.void;
+    if (v) this.voidFloor.y = v.kind === 'veil' ? v.floorY - PLAYER.groundBias : null;
+    hi.voidFloor = v ? this.voidFloor : undefined;
     heroPushes.on = !!this.rockPhysics;
     if (this.rockPhysics?.pushing) { hi.walk = true; hi.sprint = false; }
     if (this.act !== 'flurry' && this.act !== 'thrown') updateHero(s, hi, dth, this.seed);
     this.fillPose(inp);
+  }
+
+  /** The portals after the hero moved (from px, pz): through one, into a void or out; foes lose a hero in a void; their news to the others. */
+  private stepPortals(px: number, pz: number): void {
+    const s = this.hero, P = this.portals;
+    if (this.act === 'dead' && P.void) {
+      // (a fallen hero is back on the land, its pair gone; fallen on the veil's floor under a hill, the body lies on top)
+      if (P.void.kind === 'veil') s.y = Math.max(s.y, surfaceY(s.x, s.z, this.seed) + PLAYER.groundBias);
+      P.leave();
+    }
+    // (riding, no crossing: the horse would seat the hero back on its saddle, where it stands on the land)
+    const e = P.step(s.riding ? s : { x: px, z: pz }, s, this.time, this.seed);
+    if (e && e.t !== 'enter') {
+      // (the run carries on through the portal, turned with it)
+      const turn = e.yaw - s.yaw, c = Math.cos(turn), sn = Math.sin(turn);
+      const vx = s.vx * c + s.vz * sn, vz = s.vz * c - s.vx * sn;
+      placeHero(s, e.x, e.y, e.z, vx, e.t === 'exit' && e.fall ? 0 : s.vy, vz, e.yaw, this.seed);
+    }
+    if (P.void) {
+      this.heroStalk = 0;
+      for (const f of this.foes) if (f.live && f.roused) { f.roused = false; f.aware = 0; if (f.mind !== 'dead') f.mind = 'idle'; }
+    }
+    for (const m of P.outbox) {
+      const d = this.post(null, m.length);
+      for (let i = 0; i < m.length; i++) d[i] = m[i];
+      // (expiries go out as time left: the other players' clocks are not this one)
+      if (m[0] === PORTAL_MSG.plant) d[7] -= this.time;
+      else if (m[0] === PORTAL_MSG.link) d[6] -= this.time;
+    }
+    P.outbox.length = 0;
+  }
+
+  /** Dead, or in a portal void: past the reach of the land's colossi and horses (the engine steps those). */
+  get unreachable(): boolean {
+    return this.act === 'dead' || this.portals.void !== null;
+  }
+
+  /** The pairs to draw: this player's and the others'. */
+  drawPortals(): readonly Pair[] {
+    return this.portals.pairs;
   }
 
   /** An attack press with nothing under way: a jump attack, a dash attack, or the next of the combo. */
@@ -861,6 +946,7 @@ export class CombatWorld implements FoeWorld {
     p.shield = this.shieldOn >= 0;
     p.shieldModel = this.shieldOn >= 0 ? SHIELDS[this.shields[this.shieldOn].kind].model : 0;
     p.bowModel = this.bowOn >= 0 ? BOWS[this.bows[this.bowOn].kind].model : 0;
+    p.armorModel = this.power();
     p.glow = this.act === 'charge' ? this.charge : this.act === 'swing' && this.move === MOVE.spin ? 1 - this.u : 0;
     p.flip = 0; p.roll = 0;
     p.draw = -1;
@@ -973,8 +1059,9 @@ export class CombatWorld implements FoeWorld {
     const yaw = s.yaw;
     const fx = Math.sin(yaw), fz = Math.cos(yaw);
     const cosArc = Math.cos(m.arc);
-    // (the blade's stroke, knee high from just ahead to its reach: a rope bridge's rope it meets is cut)
-    this.rockPhysics?.cut?.(s.x + fx * 0.5, s.y + 0.3, s.z + fz * 0.5, s.x + fx * m.reach, s.y + 0.3, s.z + fz * m.reach);
+    // (the blade's stroke, knee high from just ahead to its reach: a rope bridge's rope it meets is cut; with Kindling
+    // a crate it meets is set alight, docs/PHYSICS.md "Breakable crates"; in a void, nothing of the land's)
+    if (!this.portals.void) this.rockPhysics?.cut?.(s.x + fx * 0.5, s.y + 0.3, s.z + fz * 0.5, s.x + fx * m.reach, s.y + 0.3, s.z + fz * m.reach, this.power() === ARMOR_MODEL.emberhide);
     let landed = false, heavy = false;
     for (const f of this.foes) {
       if (!f.live || f.mind === 'dead' || this.struck & (1 << f.slot)) continue;
@@ -986,7 +1073,9 @@ export class CombatWorld implements FoeWorld {
       if (m.arc < Math.PI && d > 0.5 && (dx * fx + dz * fz) / d < cosArc) continue;
       this.struck |= 1 << f.slot;
       const sneak = sneakMultiplier(f, s.sneaking || this.heroSneaking);
-      const dmg = base * m.damage * sneak;
+      let dmg = this.empower(f, base * m.damage * sneak, sneak > 1);
+      // Stormcharge: the charged spin (this blade, not an arrow or rock) hits harder — on foes only, as empower() is
+      if (this.move === MOVE.spin && this.power() === ARMOR_MODEL.storm) dmg *= PERKS.storm.spin;
       foeJoint(f, J.chest, P3);
       const died = harmFoe(f, dmg, s.x, s.z, m.knock, m.heavy);
       f.lastSwing = this.swingId;
@@ -1053,12 +1142,12 @@ export class CombatWorld implements FoeWorld {
       const s = this.hero;
       this.emit('break', s.x + Math.sin(s.yaw) * 0.8, s.y + 1.1, s.z + Math.cos(s.yaw) * 0.8, c.kind);
       this.weapons.splice(this.equipped, 1);
-      this.equipped = this.weapons.findIndex((w) => w.kind === WEAPON.master);
+      this.equipped = this.weapons.findIndex((w) => w.kind === WEAPON.hades);
       if (this.equipped < 0) this.equipped = this.weapons.length ? 0 : -1;
     }
   }
 
-  /** A blow or arrow guarded with the shield wears it (the Hylian Shield never wears); at none it breaks. */
+  /** A blow or arrow guarded with the shield wears it (the Sunward Bulwark never wears); at none it breaks. */
   private wearShield(): void {
     const c = this.shieldOn >= 0 ? this.shields[this.shieldOn] : null;
     if (!c || c.wear === Infinity) return;
@@ -1067,12 +1156,12 @@ export class CombatWorld implements FoeWorld {
       const s = this.hero;
       this.emit('break', s.x + Math.sin(s.yaw) * 0.45, s.y + 1.15, s.z + Math.cos(s.yaw) * 0.45, ITEM_CODE.shield + c.kind);
       this.shields.splice(this.shieldOn, 1);
-      this.shieldOn = this.shields.findIndex((q) => q.kind === SHIELD.hylian);
+      this.shieldOn = this.shields.findIndex((q) => q.kind === SHIELD.sunward);
       if (s.surfing) stopSurf(s);
     }
   }
 
-  /** An arrow loosed wears the bow (the Traveler's Bow never wears); at none it breaks. */
+  /** An arrow loosed wears the bow (the Larkwood Bow never wears); at none it breaks. */
   private wearBow(): void {
     const c = this.bowOn >= 0 ? this.bows[this.bowOn] : null;
     if (!c || c.wear === Infinity) return;
@@ -1081,7 +1170,60 @@ export class CombatWorld implements FoeWorld {
       const s = this.hero;
       this.emit('break', s.x + Math.sin(s.yaw) * 0.5, s.y + 1.3, s.z + Math.cos(s.yaw) * 0.5, ITEM_CODE.bow + c.kind);
       this.bows.splice(this.bowOn, 1);
-      this.bowOn = this.bows.findIndex((q) => q.kind === BOW.traveler);
+      this.bowOn = this.bows.findIndex((q) => q.kind === BOW.larkwood);
+    }
+  }
+
+  /** The power of the armor on the body: its ARMOR_MODEL (none: the body is bare). */
+  power(): number {
+    return this.armorOn >= 0 ? ARMORS[this.armors[this.armorOn].kind].model : ARMOR_MODEL.none;
+  }
+
+  /**
+   * A blow (`dmg`, a sneakstrike when `sneak`) the hero lands on foe f, as the armor's power makes it: the damage it
+   * deals. Kindling sets f alight (`kindles`: a blade or an arrow, not a rock); Frostbite's ice, if f is frozen,
+   * shatters for COMBAT.shatter ×; Nightstalker's sneakstrike fells it.
+   */
+  private empower(f: Foe, dmg: number, sneak: boolean, kindles = true): number {
+    switch (this.power()) {
+      case ARMOR_MODEL.emberhide:
+        if (kindles) this.kindle(f, dmg * COMBAT.burnShare / COMBAT.burnTime, COMBAT.burnTime);
+        return dmg;
+      case ARMOR_MODEL.frostscale:
+        if (f.frozen <= 0) return dmg;
+        f.frozen = 0;
+        foeJoint(f, J.chest, V3);
+        this.emit('shatter', V3[0], V3[1], V3[2]);
+        return dmg * COMBAT.shatter;
+      case ARMOR_MODEL.duskplate:
+        return sneak ? Math.max(dmg, f.hp) : dmg;
+    }
+    return dmg;
+  }
+
+  /** Foe f set alight (Kindling): burning `rate` hp a second for `time` s (the hotter fire holds). */
+  private kindle(f: Foe, rate: number, time: number): void {
+    if (f.mind === 'dead' || time <= 0) return;
+    if (f.burn <= 0) { foeJoint(f, J.chest, V3); this.emit('ignite', V3[0], V3[1], V3[2]); }
+    f.burnRate = f.burn > 0 ? Math.max(f.burnRate, rate) : rate;
+    f.burn = Math.max(f.burn, time);
+  }
+
+  /** A burning foe a tick: the fire eats at it (it may die of it) and leaps, with what it has left, to a foe beside it. */
+  private stepFire(f: Foe, dt: number): void {
+    f.burn = Math.max(0, f.burn - dt);
+    if (f.mind === 'dead') { f.burn = 0; return; }
+    const d = f.burnRate * dt;
+    if (f.hp > d) f.hp -= d;
+    else {
+      harmFoe(f, d, f.body.x, f.body.z, 0, false);
+      foeJoint(f, J.chest, V3);
+      this.emit('down', V3[0], V3[1], V3[2], f.kind);
+      return;
+    }
+    for (const g of this.foes) {
+      if (g === f || !g.live || g.mind === 'dead' || g.burn > 0) continue;
+      if (Math.hypot(g.body.x - f.body.x, g.body.z - f.body.z) < COMBAT.burnSpread) this.kindle(g, f.burnRate, f.burn);
     }
   }
 
@@ -1116,7 +1258,10 @@ export class CombatWorld implements FoeWorld {
     const fx = Math.sin(f.body.yaw), fz = Math.cos(f.body.yaw);
     if (d > 0.4 && (dx * fx + dz * fz) / d < Math.cos(m.arc)) return;
     f.struck = true;
-    if (this.act === 'flurry' || this.invulnerable > 0) return;
+    if (this.act === 'flurry') return;
+    // (Frostbite: a blow that reaches the hero or its shield freezes the foe that dealt it)
+    if (this.power() === ARMOR_MODEL.frostscale) this.chill(f);
+    if (this.invulnerable > 0) return;
     if (this.guards(f.body.x, f.body.z)) {
       if (this.guardT < COMBAT.parryWindow) {
         dazeFoe(f);
@@ -1133,6 +1278,14 @@ export class CombatWorld implements FoeWorld {
       return;
     }
     this.hurt(FOE_KINDS[f.kind].damage, f.body.x, f.body.z, m.knock);
+  }
+
+  /** Foe f frozen solid (Frostbite), with a burst of rime where it stands. */
+  private chill(f: Foe): void {
+    freezeFoe(f);
+    if (f.frozen <= 0) return;
+    foeJoint(f, J.chest, V3);
+    this.emit('freeze', V3[0], V3[1], V3[2]);
   }
 
   /** The shield faces a blow from (x, z): up, and the blow within ±72° of its facing. */
@@ -1346,7 +1499,7 @@ export class CombatWorld implements FoeWorld {
     const x = s.x + fx * 0.45 - fz * 0.12, y = s.y - PLAYER.groundBias + 1.42, z = s.z + fz * 0.45 + fx * 0.12;
     this.aimPoint(inp, 150);
     aimAt(x, y, z, P3B[0], P3B[1], P3B[2], speed, COMBAT.arrowGravity, V3);
-    const bow = BOWS[this.bowOn >= 0 ? this.bows[this.bowOn].kind : BOW.traveler];
+    const bow = BOWS[this.bowOn >= 0 ? this.bows[this.bowOn].kind : BOW.larkwood];
     this.launch(p, x, y, z, V3[0], V3[1], V3[2], true, true, COMBAT.arrowDamage * (0.5 + 0.5 * this.draw) * bow.damage, -1);
     this.sendShot(p);
     this.arrows--;
@@ -1393,10 +1546,13 @@ export class CombatWorld implements FoeWorld {
       const landed = stepProjectile(p, pdt, this.seed);
       // the bodies along the segment it swept
       if (p.from !== null) {
-        if (this.act !== 'dead') this.rivalShotHits(p);
+        // (in a void, only a shot loosed by a player in it: rivals hold only the players in this world)
+        if (this.act !== 'dead' && (!this.portals.void || this.rivalById(p.from))) this.rivalShotHits(p);
       } else if (p.friendly) {
-        // (its step through the air cuts a rope bridge's rope it meets)
-        this.rockPhysics?.cut?.(p.px, p.py, p.pz, p.x, p.y, p.z);
+        // (its step through the air cuts a rope bridge's rope it meets; with Kindling sets alight a crate it meets; the
+        // hero in a void, nothing of the land's)
+        // shortcut: judged by where the hero is, not where it was loosed; tag shots with their world if that matters
+        if (!this.portals.void) this.rockPhysics?.cut?.(p.px, p.py, p.pz, p.x, p.y, p.z, this.power() === ARMOR_MODEL.emberhide);
         for (const f of this.foes) {
           if (!f.live || f.mind === 'dead' || !p.live) continue;
           const k = FOE_KINDS[f.kind].scale;
@@ -1407,7 +1563,8 @@ export class CombatWorld implements FoeWorld {
           const body = head >= 0 ? head : segmentsMeet(p.px, p.py, p.pz, p.x, p.y, p.z, P3B[0], P3B[1] - 0.25 * k, P3B[2], V3[0], V3[1], V3[2], (p.arrow ? 0.3 : 0.45) * k);
           if (body < 0) continue;
           const crit = head >= 0 && p.arrow;
-          const dmg = p.damage * (crit ? COMBAT.headshot : 1) * sneakMultiplier(f, this.heroSneaking);
+          const sneak = sneakMultiplier(f, this.heroSneaking);
+          const dmg = this.empower(f, p.damage * (crit ? COMBAT.headshot : 1) * sneak, sneak > 1);
           const died = harmFoe(f, dmg, p.px, p.pz, p.arrow ? 1.2 : 4.5, false);
           if (crit && !died) dazeFoe(f);
           this.emit(crit ? 'crit' : 'hit', p.x, p.y, p.z, dmg);
@@ -1426,16 +1583,18 @@ export class CombatWorld implements FoeWorld {
           else this.settleWeapon(p, -p.vx * 0.15, -p.vz * 0.15);
         }
         if (p.live && this.rivals.length) this.shotMeetsRivals(p);
-      } else if (this.act !== 'dead' && p.live) {
+      } else if (this.act !== 'dead' && p.live && !this.portals.void) { // (a foe's shot never reaches a hero in a void)
         const hit = segmentsMeet(p.px, p.py, p.pz, p.x, p.y, p.z, s.x, s.y + 0.35, s.z, s.x, s.y + 1.55, s.z, 0.32);
         if (hit >= 0) {
           const sx = p.shooter >= 0 ? this.foes[p.shooter].body.x : p.px - p.vx;
           const sz = p.shooter >= 0 ? this.foes[p.shooter].body.z : p.pz - p.vz;
+          const sh = p.shooter >= 0 ? this.foes[p.shooter] : null;
+          // (Frostbite: an arrow that reaches the hero or its shield freezes the archer that loosed it)
+          if (sh && sh.live && this.act !== 'dodge' && this.act !== 'flurry' && this.power() === ARMOR_MODEL.frostscale) this.chill(sh);
           if (this.act === 'dodge' || this.act === 'flurry') { /* slipped */ }
           else if (this.guards(p.px - p.vx, p.pz - p.vz)) {
             if (this.guardT < COMBAT.parryWindow) {
               // a Perfect Guard sends it back where it came from
-              const sh = p.shooter >= 0 ? this.foes[p.shooter] : null;
               if (sh && sh.live) {
                 foeJoint(sh, J.chest, P3);
                 aimAt(p.x, p.y, p.z, P3[0], P3[1], P3[2], FOE.arrowSpeed * 1.3, COMBAT.arrowGravity, V3);
@@ -1474,7 +1633,7 @@ export class CombatWorld implements FoeWorld {
   private settleWeapon(p: Projectile, vx: number, vz: number): void {
     p.live = false;
     const slot = this.drop('weapon', p.weapon, p.wear, 0, p.x + vx * 0.1, p.y + 0.2, p.z + vz * 0.1);
-    if (p.weapon === WEAPON.master) this.swordAway = slot;
+    if (p.weapon === WEAPON.hades) this.swordAway = slot;
   }
 
   // ---- rocks (combat/stones.ts, rocks/field.ts) -----------------------------------------------------
@@ -1621,17 +1780,30 @@ export class CombatWorld implements FoeWorld {
   private stepStones(dt: number): void {
     if (dt <= 0) return;
     const ph = this.rockPhysics;
+    // (loose objects pass linked portals as the hero does, docs/PHYSICS.md; only a veil pair is ever linked)
+    if (ph && 'portals' in ph) ph.portals = this.portals.pairs;
     if (ph) {
       this.walkers.length = 0;
+      this.players.length = 0;
       for (const f of this.foes) if (f.live && f.mind !== 'dead' && f.mind !== 'down') this.walkers.push(f.body);
       // (other players standing too, not lying or limp: what is thrown at them stops against them; their own games push for them)
-      for (const r of this.rivals) if (r.pose.act !== 'dead' && r.pose.act !== 'down' && !(r.pose.ragW > 0)) this.walkers.push(r.body);
+      for (const r of this.rivals) if (r.pose.act !== 'dead' && r.pose.act !== 'down' && !(r.pose.ragW > 0)) { this.walkers.push(r.body); this.players.push(r.body); }
       this.steeds.length = 0;
       for (const B of this.beasts) if (!B.meets && B.hp > 0) this.steeds.push(B);
-      ph.frame(dt, this.hero.x, this.hero.y, this.hero.z, this.hero, this.walkers, this.steeds);
+      // (what burns sets alight the crates it reaches, docs/PHYSICS.md "Breakable crates": a camp's fire while it is lit,
+      // as the scene draws it, and a foe alight)
+      if (ph.ignite) {
+        for (const c of this.awakeCamps(this.lit)) ph.ignite(c.x, c.y + 0.3, c.z, 0.45);
+        for (const f of this.foes) if (f.live && f.burn > 0) ph.ignite(f.body.x, f.body.y + 0.9, f.body.z, 0.5);
+      }
+      // (a hero in a portal's void is out of the land's engine: what flies there passes where they stand, docs/PHYSICS.md)
+      ph.frame(dt, this.hero.x, this.hero.y, this.hero.z, this.portals.void ? undefined : this.hero, this.walkers, this.steeds, this.players);
     }
+    // (a slime against the hero bites them: docs/PHYSICS.md, "Slimes")
+    if (ph?.bites) for (const b of ph.bites) this.hurt(b.quarters, b.x, b.z, b.knock);
     // (the engine's own blows, as hard as each was (a splash's a too): they are the sound of a landing, not the step's guess below)
-    if (ph?.impacts) for (const i of ph.impacts) this.emit(i.water ? 'splash' : 'impact', i.x, i.y, i.z, i.speed);
+    if (ph?.impacts) for (const i of ph.impacts) this.emit(i.water ? 'splash' : 'impact', i.x, i.y, i.z, i.speed, i.m ?? 0, i.n ?? 0);
+    if (ph?.rubs) for (const r of ph.rubs) this.emit(r.roll ? 'roll' : 'slide', r.x, r.y, r.z, r.speed, r.m, r.n);
     if (this.rockHit && this.rockHit.state !== 'flying' && this.rockHit.state !== 'rolling') this.rockHit = null;
     // (the engine's own contacts with the hero's body, as fast as the point that struck came: a lowered deck's end, a
     // spinning crate's corner; first, so the path check below takes it as already struck)
@@ -1647,6 +1819,19 @@ export class CombatWorld implements FoeWorld {
       this.rockHitsFoe(f, b, k.speed, b.x, b.z);
       yielded.add(b);
     }
+    // (a broken crate's boards, flying: a foe struck by one as by a stone of one hand, once by all of its boards, not
+    // the foe the crate itself struck; another player's crate's harm none here, docs/PHYSICS.md "Breakable crates")
+    if (ph?.boardBlows) for (const k of ph.boardBlows) {
+      const b = k.b, f = this.foes.find((g) => g.body === k.on);
+      if (k.speed < STONE.flyHarm || !f || !f.live || f.mind === 'dead' || b.struck === 0xffffffff || (b.struck & (1 << f.slot))) continue;
+      b.struck |= 1 << f.slot;
+      const sneak = sneakMultiplier(f, this.heroSneaking);
+      const dmg = this.empower(f, STONE.damage[0] * Math.min(1.3, k.speed / STONE.speed[0] + 0.2) * sneak, sneak > 1, false);
+      const died = harmFoe(f, dmg, k.x, k.z, STONE.knock[0], false);
+      this.emit('hit', k.x, k.y, k.z, dmg);
+      if (died) this.emit('down', k.x, k.y, k.z, f.kind);
+      this.peace = 0;
+    }
     const rocks = freeRocks();
     for (let i = rocks.length - 1; i >= 0; i--) {
       const b = rocks[i];
@@ -1658,7 +1843,7 @@ export class CombatWorld implements FoeWorld {
       if (yielded.has(b)) { b.vx *= 0.5; b.vy *= 0.5; b.vz *= 0.5; }
       if (what === 'water') { this.emit('splash', b.x, b.y, b.z); dropRock(b); continue; }
       // (a crate that broke on what it struck is out of the game, docs/PHYSICS.md: it is shown breaking, and strikes no one)
-      if (ph?.broke === b) { this.emit('shatter', b.x, b.y, b.z); continue; }
+      if (ph?.broke === b) { this.emit('shatter', b.x, b.y, b.z); if (ph.spoils?.(b)) this.crateLoot(b); continue; }
       if (what === 'ground' && !ph?.impacts) this.emit('thud', b.x, b.y, b.z, b.tier >= 2 || !this.isStone(b) ? 1 : 0);
       // (through a portal this frame: from where it was to where it is is no path, and nothing between is hit)
       if (ph?.passed === b) continue;
@@ -1705,7 +1890,8 @@ export class CombatWorld implements FoeWorld {
       dmg = STONE.damage[hand] * Math.min(1.3, v / STONE.speed[hand] + 0.2);
       knock = STONE.knock[hand]; heavy = hand === 1;
     }
-    dmg *= sneakMultiplier(f, this.heroSneaking);
+    const sneak = sneakMultiplier(f, this.heroSneaking);
+    dmg = this.empower(f, dmg * sneak, sneak > 1, false);
     const died = harmFoe(f, dmg, px, pz, knock, heavy);
     this.emit('hit', b.x, b.y + b.roll, b.z, dmg);
     if (died) this.emit('down', b.x, b.y, b.z, f.kind);
@@ -1721,14 +1907,16 @@ export class CombatWorld implements FoeWorld {
     const s = this.hero, ph = this.rockPhysics;
     // (where the engine holds the hero's body its contacts judge, as `blows`; another player's object it lets pass through)
     if (v < harm || !this.rockMayStrike(b) || (ph?.blows && !ph.isPuppet?.(b))) return;
-    // (its speed toward the nearest of the body: a barrel rolling into the shins counts in full, a crate falling on the head too)
+    // (its speed toward the nearest of the body: a barrel rolling into the shins counts in full, a crate falling on the head too;
+    // the body sat on a cart 0.8 m lower, as the engine's capsule of it is (physics/session.ts, SEAT.low))
+    const lo = s.y + (s.seated ? -0.25 : 0.55), hi = s.y + (s.seated ? 0.6 : 1.4);
     const mx = px, my = py + b.roll, mz = pz;
-    const ny = Math.min(s.y + 1.4, Math.max(s.y + 0.55, my));
+    const ny = Math.min(hi, Math.max(lo, my));
     const dx = s.x - mx, dy = ny - my, dz = s.z - mz, d = Math.hypot(dx, dy, dz) || 1;
     const vn = (b.vx * dx + b.vy * dy + b.vz * dz) / d;
     if (vn < harm) return;
     // (at least as far as the hero's own collision holds it off, 0.35 + reach, or what it walks into is never met)
-    if (segmentsMeet(px, py + b.roll * 0.3, pz, b.x, b.y + b.roll * 0.3, b.z, s.x, s.y + 0.55, s.z, s.x, s.y + 1.4, s.z, 0.4 + Math.max(b.roll * 0.85, b.reach)) < 0) return;
+    if (segmentsMeet(px, py + b.roll * 0.3, pz, b.x, b.y + b.roll * 0.3, b.z, s.x, lo, s.z, s.x, hi, s.z, 0.4 + Math.max(b.roll * 0.85, b.reach)) < 0) return;
     if (this.rockStrikes(b, px, pz, vn)) { b.vx *= 0.5; b.vy *= 0.5; b.vz *= 0.5; }
     else if (b.state === 'rolling') { b.vx *= 0.75; b.vz *= 0.75; } else { b.vx *= -0.25; b.vz *= -0.25; b.vy = Math.min(b.vy, 1); }
   }
@@ -1739,7 +1927,8 @@ export class CombatWorld implements FoeWorld {
     if (b === this.rockHit || this.rockPhysics?.rides?.(b)) return false;
     if ((b.struck & HERO_BIT) && !this.rockPhysics?.isPuppet?.(b)) return false;
     if (this.act === 'dead' || this.act === 'thrown' || this.act === 'dodge' || this.act === 'flurry') return false;
-    return !(this.invulnerable > 0 || this.hero.clinging);
+    // (one sat on a cart is struck as one standing (docs/PHYSICS.md, "The seat"); one hung from a rope, not)
+    return !(this.invulnerable > 0 || (this.hero.clinging && !this.hero.seated) || this.portals.void !== null);
   }
 
   /** b strikes the hero from (px, pz) at vn m/s toward them: a light knock, or thrown limp by a heavy thing; true if heavy. */
@@ -1774,6 +1963,16 @@ export class CombatWorld implements FoeWorld {
    */
   receive(id: string, d: readonly number[]): void {
     const k = d[0];
+    if (k === PORTAL_MSG.plant || k === PORTAL_MSG.link || k === PORTAL_MSG.fade) {
+      // (from any player, a rival here or not: a portal stands in the land for all; time left back to this clock)
+      const m = this.portalIn;
+      m.length = 0;
+      for (const v of d) m.push(v);
+      const at = k === PORTAL_MSG.plant ? 7 : k === PORTAL_MSG.link ? 6 : -1;
+      if (at > 0 && m.length > at) m[at] += this.time;
+      this.portals.apply(m);
+      return;
+    }
     const n = k === MSG.blow ? 9 : k === MSG.shot ? 11 : k === MSG.result ? 9 : 0;
     if (!n || d.length < n) return;
     const r = this.rivalById(id);
@@ -2017,7 +2216,7 @@ export class CombatWorld implements FoeWorld {
       const p = this.pickups[i];
       if (!p.live) slot = i;
       // (else the oldest lying item gives way, never the sword)
-      else if (!(p.kind === 'weapon' && p.weapon === WEAPON.master) && (oldest < 0 || p.age > this.pickups[oldest].age)) oldest = i;
+      else if (!(p.kind === 'weapon' && p.weapon === WEAPON.hades) && (oldest < 0 || p.age > this.pickups[oldest].age)) oldest = i;
     }
     if (slot < 0) slot = oldest;
     if (slot < 0) return -1;
@@ -2027,20 +2226,28 @@ export class CombatWorld implements FoeWorld {
     return slot;
   }
 
-  /** A cleared camp leaves a shield or a bow by its fire, by the camp's hash. */
+  /** A cleared camp leaves a shield, a bow or a piece of armor by its fire, by the camp's hash. */
   private spoils(c: Camp): void {
     const [cat, kind] = SPOILS[(Math.imul(c.key | 0, 2654435761) >>> 0) % SPOILS.length];
-    const wear = (cat === 'shield' ? SHIELDS : BOWS)[kind].durability;
+    const wear = (cat === 'shield' ? SHIELDS : cat === 'bow' ? BOWS : ARMORS)[kind].durability;
     this.drop(cat, kind, wear, 0, c.x + 0.7, c.y + 0.9, c.z - 0.4);
   }
 
-  /** The gear (a weapon, shield or bow) lying nearest the hero within reach (−1: none), for the action key. */
+  /** What a broken crate held, by its own hash (the same crate, the same): arrows, an apple, a heart, or nothing. */
+  private crateLoot(b: RockBody): void {
+    const r = Math.imul(Math.imul(b.ix, 73856093) ^ Math.imul(b.iz, 19349663), 2654435761) >>> 0, y = b.y + 0.2;
+    if (r % 10 < 4) this.drop('arrows', 0, 0, 5, b.x, y, b.z);
+    else if (r % 10 < 7) this.drop('food', FOOD.apple, 0, 1, b.x, y, b.z);
+    else if (r % 10 < 8) this.drop('heart', 0, 0, 4, b.x, y, b.z);
+  }
+
+  /** The gear (a weapon, shield, bow or piece of armor) lying nearest the hero within reach (−1: none), for the action key. */
   nearestPickup(): number {
     const s = this.hero;
     let best = -1, bd = 1.9;
     for (let i = 0; i < this.pickups.length; i++) {
       const p = this.pickups[i];
-      if (!p.live || (p.kind !== 'weapon' && p.kind !== 'shield' && p.kind !== 'bow')) continue;
+      if (!p.live || (p.kind !== 'weapon' && p.kind !== 'shield' && p.kind !== 'bow' && p.kind !== 'armor')) continue;
       const d = Math.hypot(p.x - s.x, p.z - s.z);
       if (d < bd && Math.abs(p.y - s.y) < 1.6) { bd = d; best = i; }
     }
@@ -2051,7 +2258,8 @@ export class CombatWorld implements FoeWorld {
   canTake(k: number): boolean {
     const p = this.pickups[k];
     if (!p || !p.live) return false;
-    return p.kind === 'shield' ? this.shields.length < COMBAT.shieldSlots : p.kind === 'bow' ? this.bows.length < COMBAT.bowSlots : true;
+    return p.kind === 'shield' ? this.shields.length < COMBAT.shieldSlots : p.kind === 'bow' ? this.bows.length < COMBAT.bowSlots
+      : p.kind === 'armor' ? this.armors.length < COMBAT.armorSlots : true;
   }
 
   private stepPickups(dt: number, inp: CombatInput): void {
@@ -2068,7 +2276,7 @@ export class CombatWorld implements FoeWorld {
         if (p.y <= g) { p.y = g; p.vy = 0; }
       }
       const d = Math.hypot(p.x - s.x, p.z - s.z), dy = Math.abs(p.y - s.y);
-      const gear = p.kind === 'weapon' || p.kind === 'shield' || p.kind === 'bow';
+      const gear = p.kind === 'weapon' || p.kind === 'shield' || p.kind === 'bow' || p.kind === 'armor';
       if (!gear && d < 1.3 && dy < 1.6 && this.act !== 'dead') {
         if (p.kind === 'food' && this.food[p.weapon] < COMBAT.maxFood) {
           this.food[p.weapon] = Math.min(COMBAT.maxFood, this.food[p.weapon] + (p.count || 1));
@@ -2084,14 +2292,14 @@ export class CombatWorld implements FoeWorld {
           this.emit('pickup', p.x, p.y, p.z, -2);
         }
       }
-      if (p.kind === 'weapon' && p.weapon === WEAPON.master && p.age > COMBAT.swordReturn && p.live) {
+      if (p.kind === 'weapon' && p.weapon === WEAPON.hades && p.age > COMBAT.swordReturn && p.live) {
         // the sword finds its way back to its sheath
         p.live = false;
-        this.takeWeapon(WEAPON.master, Infinity);
+        this.takeWeapon(WEAPON.hades, Infinity);
         this.emit('return', s.x, s.y + 1.3, s.z);
       }
       if (!gear && p.age > 90) p.live = false;
-      if (gear && !(p.kind === 'weapon' && p.weapon === WEAPON.master) && p.age > 240) p.live = false;
+      if (gear && !(p.kind === 'weapon' && p.weapon === WEAPON.hades) && p.age > 240) p.live = false;
     }
     const actionP = inp.action && !this.prev.action;
     if (actionP && this.act !== 'guard' && !s.surfing && this.act !== 'dead') {
@@ -2103,31 +2311,33 @@ export class CombatWorld implements FoeWorld {
           p.live = false;
           if (p.kind === 'weapon') this.takeWeapon(p.weapon, p.wear);
           else if (p.kind === 'shield') this.takeGear(this.shields, p.weapon, p.wear, 'shield');
-          else this.takeGear(this.bows, p.weapon, p.wear, 'bow');
+          else if (p.kind === 'bow') this.takeGear(this.bows, p.weapon, p.wear, 'bow');
+          else this.takeGear(this.armors, p.weapon, p.wear, 'armor');
           this.emit('pickup', p.x, p.y, p.z, ITEM_CODE[p.kind as PouchCat] + p.weapon);
         }
       }
     }
   }
 
-  /** Carry a shield or a bow (taken in hand only if none is: the pouch is where it is changed). */
-  private takeGear(list: Carried[], kind: number, wear: number, cat: 'shield' | 'bow'): void {
+  /** Carry a shield, a bow or a piece of armor (in hand, or on the body, only if none is: the pouch is where it is changed). */
+  private takeGear(list: Carried[], kind: number, wear: number, cat: 'shield' | 'bow' | 'armor'): void {
     list.push({ kind, wear });
     if (cat === 'shield' && this.shieldOn < 0) this.shieldOn = list.length - 1;
     if (cat === 'bow' && this.bowOn < 0) this.bowOn = list.length - 1;
+    if (cat === 'armor' && this.armorOn < 0) this.armorOn = list.length - 1;
   }
 
   /** Carry a weapon (and take it in hand); with every slot full the one in hand is dropped for it. */
   private takeWeapon(kind: number, wear: number): void {
     const s = this.hero;
-    if (kind === WEAPON.master) this.swordAway = -1;
+    if (kind === WEAPON.hades) this.swordAway = -1;
     if (this.weapons.length >= COMBAT.weaponSlots) {
       const c = this.carried();
-      if (c && c.kind !== WEAPON.master) {
+      if (c && c.kind !== WEAPON.hades) {
         this.drop('weapon', c.kind, c.wear, 0, s.x + Math.sin(s.yaw) * 0.6, s.y + 0.5, s.z + Math.cos(s.yaw) * 0.6);
         this.weapons.splice(this.equipped, 1);
       } else {
-        const i = this.weapons.findIndex((w) => w.kind !== WEAPON.master);
+        const i = this.weapons.findIndex((w) => w.kind !== WEAPON.hades);
         const w = this.weapons[i];
         this.drop('weapon', w.kind, w.wear, 0, s.x, s.y + 0.5, s.z);
         this.weapons.splice(i, 1);
@@ -2198,7 +2408,7 @@ export class CombatWorld implements FoeWorld {
     if (this.act === 'dead') return false;
     const c = this.listOf(cat)[i];
     if (!c) return false;
-    if (cat === 'weapon') this.equipped = i; else if (cat === 'shield') this.shieldOn = i; else this.bowOn = i;
+    this.setWorn(cat, i);
     const s = this.hero;
     this.emit('equip', s.x, s.y + 1, s.z, ITEM_CODE[cat] + c.kind);
     return true;
@@ -2207,9 +2417,8 @@ export class CombatWorld implements FoeWorld {
   /** Put away what a category has in hand; false when it has nothing. */
   unequip(cat: PouchCat): boolean {
     if (this.act === 'dead') return false;
-    const on = cat === 'weapon' ? this.equipped : cat === 'shield' ? this.shieldOn : this.bowOn;
-    if (on < 0) return false;
-    if (cat === 'weapon') this.equipped = -1; else if (cat === 'shield') this.shieldOn = -1; else this.bowOn = -1;
+    if (this.wornOf(cat) < 0) return false;
+    this.setWorn(cat, -1);
     const s = this.hero;
     this.emit('equip', s.x, s.y + 1, s.z, -1);
     return true;
@@ -2221,9 +2430,9 @@ export class CombatWorld implements FoeWorld {
     const list = this.listOf(cat), c = list[i];
     if (!c || c.wear === Infinity) return false;
     const s = this.hero;
-    const on = cat === 'weapon' ? this.equipped : cat === 'shield' ? this.shieldOn : this.bowOn;
+    const on = this.wornOf(cat);
     list.splice(i, 1);
-    const own = cat === 'weapon' ? WEAPON.master : cat === 'shield' ? SHIELD.hylian : BOW.traveler;
+    const own = cat === 'weapon' ? WEAPON.hades : cat === 'shield' ? SHIELD.sunward : cat === 'bow' ? BOW.larkwood : -1;
     // (the one in hand gone, the hero's own takes its place, else the first)
     let now = on;
     if (on > i) now = on - 1;
@@ -2231,7 +2440,7 @@ export class CombatWorld implements FoeWorld {
       const k = list.findIndex((q) => q.kind === own);
       now = k >= 0 ? k : list.length ? 0 : -1;
     }
-    if (cat === 'weapon') this.equipped = now; else if (cat === 'shield') this.shieldOn = now; else this.bowOn = now;
+    this.setWorn(cat, now);
     this.drop(cat, c.kind, c.wear, 0, s.x + Math.sin(s.yaw) * 0.9, s.y + 0.5, s.z + Math.cos(s.yaw) * 0.9);
     this.emit('equip', s.x, s.y + 1, s.z, -1);
     return true;
@@ -2257,6 +2466,7 @@ export class CombatWorld implements FoeWorld {
     for (let k = 0; k < WEAPONS.length; k++) if (!this.weapons.some((c) => c.kind === k)) this.weapons.push({ kind: k, wear: WEAPONS[k].durability });
     for (let k = 0; k < SHIELDS.length; k++) if (!this.shields.some((c) => c.kind === k)) this.shields.push({ kind: k, wear: SHIELDS[k].durability });
     for (let k = 0; k < BOWS.length; k++) if (!this.bows.some((c) => c.kind === k)) this.bows.push({ kind: k, wear: BOWS[k].durability });
+    for (let k = 0; k < ARMORS.length; k++) if (!this.armors.some((c) => c.kind === k)) this.armors.push({ kind: k, wear: ARMORS[k].durability });
     for (let k = 0; k < FOODS.length; k++) this.food[k] = Math.max(this.food[k], 5);
     this.health = Math.min(this.health, 12);
   }
@@ -2274,7 +2484,16 @@ export class CombatWorld implements FoeWorld {
   }
 
   private listOf(cat: PouchCat): Carried[] {
-    return cat === 'weapon' ? this.weapons : cat === 'shield' ? this.shields : this.bows;
+    return cat === 'weapon' ? this.weapons : cat === 'shield' ? this.shields : cat === 'bow' ? this.bows : this.armors;
+  }
+
+  /** The index in hand (on the arm, on the body) of a category: −1 for none. */
+  private wornOf(cat: PouchCat): number {
+    return cat === 'weapon' ? this.equipped : cat === 'shield' ? this.shieldOn : cat === 'bow' ? this.bowOn : this.armorOn;
+  }
+
+  private setWorn(cat: PouchCat, i: number): void {
+    if (cat === 'weapon') this.equipped = i; else if (cat === 'shield') this.shieldOn = i; else if (cat === 'bow') this.bowOn = i; else this.armorOn = i;
   }
 
   // ---- the engine's side --------------------------------------------------------------------------
@@ -2293,12 +2512,13 @@ export class CombatWorld implements FoeWorld {
     this.flurryRival = null;
     this.downBy = null;
     this.hitStop = 0;
+    this.portals.leave(); // (back on the land, its pair gone)
     // (blows and shots on their way to where the hero was are past; what came of its own still counts)
     for (const m of this.inbox) if (m.d[0] !== MSG.result) m.live = false;
     for (const f of this.foes) { if (f.live) { f.roused = false; f.aware = 0; if (f.mind !== 'dead') f.mind = 'idle'; } }
-    if (this.swordAway >= 0 || !this.weapons.some((w) => w.kind === WEAPON.master)) {
+    if (this.swordAway >= 0 || !this.weapons.some((w) => w.kind === WEAPON.hades)) {
       if (this.swordAway >= 0) this.pickups[this.swordAway].live = false;
-      this.takeWeapon(WEAPON.master, Infinity);
+      this.takeWeapon(WEAPON.hades, Infinity);
     }
   }
 
@@ -2316,7 +2536,9 @@ export class CombatWorld implements FoeWorld {
     this.lock = -1;
     this.lockRival = null;
     this.swordAway = -1;
-    if (!this.weapons.some((w) => w.kind === WEAPON.master)) this.takeWeapon(WEAPON.master, Infinity);
+    this.portals.leave();
+    this.portals.pairs.length = 0;
+    if (!this.weapons.some((w) => w.kind === WEAPON.hades)) this.takeWeapon(WEAPON.hades, Infinity);
   }
 
   /** The foe the shield is locked onto, if any. */

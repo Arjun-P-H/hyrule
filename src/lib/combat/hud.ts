@@ -1,6 +1,6 @@
 /**
  * What the combat HUD shows (src/app/game/CombatHud.tsx), out of the engine's
- * loop: the hearts, the weapon, shield and bow in hand and what each has left, the food, the arrows, the
+ * loop: the hearts, the weapon, shield, bow and armor in hand and what each has left, the food, the arrows, the
  * crosshair while drawing, a prompt, a banner for a Perfect Guard or a Flurry
  * Rush, the fall. Published only when it changes (a string key), so React
  * re-renders on events, not every frame.
@@ -25,12 +25,16 @@ export type CombatHudState = {
   bow: string | null;      // the bow in hand to draw
   bowKind: number;         // its BOWS index (−1: none)
   bowWear: number;         // what it has left 0..1 (1: never wears)
+  armor: string | null;    // the armor on the body
+  armorKind: number;       // its ARMORS index (−1: none)
+  armorPower: string;      // the power it lends (combat/weapons.ts ARMORS; '': none worn)
+  portalLeft: number;      // whole seconds left on this player's portal pair (−1: none)
   food: number;            // meals kept in the pouch
   arrows: number;
   aiming: boolean;         // the bow drawn: the crosshair
   draw: number;            // 0..1 (tenths)
   charge: number;          // a spin's charge 0..1 (tenths)
-  prompt: string | null;   // e.g. "E  Pick up Boko Club"
+  prompt: string | null;   // e.g. "E  Pick up Bramblewood Cudgel"
   banner: string | null;   // e.g. "Perfect Guard"
   bannerId: number;        // changes with each banner (to replay its animation)
   dead: boolean;

@@ -1,7 +1,7 @@
 /**
- * The weapons: what the hero (and a Bokoblin) can hold, and how the
+ * The weapons: what the hero (and a raider) can hold, and how the
  * renderers draw each (its model, rig.ts gear). The hero starts with the
- * Master Sword, the Hylian Shield and a bow; Bokoblins drop their clubs,
+ * Hades, the Sunward Bulwark and a bow; raiders drop their clubs,
  * which the hero can pick up and wear out (TotK durability: a club breaks
  * after so many blows; the sword never does).
  */
@@ -19,13 +19,13 @@ export type WeaponKind = {
 };
 
 /** Indices into WEAPONS. */
-export const WEAPON = { master: 0, club: 1, spiked: 2, bone: 3 } as const;
+export const WEAPON = { hades: 0, club: 1, spiked: 2, bone: 3 } as const;
 
 export const WEAPONS: readonly WeaponKind[] = [
-  { name: 'Master Sword', model: MODEL.sword, damage: 12, durability: Infinity, pace: 1, info: 'The blade that seals the darkness. It never wears out.' },
-  { name: 'Boko Club', model: MODEL.club, damage: 7, durability: 14, pace: 0.92, info: 'A crude club of wood. It swings fast and breaks soon.' },
-  { name: 'Spiked Boko Club', model: MODEL.spiked, damage: 11, durability: 18, pace: 0.9, info: 'A club studded with spikes. It bites harder than plain wood.' },
-  { name: 'Dragonbone Boko Club', model: MODEL.bone, damage: 17, durability: 22, pace: 0.86, info: 'A heavy club of bone. The hardest hitting of the clubs, and the slowest.' },
+  { name: 'Hades', model: MODEL.sword, damage: 12, durability: Infinity, pace: 1, info: 'The blade that seals the darkness. It never wears out.' },
+  { name: 'Bramblewood Cudgel', model: MODEL.club, damage: 7, durability: 14, pace: 0.92, info: 'A crude club of wood. It swings fast and breaks soon.' },
+  { name: 'Thornspike Mace', model: MODEL.spiked, damage: 11, durability: 18, pace: 0.9, info: 'A club studded with spikes. It bites harder than plain wood.' },
+  { name: 'Boneshatter Maul', model: MODEL.bone, damage: 17, durability: 22, pace: 0.86, info: 'A heavy club of bone. The hardest hitting of the clubs, and the slowest.' },
 ];
 
 /** One weapon carried: its kind and the blows it has left. */
@@ -37,15 +37,15 @@ export function modelLength(model: number, sword: number, club: number): number 
 }
 
 // ---------------------------------------------------------------------------------------------
-// The rest of the inventory: shields, bows and food. The hero starts with entry 0 of the first two
-// (the Hylian Shield and the Traveler's Bow, which never wear out, like the Master Sword) and
-// three Apples; the others are found, dropped by Bokoblins or won.
+// The rest of the inventory: shields, bows, armor and food. The hero starts with entry 0 of the first two
+// (the Sunward Bulwark and the Larkwood Bow, which never wear out, like the Hades) and three Apples,
+// and with no armor: its body is bare until a piece is found, dropped by raiders or won.
 
 /** The shield models the hero shaders draw on the arm or the back (rig gear: the shield's w; 0 hides it). */
-export const SHIELD_MODEL = { none: 0, hylian: 1, wooden: 2, traveler: 3, lid: 4, boko: 5 } as const;
+export const SHIELD_MODEL = { none: 0, sunward: 1, wooden: 2, wayfarer: 3, lid: 4, bonehide: 5 } as const;
 
 /** The bow models the hero shaders draw (rig gear: the bow's w; 0 hides it). */
-export const BOW_MODEL = { none: 0, traveler: 1, boko: 2, soldier: 3 } as const;
+export const BOW_MODEL = { none: 0, larkwood: 1, crookwood: 2, ironridge: 3 } as const;
 
 type ShieldKind = {
   readonly name: string;
@@ -63,29 +63,55 @@ type BowKind = {
   readonly info: string;
 };
 
+/** The armor models the hero shaders draw on the body (dress.w in the hero uniform; 0: none worn). */
+export const ARMOR_MODEL = { none: 0, emberhide: 1, frostscale: 2, duskplate: 3, aether: 4, storm: 5, terra: 6, tide: 7, sky: 8, shadowveil: 9, radiant: 10, abyssal: 11 } as const;
+
+type ArmorKind = {
+  readonly name: string;
+  readonly model: number;      // ARMOR_MODEL: how it is drawn on the body, and the power it lends (combat/world.ts)
+  readonly power: string;      // that power's name (the HUD and the pouch)
+  readonly durability: number; // Infinity: armor never wears (it turns no blows; its power is what it gives)
+  readonly info: string;       // {power}: the armor power's key, filled in by the pouch (InventoryScreen)
+};
+
 type FoodKind = {
   readonly name: string;
   readonly heal: number;       // quarters of a heart it restores
   readonly info: string;
 };
 
-/** Indices into SHIELDS, BOWS and FOODS. */
-export const SHIELD = { hylian: 0, wooden: 1, traveler: 2, lid: 3, boko: 4 } as const;
-export const BOW = { traveler: 0, boko: 1, soldier: 2 } as const;
+/** Indices into SHIELDS, BOWS, ARMORS and FOODS. */
+export const SHIELD = { sunward: 0, wooden: 1, wayfarer: 2, lid: 3, bonehide: 4 } as const;
+export const BOW = { larkwood: 0, crookwood: 1, ironridge: 2 } as const;
+export const ARMOR = { emberhide: 0, frostscale: 1, duskplate: 2, aether: 3, storm: 4, terra: 5, tide: 6, sky: 7, shadowveil: 8, radiant: 9, abyssal: 10 } as const;
 export const FOOD = { apple: 0, shroom: 1, meat: 2, prime: 3 } as const;
 
 export const SHIELDS: readonly ShieldKind[] = [
-  { name: 'Hylian Shield', model: SHIELD_MODEL.hylian, durability: Infinity, push: 0.7, info: 'The hero\'s own shield. It never wears out and holds firm against a blow.' },
-  { name: 'Wooden Shield', model: SHIELD_MODEL.wooden, durability: 16, push: 1, info: 'Planks bound with iron. Light, but it splinters after a few blows.' },
-  { name: 'Traveler\'s Shield', model: SHIELD_MODEL.traveler, durability: 24, push: 0.85, info: 'A round shield made for a long road. Sturdy enough.' },
-  { name: 'Pot Lid', model: SHIELD_MODEL.lid, durability: 10, push: 1.4, info: 'Anything will do in a pinch. It dents fast, and a blow shoves you back.' },
-  { name: 'Boko Shield', model: SHIELD_MODEL.boko, durability: 14, push: 1.15, info: 'A Bokoblin\'s shield of bone and hide.' },
+  { name: 'Sunward Bulwark', model: SHIELD_MODEL.sunward, durability: Infinity, push: 0.7, info: 'The hero\'s own shield. It never wears out and holds firm against a blow.' },
+  { name: 'Oakwarden Shield', model: SHIELD_MODEL.wooden, durability: 16, push: 1, info: 'Planks bound with iron. Light, but it splinters after a few blows.' },
+  { name: 'Wayfarer\'s Rondel', model: SHIELD_MODEL.wayfarer, durability: 24, push: 0.85, info: 'A round shield made for a long road. Sturdy enough.' },
+  { name: 'Stewpot Lid', model: SHIELD_MODEL.lid, durability: 10, push: 1.4, info: 'Anything will do in a pinch. It dents fast, and a blow shoves you back.' },
+  { name: 'Bonehide Targe', model: SHIELD_MODEL.bonehide, durability: 14, push: 1.15, info: 'A raider\'s shield of bone and hide.' },
 ];
 
 export const BOWS: readonly BowKind[] = [
-  { name: 'Traveler\'s Bow', model: BOW_MODEL.traveler, damage: 1, durability: Infinity, info: 'The hero\'s own bow. It never wears out.' },
-  { name: 'Boko Bow', model: BOW_MODEL.boko, damage: 0.7, durability: 18, info: 'A Bokoblin\'s bow. Weak, and soon spent.' },
-  { name: 'Soldier\'s Bow', model: BOW_MODEL.soldier, damage: 1.4, durability: 30, info: 'A soldier\'s bow. It shoots harder, and wears out.' },
+  { name: 'Larkwood Bow', model: BOW_MODEL.larkwood, damage: 1, durability: Infinity, info: 'The hero\'s own bow. It never wears out.' },
+  { name: 'Crookwood Bow', model: BOW_MODEL.crookwood, damage: 0.7, durability: 18, info: 'A raider\'s bow. Weak, and soon spent.' },
+  { name: 'Ironridge Warbow', model: BOW_MODEL.ironridge, damage: 1.4, durability: 30, info: 'A soldier\'s bow. It shoots harder, and wears out.' },
+];
+
+export const ARMORS: readonly ArmorKind[] = [
+  { name: 'Emberhide Jerkin', model: ARMOR_MODEL.emberhide, power: 'Kindling', durability: Infinity, info: 'Horned hide and smouldering fur. Your blades and arrows set foes alight: they burn on, and the fire leaps to any foe beside them.' },
+  { name: 'Frostscale Hauberk', model: ARMOR_MODEL.frostscale, power: 'Frostbite', durability: Infinity, info: 'Cold steel and rime-blue scale. A foe whose blow reaches you or your shield freezes solid, and your next hit shatters it for triple damage.' },
+  { name: 'Duskplate Cuirass', model: ARMOR_MODEL.duskplate, power: 'Nightstalker', durability: Infinity, info: 'Black plate trimmed in gold. Foes see and hear you from a third as far, even at a sprint, and a sneakstrike fells any raider in one blow.' },
+  { name: 'Aether Core Plate', model: ARMOR_MODEL.aether, power: 'Boundless', durability: Infinity, info: 'White and gold plate round a glowing core. Your stamina runs half as deep again, and climbing costs you less of it.' },
+  { name: 'Stormcaller Mail', model: ARMOR_MODEL.storm, power: 'Stormcharge', durability: Infinity, info: 'Slate mail with crackling blue trim. Your charged attacks charge faster and hit harder.' },
+  { name: 'Terra Titan Plate', model: ARMOR_MODEL.terra, power: '', durability: Infinity, info: 'Heavy stone-brown plate trimmed in moss. It is for looks alone, and lends no power.' },
+  { name: 'Tide Strider Scale', model: ARMOR_MODEL.tide, power: 'Tideborn', durability: Infinity, info: 'Sea-green scale with wave trim. You swim faster, and swimming costs you less stamina.' },
+  { name: 'Skysoarer Mantle', model: ARMOR_MODEL.sky, power: 'Windrider', durability: Infinity, info: 'A pale sky-cloth mantle and a plain circlet. Gliding drains less stamina, and you steer the glide more tightly.' },
+  { name: 'Shadowveil Garb', model: ARMOR_MODEL.shadowveil, power: 'Veilwalk', durability: Infinity, info: 'Violet-black hooded leather with a pink-violet glow. Press {power} to plant a portal, then a second to link the pair and step between them.' },
+  { name: 'Radiant Saint Vestment', model: ARMOR_MODEL.radiant, power: 'Dawnmend', durability: Infinity, info: 'Ivory and gold robe-plate under a glowing circlet. Out of combat, your hearts start mending after under four seconds, about a heart every three seconds.' },
+  { name: 'Abyssal Vanguard Plate', model: ARMOR_MODEL.abyssal, power: 'Abyss Rift', durability: Infinity, info: 'Deep navy plate with teal glow seams. Press {power} to open an abyss rift and step into the illusion void within, vanishing from foes and from other players\' view.' },
 ];
 
 export const FOODS: readonly FoodKind[] = [
@@ -96,11 +122,12 @@ export const FOODS: readonly FoodKind[] = [
 ];
 
 /** What an event's `a` holds for an item: its category's base plus its index (a weapon: its WEAPONS index itself). */
-export const ITEM_CODE = { weapon: 0, shield: 100, bow: 200, food: 300 } as const;
+export const ITEM_CODE = { weapon: 0, shield: 100, bow: 200, food: 300, armor: 400 } as const;
 
 /** The name of the item an event's code (ITEM_CODE + index) names. */
 export function itemName(code: number): string {
-  return code >= ITEM_CODE.food ? FOODS[code - ITEM_CODE.food].name
+  return code >= ITEM_CODE.armor ? ARMORS[code - ITEM_CODE.armor].name
+    : code >= ITEM_CODE.food ? FOODS[code - ITEM_CODE.food].name
     : code >= ITEM_CODE.bow ? BOWS[code - ITEM_CODE.bow].name
       : code >= ITEM_CODE.shield ? SHIELDS[code - ITEM_CODE.shield].name
         : WEAPONS[code].name;

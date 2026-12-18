@@ -1,6 +1,6 @@
 /**
- * The pouch as the inventory screen (src/app/game/InventoryScreen.tsx) lists it: the weapons, bows
- * and shields carried with what each has left and which is in hand, the food kept, the quiver and the
+ * The pouch as the inventory screen (src/app/game/InventoryScreen.tsx) lists it: the weapons, bows,
+ * shields and armor carried with what each has left and which is in hand, the food kept, the quiver and the
  * hearts. The engine reads it out of the combat world while the screen is open and publishes it on
  * change (a string key, as the combat HUD does); the screen answers with commands, which the engine
  * hands the world (equip, unequip, drop, eat).
@@ -9,12 +9,12 @@
 import { useSyncExternalStore } from 'react';
 import { COMBAT } from '../constants';
 import type { CombatWorld, PouchCat } from './world';
-import { BOWS, FOODS, SHIELDS, WEAPONS } from './weapons';
+import { ARMORS, BOWS, FOODS, SHIELDS, WEAPONS } from './weapons';
 
-/** One weapon, bow or shield carried. */
+/** One weapon, bow, shield or piece of armor carried. */
 type PouchItem = {
   index: number;      // its place in the list (what the commands take)
-  kind: number;       // its entry in WEAPONS, BOWS or SHIELDS
+  kind: number;       // its entry in WEAPONS, BOWS, SHIELDS or ARMORS
   name: string;
   info: string;
   stat: string;       // e.g. "Attack 12 · Speed ×1"
@@ -31,8 +31,9 @@ export type PouchState = {
   weapons: PouchItem[];
   bows: PouchItem[];
   shields: PouchItem[];
+  armor: PouchItem[];
   food: PouchFood[];
-  slots: { weapon: number; bow: number; shield: number };
+  slots: { weapon: number; bow: number; shield: number; armor: number };
   arrows: number;
   hearts: number;     // heart containers
   health: number;     // quarters, rounded up as the hearts show
@@ -71,8 +72,15 @@ export function readPouch(w: CombatWorld): PouchState {
         wear: left(c, k.durability), max: k.durability === Infinity ? -1 : k.durability, equipped: i === w.shieldOn, keeps: c.wear === Infinity,
       };
     }),
+    armor: w.armors.map((c, i) => {
+      const k = ARMORS[c.kind];
+      return {
+        index: i, kind: c.kind, name: k.name, info: k.info, stat: k.power,
+        wear: -1, max: -1, equipped: i === w.armorOn, keeps: false,
+      };
+    }),
     food: FOODS.map((k, i) => ({ kind: i, name: k.name, info: k.info, count: w.food[i], heal: k.heal })).filter((f) => f.count > 0),
-    slots: { weapon: COMBAT.weaponSlots, bow: COMBAT.bowSlots, shield: COMBAT.shieldSlots },
+    slots: { weapon: COMBAT.weaponSlots, bow: COMBAT.bowSlots, shield: COMBAT.shieldSlots, armor: COMBAT.armorSlots },
     arrows: w.arrows,
     hearts: w.hearts,
     health: Math.ceil(w.health),

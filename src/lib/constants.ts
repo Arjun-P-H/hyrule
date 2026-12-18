@@ -21,7 +21,7 @@
 export const CHUNK_SIZE = 8192.0; // 2^13 (spec §25: 2^12..2^13)
 export const MAX_WORLD_H = 1300.0; // early-exit ceiling (spec §26)
 export const MAX_DIST = 6000.0; // raymarch cutoff, hidden by Beer-Lambert fog
-export const DEFAULT_SEED = 1337;
+export const DEFAULT_SEED = 193;
 
 /** 
  * Spatial frequencies — all exact dyadic rationals f = n / 2^20 (spec §25, §27).
@@ -461,15 +461,15 @@ export const HERO = {
   swimFloat: 1.12,        // root depth below the surface while swimming (head above water)
   swimSpeed: 2.2,
   swimDashSpeed: 4.2,
-  staminaSprint: 0.2,
-  staminaClimb: 0.1,
-  staminaHang: 0.035,
-  staminaClimbJump: 0.18,
-  staminaGlide: 0.06,
-  staminaSwimDash: 0.2,
-  staminaRegen: 0.34,
-  staminaRegenExhausted: 0.25,
-  staminaRegenSwim: 0.1,
+  staminaSprint: 0.12,
+  staminaClimb: 0.06,
+  staminaHang: 0.02,
+  staminaClimbJump: 0.11,
+  staminaGlide: 0.035,
+  staminaSwimDash: 0.12,
+  staminaRegen: 0.5,
+  staminaRegenExhausted: 0.4,
+  staminaRegenSwim: 0.15,
   staminaRegenDelay: 0.6,
   apexBand: 1.8,          // |vy| under this at a jump's top…
   apexGravity: 0.55,      // … falls at this share of gravity (hang time)
@@ -593,6 +593,11 @@ export const HERO_CAMERA = {
   aimShoulder: 0.62,      //   (m to the right of the hero)
   aimTargetH: 1.68,
   aimRate: 10.0,          // blend rate into and out of the over-the-shoulder view
+  wardDistance: 3.0,      // the inventory open: the eye swings round in front of the hero (the wardrobe view)
+  wardPitch: -0.06,
+  wardTurn: 0.4,          //   (rad off dead-front: a three-quarter view of the hero's left side)
+  wardShift: 0.55,        //   (m: the look-at point moves to the view's left, the hero stands right of centre)
+  wardRate: 4.0,          // blend rate into and out of the wardrobe view
   lockRate: 5.0,          // the orbit turns toward a locked-on foe at this rate
 } as const;
 
@@ -612,8 +617,8 @@ export const COMBAT = {
   comboWindow: 0.3,       // s after a swing ends in which the next press still chains
   chargeAfter: 0.3,       // s of attack held (nothing chained) before a spin starts to charge
   chargeFull: 0.85,       // s to a full charge
-  staminaSpin: 0.22,      // a spin's cost
-  staminaCharge: 0.1,     // per second of charging
+  staminaSpin: 0.13,      // a spin's cost
+  staminaCharge: 0.06,    // per second of charging
   parryWindow: 0.24,      // s after raising the shield in which a blow is parried
   parryLockout: 0.3,      // s after a window closes unused before the next can open
   guardSpeed: 0.5,        // speed factor with the shield up
@@ -626,7 +631,7 @@ export const COMBAT = {
   arrowLife: 12,          // s an arrow stays stuck where it hit
   headshot: 2,            // × an arrow's damage on the head (and a stun)
   bulletTime: 0.25,       // the world's pace while drawing the bow in the air
-  staminaBulletTime: 0.18,
+  staminaBulletTime: 0.1,
   throwSpeed: 21,
   throwGravity: 13,
   throwDamage: 2,         // × the weapon's damage
@@ -651,20 +656,28 @@ export const COMBAT = {
   lockRange: 28,          // m: the shield locks onto the foe nearest the view within this
   sheatheAfter: 7,        // s of peace before the weapons go back onto the back
   weaponSlots: 8,         // melee weapons carried (the sword among them)
-  shieldSlots: 6,         // shields carried (the Hylian Shield among them)
-  bowSlots: 5,            // bows carried (the Traveler's Bow among them)
+  shieldSlots: 6,         // shields carried (the Sunward Bulwark among them)
+  bowSlots: 5,            // bows carried (the Larkwood Bow among them)
+  armorSlots: 11,         // pieces of armor carried (one is worn at a time; the body starts bare)
+  // the armor's powers (combat/weapons.ts ARMORS): worn, each acts on its own, on raiders only
+  burnTime: 3,            // s Kindling's fire burns on a foe
+  burnShare: 1 / 3,       // … taking this share of the blow that lit it again over that time
+  burnSpread: 1.5,        // m: a burning foe sets alight a foe this near it (with the fire it has left)
+  freeze: 2.5,            // s Frostbite holds a foe whose blow reached the hero frozen solid
+  shatter: 3,             // × the damage of the hit that breaks the ice
+  stalk: 1 / 3,           // × the range foes see and hear the hero at in Duskplate (Nightstalker)
   maxFood: 999,           // of one kind in the pouch
   startApples: 3,         // in the pouch at the start
   surfWear: 4,            // s of shield surfing that cost the shield one blow's worth of wear
   swordReturn: 9,         // s a thrown sword lies before it finds its way back to its sheath
   // other players (multiplayer, combat/pvp.ts): their blows and shots cost quarter hearts by damage
-  pvpQuarters: 1 / 3,     // quarters per point of damage (the Master Sword's slash: a heart)
+  pvpQuarters: 1 / 3,     // quarters per point of damage (the Hades's slash: a heart)
   pvpMax: 12,             // quarters at most from one blow or shot (three hearts)
   parriedStun: 0.9,       // s dazed when another player's Perfect Guard turns the hero's blow
 } as const;
 
 /**
- * Foes (src/lib/combat/foes.ts): Bokoblin camps placed by hash, a few to a camp, waking when the
+ * Foes (src/lib/combat/foes.ts): raider camps placed by hash, a few to a camp, waking when the
  * hero comes near. Senses, pacing and the camps' life cycle; each kind's own numbers sit with it.
  */
 export const FOE = {
@@ -755,7 +768,7 @@ export const HORSE = {
   spawnRange: 210,        // wild horses come into being within this of the hero…
   despawnRange: 270,      // … and go beyond this (the hero's own horses stay)
   maxLive: 40,
-  hp: 64,                 // health (a Master Sword blow takes about a third; the hero's horse the same)
+  hp: 64,                 // health (a Hades blow takes about a third; the hero's horse the same)
   dieFor: 1.9,            // s from the death clip's start to the vanishing…
   vanishFor: 1.3,         // … and of the vanishing
   // gaits: standing, walk, trot, canter, gallop (the gallop's is × the horse's own speed stat)
@@ -806,7 +819,7 @@ export const COLOSSUS = {
   despawnRange: 1000,
   maxLive: 3,
   roam: 70,               // it wanders within this of its spot
-  hp: 30000,              // (a long, hard fight: a Master Sword's swing takes 12)
+  hp: 30000,              // (a long, hard fight: a Hades's swing takes 12)
   body: 1,                // × the damage of a blow on its body…
   eye: 4,                 // … on its eye…
   downed: 2,              // … × this on its eye while it lies felled
@@ -832,9 +845,9 @@ export const COLOSSUS = {
   climbWalls: false,      // climbing its walls (off for now: a hero only lands and stands on top of it)
   // climbing it: the hero's speed on it, the stamina it costs (a wheel: 1 per s) climbing, hanging, and through a shake
   climb: 1.5,
-  climbCost: 0.04,
-  hangCost: 0.015,
-  shakeCost: 0.22,        // (× 1.5 climbing through it)
+  climbCost: 0.025,
+  hangCost: 0.01,
+  shakeCost: 0.13,        // (× 1.5 climbing through it)
   shakeFor: 1.5,          // s a shake lasts…
   shakeAfter: 2.2,        // … the first comes this long after a hero gets on…
   shakeEvery: [6.5, 9.5], // … then one this often
@@ -926,6 +939,18 @@ export const PORTAL = {
  */
 export const FLY_CEILING = { webgl2: 1150, webgpu: 4600 } as const;
 
+/** Armor movement perks (multipliers; see MovePerks in hero/locomotion). */
+export const PERKS = {
+  aether: { spend: 1 / 1.5, climb: 0.6 },
+  sky: { glideDrain: 0.5, glideTurn: 1.6 },
+  tide: { swimSpeed: 1.5, swimCost: 0.5 },
+  storm: { charge: 2, spin: 1.5 },     // ×charge speed, ×charged-spin damage (foes only)
+  radiant: { delay: 0.4, rate: 2 },    // ×COMBAT.regenDelay, ×COMBAT.regenRate
+} as const;
+
+/** Shadowveil / Abyssal portals (src/lib/combat/portals.ts): lifetimes in s, sizes in m. */
+export const PORTALS = { first: 30, linked: 15, fall: 20, ahead: 1.5, halfWidth: 0.9, height: 2.3, viewRange: 80 } as const;
+
 /**
  * Ruins and shrines (Zonai-style), placed by hash: src/lib/ruins.ts builds
  * each site's stone boxes, shared by the renderer and the hero's collision.
@@ -946,25 +971,23 @@ export const CAMERA = {
   sensitivity: 0.0022,
 };
 
-/** Demo spawn (tuned against seed 1337 — see worked example, spec §30). */
+/** Demo spawn (tuned against seed 193: mountains and a gorge close round it — see worked example, spec §30). */
 export const SPAWN = {
-  x: 2648.0,
-  z: -4031.0,
-  // in the open fields (~214 m), copses of oak round it, facing east-southeast up a gentle rise toward
-  // the Crown Eyrie floating 2.6 km ahead
-  yaw: 1.88,
+  x: 19050.0,
+  z: 21250.0,
+  yaw: 1.658,
   pitch: 0.06,
 };
 
-/** Worked-example ray (spec §30) — tuned against seed 1337. The camera
- *  stands 30 m above the spawn, aimed (yaw, pitch) at a hillside ~2.0 km off;
- *  the march brackets it and bisects to t*. */
+/** Worked-example ray (spec §30) — tuned against seed 193. The camera
+ *  stands 30 m above the spawn, aimed (yaw, pitch) at a hillside ~1.9 km off (not the spawn's view:
+ *  the spawn's near slopes block it); the march brackets it and bisects to t*. */
 export const WORKED_EXAMPLE = {
   camHeight: 30.0,
   aimBelowSummit: 25.0,
-  yaw: 3.32,
-  pitch: 0.01,
-  expectedT: 1912.9,
+  yaw: 5.18,
+  pitch: 0.02,
+  expectedT: 1923.1,
   resY: 540, // half-res render target — the real pixel footprint
 };
 

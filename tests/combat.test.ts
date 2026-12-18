@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'bun:test';
 import { elevation, slope, waterLevel } from '../src/lib/terrainMath';
-import { COMBAT, DEFAULT_SEED, FOE, HERO, HERO_SHAPE, PLAYER, SPAWN } from '../src/lib/constants';
+import { COMBAT, DEFAULT_SEED, FOE, HERO, HERO_SHAPE, PERKS, PLAYER, PORTALS, SPAWN } from '../src/lib/constants';
 import { createHeroState, startSurf, type HeroState } from '../src/lib/hero/locomotion';
 import { createCombatPose, createHeroRig, updateHeroRig, GEAR, J, type CombatPose } from '../src/lib/hero/rig';
 import { CombatWorld, createCombatInput, type CombatInput } from '../src/lib/combat/world';
 import { COMBO, MOVE, MOVES, swingAt, SWING_CHANNELS } from '../src/lib/combat/moves';
-import { MODEL, WEAPON, WEAPONS } from '../src/lib/combat/weapons';
+import { ARMOR, MODEL, WEAPON, WEAPONS } from '../src/lib/combat/weapons';
 import { FOE_KINDS, campInCell, campsNear, foeJoint, spawnCamp, type Foe } from '../src/lib/combat/foes';
 import { aimAt, segmentsMeet } from '../src/lib/combat/projectiles';
 import { CombatScene } from '../src/lib/combat/scene';
@@ -14,12 +14,13 @@ import { CELL } from '../src/lib/forest/species';
 
 /**
  * Combat (src/lib/combat/): the hero's sword, shield, bow, throws, dodges and
- * shield surfing, the Bokoblins' senses, turns and blows, what flies, and the
+ * shield surfing, the raiders' senses, turns and blows, what flies, and the
  * camps — deterministic, on the real terrain round the spawn.
  */
 
 const SEED = DEFAULT_SEED;
 const DT = 1 / 60;
+const BIAS = PLAYER.groundBias;
 
 function findSpot(pred: (x: number, z: number) => boolean, step = 3, radius = 2500): [number, number] {
   for (let r = 0; r <= radius; r += step) {
@@ -126,7 +127,7 @@ describe('Combat — the sword', () => {
     w.step(DT, inp);
     inp.attack = false;
     run(w, inp, 0.5);
-    expect(ahead.hp).toBe(hp - WEAPONS[WEAPON.master].damage * MOVES[MOVE.slashR].damage);
+    expect(ahead.hp).toBe(hp - WEAPONS[WEAPON.hades].damage * MOVES[MOVE.slashR].damage);
     expect(behind.hp).toBe(hp);
   });
 
@@ -138,7 +139,7 @@ describe('Combat — the sword', () => {
     expect(w.hero.sneaking).toBe(true);
     inp.attack = true;
     run(w, inp, 0.4);
-    expect(f.hp).toBe(FOE_KINDS[2].hp - WEAPONS[WEAPON.master].damage * COMBAT.sneakstrike);
+    expect(f.hp).toBe(FOE_KINDS[2].hp - WEAPONS[WEAPON.hades].damage * COMBAT.sneakstrike);
   });
 
   it('holding attack charges a spin; letting go sweeps all round for its stamina', () => {
@@ -249,6 +250,19 @@ describe('Combat — the shield', () => {
     expect(w.act).not.toBe('flurry');
   });
 
+  it('letting go of the shield button lets go of the lock too', () => {
+    const { w, inp } = arena();
+    const f = foeAt(w, 2, 2.0, Math.PI / 2);
+    f.roused = true; f.mind = 'wait';
+    inp.guard = true;
+    run(w, inp, 0.3);
+    expect(w.lock).toBe(f.slot);
+    inp.guard = false;
+    run(w, inp, 0.05);
+    expect(w.lock).toBe(-1);
+    expect(w.act).toBe('idle');
+  });
+
   it('with the shield up, the action key steps onto it: it surfs down a slope, slows to a stop on the flat', () => {
     const SLOPE = findSpot((x, z) => {
       const m = slope(x, z, SEED);
@@ -277,9 +291,11 @@ describe('Combat — the shield', () => {
     run(w, inp, 2.0);
     expect(hero.surfing).toBe(true);
     expect(Math.hypot(hero.vx, hero.vz)).toBeGreaterThan(HERO.runSpeed);
-    // up the rise ahead of the spawn it slows to a stop and steps off …
-    const up = createHeroState(SPAWN.x, SPAWN.z, SPAWN.yaw, SEED);
-    const uw = new CombatWorld(up, SEED);
+    // up the rise ahead of seed 1337's old spawn it slows to a stop and steps off … (a rise is a
+    // scene: the default spawn's terrain has none that the surf stops on, so this one is pinned)
+    const OLD = { x: 2648, z: -4031, yaw: 1.88 };
+    const up = createHeroState(OLD.x, OLD.z, OLD.yaw, 1337);
+    const uw = new CombatWorld(up, 1337);
     uw.campsOn = false;
     const ui = createCombatInput();
     startSurf(up);
@@ -374,13 +390,13 @@ describe('Combat — the bow and throws', () => {
     expect(w.act).toBe('throw');
     inp.throw = false;
     run(w, inp, 0.3);
-    expect(w.weapons.some((c) => c.kind === WEAPON.master)).toBe(false);
+    expect(w.weapons.some((c) => c.kind === WEAPON.hades)).toBe(false);
     expect(w.carried()).toBeNull();
     run(w, inp, 1.0);
-    expect(FOE_KINDS[2].hp - f.hp).toBeCloseTo(WEAPONS[WEAPON.master].damage * COMBAT.throwDamage, 6);
-    expect(w.pickups.some((p) => p.live && p.kind === 'weapon' && p.weapon === WEAPON.master)).toBe(true);
+    expect(FOE_KINDS[2].hp - f.hp).toBeCloseTo(WEAPONS[WEAPON.hades].damage * COMBAT.throwDamage, 6);
+    expect(w.pickups.some((p) => p.live && p.kind === 'weapon' && p.weapon === WEAPON.hades)).toBe(true);
     run(w, inp, COMBAT.swordReturn + 0.5);
-    expect(w.carried()?.kind).toBe(WEAPON.master);
+    expect(w.carried()?.kind).toBe(WEAPON.hades);
   });
 
   it('a club picked up wears with each blow and breaks; the sword is taken in hand again', () => {
@@ -399,7 +415,7 @@ describe('Combat — the bow and throws', () => {
     const seen: string[] = [];
     run(w, inp, 0.5, () => seen.push(...events(w)));
     expect(seen).toContain('break');
-    expect(w.carried()?.kind).toBe(WEAPON.master);
+    expect(w.carried()?.kind).toBe(WEAPON.hades);
     expect(w.weapons.some((c) => c.kind === WEAPON.club)).toBe(false);
   });
 });
@@ -636,6 +652,204 @@ describe('Combat — the rig and the scene', () => {
     expect(Math.hypot(fr.shadows[0], fr.shadows[2])).toBeLessThan(9);
     expect(segmentsMeet(0, 0, 0, 2, 0, 0, 1, -1, 0.1, 1, 1, 0.1, 0.11)).toBeCloseTo(0.5, 6);
     expect(segmentsMeet(0, 0, 0, 2, 0, 0, 1, -1, 0.3, 1, 1, 0.3, 0.2)).toBe(-1);
+  });
+});
+
+describe('Combat — armor perks: Stormcaller and Radiant Saint', () => {
+  const wearing = (w: CombatWorld, kind: number) => { w.armorOn = w.armors.findIndex((c) => c.kind === kind); };
+  /** Hold attack on a charged spin against one held foe; its hp lost to the spin (the first slash is ahead, the foe is behind). */
+  function spinDamage(armor: number): number {
+    const { w, inp } = arena();
+    if (armor >= 0) wearing(w, armor);
+    const f = held(foeAt(w, 2, 1.8, -Math.PI / 2)); // behind: only the spin reaches it
+    f.hp = 1e6;
+    inp.attack = true;
+    run(w, inp, 0.42 + COMBAT.chargeAfter + COMBAT.chargeFull + 0.1);
+    inp.attack = false;
+    run(w, inp, 0.9);
+    return 1e6 - f.hp;
+  }
+
+  it('stormcaller: a full charge in half the time', () => {
+    const { w, inp } = arena();
+    wearing(w, ARMOR.storm);
+    inp.attack = true;
+    run(w, inp, 0.42 + COMBAT.chargeAfter + COMBAT.chargeFull / 2 + 2 * DT);
+    expect(w.charge).toBe(1);
+    const bare = arena();
+    bare.inp.attack = true;
+    run(bare.w, bare.inp, 0.42 + COMBAT.chargeAfter + COMBAT.chargeFull / 2 + 2 * DT);
+    expect(bare.w.charge).toBeLessThan(1);
+  });
+
+  it('stormcaller: a charged spin deals 1.5x', () => {
+    const bare = spinDamage(-1);
+    expect(bare).toBeGreaterThan(0);
+    expect(spinDamage(ARMOR.storm) / bare).toBeCloseTo(PERKS.storm.spin, 5);
+  });
+
+  it('stormcaller: an arrow in flight during a spin deals the bare arrow damage', () => {
+    const { w, hero, inp } = arena();
+    wearing(w, ARMOR.storm);
+    const f = held(foeAt(w, 2, 18, Math.PI / 2));
+    f.hp = 1e6;
+    w.step(DT, inp);
+    const head = new Float64Array(3);
+    foeJoint(f, J.chest, head);
+    inp.aim = true;
+    lookAt(inp, hero, head[0], head[1], head[2]);
+    run(w, inp, COMBAT.nockTime + COMBAT.drawTime + 0.1);
+    inp.attack = true;
+    w.step(DT, inp);
+    inp.attack = false; inp.aim = false;
+    // (the hero is mid-spin as the arrow flies: forced, as holding and releasing takes longer than the flight)
+    run(w, inp, 0.8, () => { w.act = 'swing'; w.move = MOVE.spin; w.u = 0; });
+    const dealt = 1e6 - f.hp;
+    expect(dealt).toBeGreaterThan(0);
+    expect(dealt).toBeCloseTo(COMBAT.arrowDamage, 6);
+  });
+
+  it('radiant: hearts return sooner and faster out of combat', () => {
+    const time = (armor: number): number => {
+      const { w, inp } = arena();
+      if (armor >= 0) wearing(w, armor);
+      w.health = w.hearts * 4 - 4;
+      let t = 0;
+      while (w.health < w.hearts * 4 && t < 60) { w.step(DT, inp); t += DT; }
+      return t;
+    };
+    const bare = time(-1);
+    expect(bare).toBeGreaterThan(COMBAT.regenDelay);
+    expect(time(ARMOR.radiant)).toBeLessThanOrEqual(0.5 * bare);
+  });
+});
+
+describe('Combat — armor powers: Shadowveil portals and the Abyssal rift', () => {
+  const wearing = (w: CombatWorld, kind: number) => { w.armorOn = w.armors.findIndex((c) => c.kind === kind); };
+  /** One press of the power key (B). */
+  const pressB = (w: CombatWorld, inp: CombatInput) => { inp.power = true; w.step(DT, inp); inp.power = false; w.step(DT, inp); };
+  /** Run forward (the way the hero faces) until it is in a void, at most `seconds`. */
+  const walkIn = (w: CombatWorld, inp: CombatInput, seconds = 2) => {
+    inp.forward = 1;
+    for (let t = 0; t < seconds && !w.portals.void; t += DT) w.step(DT, inp);
+    inp.forward = 0;
+  };
+
+  it('B plants a veil only while Shadowveil is worn, and a rift only while Abyssal is worn', () => {
+    const bare = arena();
+    pressB(bare.w, bare.inp);
+    expect(bare.w.portals.pairs.length).toBe(0);
+    wearing(bare.w, ARMOR.storm);
+    pressB(bare.w, bare.inp);
+    expect(bare.w.portals.pairs.length).toBe(0);
+
+    const veil = arena();
+    wearing(veil.w, ARMOR.shadowveil);
+    // (held down, B plants once)
+    veil.inp.power = true;
+    run(veil.w, veil.inp, 0.3);
+    expect(veil.w.portals.pairs.map((p) => p.kind)).toEqual(['veil']);
+    expect(veil.w.portals.pairs[0].b).toBeNull();
+
+    const rift = arena();
+    wearing(rift.w, ARMOR.abyssal);
+    pressB(rift.w, rift.inp);
+    expect(rift.w.portals.pairs.map((p) => p.kind)).toEqual(['rift']);
+  });
+
+  it('taking Shadowveil off keeps live portals working, but B does nothing', () => {
+    const { w, inp } = arena();
+    wearing(w, ARMOR.shadowveil);
+    pressB(w, inp);
+    const pair = w.portals.pairs[0];
+    w.armorOn = -1;
+    pressB(w, inp);
+    expect(w.portals.pairs).toEqual([pair]);
+    expect(pair.b).toBeNull();
+    walkIn(w, inp);
+    expect(w.portals.void?.pair).toBe(pair.id);
+  });
+
+  it('foes lose a roused hero who enters a void', () => {
+    const { w, inp } = arena();
+    wearing(w, ARMOR.shadowveil);
+    const f = foeAt(w, 0, 12, -Math.PI / 2);
+    f.roused = true; f.aware = 1; f.mind = 'chase';
+    pressB(w, inp);
+    walkIn(w, inp);
+    expect(w.portals.void).not.toBeNull();
+    expect(w.heroStalk).toBe(0);
+    let roused = false;
+    run(w, inp, 1, () => { roused ||= f.roused; });
+    expect(roused).toBe(false);
+    expect(f.mind).not.toBe('attack');
+  });
+
+  it('in a void the hero is out of reach: colossi and horses pass it by (unreachable), arrows in flight fly through', () => {
+    const { w, inp } = arena();
+    expect(w.unreachable).toBe(false);
+    wearing(w, ARMOR.shadowveil);
+    pressB(w, inp);
+    walkIn(w, inp);
+    expect(w.portals.void).not.toBeNull();
+    expect(w.unreachable).toBe(true);
+    // a foe's arrow already flying straight at the hero's chest
+    const s = w.hero, p = w.shots.find((q) => !q.live)!;
+    Object.assign(p, { live: true, arrow: true, friendly: false, from: null, shooter: -1, stuck: false, age: 0, gravity: 0, damage: COMBAT.arrowDamage,
+      x: s.x - 3, y: s.y + 1, z: s.z, px: s.x - 3, py: s.y + 1, pz: s.z, vx: 40, vy: 0, vz: 0 });
+    const hp = w.health;
+    run(w, inp, 0.3);
+    expect(w.health).toBe(hp);
+  });
+});
+
+describe('Combat — portals and the engine moving the hero', () => {
+  it('a respawn (revive) leaves the void: land floor, seen by others, foes see again', () => {
+    const { w, inp } = arena();
+    w.armorOn = w.armors.findIndex((c) => c.kind === ARMOR.shadowveil);
+    inp.power = true; w.step(DT, inp); inp.power = false; w.step(DT, inp);
+    inp.forward = 1;
+    for (let t = 0; t < 2 && !w.portals.void; t += DT) w.step(DT, inp);
+    inp.forward = 0;
+    expect(w.portals.void).not.toBeNull();
+    w.revive();
+    expect(w.portals.void).toBeNull();
+    w.step(DT, inp);
+    expect(w.portals.void).toBeNull();
+    expect(w.heroInput.voidFloor).toBeUndefined();
+    expect(w.heroStalk).toBe(1);
+  });
+  const intoVeil = () => {
+    const { w, inp } = arena();
+    w.armorOn = w.armors.findIndex((c) => c.kind === ARMOR.shadowveil);
+    inp.power = true; w.step(DT, inp); inp.power = false; w.step(DT, inp);
+    inp.forward = 1;
+    for (let t = 0; t < 2 && !w.portals.void; t += DT) w.step(DT, inp);
+    inp.forward = 0;
+    expect(w.portals.void).not.toBeNull();
+    return { w, inp };
+  };
+
+  it("the pair's timer ending drops the hero out of the veil, 20 m over the surface", () => {
+    const { w, inp } = intoVeil();
+    const until = w.portals.void!.until;
+    for (let t = 0; t < 40 && w.portals.void; t += DT) w.step(DT, inp);
+    expect(w.portals.void).toBeNull();
+    expect(w.time).toBeGreaterThanOrEqual(until);
+    const top = w.hero.y - (Math.max(elevation(w.hero.x, w.hero.z, SEED, 0), waterLevel(w.hero.x, w.hero.z, SEED)) + BIAS);
+    expect(top).toBeGreaterThan(18);
+    expect(top).toBeLessThanOrEqual(PORTALS.fall + 1e-6);
+  });
+
+  it('fallen on the veil floor under the land, the body is lifted onto the surface as the void ends', () => {
+    const { w, inp } = intoVeil();
+    const ground = Math.max(elevation(w.hero.x, w.hero.z, SEED, 0), waterLevel(w.hero.x, w.hero.z, SEED));
+    w.hero.y = ground + BIAS - 6; // (as if the floor ran under a hill)
+    w.portals.void!.floorY = w.hero.y;
+    w.act = 'dead';
+    w.step(DT, inp);
+    expect(w.portals.void).toBeNull();
+    expect(w.hero.y).toBeGreaterThanOrEqual(ground + BIAS - 0.5);
   });
 });
 

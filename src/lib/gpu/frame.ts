@@ -12,6 +12,8 @@ import type { ForestSpec } from './forest.wgsl';
 import type { RockFrame } from '../rocks/field';
 import type { HorseFrame } from '../horse/horses';
 import type { ColossusFrame } from '../colossus/colossi';
+import { MAX_TRAVELLER_SLOTS } from '../hero/travellers';
+import type { PortalDraw } from './portals';
 
 /** Parts of the sky realm (skyRealm.ts) a bench may leave out (all drawn by default) to measure what each costs. */
 export type RealmSpec = {
@@ -44,6 +46,8 @@ export type FrameParams = {
   hero?: Float32Array | null;
   /** Other players' heroes (multiplayer), the same layout; at most MAX_REMOTE_HEROES are drawn. */
   remotes?: readonly Float32Array[] | null;
+  /** The travellers in view (hero/travellerCast.ts pack), null where hidden; drawn after the players. */
+  travellers?: readonly (Float32Array | null)[] | null;
   /**
    * With TAA, the scene renders at width × renderScale (the output keeps
    * width × height and is upscaled into). Ignored without TAA. Default 1.
@@ -59,6 +63,17 @@ export type FrameParams = {
   horses?: HorseFrame | null;
   /** The colossi round the hero (colossus/colossi.ts pack), camera-relative; drawn by renderers built with `horses`. */
   colossi?: ColossusFrame | null;
+  /**
+   * The ruin cages' lanterns alight (physics/session.ts lanternLights): world x, y, z and strength of each, `n` of
+   * them, `version` changing when they do; lit by renderers built with `islands` (gpu/lanterns.ts, the light map).
+   */
+  lamps?: { pts: Float64Array; n: number; version: number } | null;
+  /** The portal void the camera is in (combat/portals.ts): 0 none (absent), 1 veil (a flat grid at voidFloor), 2 rift (the grid on the land). */
+  voidMode?: 0 | 1 | 2;
+  /** The veil's floor, world y (m). */
+  voidFloor?: number;
+  /** The portals standing (combat/portals.ts), world metres; drawn by renderers built with `combat`. */
+  portals?: readonly PortalDraw[];
 };
 
 /**
@@ -78,6 +93,9 @@ export const DEFAULT_DAYS = 15.5 / 24;
 
 /** Other players' heroes drawn per frame (a world holds five players: src/lib/hero/characters.ts). */
 export const MAX_REMOTE_HEROES = 4;
+
+/** Renderer slots for other heroes: the players, then the travellers (hero/travellers.ts), drawn in the same per-slot path. */
+export const REMOTE_SLOTS = MAX_REMOTE_HEROES + MAX_TRAVELLER_SLOTS;
 
 type CacheOptions = {
   clip: ClipmapSpec;
@@ -129,7 +147,7 @@ export type TerrainVariant =
       /** Bench only: STUB_* constants switched on for every pipeline (their defaults rewritten), to measure them. */
       stubAll?: Array<'STUB_DISPLAY' | 'STUB_FOGALL' | 'NO_BLADE_CACHE'>;
       /** Bench only: draws left out of the main pass, to measure them. */
-      skip?: Array<'terrain' | 'water' | 'sky' | 'hero' | 'forest' | 'grass' | 'rocks' | 'realm' | 'ruins' | 'structures' | 'modelIsles' | 'fauna' | 'combat' | 'puffs' | 'horses'>;
+      skip?: Array<'terrain' | 'water' | 'sky' | 'hero' | 'forest' | 'grass' | 'rocks' | 'realm' | 'ruins' | 'structures' | 'modelIsles' | 'fauna' | 'combat' | 'puffs' | 'horses' | 'portals'>;
       /** Bench only: parts of the terrain's shading left out (terrain.wgsl.ts STUB_* constants), to measure them. */
       stub?: Partial<Record<'STUB_BIOME' | 'STUB_GRAD' | 'STUB_SHADOW' | 'STUB_FOG' | 'STUB_SHADE' | 'STUB_DETAIL' | 'DETAIL_LEVEL' | 'PER_PIXEL_GROUND' | 'CACHED_GRAD' | 'CANOPY_MODE', number>>;
     } & CacheOptions);

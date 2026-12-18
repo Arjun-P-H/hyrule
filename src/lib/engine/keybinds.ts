@@ -22,7 +22,8 @@ const DEFS = [
   { id: 'right', group: 'Movement', label: 'Move right', keys: ['KeyD', 'ArrowRight'] },
   { id: 'sprint', group: 'Movement', label: 'Sprint / boost', keys: ['Shift'] },
   { id: 'jump', group: 'Movement', label: 'Jump / glide / rise', keys: ['Space'] },
-  { id: 'crouch', group: 'Movement', label: 'Sneak / descend', keys: ['KeyC', 'Control'] },
+  { id: 'walk', group: 'Movement', label: 'Walk (hold)', keys: ['Control'] },
+  { id: 'crouch', group: 'Movement', label: 'Sneak / descend', keys: ['KeyC'] },
   { id: 'whistle', group: 'Movement', label: 'Whistle (call your horse)', keys: ['KeyZ'] },
   // turning the camera with keys: no key by default (the mouse looks); the settings' Key Look gives it the arrows
   { id: 'lookUp', group: 'Look', label: 'Look up', keys: [] },
@@ -35,6 +36,7 @@ const DEFS = [
   { id: 'throw', group: 'Combat (third person)', label: 'Throw (hold)', keys: ['KeyG'] },
   { id: 'interact', group: 'Combat (third person)', label: 'Action / surf', keys: ['KeyE'] },
   { id: 'swap', group: 'Combat (third person)', label: 'Next weapon', keys: ['KeyX'] },
+  { id: 'power', group: 'Combat (third person)', label: 'Armor power', keys: ['KeyB'] },
   { id: 'rewind', group: 'Combat (third person)', label: 'Rewind an object', keys: ['KeyY'] },
   { id: 'gust', group: 'Combat (third person)', label: 'Gust of wind', keys: ['KeyP'] },
   { id: 'float', group: 'Combat (third person)', label: 'Float an object', keys: ['KeyO'] },
@@ -206,10 +208,12 @@ export function parseBindings(raw: unknown): Bindings {
   // still on M (never moved), follow the new default.
   const mute = src.mute;
   const muteOnOldKey = src.map === undefined && Array.isArray(mute) && mute[0] === 'KeyM' && (mute[1] ?? null) === null;
+  // Ctrl moved from sneaking to walking: bindings saved before the walk key give it up to walk.
+  const drop = (id: string, v: unknown) => (id === 'crouch' && src.walk === undefined && v === 'Control' ? null : v);
   const out: Record<string, Slots> = {};
   for (const a of ACTIONS) {
     const v = src[a.id];
-    if (Array.isArray(v) && !(a.id === 'mute' && muteOnOldKey)) out[a.id] = [take(v[0]), take(v[1])];
+    if (Array.isArray(v) && !(a.id === 'mute' && muteOnOldKey)) out[a.id] = [take(drop(a.id, v[0])), take(drop(a.id, v[1]))];
   }
   for (const a of ACTIONS) out[a.id] ??= [take(a.keys[0]), take(a.keys[1])];
   return out as Bindings;
@@ -228,7 +232,7 @@ export const DEFAULT_KEYMAP: Keymap = compileKeymap(DEFAULT_BINDINGS);
 
 const HELD_ACTIONS = [
   'forward', 'back', 'left', 'right', 'sprint', 'jump', 'crouch', 'lookUp', 'lookDown', 'lookLeft', 'lookRight',
-  'attack', 'guard', 'aim', 'throw', 'interact', 'swap', 'whistle', 'rewind', 'gust', 'float', 'conjure', 'cart',
+  'attack', 'guard', 'aim', 'throw', 'interact', 'swap', 'whistle', 'walk', 'power', 'rewind', 'gust', 'float', 'conjure', 'cart',
 ] as const satisfies readonly ActionId[];
 
 /** The actions the engine polls every frame, one bit each. */

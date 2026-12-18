@@ -16,6 +16,9 @@
  *
  * Skydiving, the field of view widens with the speed (`fov`, a factor on the
  * engine's) and a nosedive draws the boom in toward the shoulders.
+ *
+ * The inventory open (`wardrobe`), the orbit eases round to face the hero (`ward`), closer and a little to the
+ * side, so the live hero stands in the screen's clear middle; closed, it eases back to the mouse's orbit.
  */
 
 import { elevation, waterLevel } from '../terrainMath';
@@ -23,14 +26,19 @@ import { skyGround, skyWater } from '../skyworld/realm';
 import { HERO_CAMERA as C, PLAYER, SKYDIVE } from '../constants';
 import type { HeroState } from './locomotion';
 
+// the Shadowveil void's floor (updateHeroCamera's veilFloor), NaN outside it: the only ground and water there
+let veil = NaN;
+
 /** Ground under an eye at height y: a sky island's top or an arch's deck when the eye is above one, else the terrain. */
 function groundBelow(x: number, y: number, z: number, seed: number): number {
+  if (veil === veil) return veil;
   const top = skyGround(x, y, z, seed, 0.5);
   return top === top ? top : elevation(x, z, seed, 0);
 }
 
 /** The water an eye at height y must stay above: a sky lake or stream under it, else the lakes and sea. */
 function waterBelow(x: number, y: number, z: number, seed: number): number {
+  if (veil === veil) return veil;
   const w = skyWater(x, y, z, seed);
   return w === w ? w : waterLevel(x, z, seed);
 }
@@ -46,10 +54,12 @@ export type HeroCamera = {
   pull: number;                       // metres added to the boom round a trunk being climbed (eased)
   sky: number;                        // 0..1 into the skydiving view (eased)
   fov: number;                        // × the field of view: wider the faster a skydive goes
+  ward: number;                       // 0..1 into the wardrobe view (the inventory open, eased)
+  wardYaw: number;                    // the wardrobe's swing off the orbit, unwrapped frame to frame (NaN: none)
 };
 
 export function createHeroCamera(): HeroCamera {
-  return { x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 0, boom: C.distance, zoom: C.distance, yaw: 0, pitch: 0, snap: true, aim: 0, pull: 0, sky: 0, fov: 1 };
+  return { x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 0, boom: C.distance, zoom: C.distance, yaw: 0, pitch: 0, snap: true, aim: 0, pull: 0, sky: 0, fov: 1, ward: 0, wardYaw: NaN };
 }
 
 function approach(rate: number, dt: number): number {
@@ -63,12 +73,27 @@ function targetHeight(s: HeroState): number {
 
 export function updateHeroCamera(
   c: HeroCamera, s: HeroState, orbitYaw: number, orbitPitch: number, dt: number, seed: number, aiming = false,
+  veilFloor = NaN, // in the Shadowveil void: its floor's ground height, under hills and over water alike
+  wardrobe = false, // the inventory is open: face the hero
 ): void {
+  veil = veilFloor;
+  c.ward += ((wardrobe ? 1 : 0) - c.ward) * (c.snap ? 1 : approach(C.wardRate, dt));
+  if (c.ward < 1e-4) c.ward = 0;
+  const w = c.ward * c.ward * (3 - 2 * c.ward); // (eased at both ends: the swing starts and stops gently)
+  if (w > 0) {
+    // (the short way round to the front of the hero, then kept continuous: the orbit moving mid-swing must not
+    // flip it to the other way round)
+    const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
+    const d = wrap(s.yaw + Math.PI + C.wardTurn - orbitYaw);
+    c.wardYaw = Number.isNaN(c.wardYaw) ? d : c.wardYaw + wrap(d - c.wardYaw);
+    orbitYaw += c.wardYaw * w;
+    orbitPitch += (C.wardPitch - orbitPitch) * w;
+  } else c.wardYaw = NaN;
   c.aim += ((aiming ? 1 : 0) - c.aim) * (c.snap ? 1 : approach(C.aimRate, dt));
   if (c.aim < 1e-4) c.aim = 0;
   const a = c.aim;
   // (over the right shoulder: the orbit's right is (cos yaw, 0, −sin yaw))
-  const side = C.aimShoulder * a;
+  const side = C.aimShoulder * a - C.wardShift * w;
   const gx = s.x + Math.cos(orbitYaw) * side, gy = s.y - PLAYER.groundBias + targetHeight(s) + (C.aimTargetH - C.targetH) * a, gz = s.z - Math.sin(orbitYaw) * side;
   if (c.snap) {
     c.tx = gx; c.ty = gy; c.tz = gz;
@@ -94,7 +119,8 @@ export function updateHeroCamera(
 
   const cp = Math.cos(orbitPitch);
   const fx = Math.sin(orbitYaw) * cp, fy = Math.sin(orbitPitch), fz = Math.cos(orbitYaw) * cp;
-  let boom = c.zoom * (1 - (1 - 2.15 / 3.1) * s.dive * c.sky) + c.pull + (Math.min(c.zoom, C.aimDistance) - c.zoom) * a;
+  const zoom = c.zoom + (C.wardDistance - c.zoom) * w;
+  let boom = zoom * (1 - (1 - 2.15 / 3.1) * s.dive * c.sky) + c.pull + (Math.min(zoom, C.aimDistance) - zoom) * a;
   const ex0 = c.tx - fx * boom, ey0 = c.ty - fy * boom, ez0 = c.tz - fz * boom;
   const e0 = s.ground;
   const ec = groundBelow(ex0, ey0, ez0, seed);

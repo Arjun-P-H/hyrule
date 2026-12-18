@@ -195,7 +195,7 @@ const BRIDGE_WIDTH: Record<EyrieClass, readonly [number, number]> = {
   rime: [7, 10], fallen: [8, 12], harbour: [8, 12], wells: [5, 7],
 };
 
-/** (salts chosen so seed 1337's Eyrie 3.9 km ahead of the spawn's view is a Crown) */
+/** (salts chosen so seed 1337's Eyrie 3.9 km ahead of its old spawn's view is a Crown; eyries.test pins that seed) */
 const CLASS_SALT = 35275;
 
 /** Cell (ix, iz)'s Eyrie laid out: its islands (eyrie/layouts.ts), then each one's water — yielding between them. */

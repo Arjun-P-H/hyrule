@@ -60,7 +60,7 @@ export class Structures {
   private instData = new ArrayBuffer(MAX_INSTANCES * INSTANCE_BYTES);
   private instF = new Float32Array(this.instData);
   private instU = new Uint32Array(this.instData);
-  private drawData = new Uint32Array(2 * MAX_INSTANCES);
+  private drawData = new Uint32Array(3 * MAX_INSTANCES);
   // the structures uploaded, and their pieces' kinds
   private sX = new Float64Array(MAX_STRUCTURES);
   private sY = new Float64Array(MAX_STRUCTURES);
@@ -70,6 +70,7 @@ export class Structures {
   private sCount = new Uint32Array(MAX_STRUCTURES);
   private sLod = new Int8Array(MAX_STRUCTURES);
   private sShadow = new Int8Array(MAX_STRUCTURES);
+  private sView = new Int8Array(MAX_STRUCTURES);
   private nS = 0;
   private nI = 0;
   // skyships under way: their routes (re-listed with the structures), placed after the static ones each frame
@@ -88,13 +89,14 @@ export class Structures {
   ]);
   private pPiece = new Uint16Array(MAX_INSTANCES);
   private pDetail = new Uint8Array(MAX_INSTANCES);
-  // per (piece, level): main pass counts and first instances, then the shadow pass's
+  // per (piece, level): main pass counts and first instances, then the shadow pass's, then the portal view's
   private readonly B = PIECES.length * 3;
-  private counts = new Int32Array(2 * PIECES.length * 3);
-  private starts = new Int32Array(2 * PIECES.length * 3);
-  private fill = new Int32Array(2 * PIECES.length * 3);
+  private counts = new Int32Array(3 * PIECES.length * 3);
+  private starts = new Int32Array(3 * PIECES.length * 3);
+  private fill = new Int32Array(3 * PIECES.length * 3);
   private mainTotal = 0;
   private shadowTotal = 0;
+  private viewTotal = 0;
   private at = new Float64Array(5).fill(NaN);
   private pending: Array<[number, number]> = [];
   private sinceRepack = 0;
@@ -122,7 +124,7 @@ export class Structures {
     this.ibuf = d.createBuffer({ size: this.kit.indices.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
     d.queue.writeBuffer(this.ibuf, 0, this.kit.indices);
     this.instBuf = d.createBuffer({ size: MAX_INSTANCES * INSTANCE_BYTES, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    this.drawBuf = d.createBuffer({ size: 2 * MAX_INSTANCES * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this.drawBuf = d.createBuffer({ size: 3 * MAX_INSTANCES * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.fxBuf = d.createBuffer({ size: MAX_FX * FX_BYTES, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.layout1 = d.createBindGroupLayout({ entries: [
       { binding: 40, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
@@ -244,8 +246,11 @@ export class Structures {
     if (nI) this.device.queue.writeBuffer(this.instBuf, 0, this.instData, 0, nI * INSTANCE_BYTES);
   }
 
-  /** Build Eyries that came into range (a few a frame), re-pack when needed, then cull and lay out this frame's draws. */
-  setFrame(fp: FrameParams, ox: number, oz: number, shadowCentre?: ArrayLike<number> | null): void {
+  /**
+   * Build Eyries that came into range (a few a frame), re-pack when needed, then cull and lay out this frame's draws
+   * (`view`: the portal view's camera, PortalView.params, culled for drawView too).
+   */
+  setFrame(fp: FrameParams, ox: number, oz: number, shadowCentre?: ArrayLike<number> | null, view?: FrameParams | null): void {
     const at = this.at;
     if (!(Math.hypot(fp.x - at[0], fp.z - at[1]) < REPICK && at[2] === fp.seed && at[3] === ox && at[4] === oz)) {
       at[0] = fp.x; at[1] = fp.z; at[2] = fp.seed; at[3] = ox; at[4] = oz;
@@ -271,7 +276,7 @@ export class Structures {
       }
     }
     this.moveShips(fp.time, ox, oz);
-    this.cull(fp, shadowCentre);
+    this.cull(fp, shadowCentre, view);
   }
 
   /** The lanterns lit outdoors round the last re-pick (world x, y, z, strength each; `version` changes with them). */
@@ -299,64 +304,85 @@ export class Structures {
     this.device.queue.writeBuffer(this.instBuf, this.nI * INSTANCE_BYTES, this.instData, this.nI * INSTANCE_BYTES, this.nShips * INSTANCE_BYTES);
   }
 
-  private cull(fp: FrameParams, shadowCentre?: ArrayLike<number> | null): void {
+  /** Camera q's culling basis into c: position, forward, right (x, z), up, the frustum's slopes and their ks, px per radian. */
+  private static basisOf(q: FrameParams, c: Float64Array): Float64Array {
+    const cy = Math.cos(q.yaw), sy = Math.sin(q.yaw), cp = Math.cos(q.pitch), sp = Math.sin(q.pitch);
+    const ty = q.tanHalf * 1.02, tx = q.tanHalf * (q.width / Math.max(q.height, 1)) * 1.02;
+    c[0] = q.x; c[1] = q.y; c[2] = q.z; c[3] = sy * cp; c[4] = sp; c[5] = cy * cp; c[6] = cy; c[7] = -sy;
+    c[8] = -sp * sy; c[9] = cp; c[10] = -sp * cy; c[11] = tx; c[12] = ty; c[13] = Math.sqrt(1 + tx * tx); c[14] = Math.sqrt(1 + ty * ty);
+    c[15] = q.height / (2 * q.tanHalf);
+    return c;
+  }
+  private camMain = new Float64Array(16);
+  private camView = new Float64Array(16);
+
+  /** Structure s's level of detail seen from camera c (basisOf; −1: out of view or too small). */
+  private lodFrom(c: Float64Array, s: number): number {
+    const dx = this.sX[s] - c[0], dy = this.sY[s] - c[1], dz = this.sZ[s] - c[2], r = this.sR[s];
+    const vz = dx * c[3] + dy * c[4] + dz * c[5];
+    if (vz <= -r) return -1;
+    const vx = dx * c[6] + dz * c[7], vy = dx * c[8] + dy * c[9] + dz * c[10];
+    if (Math.abs(vx) - r * c[13] > vz * c[11] || Math.abs(vy) - r * c[14] > vz * c[12]) return -1;
+    const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    const px = d <= r ? Infinity : (r / d) * c[15];
+    return px > LOD_PX[0] ? 0 : px > LOD_PX[1] ? 1 : px > LOD_PX[2] ? 2 : -1;
+  }
+
+  private cull(fp: FrameParams, shadowCentre?: ArrayLike<number> | null, view?: FrameParams | null): void {
     const cy = Math.cos(fp.yaw), sy = Math.sin(fp.yaw), cp = Math.cos(fp.pitch), sp = Math.sin(fp.pitch);
     const fx = sy * cp, fyv = sp, fz = cy * cp;      // forward
     const rx = cy, rz = -sy;                         // right
     const ux = -sp * sy, uy = cp, uz = -sp * cy;     // up
     const ty = fp.tanHalf * 1.02, tx = fp.tanHalf * (fp.width / Math.max(fp.height, 1)) * 1.02;
     const kx = Math.sqrt(1 + tx * tx), ky = Math.sqrt(1 + ty * ty);
-    const pxPerRad = fp.height / (2 * fp.tanHalf);
     const scx = shadowCentre ? shadowCentre[0] : fp.x, scy = shadowCentre ? shadowCentre[1] : fp.y, scz = shadowCentre ? shadowCentre[2] : fp.z;
     const B = this.B, C = this.counts;
     C.fill(0);
     const casts = !!this.shadowPipe;
     const nAll = this.nS + this.nShips;
+    const cm = Structures.basisOf(fp, this.camMain), cv = view ? Structures.basisOf(view, this.camView) : null;
     for (let s = 0; s < nAll; s++) {
-      const dx = this.sX[s] - fp.x, dy = this.sY[s] - fp.y, dz = this.sZ[s] - fp.z, r = this.sR[s];
-      const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      let lod = -1;
-      const vz = dx * fx + dy * fyv + dz * fz;
-      if (vz > -r) {
-        const vx = dx * rx + dz * rz, vy = dx * ux + dy * uy + dz * uz;
-        if (!(Math.abs(vx) - r * kx > vz * tx || Math.abs(vy) - r * ky > vz * ty)) {
-          const px = d <= r ? Infinity : (r / d) * pxPerRad;
-          lod = px > LOD_PX[0] ? 0 : px > LOD_PX[1] ? 1 : px > LOD_PX[2] ? 2 : -1;
-        }
-      }
+      const r = this.sR[s];
+      const lod = this.lodFrom(cm, s);
       this.sLod[s] = lod;
+      const vl = cv ? this.lodFrom(cv, s) : -1;
+      this.sView[s] = vl;
       let sh = -1;
       if (casts) {
         const ds = Math.hypot(this.sX[s] - scx, this.sY[s] - scy, this.sZ[s] - scz) - r;
         if (ds < SHADOW_RANGE) sh = lod >= 0 ? Math.min(lod, 1) : 1;
       }
       this.sShadow[s] = sh;
-      if (lod < 0 && sh < 0) continue;
+      if (lod < 0 && sh < 0 && vl < 0) continue;
       const first = this.sFirst[s], end = first + this.sCount[s];
       for (let k = first; k < end; k++) {
         const det = this.pDetail[k], b = this.pPiece[k] * 3;
         if (lod >= 0 && det >= lod) C[b + lod]++;
         if (sh >= 0 && det >= sh) C[B + b + sh]++;
+        if (vl >= 0 && det >= vl) C[2 * B + b + vl]++;
       }
     }
-    // First instances: the main pass's buckets, then the shadow pass's, one list.
-    let m = 0;
-    for (let b = 0; b < 2 * B; b++) {
+    // First instances: the main pass's buckets, then the shadow pass's, then the view's, one list.
+    let m = 0, mainShadow = 0;
+    for (let b = 0; b < 3 * B; b++) {
       this.starts[b] = m;
       this.fill[b] = m;
       m += C[b];
       if (b === B - 1) this.mainTotal = m;
+      if (b === 2 * B - 1) mainShadow = m;
     }
-    this.shadowTotal = m - this.mainTotal;
+    this.shadowTotal = mainShadow - this.mainTotal;
+    this.viewTotal = m - mainShadow;
     const L = this.drawData, F = this.fill;
     for (let s = 0; s < nAll; s++) {
-      const lod = this.sLod[s], sh = this.sShadow[s];
-      if (lod < 0 && sh < 0) continue;
+      const lod = this.sLod[s], sh = this.sShadow[s], vl = this.sView[s];
+      if (lod < 0 && sh < 0 && vl < 0) continue;
       const first = this.sFirst[s], end = first + this.sCount[s];
       for (let k = first; k < end; k++) {
         const det = this.pDetail[k], b = this.pPiece[k] * 3;
         if (lod >= 0 && det >= lod) L[F[b + lod]++] = k;
         if (sh >= 0 && det >= sh) L[F[B + b + sh]++] = k;
+        if (vl >= 0 && det >= vl) L[F[2 * B + b + vl]++] = k;
       }
     }
     if (m) this.device.queue.writeBuffer(this.drawBuf, 0, L, 0, m);
@@ -388,6 +414,12 @@ export class Structures {
   draw(pass: GPURenderPassEncoder): void {
     if (!this.mainTotal) return;
     this.drawBuckets(pass, this.pipe, 0);
+  }
+
+  /** The structures seen through the portal (setFrame's `view`; the view's group 0 already set). */
+  drawView(pass: GPURenderPassEncoder): void {
+    if (!this.viewTotal) return;
+    this.drawBuckets(pass, this.pipe, 2 * this.B);
   }
 
   /** The effects in view (blended, after the falls; group 0 already set): the Gyre's Eye, smoke, then the Thread. */

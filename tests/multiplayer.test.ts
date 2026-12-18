@@ -4,9 +4,11 @@ import { CHARACTERS } from '../src/lib/hero/characters';
 import { createHeroState, type HeroState } from '../src/lib/hero/locomotion';
 import { GEAR, HERO_UNIFORM, J, createCombatPose, createHeroRig, packHeroUniforms, updateHeroRig } from '../src/lib/hero/rig';
 import { MOVE } from '../src/lib/combat/moves';
-import { BOW_MODEL, MODEL, SHIELD_MODEL } from '../src/lib/combat/weapons';
+import { ARMOR, ARMOR_MODEL, BOW_MODEL, MODEL, SHIELD_MODEL } from '../src/lib/combat/weapons';
 import { HERO_BYTES, HERO_OTHERS, OTHERS, packHeroOthers, packHeroWgsl } from '../src/lib/gpu/hero.wgsl';
-import { RemoteHeroes, SEND_INTERVAL, encodeSnapshot } from '../src/lib/net/remoteHeroes';
+import { RemoteHeroes, SEND_INTERVAL, encodeSnapshot, worldCode } from '../src/lib/net/remoteHeroes';
+import { CombatWorld, createCombatInput, type CombatInput } from '../src/lib/combat/world';
+import { PORTAL_MSG } from '../src/lib/combat/portals';
 import type { ClockState, NetLink } from '../src/lib/net/link';
 
 /**
@@ -172,25 +174,38 @@ describe('remote heroes', () => {
     for (const v of [...a.rig.local, ...b.rig.local]) expect(Number.isFinite(v)).toBe(true);
   });
 
-  it('carry the shield and the bow: their models are played back (older snapshots: the Hylian Shield and the Traveler\'s Bow)', () => {
+  it('carry the shield and the bow: their models are played back (older snapshots: the Sunward Bulwark and the Larkwood Bow)', () => {
     const { link, inbox } = fakeLink(new Map([['a', 0], ['b', 1], ['c', 2]]));
     const r = new RemoteHeroes();
     const s = createHeroState(SPAWN.x, SPAWN.z, 0, DEFAULT_SEED);
-    const aiming = { ...createCombatPose(), armed: true, act: 'aim' as const, draw: 0.5, shieldModel: SHIELD_MODEL.lid, bowModel: BOW_MODEL.soldier };
+    const aiming = { ...createCombatPose(), armed: true, act: 'aim' as const, draw: 0.5, shieldModel: SHIELD_MODEL.lid, bowModel: BOW_MODEL.ironridge };
     inbox.push(['a', 0, encodeSnapshot(s, 0, [], aiming)]);
     inbox.push(['b', 0, encodeSnapshot(s, 0, [], { ...createCombatPose(), shield: false })]);
     inbox.push(['c', 0, encodeSnapshot(s, 0, [], createCombatPose()).slice(0, 27)]); // (a build before the models)
     for (let t = 0; t <= 400; t += 1000 / 60) r.update(link, t, 1 / 60);
     const [a, b, c] = ['a', 'b', 'c'].map((id) => r.list().find((p) => p.id === id)!);
-    expect([a.pose.shield, a.pose.shieldModel, a.pose.bowModel]).toEqual([true, SHIELD_MODEL.lid, BOW_MODEL.soldier]);
+    expect([a.pose.shield, a.pose.shieldModel, a.pose.bowModel]).toEqual([true, SHIELD_MODEL.lid, BOW_MODEL.ironridge]);
     expect(b.pose.shield).toBe(false);
-    expect([c.pose.shield, c.pose.shieldModel, c.pose.bowModel]).toEqual([true, SHIELD_MODEL.hylian, BOW_MODEL.traveler]);
+    expect([c.pose.shield, c.pose.shieldModel, c.pose.bowModel]).toEqual([true, SHIELD_MODEL.sunward, BOW_MODEL.larkwood]);
     // packed for the renderer: the models ride in the gear frames' w (the bow only while drawn)
     const [pa, pb] = r.pack(SPAWN.x, 0, SPAWN.z, 4);
     expect(pa[HERO_UNIFORM.gear + GEAR.shield + 3]).toBe(SHIELD_MODEL.lid);
-    expect(pa[HERO_UNIFORM.gear + GEAR.bow + 3]).toBe(BOW_MODEL.soldier);
+    expect(pa[HERO_UNIFORM.gear + GEAR.bow + 3]).toBe(BOW_MODEL.ironridge);
     expect(pb[HERO_UNIFORM.gear + GEAR.shield + 3]).toBe(0);
     expect(pb[HERO_UNIFORM.gear + GEAR.bow + 3]).toBe(0);
+  });
+
+  it('wear armor: its model is played back for the others and packed for the renderer (older snapshots: none)', () => {
+    const { link, inbox } = fakeLink(new Map([['a', 0], ['b', 1]]));
+    const r = new RemoteHeroes();
+    const s = createHeroState(SPAWN.x, SPAWN.z, 0, DEFAULT_SEED);
+    inbox.push(['a', 0, encodeSnapshot(s, 0, [], { ...createCombatPose(), armorModel: ARMOR_MODEL.duskplate })]);
+    inbox.push(['b', 0, encodeSnapshot(s, 0, [], createCombatPose()).slice(0, 42)]); // (a build before the armor)
+    for (let t = 0; t <= 400; t += 1000 / 60) r.update(link, t, 1 / 60);
+    const [a, b] = ['a', 'b'].map((id) => r.list().find((p) => p.id === id)!);
+    expect([a.pose.armorModel, b.pose.armorModel]).toEqual([ARMOR_MODEL.duskplate, ARMOR_MODEL.none]);
+    const [pa, pb] = r.pack(SPAWN.x, 0, SPAWN.z, 4);
+    expect([pa[HERO_UNIFORM.dress + 3], pb[HERO_UNIFORM.dress + 3]]).toEqual([ARMOR_MODEL.duskplate, ARMOR_MODEL.none]);
   });
 
   it('pack the nearest, at most `max`, each in its dress', () => {
@@ -218,17 +233,17 @@ describe('remote heroes in two worlds', () => {
     const r = new RemoteHeroes();
     const h = createHeroState(SPAWN.x, SPAWN.z, 0, DEFAULT_SEED);
     let t = 0;
-    const send = (id: string, world: 'land' | 'clouds') => inbox.push([id, t, encodeSnapshot(h, t, [], undefined, undefined, undefined, world)]);
+    const send = (id: string, world: 'land' | 'clouds') => inbox.push([id, t, encodeSnapshot(h, t, [], undefined, undefined, undefined, world === 'clouds' ? 1 : 0)]);
     send('land', 'land'); send('sky', 'clouds');
-    r.update(link, t, 1 / 60, 'land');
+    r.update(link, t, 1 / 60, 0);
     expect(r.list().map((p) => p.id)).toEqual(['land']);
     expect(r.pack(SPAWN.x, 0, SPAWN.z, 4).length).toBe(1);
-    r.update(link, t, 1 / 60, 'clouds');
+    r.update(link, t, 1 / 60, 1);
     expect(r.list().map((p) => p.id)).toEqual(['sky']);
     // the sky player comes back through the portal
     t += SEND_INTERVAL;
     send('sky', 'land');
-    r.update(link, t, 1 / 60, 'land');
+    r.update(link, t, 1 / 60, 0);
     expect(r.list().map((p) => p.id).sort()).toEqual(['land', 'sky']);
   });
 
@@ -237,9 +252,9 @@ describe('remote heroes in two worlds', () => {
     const r = new RemoteHeroes();
     const d = encodeSnapshot(createHeroState(SPAWN.x, SPAWN.z, 0, DEFAULT_SEED), 0, []).slice(0, 41);
     inbox.push(['old', 0, d]);
-    r.update(link, 0, 1 / 60, 'land');
+    r.update(link, 0, 1 / 60, 0);
     expect(r.list().length).toBe(1);
-    r.update(link, 0, 1 / 60, 'clouds');
+    r.update(link, 0, 1 / 60, 1);
     expect(r.list().length).toBe(0);
   });
 });
@@ -287,5 +302,109 @@ describe('hero block: dress and other players', () => {
     packHeroOthers(null, block);
     expect(block[HERO_OTHERS + 3]).toBe(0);
     expect(HERO_BYTES / 4).toBe(HERO_OTHERS + 12 * OTHERS);
+  });
+});
+
+describe('portals in multiplayer', () => {
+  /** A combat world on level ground at the spawn, no camps; Shadowveil worn. */
+  const veilWorld = (dx = 0) => {
+    const hero = createHeroState(SPAWN.x + dx, SPAWN.z, 0, DEFAULT_SEED);
+    const w = new CombatWorld(hero, DEFAULT_SEED);
+    w.campsOn = false;
+    w.armorOn = w.armors.findIndex((c) => c.kind === ARMOR.shadowveil);
+    return { w, hero, inp: createCombatInput() };
+  };
+  const DT = 1 / 60;
+  const pressB = (w: CombatWorld, inp: CombatInput) => { inp.power = true; w.step(DT, inp); inp.power = false; w.step(DT, inp); };
+  /** What w sent this tick, as the other world receives it. */
+  const deliver = (from: CombatWorld, to: CombatWorld, id: string) => {
+    for (let k = 0; k < from.outCount; k++) to.receive(id, from.outbox[k].d);
+  };
+
+  it('two players in the same void see each other; one outside sees neither', () => {
+    const { link, inbox } = fakeLink(new Map([['a', 0], ['b', 1], ['c', 2]]));
+    const h = createHeroState(SPAWN.x, SPAWN.z, 0, DEFAULT_SEED);
+    const pair = 0x1234 << 8;
+    inbox.push(['a', 0, encodeSnapshot(h, 0, [], undefined, undefined, undefined, worldCode(pair))]);
+    inbox.push(['b', 0, encodeSnapshot(h, 0, [], undefined, undefined, undefined, worldCode(pair))]);
+    inbox.push(['c', 0, encodeSnapshot(h, 0, [], undefined, undefined, undefined, worldCode(null))]);
+    expect(worldCode(null)).toBe(0);
+    expect(worldCode(pair)).toBe(2 + pair);
+    const inside = new RemoteHeroes();
+    inside.update(link, 0, 1 / 60, worldCode(pair));
+    expect(inside.list().map((p) => p.id).sort()).toEqual(['a', 'b']);
+    const outside = new RemoteHeroes();
+    inbox.push(['a', 0, encodeSnapshot(h, 0, [], undefined, undefined, undefined, worldCode(pair))]);
+    inbox.push(['b', 0, encodeSnapshot(h, 0, [], undefined, undefined, undefined, worldCode(pair))]);
+    inbox.push(['c', 0, encodeSnapshot(h, 0, [], undefined, undefined, undefined, worldCode(null))]);
+    outside.update(link, 0, 1 / 60, worldCode(null));
+    expect(outside.list().map((p) => p.id)).toEqual(['c']);
+  });
+
+  it('a player who dies in a void sends world code 0 again', () => {
+    const { w, inp } = veilWorld();
+    pressB(w, inp);
+    inp.forward = 1;
+    for (let t = 0; t < 2 && !w.portals.void; t += DT) w.step(DT, inp);
+    inp.forward = 0;
+    expect(w.portals.void).not.toBeNull();
+    expect(worldCode(w.portals.void?.pair ?? null)).toBeGreaterThanOrEqual(2);
+    w.act = 'dead';
+    w.step(DT, inp);
+    expect(w.portals.void).toBeNull();
+    expect(worldCode(w.portals.void?.pair ?? null)).toBe(0);
+  });
+
+  it('a remote player can walk through my linked veil', () => {
+    const me = veilWorld(), them = veilWorld(-3);
+    // (their clock is not mine: they joined a minute later)
+    for (let k = 0; k < 60; k++) me.w.step(1, me.inp);
+    them.w.step(DT, them.inp);
+    me.inp.power = true; me.w.step(DT, me.inp); deliver(me.w, them.w, 'me');
+    me.inp.power = false; me.w.step(DT, me.inp); deliver(me.w, them.w, 'me');
+    me.hero.x += 200;
+    me.inp.power = true; me.w.step(DT, me.inp); deliver(me.w, them.w, 'me');
+    me.inp.power = false; me.w.step(DT, me.inp); deliver(me.w, them.w, 'me');
+    const mine = me.w.portals.pairs[0];
+    expect(mine.b).not.toBeNull();
+    const seen = them.w.portals.pairs.find((p) => p.id === mine.id)!;
+    expect(seen.b).not.toBeNull();
+    expect(seen.expires - them.w.time).toBeCloseTo(mine.expires - me.w.time, 1);
+    // they stand 2 m before my first portal, facing through it, and walk on
+    const a = seen.a;
+    them.hero.x = a.x - Math.sin(a.yaw) * 2; them.hero.z = a.z - Math.cos(a.yaw) * 2; them.hero.yaw = a.yaw;
+    them.inp.camYaw = a.yaw; them.inp.forward = 1;
+    let near = Infinity;
+    for (let t = 0; t < 2; t += DT) {
+      them.w.step(DT, them.inp);
+      near = Math.min(near, Math.hypot(them.hero.x - seen.b!.x, them.hero.z - seen.b!.z));
+    }
+    expect(near).toBeLessThan(1.5);
+    expect(them.w.portals.void).toBeNull();
+  });
+
+  it('out-of-order portal messages are ignored', () => {
+    const me = veilWorld(), them = veilWorld(-3);
+    me.inp.power = true; me.w.step(DT, me.inp);
+    const plant = me.w.outbox[0].d.slice();
+    me.inp.power = false; me.w.step(DT, me.inp);
+    me.hero.x += 50;
+    me.inp.power = true; me.w.step(DT, me.inp);
+    const link = me.w.outbox[0].d.slice();
+    me.w.portals.leave();
+    me.inp.power = false; me.w.step(DT, me.inp);
+    const fade = me.w.outbox[0].d.slice();
+    expect([plant[0], link[0], fade[0]]).toEqual([PORTAL_MSG.plant, PORTAL_MSG.link, PORTAL_MSG.fade]);
+    them.w.step(DT, them.inp);
+    // link before plant: nothing; plant after fade: nothing; broken frames: nothing, no crash
+    them.w.receive('me', link);
+    expect(them.w.portals.pairs.length).toBe(0);
+    them.w.receive('me', fade);
+    them.w.receive('me', plant);
+    expect(them.w.portals.pairs.length).toBe(0);
+    them.w.receive('me', [PORTAL_MSG.plant, 7 << 8, 0, NaN, 0, 0, 0, 10]);
+    them.w.receive('me', [PORTAL_MSG.plant, 8 << 8]);
+    them.w.receive('me', [PORTAL_MSG.link]);
+    expect(them.w.portals.pairs.length).toBe(0);
   });
 });

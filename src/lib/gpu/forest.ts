@@ -23,6 +23,7 @@ import { buildLeafAtlas, LEAF_MIPS, LEAF_SIZE, LEAF_STYLES } from '../forest/lea
 import { buildTreeModels, VERTEX_BYTES, type TreeModels } from '../forest/models';
 import { CELL, LODS, SPECIES, VARIANTS } from '../forest/species';
 import { TILE_CELLS, TileWindow } from '../forest/tiles';
+import { felledMask, felledTiles } from '../forest/felled';
 import { skyGround } from '../skyworld/realm';
 import { surfaceAt } from '../terrainMath';
 import type { FrameParams } from './frame';
@@ -90,6 +91,8 @@ export class Forest {
   /** Group 0 of the shadow pass (the frame and the forest's uniform): other casters' pipelines share it (init). */
   shadowLayout: GPUBindGroupLayout | null = null;
   private jobCount = 0;
+  /** The last felling the tiles were made after (forest/felled.ts): a tile with a tree felled since is made again. */
+  private felledSeen = 0;
   private frame = 0;
   /** Each bucket's dynamic offset into the instance buffer (index group · KINDS + kind): no allocation per draw. */
   private offsets = new Uint32Array(BUCKETS);
@@ -101,6 +104,16 @@ export class Forest {
   private lf: V3 = [0, -1, 0];
   private lr: V3 = [1, 0, 0];
   private lu: V3 = [0, 0, 1];
+  // The portal's view (portalView.ts): a second cull round its camera into instances and draw arguments of its own
+  // (made on its first frame), with a copy of the uniform moved to that camera (viewUbuf: its group 0 binds it).
+  readonly viewUbuf: GPUBuffer;
+  private viewData = new ArrayBuffer(FOREST_BYTES);
+  private viewF = new Float32Array(this.viewData);
+  private viewI = new Int32Array(this.viewData);
+  private viewSet: { inst: GPUBuffer; args: GPUBuffer; cull: GPUBindGroup; draws: GPUBindGroup[] } | null = null;
+  private cullLayout!: GPUBindGroupLayout;
+  private drawLayout!: GPUBindGroupLayout;
+  private at: V3 = [0, 0, 0];
   private sf: V3 = [0, -1, 0];
   private sr: V3 = [1, 0, 0];
   private su: V3 = [0, 0, 1];
@@ -113,6 +126,7 @@ export class Forest {
     const d = device;
     const B = GPUBufferUsage;
     this.ubuf = d.createBuffer({ size: FOREST_BYTES, usage: B.UNIFORM | B.COPY_DST });
+    this.viewUbuf = d.createBuffer({ size: FOREST_BYTES, usage: B.UNIFORM | B.COPY_DST });
     this.vbuf = d.createBuffer({ size: this.models.vertices.byteLength, usage: B.VERTEX | B.COPY_DST });
     d.queue.writeBuffer(this.vbuf, 0, this.models.vertices);
     this.ibuf = d.createBuffer({ size: this.models.indices.byteLength, usage: B.INDEX | B.COPY_DST });
@@ -121,7 +135,7 @@ export class Forest {
     // Two layers of slots: the plants on the land, and those up on the sky islands over it.
     this.slots = d.createBuffer({ size: 2 * tiles * TILE_CELLS * TILE_CELLS * SLOT_BYTES, usage: B.STORAGE | B.COPY_SRC });
     this.tiles = d.createBuffer({ size: tiles * 16, usage: B.STORAGE | B.COPY_SRC });
-    this.jobs = d.createBuffer({ size: tiles * 16, usage: B.STORAGE | B.COPY_DST });
+    this.jobs = d.createBuffer({ size: tiles * 32, usage: B.STORAGE | B.COPY_DST });
     this.inst = d.createBuffer({ size: INSTANCES * INSTANCE_BYTES, usage: B.STORAGE });
     // Draw arguments per bucket, then the same buckets' leaf cards (forestClamp copies the instance counts across).
     this.args = d.createBuffer({ size: 2 * BUCKETS * ARGS_BYTES, usage: B.STORAGE | B.INDIRECT | B.COPY_DST | B.COPY_SRC });
@@ -198,6 +212,8 @@ export class Forest {
     const drawLayout = d.createBindGroupLayout({ entries: [{ binding: 20, visibility: V, buffer: { type: 'read-only-storage', hasDynamicOffset: true } }] });
     const shadowLayout = d.createBindGroupLayout({ entries: [0, 8].map((binding) => ({ binding, visibility: V, buffer: { type: 'uniform' as const } })) });
     this.shadowLayout = shadowLayout;
+    this.cullLayout = cullLayout;
+    this.drawLayout = drawLayout;
     const vertex: GPUVertexBufferLayout = {
       arrayStride: VERTEX_BYTES,
       attributes: [
@@ -262,11 +278,14 @@ export class Forest {
   /** `toLight`: direction toward the light that casts the trees' shadows (default: the classic sun). */
   setFrame(fp: FrameParams, toLight: ArrayLike<number> = CLASSIC_SUN): void {
     const tx = Math.floor(fp.x / TILE), tz = Math.floor(fp.z / TILE);
+    this.at[0] = fp.x; this.at[1] = fp.y; this.at[2] = fp.z;
     const jobs = this.window.update(tx, tz, fp.seed);
+    this.felledSeen = felledTiles(this.window, jobs, fp.seed, this.felledSeen);
     this.jobCount = jobs.length;
     if (jobs.length) {
-      const j = new Int32Array(jobs.length * 4);
-      jobs.forEach(([x, z, slot], k) => j.set([x, z, slot, 0], 4 * k));
+      // (each tile's job, then its felled cells: forestGen plants nothing there)
+      const j = new Int32Array(jobs.length * 8);
+      jobs.forEach(([x, z, slot], k) => { j.set([x, z, slot, 0], 8 * k); felledMask(x, z, fp.seed, j, 8 * k + 4); });
       this.device.queue.writeBuffer(this.jobs, 0, j);
     }
     const f = this.f32, i = this.i32;
@@ -344,6 +363,56 @@ export class Forest {
     sp.end();
   }
 
+  /** The portal's view from (x, y, z), world m (after setFrame): its uniform and draw arguments afresh. */
+  setView(x: number, y: number, z: number): void {
+    const d = this.device, B = GPUBufferUsage;
+    if (!this.viewSet) {
+      const inst = d.createBuffer({ size: INSTANCES * INSTANCE_BYTES, usage: B.STORAGE });
+      const args = d.createBuffer({ size: 2 * BUCKETS * ARGS_BYTES, usage: B.STORAGE | B.INDIRECT | B.COPY_DST });
+      this.viewSet = {
+        inst, args,
+        cull: d.createBindGroup({ layout: this.cullLayout, entries: [
+          { binding: 21, resource: { buffer: inst } }, { binding: 22, resource: { buffer: args } },
+          { binding: 23, resource: { buffer: this.slots } }, { binding: 24, resource: { buffer: this.tiles } },
+        ] }),
+        draws: CAP.map((cap) => d.createBindGroup({ layout: this.drawLayout, entries: [{ binding: 20, resource: { buffer: inst, offset: 0, size: cap * INSTANCE_BYTES } }] })),
+      };
+    }
+    const f = this.viewF, i = this.viewI;
+    f.set(this.f32);
+    const tx = Math.floor(x / TILE), tz = Math.floor(z / TILE);
+    i[0] = tx; i[1] = tz; f[4] = x - tx * TILE; f[5] = z - tz * TILE;
+    // (the shadow maps' centres are camera-relative)
+    const dx = this.at[0] - x, dy = this.at[1] - y, dz = this.at[2] - z;
+    f[8] += dx; f[9] += dy; f[10] += dz; f[28] += dx; f[29] += dy; f[30] += dz;
+    d.queue.writeBuffer(this.viewUbuf, 0, this.viewData);
+    d.queue.writeBuffer(this.viewSet.args, 0, this.argsTemplate);
+  }
+
+  /** The portal view's cull (group0: the view's compute group 0, binding viewUbuf). */
+  encodeView(enc: GPUCommandEncoder, group0: GPUBindGroup): void {
+    if (!this.viewSet) return;
+    const cp = enc.beginComputePass(stamped('portal.forest'));
+    cp.setBindGroup(0, group0);
+    cp.setPipeline(this.cullPipe);
+    cp.setBindGroup(1, this.viewSet.cull);
+    cp.dispatchWorkgroups(Math.ceil((2 * this.spec.side * this.spec.side * TILE_CELLS * TILE_CELLS) / 64));
+    cp.setPipeline(this.clampPipe);
+    cp.dispatchWorkgroups(Math.ceil(BUCKETS / 64));
+    cp.end();
+  }
+
+  /** Draws from here on take the portal view's instances (on) or the main ones again (off); false: no view yet. */
+  useView(on: boolean): boolean {
+    const v = this.viewSet;
+    if (!v) return false;
+    if (on) { this.mainArgs = this.args; this.mainBinds = this.drawBinds; this.args = v.args; this.drawBinds = v.draws; }
+    else { this.args = this.mainArgs!; this.drawBinds = this.mainBinds!; }
+    return true;
+  }
+  private mainArgs: GPUBuffer | null = null;
+  private mainBinds: GPUBindGroup[] | null = null;
+
   /** One indexed indirect draw per bucket of group g (pipeline, group 0 and buffers already set); `cards`: the buckets' leaf cards; `kinds`: only these buckets. */
   private drawGroup(pass: GPURenderPassEncoder, g: number, cards = false, kinds?: readonly number[]): void {
     for (const k of kinds ?? ALL_KINDS) {
@@ -416,6 +485,7 @@ export class Forest {
 
   destroy(): void {
     for (const b of [this.ubuf, this.vbuf, this.ibuf, this.slots, this.tiles, this.jobs, this.inst, this.args]) b.destroy();
+    this.viewUbuf.destroy(); this.viewSet?.inst.destroy(); this.viewSet?.args.destroy();
     for (const t of this.shadows) t.destroy();
     this.leafTex.destroy();
   }

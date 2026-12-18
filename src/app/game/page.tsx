@@ -175,9 +175,13 @@ function urlSky(): SkyMode {
 function urlSpawn(): SpawnAt {
   return urlParam('spawn') === 'sky' ? 'sky' : 'land';
 }
-// ?foes=0: a peaceful world (no Bokoblin camps).
+// ?foes=0: a peaceful world (no raider camps).
 function urlFoes(): boolean {
   return urlParam('foes') !== '0';
+}
+// ?travellers=0: no travellers on the land.
+function urlTravellers(): boolean {
+  return urlParam('travellers') !== '0';
 }
 // ?kit=1: start with a full pouch (one of every weapon, shield and bow, and some of every food).
 function urlKit(): boolean {
@@ -218,7 +222,7 @@ function ControlsBanner({ mode, isPointerLocked, timeKey, bindings }: { mode: Ca
       ? [[moveKeys(bindings), 'Move'], [lookKeys(bindings), 'Look'], [k('sprint'), 'Boost'], [k('jump'), 'Up'], [k('crouch'), 'Down'], [k('toggleMode'), 'Land'], [k('toggleView'), 'Hero'], [k('map'), 'Map'], [k('respawn'), 'Respawn']]
       : mode === 'walk'
         ? [[moveKeys(bindings), 'Move'], [lookKeys(bindings), 'Look'], [k('sprint'), 'Sprint'], [k('jump'), 'Jump'], [k('toggleView'), 'Third person'], [k('toggleMode'), 'Fly'], [k('map'), 'Map'], [k('respawn'), 'Respawn']]
-        : [[moveKeys(bindings), 'Move'], [lookKeys(bindings), 'Look'], [k('sprint'), 'Sprint'], [k('jump'), 'Jump · Glide'], [k('crouch'), 'Sneak'], ['LMB', 'Attack (hold: spin)'], ['RMB', 'Shield · Lock on'],
+        : [[moveKeys(bindings), 'Move'], [lookKeys(bindings), 'Look'], [k('sprint'), 'Sprint'], [k('walk'), 'Walk'], [k('jump'), 'Jump · Glide'], [k('crouch'), 'Sneak'], ['LMB', 'Attack (hold: spin)'], ['RMB', 'Shield · Lock on'],
           [k('aim'), 'Bow'], [k('throw'), 'Throw'], [k('interact'), 'Action · Surf · Mount'], [k('whistle'), 'Whistle'], [k('swap'), 'Swap'], [k('inventory'), 'Inventory'], [k('map'), 'Map'], [k('toggleView'), 'First person'], [k('toggleMode'), 'Fly'], [k('respawn'), 'Respawn']];
   if (timeKey) keys.push([k('fastTime'), 'Time ≫']);
   return (
@@ -259,6 +263,7 @@ export default function GamePage() {
   const [clockStart] = useState(() => ({ hour: urlHour(), dayMinutes: 24 }));
   const [spawnAt] = useState(urlSpawn);
   const [foes] = useState(urlFoes);
+  const [travellers] = useState(urlTravellers);
   const [kit] = useState(urlKit);
   // Which key does what (changed in Engine Settings → Controls, saved in the browser).
   const [{ bindings, keymap }, setBindings] = useKeybinds();
@@ -304,6 +309,7 @@ export default function GamePage() {
     character,
     net,
     foes,
+    travellers,
     kit,
     keymap,
     menuOpen: inventoryOpen || mapOpen,

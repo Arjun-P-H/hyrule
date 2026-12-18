@@ -73,6 +73,8 @@ export type TerrainEngineOptions = {
   net?: NetLink | null;
   /** Foes in the world (default true; WebGPU draws them). */
   foes?: boolean;
+  /** Travellers walk the land (default true; WebGPU draws them). */
+  travellers?: boolean;
   /** Start with a full pouch (read at start; ?kit=1): one of every weapon, shield and bow, and some of every food. */
   kit?: boolean;
   /** Which action each key presses (src/lib/engine/keybinds.ts); the default keys when omitted. */
@@ -106,6 +108,7 @@ export function useTerrainEngine({
   character = 0,
   net = null,
   foes = true,
+  travellers = true,
   kit = false,
   keymap = DEFAULT_KEYMAP,
   menuOpen = false,
@@ -137,6 +140,7 @@ export function useTerrainEngine({
   const characterRef = useRef(character);
   const netRef = useRef(net);
   const foesRef = useRef(foes);
+  const travellersRef = useRef(travellers);
   const kitRef = useRef(kit);
   const keymapRef = useRef(keymap);
   const menuOpenRef = useRef(menuOpen);
@@ -158,6 +162,7 @@ export function useTerrainEngine({
   characterRef.current = character;
   netRef.current = net;
   foesRef.current = foes;
+  travellersRef.current = travellers;
   keymapRef.current = keymap;
   menuOpenRef.current = menuOpen;
   inventoryToggleRef.current = onToggleInventory;
@@ -194,6 +199,7 @@ export function useTerrainEngine({
           character: characterRef,
           net: netRef,
           foes: foesRef,
+          travellers: travellersRef,
           kit: kitRef,
           keymap: keymapRef,
           menuOpen: menuOpenRef,

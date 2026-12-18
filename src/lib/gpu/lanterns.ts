@@ -110,6 +110,29 @@ export class LanternMap {
   }
 }
 
+type Lights = { pts: Float64Array; n: number; version: number };
+
+/**
+ * Two lists of lights (the Eyries' lanterns, structures.ts; the ruin cages', FrameParams.lamps) as one for
+ * LanternMap.update, the first's first: its version changes when either's does.
+ */
+export class LightJoin {
+  private out: Lights = { pts: new Float64Array(64), n: 0, version: 0 };
+  private seen = [NaN, NaN, NaN, NaN];
+
+  join(a: Lights | null, b: Lights | null): Lights {
+    const o = this.out, s = this.seen, na = a?.n ?? 0, nb = b?.n ?? 0, va = a?.version ?? -1, vb = b?.version ?? -1;
+    if (s[0] === va && s[1] === na && s[2] === vb && s[3] === nb) return o;
+    s[0] = va; s[1] = na; s[2] = vb; s[3] = nb;
+    if (o.pts.length < 4 * (na + nb)) o.pts = new Float64Array(8 * (na + nb));
+    if (a) o.pts.set(a.pts.subarray(0, 4 * na), 0);
+    if (b) o.pts.set(b.pts.subarray(0, 4 * nb), 4 * na);
+    o.n = na + nb;
+    o.version++;
+    return o;
+  }
+}
+
 /** The map in WGSL: lanternLight(p), the warm light falling on a surface at p by night. */
 export function lanternsWGSL(): string {
   return /* wgsl */ `
@@ -119,14 +142,16 @@ export function lanternsWGSL(): string {
 const LANTERN_WARM = vec3f(1.0, 0.58, 0.26);
 
 // The lanterns' light on a surface at p (to multiply by its albedo): near the camera, within a few
-// metres of the height it comes from, by night.
+// metres of the height it comes from, by night (by day no texel is read).
 fn lanternLight(p: vec3f) -> vec3f {
+  let lamps = lampLevel();
+  if (lamps <= 0.0) { return vec3f(0.0); }
   let off = abs(p.xz - u.camPos.xz);
   if (max(off.x, off.y) > ${f(LANTERN_SPAN)}) { return vec3f(0.0); }
   let t = textureSampleLevel(lanternTex, lanternSamp, p.xz / ${f(LANTERN_N)}, 0.0);
   let near = 1.0 - smoothstep(${f(2.5)}, ${f(7.5)}, abs(p.y - t.g));
   let fade = 1.0 - smoothstep(${f(LANTERN_SPAN - 16)}, ${f(LANTERN_SPAN)}, max(off.x, off.y));
-  return LANTERN_WARM * (t.r * near * fade * lampLevel() * ${f(0.014)});
+  return LANTERN_WARM * (t.r * near * fade * lamps * ${f(0.014)});
 }
 `;
 }

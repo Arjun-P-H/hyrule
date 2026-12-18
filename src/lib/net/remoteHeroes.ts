@@ -14,7 +14,6 @@
  * player's own.
  */
 
-import type { World } from '../world';
 import { COMBAT } from '../constants';
 import type { Rival } from '../combat/pvp';
 import { characterOf } from '../hero/characters';
@@ -31,21 +30,21 @@ const ACTS: readonly PoseAct[] = ['none', 'swing', 'charge', 'guard', 'aim', 'th
  * Snapshot layout: the sender's clock (ms), root, velocity, facing, locomotion state and flags, the ground
  * under it; then the combat pose (from `pose`: a snapshot without it, from an older build, is at peace),
  * then its hearts left (quarters) and heart containers (without them: all there), then the models of its
- * shield (0: none carried) and bow (without them: the Hylian Shield and the Traveler's Bow), then the trunk
+ * shield (0: none carried) and bow (without them: the Sunward Bulwark and the Larkwood Bow), then the trunk
  * it climbs (its centre, radius and top; radius 0: none, as from an older build), how far through a vault
  * onto its top, and the trunk's taper and lean above and below the hips; then a skydive's posture (without it:
- * spread); then its world (0 the land, 1 the cloud world: world.ts; without it, the land).
+ * spread); then its world (0 the land, 1 the cloud world: world.ts, 2 + the pair id inside a portal void: worldCode; without it, the land); then the armor on its body (ARMOR_MODEL; without it: none).
  * Thrown (hero/ragdoll.ts), and only then, the limp body follows: how far the body is its, and its 17 points
  * from the root (cm), so the others draw it as it falls (without them: not limp).
  */
 const S = {
   t: 0, x: 1, y: 2, z: 3, vx: 4, vy: 5, vz: 6, yaw: 7, move: 8, flags: 9, landings: 10, impact: 11, ground: 12, gx: 13, gz: 14,
   pose: 15, weapon: 15, act: 16, cmove: 17, cu: 18, pitch: 19, draw: 20, glow: 21, spin: 22, flip: 23, roll: 24,
-  health: 25, hearts: 26, shield: 27, bow: 28, climbX: 29, climbZ: 30, climbR: 31, climbTop: 32, mantle: 33, taper: 34, leanX: 35, leanZ: 36, taperDown: 37, leanDownX: 38, leanDownZ: 39, dive: 40, world: 41, length: 42,
+  health: 25, hearts: 26, shield: 27, bow: 28, climbX: 29, climbZ: 30, climbR: 31, climbTop: 32, mantle: 33, taper: 34, leanX: 35, leanZ: 36, taperDown: 37, leanDownX: 38, leanDownZ: 39, dive: 40, world: 41, armor: 42, length: 43,
   // (only while limp: how far the body is the limp body's, then its 17 points from the root; none: not limp)
-  ragW: 42, rag: 43, limp: 43 + 3 * RAG_N,
+  ragW: 43, rag: 44, limp: 44 + 3 * RAG_N,
 } as const;
-const SPRINT = 1, SNEAK = 2, SLIDE = 4, TIRED = 8, SURFING = 16, ARMED = 32, SHIELD = 64, SKYDIVE = 128, FLARE = 256, ROLL = 512;
+const SPRINT = 1, SNEAK = 2, SLIDE = 4, TIRED = 8, SURFING = 16, ARMED = 32, SHIELD = 64, SKYDIVE = 128, FLARE = 256, ROLL = 512, SEATED = 1024;
 
 /** Milliseconds between the snapshots a player sends. */
 export const SEND_INTERVAL = 1000 / 15;
@@ -60,9 +59,14 @@ const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 
 const AT_PEACE = createCombatPose();
 
+/** The S.world code: 0 on the land, 2 + the pair id inside a portal void (combat/portals.ts). */
+export function worldCode(voidPair: number | null): number {
+  return voidPair === null ? 0 : 2 + voidPair;
+}
+
 /** The player's hero as a snapshot (in `out`), at time t (performance.now(), ms), with its combat pose, hearts and world. */
 export function encodeSnapshot(s: HeroState, t: number, out: number[], pose: CombatPose = AT_PEACE,
-  health: number = COMBAT.hearts * 4, hearts: number = COMBAT.hearts, world: World = 'land'): number[] {
+  health: number = COMBAT.hearts * 4, hearts: number = COMBAT.hearts, world = 0): number[] {
   out.length = S.length;
   out[S.t] = Math.round(t);
   out[S.x] = round(s.x, 1000); out[S.y] = round(s.y, 1000); out[S.z] = round(s.z, 1000);
@@ -71,7 +75,7 @@ export function encodeSnapshot(s: HeroState, t: number, out: number[], pose: Com
   out[S.move] = Math.max(0, MOVES.indexOf(s.move));
   out[S.flags] = (s.sprinting ? SPRINT : 0) | (s.sneaking ? SNEAK : 0) | (s.sliding ? SLIDE : 0) | (s.exhausted ? TIRED : 0)
     | (s.surfing ? SURFING : 0) | (pose.armed ? ARMED : 0) | (pose.shield ? SHIELD : 0)
-    | (s.skydive ? SKYDIVE : 0) | (s.flare > 0 ? FLARE : 0) | (s.rolling ? ROLL : 0);
+    | (s.skydive ? SKYDIVE : 0) | (s.flare > 0 ? FLARE : 0) | (s.rolling ? ROLL : 0) | (s.seated ? SEATED : 0);
   out[S.landings] = s.landings;
   out[S.impact] = round(s.impact, 100);
   out[S.ground] = round(s.ground, 1000);
@@ -96,7 +100,8 @@ export function encodeSnapshot(s: HeroState, t: number, out: number[], pose: Com
   out[S.taper] = round(s.climbTaper, 1000); out[S.leanX] = round(s.climbLeanX, 1000); out[S.leanZ] = round(s.climbLeanZ, 1000);
   out[S.taperDown] = round(s.climbTaperDown, 1000); out[S.leanDownX] = round(s.climbLeanDownX, 1000); out[S.leanDownZ] = round(s.climbLeanDownZ, 1000);
   out[S.dive] = round(s.dive, 100);
-  out[S.world] = world === 'clouds' ? 1 : 0;
+  out[S.world] = world;
+  out[S.armor] = pose.armorModel;
   if (pose.ragW > 0 && pose.rag) {
     out.length = S.limp;
     out[S.ragW] = round(pose.ragW, 100);
@@ -125,7 +130,7 @@ export class RemoteHeroes {
   private order: RemoteHero[] = [];
   private seen: RemoteHero[] = [];
   private out: Float32Array[] = [];
-  // the world played in here (0 the land, 1 the clouds): players in the other are neither drawn nor fought
+  // the world code played in here (S.world): players in another are neither drawn nor fought
   private here = 0;
 
   /** The other players seen so far (a snapshot from each), as of the last update. */
@@ -133,9 +138,13 @@ export class RemoteHeroes {
     return this.seen;
   }
 
-  /** Take the snapshots that arrived, forget players who left, and pose every hero in `world` for time `now`. */
-  update(link: NetLink, now: number, dt: number, world: World = 'land'): void {
-    this.here = world === 'clouds' ? 1 : 0;
+  /**
+   * Take the snapshots that arrived, forget players who left, and pose every hero in `world` for time `now`. `seed`: this
+   * game's world (a body made for a newcomer is set on its land; set on another seed's, the rocks' field would follow
+   * that seed and take every object moved here out of play).
+   */
+  update(link: NetLink, now: number, dt: number, world = 0, seed = 0): void {
+    this.here = world;
     const ids = link.peers();
     for (const id of this.peers.keys()) if (!ids.has(id)) this.peers.delete(id);
     link.drain((id, at, d) => {
@@ -143,7 +152,7 @@ export class RemoteHeroes {
       if (char === undefined || d.length < S.pose || !d.every(Number.isFinite)) return;
       let p = this.peers.get(id);
       if (!p) {
-        const body = createHeroState(d[S.x], d[S.z], d[S.yaw], 0);
+        const body = createHeroState(d[S.x], d[S.z], d[S.yaw], seed);
         p = {
           id, char, snaps: [], offset: at - d[S.t], body, pose: { ...createCombatPose(), rag: new Float64Array(3 * RAG_N) }, rig: createHeroRig(),
           packed: new Float32Array(HERO_UNIFORM.length), dist2: 0,
@@ -226,6 +235,7 @@ export class RemoteHeroes {
     s.sliding = (d[S.flags] & SLIDE) !== 0;
     s.exhausted = (d[S.flags] & TIRED) !== 0;
     s.surfing = (d[S.flags] & SURFING) !== 0;
+    s.seated = (d[S.flags] & SEATED) !== 0;
     s.landings = a[S.landings];
     s.impact = a[S.impact];
     s.rolling = (a[S.flags] & ROLL) !== 0;
@@ -244,6 +254,7 @@ export class RemoteHeroes {
     c.shield = (d[S.flags] & SHIELD) !== 0;
     c.shieldModel = d[S.shield] > 0 ? d[S.shield] : AT_PEACE.shieldModel;
     c.bowModel = d[S.bow];
+    c.armorModel = d[S.armor];
     c.act = ACTS[d[S.act]] ?? 'none';
     c.move = d[S.cmove];
     const same = a[S.act] === b[S.act] && a[S.cmove] === b[S.cmove] && b[S.cu] >= a[S.cu];

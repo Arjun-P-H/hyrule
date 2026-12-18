@@ -328,6 +328,8 @@ fn vsCloth(@location(0) pos: vec3f, @location(1) nrm: vec4f, @location(2) uv: ve
   o.loc = vec3f(uv.xy, uv.z + round(uv.w * 255.0));
   o.nl = o.n;
   o.q = vec4f(0.0, 0.0, 0.0, 1.0);
+  // (how far a fire has burnt it, 0 to 1, in its normal's fourth: physics/banners.ts, packed by rocks/field.ts packCloth)
+  o.burn = max(nrm.w, 0.0);
   return o;
 }
 
@@ -439,6 +441,8 @@ fn fsRock(i: RkOut) -> @location(0) vec4f {
       albedo = select(mix(vec3f(0.33, 0.035, 0.03), vec3f(0.55, 0.38, 0.09), hem), vec3f(0.36, 0.32, 0.23) * (0.9 + 0.2 * tv), kind == 1.0) * weave;
       if (kind > 11.5) { albedo = outfitColor(kind, round((i.loc.z - kind) * 255.0), i.loc.x, v, dist) * weave; }
       else if (kind > 1.5) { albedo = capeColor(kind, i.loc.x, v) * weave; }
+      // (a banner a fire is eating: charred black as it comes, its embers in the char's cracks as burning wood's, above)
+      albedo = mix(albedo, vec3f(0.035, 0.03, 0.028), smoothstep(0.0, 0.3, i.burn * 1.6 - 0.3));
     } else if (i.attr.w < -0.5) {
       // hemp: straw brown, its strands' twist a helix round its own y (gone where it is a thread across the screen)
       let tw = sin(3.0 * atan2(i.nl.z, i.nl.x + 1e-4) + i.loc.y * 250.0);

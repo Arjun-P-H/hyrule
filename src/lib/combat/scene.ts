@@ -20,9 +20,29 @@ import { MAX_PARTS, MAX_SPRITES } from '../gpu/combatGpu';
 import { packHeroUniforms } from '../hero/rig';
 import { FOE_KINDS, foeJoint, type Camp } from './foes';
 import { MOVES } from './moves';
-import { BOWS, BOW_MODEL, MODEL, SHIELDS, SHIELD_MODEL, WEAPON, WEAPONS } from './weapons';
+import { ARMOR, BOWS, BOW_MODEL, MODEL, SHIELDS, SHIELD_MODEL, WEAPON, WEAPONS } from './weapons';
 import type { CombatWorld } from './world';
+import type { RockBody } from '../rocks/field';
 import { FOE } from '../constants';
+import { GROUND, IRON, STONE } from '../physics/ground';
+
+/**
+ * The dust each kind of ground throws up (by ground.ts MATTER, the ground's kinds first), its colour and how thick
+ * (alpha), and how much of it a thing going along it raises (`rate`: puffs a second at 1 m/s): earth brown, mud
+ * little and dark, sand tan and plenty, snow a white powder, ice a few glints, the steep rock's grit grey; what is no
+ * ground (one wooden thing on another) a pale sawdust.
+ */
+const DUST = [
+  { r: 0.36, g: 0.31, b: 0.24, a: 0.55, rate: 1.2 },
+  { r: 0.2, g: 0.16, b: 0.11, a: 0.45, rate: 0.4 },
+  { r: 0.62, g: 0.53, b: 0.38, a: 0.5, rate: 2.2 },
+  { r: 0.92, g: 0.94, b: 0.98, a: 0.7, rate: 2.6 },
+  { r: 0.85, g: 0.9, b: 0.96, a: 0.3, rate: 0.4 },
+  { r: 0.42, g: 0.41, b: 0.39, a: 0.45, rate: 0.7 },
+];
+const SAWDUST = { r: 0.5, g: 0.43, b: 0.32, a: 0.3, rate: 0.5 };
+/** The dust where m met n: the ground's, if either is ground (n first: what was struck). */
+const dustOf = (m: number, n: number) => n < GROUND.length ? DUST[n] : m < GROUND.length ? DUST[m] : SAWDUST;
 
 type Particle = {
   live: boolean;
@@ -54,13 +74,21 @@ export class CombatScene {
   readonly frame: CombatFrame;
   private particles: Particle[] = [];
   private foeSrc = new Float32Array(HERO_UNIFORM.length);
+  private tint = new Float32Array(3); // a burning or frozen foe's skin this frame
   // the slash's trail: the blade's base and tip (world) the last TRAIL frames, newest first; their ages
   private trail = new Float64Array(TRAIL * 6);
   private trailAge = new Float64Array(TRAIL).fill(Infinity);
   private camps: Camp[] = [];
+  /** The crates alight this frame (physics/session.ts ignite). */
+  private crates: RockBody[] = [];
+  /** Where the fire is eating the banners alight this frame (3 numbers each, world m: physics/banners.ts flames). */
+  private clothFire: readonly number[] = [];
+  private lanterns: RockBody[] = [];
   private time = 0;
 
   constructor() {
+    // (each scene's effects from the same start: the game makes one; a test's scene, whatever ran before it)
+    fxSeed = 1;
     this.frame = {
       foes: new Float32Array((FOE.max * FOE_STRIDE) / 4), nFoes: 0,
       shadows: new Float32Array(FOE.max * 9), nShadows: 0,
@@ -153,9 +181,18 @@ export class CombatScene {
           this.smoke(e.x, e.y - (e.type === 'down' ? 0.8 : 0), e.z, e.type === 'thud' ? 2 : 4, e.type === 'thud' ? 0.25 : 0.55, 0.36, 0.31, 0.24, 0.55, 0.6, 0.7);
           break;
         case 'impact': {
-          // (as hard as it struck: a nudge puffs, a fall from a cliff throws up a cloud)
-          const k = Math.min(e.a, 16);
-          this.smoke(e.x, e.y, e.z, 1 + Math.round(k / 2), 0.15 + 0.03 * k, 0.36, 0.31, 0.24, 0.55, 0.3 + 0.05 * k, 0.7);
+          // (as hard as it struck: a nudge puffs, a fall from a cliff throws up a cloud; of the ground it struck, and
+          // iron striking stone hard sparks)
+          const k = Math.min(e.a, 16), d = dustOf(e.m, e.n);
+          this.smoke(e.x, e.y, e.z, 1 + Math.round(k / 2), 0.15 + 0.03 * k, d.r, d.g, d.b, d.a, 0.3 + 0.05 * k, 0.7);
+          if (e.a > 4 && ((e.m === IRON && e.n === STONE) || (e.m === STONE && e.n === IRON))) this.sparks(e.x, e.y, e.z, 4 + Math.round(k / 3), 3, 4, 3, 1.6);
+          break;
+        }
+        case 'slide': case 'roll': {
+          // (each tick it goes: now and then a low puff of the ground's dust where it touches, more the faster;
+          // rolling raises less than sliding)
+          const d = dustOf(e.m, e.n);
+          if (rnd() < d.rate * e.a * dt * (e.type === 'roll' ? 0.5 : 1)) this.smoke(e.x, e.y, e.z, 1, 0.12 + 0.02 * Math.min(e.a, 8), d.r, d.g, d.b, d.a, 0.25, 0.6);
           break;
         }
         case 'splash': {
@@ -185,6 +222,24 @@ export class CombatScene {
           this.emit(SPRITE.star, e.x, e.y + 0.3, e.z, 0, 0.9, 0, 0.45, 0.2, 0.6, 3, 0.5, 0.6, 0);
           this.emit(SPRITE.glow, e.x, e.y, e.z, 0, 0.5, 0, 0.5, 0.2, 0.8, 2.2, 0.35, 0.4, 0);
           break;
+        case 'ignite':
+          this.sparks(e.x, e.y, e.z, 12, 3.5, 4, 1.4, 0.3);
+          this.emit(SPRITE.glow, e.x, e.y, e.z, 0, 0.4, 0, 0.35, 0.3, 0.9, 3.5, 1.2, 0.2, 0);
+          break;
+        case 'freeze':
+          this.sparks(e.x, e.y, e.z, 14, 3, 1.6, 2.6, 4);
+          this.emit(SPRITE.ring, e.x, e.y, e.z, 0, 0, 0, 0.4, 0.2, 1.3, 1.4, 2.4, 3.6, 0);
+          this.smoke(e.x, e.y - 0.3, e.z, 4, 0.5, 0.8, 0.9, 1, 0.5, 0.3, 0.8);
+          break;
+        case 'shatter':
+          // the ice bursting: shards flung wide, a cold flash
+          for (let i = 0; i < 18; i++) {
+            const th = rnd() * 6.283, u = rnd() * 2 - 1, q = Math.sqrt(1 - u * u), v = 3 + 4 * rnd();
+            this.emit(SPRITE.streak, e.x, e.y, e.z, q * Math.cos(th) * v, Math.abs(u) * v + 1.5, q * Math.sin(th) * v, 0.5 + 0.3 * rnd(), 0.03, 0.01, 1.8, 2.6, 3.4, 0, 9.8, 0.8);
+          }
+          this.emit(SPRITE.star, e.x, e.y, e.z, 0, 0, 0, 0.25, 0.6, 1.2, 2.4, 3.2, 4.2, 0);
+          this.emit(SPRITE.ring, e.x, e.y, e.z, 0, 0, 0, 0.3, 0.2, 1.8, 2, 3, 4, 0);
+          break;
         case 'break':
           this.sparks(e.x, e.y, e.z, 12, 4, 2.2, 1.8, 1.2);
           this.smoke(e.x, e.y, e.z, 4, 0.35, 0.3, 0.26, 0.2, 0.6, 0.5, 0.6);
@@ -195,6 +250,36 @@ export class CombatScene {
     w.awakeCamps(this.camps);
     for (const c of this.camps) {
       if (rnd() < dt * 3) this.emit(SPRITE.streak, c.x + (rnd() - 0.5) * 0.4, c.y + 0.5, c.z + (rnd() - 0.5) * 0.4, (rnd() - 0.5) * 0.6, 1.5 + rnd(), (rnd() - 0.5) * 0.6, 1.0, 0.012, 0.004, 4, 1.6, 0.4, 0, -0.5, 0.3);
+    }
+    // the ruin cages' lanterns, alight while their cages hang
+    this.lanterns.length = 0;
+    for (const b of w.rockPhysics?.lanterns ?? []) this.lanterns.push(b);
+    // crates alight: embers now and then, as a camp's fire
+    this.crates.length = 0;
+    for (const b of w.rockPhysics?.alight ?? []) {
+      this.crates.push(b);
+      if (rnd() < dt * 4) this.emit(SPRITE.streak, b.x + (rnd() - 0.5) * 0.5 * b.size, b.y + 0.5 * b.size, b.z + (rnd() - 0.5) * 0.5 * b.size, (rnd() - 0.5) * 0.6, 1.5 + rnd(), (rnd() - 0.5) * 0.6, 1.0, 0.012, 0.004, 4, 1.6, 0.4, 0, -0.5, 0.3);
+    }
+    // banners alight (physics/banners.ts): embers now and then from where the fire is eating them
+    const cf = this.clothFire = w.rockPhysics?.clothFlames ?? [];
+    if (cf.length && rnd() < dt * 3) {
+      const k = 3 * Math.floor(rnd() * cf.length / 3);
+      this.emit(SPRITE.streak, cf[k], cf[k + 1], cf[k + 2], (rnd() - 0.5) * 0.4, 1.2 + rnd(), (rnd() - 0.5) * 0.4, 0.8, 0.01, 0.003, 4, 1.6, 0.4, 0, -0.5, 0.3);
+    }
+    // foes alight shed embers; frozen ones a thin rime
+    for (const f of w.foes) {
+      if (!f.live || (f.burn <= 0 && f.frozen <= 0)) continue;
+      const k = FOE_KINDS[f.kind].scale;
+      if (f.burn > 0 && rnd() < dt * 26) {
+        foeJoint(f, rnd() < 0.5 ? J.chest : J.pelvis, P3);
+        this.emit(SPRITE.streak, P3[0] + (rnd() - 0.5) * 0.4 * k, P3[1] + (rnd() - 0.3) * 0.5 * k, P3[2] + (rnd() - 0.5) * 0.4 * k,
+          (rnd() - 0.5) * 0.8, 1.6 + 1.4 * rnd(), (rnd() - 0.5) * 0.8, 0.7, 0.016, 0.004, 4, 1.6, 0.4, 0, -0.6, 0.4);
+        if (rnd() < 0.35) this.emit(SPRITE.glow, P3[0], P3[1], P3[2], 0, 1.1, 0, 0.45, 0.22 * k, 0.05, 2.6, 0.9, 0.15, 0, -0.3, 0.5);
+      } else if (f.frozen > 0 && rnd() < dt * 8) {
+        foeJoint(f, J.chest, P3);
+        this.emit(SPRITE.glow, P3[0] + (rnd() - 0.5) * 0.6 * k, P3[1] + (rnd() - 0.5) * 0.8 * k, P3[2] + (rnd() - 0.5) * 0.6 * k,
+          0, 0.25, 0, 0.8, 0.05, 0.015, 1.4, 1.9, 2.4, 0.4, 0, 0.6);
+      }
     }
     // a charged blade's glint
     const s = w.hero, g = rig.gear;
@@ -302,12 +387,12 @@ export class CombatScene {
   /** A shield (SHIELDS index) lying face up at (x, y, z), turned by yaw. */
   private shield(kind: number, x: number, y: number, z: number, yaw: number): void {
     const m = SHIELDS[kind].model;
-    if (m === SHIELD_MODEL.wooden || m === SHIELD_MODEL.traveler || m === SHIELD_MODEL.lid) {
+    if (m === SHIELD_MODEL.wooden || m === SHIELD_MODEL.wayfarer || m === SHIELD_MODEL.lid) {
       // a disc: four bars across it, an eighth of a turn apart
       const r = m === SHIELD_MODEL.lid ? 0.22 : m === SHIELD_MODEL.wooden ? 0.27 : 0.28;
-      const cr = m === SHIELD_MODEL.wooden ? 0.2 : m === SHIELD_MODEL.traveler ? 0.15 : 0.36;
-      const cg = m === SHIELD_MODEL.wooden ? 0.1 : m === SHIELD_MODEL.traveler ? 0.072 : 0.38;
-      const cb = m === SHIELD_MODEL.wooden ? 0.04 : m === SHIELD_MODEL.traveler ? 0.03 : 0.41;
+      const cr = m === SHIELD_MODEL.wooden ? 0.2 : m === SHIELD_MODEL.wayfarer ? 0.15 : 0.36;
+      const cg = m === SHIELD_MODEL.wooden ? 0.1 : m === SHIELD_MODEL.wayfarer ? 0.072 : 0.38;
+      const cb = m === SHIELD_MODEL.wooden ? 0.04 : m === SHIELD_MODEL.wayfarer ? 0.03 : 0.41;
       for (let k = 0; k < 4; k++) {
         const a = yaw + k * 0.7854;
         this.box(x, y + 0.02 + 0.002 * k, z, Math.cos(a), 0, Math.sin(a), 0, 1, 0, r, 0.016, r * 0.42, cr, cg, cb);
@@ -317,13 +402,13 @@ export class CombatScene {
     }
     // a kite: a body, and a square turned to a point below it
     const sy = Math.sin(yaw), cy = Math.cos(yaw);
-    const boko = m === SHIELD_MODEL.boko;
-    const half = boko ? 0.17 : 0.19;
-    const r = boko ? 0.30 : 0.014, g = boko ? 0.25 : 0.038, b = boko ? 0.16 : 0.17;
+    const bonehide = m === SHIELD_MODEL.bonehide;
+    const half = bonehide ? 0.17 : 0.19;
+    const r = bonehide ? 0.30 : 0.014, g = bonehide ? 0.25 : 0.038, b = bonehide ? 0.16 : 0.17;
     this.box(x + sy * 0.06, y + 0.02, z + cy * 0.06, cy, 0, -sy, 0, 1, 0, half, 0.016, 0.12, r, g, b);
     const t = -yaw + 0.7854;
     this.box(x - sy * 0.09, y + 0.02, z - cy * 0.09, Math.cos(t), 0, Math.sin(t), 0, 1, 0, half * 0.72, 0.016, half * 0.72, r, g, b);
-    if (boko) this.box(x, y + 0.04, z, sy, 0, cy, 0, 1, 0, 0.3, 0.012, 0.016, 0.5, 0.46, 0.37);
+    if (bonehide) this.box(x, y + 0.04, z, sy, 0, cy, 0, 1, 0, 0.3, 0.012, 0.016, 0.5, 0.46, 0.37);
     else this.box(x + sy * 0.05, y + 0.04, z + cy * 0.05, cy, 0, -sy, 0, 1, 0, 0.045, 0.012, 0.04, 0.45, 0.3, 0.05, 0.2);
   }
 
@@ -331,9 +416,9 @@ export class CombatScene {
   private bow(kind: number, x: number, y: number, z: number, yaw: number): void {
     const m = BOWS[kind].model;
     const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
-    const r = m === BOW_MODEL.soldier ? 0.04 : m === BOW_MODEL.boko ? 0.19 : 0.11;
-    const g = m === BOW_MODEL.soldier ? 0.022 : m === BOW_MODEL.boko ? 0.12 : 0.05;
-    const b = m === BOW_MODEL.soldier ? 0.016 : m === BOW_MODEL.boko ? 0.065 : 0.022;
+    const r = m === BOW_MODEL.ironridge ? 0.04 : m === BOW_MODEL.crookwood ? 0.19 : 0.11;
+    const g = m === BOW_MODEL.ironridge ? 0.022 : m === BOW_MODEL.crookwood ? 0.12 : 0.05;
+    const b = m === BOW_MODEL.ironridge ? 0.016 : m === BOW_MODEL.crookwood ? 0.065 : 0.022;
     for (let i = 0; i < 4; i++) {
       this.bar(x + BOW_U[i] * fx + BOW_V[i] * rx, y + 0.03, z + BOW_U[i] * fz + BOW_V[i] * rz,
         x + BOW_U[i + 1] * fx + BOW_V[i + 1] * rx, z + BOW_U[i + 1] * fz + BOW_V[i + 1] * rz, 0.016, 0.014, r, g, b);
@@ -343,6 +428,18 @@ export class CombatScene {
     // (the grip's wrap)
     const gx = x + BOW_V[2] * rx, gz = z + BOW_V[2] * rz;
     this.bar(gx - fx * 0.07, y + 0.034, gz - fz * 0.07, gx + fx * 0.07, gz + fz * 0.07, 0.024, 0.016, 0.07, 0.035, 0.014);
+  }
+
+  /** A piece of armor (ARMORS index) folded on the ground at (x, y, z), turned by yaw: its body, and a trim across it. */
+  private armor(kind: number, x: number, y: number, z: number, yaw: number): void {
+    const sy = Math.sin(yaw), cy = Math.cos(yaw);
+    const duskplate = kind === ARMOR.duskplate;
+    const r = kind === ARMOR.emberhide ? 0.42 : kind === ARMOR.frostscale ? 0.5 : 0.09;
+    const g = kind === ARMOR.emberhide ? 0.25 : kind === ARMOR.frostscale ? 0.58 : 0.09;
+    const b = kind === ARMOR.emberhide ? 0.11 : kind === ARMOR.frostscale ? 0.68 : 0.11;
+    this.box(x, y + 0.03, z, cy, 0, -sy, 0, 1, 0, 0.2, 0.025, 0.14, r, g, b);
+    if (duskplate) this.box(x, y + 0.056, z, cy, 0, -sy, 0, 1, 0, 0.19, 0.008, 0.03, 0.7, 0.55, 0.2);
+    else this.box(x, y + 0.056, z, cy, 0, -sy, 0, 1, 0, 0.19, 0.008, 0.02, 0.85, 0.75, 0.5);
   }
 
   /** Food (FOODS index) lying at (x, y, z). */
@@ -377,8 +474,17 @@ export class CombatScene {
       if (!f.live || n >= FOE.max) continue;
       const kind = FOE_KINDS[f.kind];
       const s = f.body;
-      packHeroUniforms(f.rig, s, cx, cy, cz, this.foeSrc, kind.skin);
-      const flash = f.flash > 0 ? 1 : 0;
+      // (alight: its skin glows ember and flickers; frozen solid: glazed in pale ice)
+      let skin: ArrayLike<number> = kind.skin, glaze = 0;
+      if (f.frozen > 0) {
+        const t = this.tint; t[0] = 0.5; t[1] = 0.74; t[2] = 0.95; skin = t; glaze = 0.3;
+      } else if (f.burn > 0) {
+        const t = this.tint, k = 0.55 + 0.25 * Math.sin(this.time * 23 + f.slot * 1.7) * Math.sin(this.time * 9.1 + f.slot);
+        t[0] = kind.skin[0] + (0.95 - kind.skin[0]) * k; t[1] = kind.skin[1] + (0.32 - kind.skin[1]) * k; t[2] = kind.skin[2] + (0.05 - kind.skin[2]) * k;
+        skin = t; glaze = 0.12 * k;
+      }
+      packHeroUniforms(f.rig, s, cx, cy, cz, this.foeSrc, skin);
+      const flash = f.flash > 0 ? 1 : glaze;
       packFoeWgsl(this.foeSrc, s.x - cx, s.y - PLAYER.groundBias - cy, s.z - cz, kind.scale, flash, f.kind, fr.foes, (n * FOE_STRIDE) / 4);
       const so = 9 * n;
       foeJoint(f, J.pelvis, P3); fr.shadows[so] = P3[0] - cx; fr.shadows[so + 1] = P3[1] - cy; fr.shadows[so + 2] = P3[2] - cz;
@@ -416,13 +522,15 @@ export class CombatScene {
       if (!p.live) continue;
       const cyw = Math.cos(p.yaw), syw = Math.sin(p.yaw);
       if (p.kind === 'weapon') {
-        this.weapon(p.weapon, p.x - syw * 0.35, p.y + 0.03, p.z - cyw * 0.35, syw, 0, cyw, 0, 1, 0, p.weapon === WEAPON.master ? 0.15 : 0);
+        this.weapon(p.weapon, p.x - syw * 0.35, p.y + 0.03, p.z - cyw * 0.35, syw, 0, cyw, 0, 1, 0, p.weapon === WEAPON.hades ? 0.15 : 0);
       } else if (p.kind === 'arrows') {
         for (let k = -1; k <= 1; k++) this.arrow(p.x + syw * 0.4 + cyw * k * 0.03, p.y + 0.02 + 0.01 * k * k, p.z + cyw * 0.4 - syw * k * 0.03, syw, 0, cyw, false);
       } else if (p.kind === 'shield') {
         this.shield(p.weapon, p.x, p.y, p.z, p.yaw);
       } else if (p.kind === 'bow') {
         this.bow(p.weapon, p.x, p.y, p.z, p.yaw);
+      } else if (p.kind === 'armor') {
+        this.armor(p.weapon, p.x, p.y, p.z, p.yaw);
       } else if (p.kind === 'food') {
         this.food(p.weapon, p.x, p.y, p.z, p.yaw);
       } else {
@@ -449,6 +557,31 @@ export class CombatScene {
         this.sprite(SPRITE.flame, c.x + (k - 1) * 0.1, c.y + 0.38 * fl, c.z + (k % 2) * 0.08, 0, 0, 0, 0.36 * fl - 0.04 * k, 3.2, 1.25, 0.28, 0, k * 1.7);
       }
       this.sprite(SPRITE.glow, c.x, c.y + 0.35, c.z, 0, 0, 0, 1.3, 0.9, 0.35, 0.08, 0);
+    }
+    // crates alight: flames over them as over a camp's fire, lower as they burn through, and their glow
+    for (const b of this.crates) {
+      for (let k = 0; k < 2; k++) {
+        const fl = 0.85 + 0.15 * Math.sin(this.time * (7 + k) + k * 2 + b.x * 3);
+        // (as big as the crate or barrel burning: a 0.8 m crate's the measure)
+        this.sprite(SPRITE.flame, b.x + (k - 0.5) * 0.25 * b.size, b.y + 0.5 * b.size + 0.25 * fl * b.size / 0.8, b.z + (k - 0.5) * 0.1, 0, 0, 0, (0.3 * fl - 0.04 * k) * (1.2 - b.burn) * b.size / 0.8, 3.2, 1.25, 0.28, 0, k * 1.7);
+      }
+      this.sprite(SPRITE.glow, b.x, b.y + 0.4 * b.size, b.z, 0, 0, 0, 0.9, 0.9, 0.35, 0.08, 0);
+    }
+    // banners alight: a small flame at each place the fire is eating one (a few a banner)
+    const cf = this.clothFire;
+    for (let k = 0; k + 2 < cf.length; k += 3) {
+      const fl = 0.8 + 0.2 * Math.sin(this.time * 8 + k * 1.7);
+      this.sprite(SPRITE.flame, cf[k], cf[k + 1] + 0.05 * fl, cf[k + 2], 0, 0, 0, 0.1 * fl, 3.2, 1.25, 0.28, 0, k * 0.9);
+    }
+    // a cage's lantern: a small flame in its middle and its warm glow (softer than a camp fire's), going where the cage swings
+    // (its light on the land and the ruin's stones by night is the light map's: FrameParams.lamps, gpu/lanterns.ts)
+    // shortcut: as bright by day as by night but for the eye's exposure (the scene has no time of day); hand it the sky's
+    // lampLevel if it should brighten at dusk
+    for (const b of this.lanterns) {
+      const fl = 0.9 + 0.1 * Math.sin(this.time * 9 + b.iz) * Math.sin(this.time * 6.1 + b.ix);
+      this.sprite(SPRITE.flame, b.x, b.y - 0.12, b.z, 0, 0, 0, 0.12 * fl, 3.2, 1.4, 0.35, 0, (b.iz & 7) * 0.7);
+      // (dim: the eye's exposure makes it show at night, as it would; bright, it is a white disc then)
+      this.sprite(SPRITE.glow, b.x, b.y, b.z, 0, 0, 0, 0.6 * fl, 0.045, 0.022, 0.006, 0);
     }
     // the slash's trail: a band between each two samples, brightest at the newest
     for (let i = 0; i + 1 < TRAIL; i++) {

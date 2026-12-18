@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { elevation } from '../src/lib/terrainMath';
 import { ISLAND_LOWER } from '../src/lib/skyworld/heights';
-import { SPAWN } from '../src/lib/constants';
 import { createHeroState, placeHero, updateHero, type HeroInput } from '../src/lib/hero/locomotion';
 import { archipelagoInCell } from '../src/lib/skyworld/archipelago';
 import { EYRIE_CLASSES } from '../src/lib/skyworld/eyrie/classes';
@@ -21,6 +20,8 @@ import { routesNear, shipAt, type Route } from '../src/lib/skyworld/ships';
 import { RAMP_START, RAMP_SWEEP, STOREY_H } from '../src/lib/skyworld/kit/interiors';
 import { collide } from '../src/lib/skyworld/colliders';
 
+// The spawn these tests were written on: seed 1337's old demo spawn (the default spawn moved with the default seed).
+const SPAWN = { x: 2648, z: -4031 };
 const SEED = 1337;
 /** The Eyries round the spawn, nearest first. */
 const NEAR = eyrieCellsNear(SPAWN.x, SPAWN.z, 26000).map(([ix, iz]) => archipelagoInCell(ix, iz, SEED)).filter((a) => !!a);
