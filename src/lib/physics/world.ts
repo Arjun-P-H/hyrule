@@ -1547,9 +1547,11 @@ export class PhysicsWorld {
   /** A fixed joint: bodies a and b keep the pose they have to each other now. Returns its handle. */
   joinFixed(a: number, b: number): number {
     // (a six-axis joint with every axis fixed: the engine's fixed joint reports no force, this one does)
-    const J = this.J, A = this.bodies[a]!.GetPosition(), B = this.bodies[b]!.GetPosition(), st = new J.SixDOFConstraintSettings();
+    // (a's numbers out before b's read: the binding hands back every GetPosition() in one shared temporary)
+    const J = this.J, A = this.bodies[a]!.GetPosition(), ax = A.GetX(), ay = A.GetY(), az = A.GetZ();
+    const B = this.bodies[b]!.GetPosition(), st = new J.SixDOFConstraintSettings();
     st.mSpace = J.EConstraintSpace_WorldSpace;
-    this.rv.Set((A.GetX() + B.GetX()) / 2, (A.GetY() + B.GetY()) / 2, (A.GetZ() + B.GetZ()) / 2);
+    this.rv.Set((ax + B.GetX()) / 2, (ay + B.GetY()) / 2, (az + B.GetZ()) / 2);
     st.mPosition1 = this.rv; st.mPosition2 = this.rv;
     for (const ax of [J.SixDOFConstraintSettings_EAxis_TranslationX, J.SixDOFConstraintSettings_EAxis_TranslationY, J.SixDOFConstraintSettings_EAxis_TranslationZ,
       J.SixDOFConstraintSettings_EAxis_RotationX, J.SixDOFConstraintSettings_EAxis_RotationY, J.SixDOFConstraintSettings_EAxis_RotationZ]) st.MakeFixedAxis(ax);

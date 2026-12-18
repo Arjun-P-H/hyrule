@@ -347,6 +347,17 @@ describe('fixed joints', () => {
   const flat = () => { const w = new PhysicsWorld(J, G); w.addBox(200, 1, 200, 0, -1, 0, 'static'); return w; };
   const crate = (w: PhysicsWorld, x: number) => w.addBox(0.4, 0.4, 0.4, x, 0.4, 0);
   const apart = (w: PhysicsWorld, a: number, b: number) => { w.read(a, S); w.read(b, T); return Math.hypot(S[0] - T[0], S[1] - T[1], S[2] - T[2]); };
+
+  test('the weld holds midway between the two middles, where the engine\'s own fixed joint puts it', () => {
+    // (a post and a crate 4 m from it: the joint's point is 2 m from each, in each body's own frame)
+    const w = flat(), a = w.addBox(0.4, 0.4, 0.4, 0, 3, 0, 'static'), b = w.addBox(0.4, 0.4, 0.4, 4, 3, 0);
+    const j = w.joinFixed(a, b), c = J.castObject((w as unknown as { joints: Map<number, { c: object }> }).joints.get(j)!.c, J.TwoBodyConstraint);
+    const t1 = c.GetConstraintToBody1Matrix().GetTranslation(), p1 = [t1.GetX(), t1.GetY(), t1.GetZ()];
+    const t2 = c.GetConstraintToBody2Matrix().GetTranslation(), p2 = [t2.GetX(), t2.GetY(), t2.GetZ()];
+    expect(Math.hypot(p1[0] - 2, p1[1], p1[2])).toBeLessThan(1e-4);
+    expect(Math.hypot(p2[0] + 2, p2[1], p2[2])).toBeLessThan(1e-4);
+    w.dispose();
+  });
   /** Two crates 0.8 m apart at rest, struck by a stone: the widest they were apart, and whether both sleep at the end. */
   const struck = (join: boolean) => {
     const w = flat(), a = crate(w, 0), b = crate(w, 0.8);
