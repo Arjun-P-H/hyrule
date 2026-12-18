@@ -3943,9 +3943,13 @@ Rulings (2026-12-17):
   side by side, which of two is "on top" is the normal's sign: either may be named (one sound when both are wood).
 - How fast is its middle's going over the other's surface at the point; under `RUB.min` 0.4 m/s it is not heard —
   cost: a load creeping on its deck slower is silent, as a crate on the land is.
-- The game's voices are by ground (`RUB` in combat/sfx.ts, the game's file): there is none for wood, iron or cloth under
-  a thing, so one going along another plays earth's scrape, pitched by what is on top as on the land (`RUB_BY`) —
-  cost: a crate over a crate sounds as a crate over earth. Its dust is already wood's (sawdust).
+- The game's voices are by ground (`RUB` in combat/sfx.ts, the game's file), wood, iron and cloth among them since
+  2026-12-18 (before, one thing going along another played earth's scrape): wood scrapes lower and narrower than earth
+  and rumbles low, iron high and narrowest and rattles, cloth wide and hushed, a third as loud as earth. Pitched by
+  what is on top as on the land (`RUB_BY`). Measured, a crate at 4 m/s (scrape's Q and Hz, rumble's Hz): on earth
+  0.8, 494, 239; on wood 1.6, 380, 175; on iron 4, 2470, 589; on cloth 0.5, 903, 221. Set by reason, not by ear —
+  cost: a crate over a crate may sound off until heard and tuned. Its dust is already wood's (sawdust). The test
+  (`tests/physicsRubSound.test.ts`) is left uncommitted with the game's sound lines it tests.
 - Each game hears its own engine; no rub is told — cost: a puppet at rest gives its body back (Others see it), so a
   crate another player shoves slides here as its puppet does, a frame behind their word; heard here a little later.
 - Rolling or sliding is read from the touching point's slip, once a frame — cost: a tumbling stone flips between the
