@@ -1,0 +1,106 @@
+perf100 node jolt16e         runs 5 | p50 0.154 (0.152–0.162) | p99 0.840 (0.720–1.067) | max 2.414 (2.345–2.458) | settled p99 0.213 (0.162–0.262) | under 0 | left the tiles 18
+perf1000 node jolt16e        runs 5 | p50 3.308 (3.281–3.364) | p99 6.192 (5.803–11.066) | max 11.686 (11.461–53.009) | settled p99 4.135 (3.797–5.829) | under 3 | left the tiles 30
+perf100 node jolt16te        runs 5 | p50 0.190 (0.184–0.198) | p99 0.917 (0.836–7.977) | max 2.534 (2.302–40.250) | settled p99 0.305 (0.194–0.465) | under 0 | left the tiles 16
+perf1000 node jolt16te       runs 5 | p50 3.907 (3.812–4.310) | p99 6.944 (6.753–26.136) | max 11.953 (11.300–275.413) | settled p99 4.948 (4.503–31.955) | under 2 | left the tiles 31
+perf100 node rapiere         runs 5 | p50 0.405 (0.382–0.537) | p99 2.219 (1.937–8.999) | max 47.341 (38.889–169.752) | settled p99 0.578 (0.461–1.786) | under 0 | left the tiles 18
+perf1000 node rapiere        runs 5 | p50 4.012 (3.667–4.901) | p99 12.945 (8.088–15.312) | max 51.766 (37.597–138.337) | settled p99 5.862 (4.574–16.821) | under 0 | left the tiles 32
+perf100 node rapiert         runs 5 | p50 0.546 (0.499–0.629) | p99 2.882 (2.179–10.774) | max 40.536 (33.057–49.853) | settled p99 0.691 (0.604–11.322) | under 0 | left the tiles 0
+perf1000 node rapiert        runs 5 | p50 6.583 (6.249–7.511) | p99 11.353 (9.624–13.236) | max 52.191 (38.460–62.306) | settled p99 8.658 (7.337–11.008) | under 0 | left the tiles 5
+perf100 bun jolt16e          runs 5 | p50 0.166 (0.157–0.168) | p99 1.474 (1.157–1.550) | max 2.134 (2.073–2.816) | settled p99 0.323 (0.194–0.512) | under 0 | left the tiles 18
+perf1000 bun jolt16e         runs 5 | p50 3.251 (3.213–3.308) | p99 7.347 (5.590–8.933) | max 12.456 (11.809–62.184) | settled p99 4.981 (4.266–8.668) | under 3 | left the tiles 30
+perf100 bun jolt16te         runs 5 | p50 0.200 (0.193–0.209) | p99 1.673 (1.375–2.048) | max 3.138 (2.252–8.189) | settled p99 0.406 (0.229–0.661) | under 0 | left the tiles 16
+perf1000 bun jolt16te        runs 5 | p50 3.601 (3.527–3.793) | p99 7.267 (6.172–11.760) | max 13.413 (11.762–18.807) | settled p99 5.058 (3.830–6.489) | under 2 | left the tiles 31
+perf100 bun rapiere          runs 5 | p50 0.492 (0.436–0.558) | p99 2.621 (2.151–4.349) | max 7.916 (4.516–10.733) | settled p99 0.733 (0.505–2.688) | under 0 | left the tiles 18
+perf1000 bun rapiere         runs 5 | p50 4.697 (4.245–5.610) | p99 9.685 (8.480–30.669) | max 23.858 (18.471–71.242) | settled p99 6.346 (5.256–9.420) | under 0 | left the tiles 32
+perf100 bun rapiert          runs 5 | p50 0.570 (0.523–0.634) | p99 3.199 (2.162–6.594) | max 6.658 (5.296–31.656) | settled p99 0.615 (0.575–2.374) | under 0 | left the tiles 0
+perf1000 bun rapiert         runs 5 | p50 7.714 (7.367–8.175) | p99 15.580 (11.278–23.384) | max 26.902 (17.985–39.546) | settled p99 11.026 (8.231–25.728) | under 0 | left the tiles 5
+tilecost node jolt16         runs 5 | add p50 0.133 (0.131–0.142) p99 0.245 (0.152–0.688) | remove p99 0.003 (0.001–0.007) | step after p99 0.010 (0.006–0.016)
+tilecost node rapier         runs 5 | add p50 0.037 (0.027–0.047) p99 0.690 (0.311–1.200) | remove p99 0.014 (0.009–0.035) | step after p99 0.420 (0.369–0.488)
+tilecost bun jolt16          runs 5 | add p50 0.136 (0.128–0.143) p99 0.274 (0.234–2.696) | remove p99 0.009 (0.005–0.017) | step after p99 0.018 (0.015–0.085)
+tilecost bun rapier          runs 5 | add p50 0.030 (0.024–0.031) p99 0.143 (0.124–0.358) | remove p99 0.015 (0.009–0.015) | step after p99 0.169 (0.151–0.212)
+snap node jolt16             runs 5 | save p50 0.150 (0.149–0.159) | restore p50 0.136 (0.135–0.149) | restore p99 0.625 (0.610–1.130) | bytes null | replay diff 0
+snap node rapier             runs 5 | save p50 0.127 (0.121–0.133) | restore p50 0.312 (0.287–0.319) | restore p99 10.008 (7.300–10.455) | bytes 188932 | replay diff 0
+snap bun jolt16              runs 5 | save p50 0.086 (0.085–0.121) | restore p50 0.091 (0.088–0.092) | restore p99 0.672 (0.573–0.753) | bytes null | replay diff 0
+snap bun rapier              runs 5 | save p50 0.124 (0.111–0.130) | restore p50 0.338 (0.267–0.672) | restore p99 9.321 (7.470–12.129) | bytes 188932 | replay diff 0
+window node jolt16te         runs 5 | step p99 0.689 (0.684–0.769) | swap p50 0.489 (0.482–0.502) max 0.680 (0.670–0.712) | step after swap max 0.064 (0.060–0.074) | watched 57 moved 0 | stack top off -0.00828
+windowAwake node jolt16te    runs 5 | step p99 0.738 (0.677–1.011) | swap p50 0.512 (0.493–0.593) max 0.897 (0.716–2.448) | step after swap max 0.747 (0.681–22.208) | watched 67 moved 0.03041 | stack top off -0.01582
+window node rapiere          runs 5 | step p99 2.607 (1.477–3.071) | swap p50 0.174 (0.147–0.208) max 0.694 (0.650–2.176) | step after swap max 1.536 (1.175–18.807) | watched 47 moved 14.39675 | stack top off -0.01387
+windowAwake node rapiere     runs 5 | step p99 2.999 (2.084–3.880) | swap p50 0.155 (0.113–0.173) max 0.748 (0.706–1.036) | step after swap max 1.348 (1.126–2.902) | watched 33 moved 0.0387 | stack top off -0.01387
+window bun jolt16te          runs 5 | step p99 0.965 (0.937–1.828) | swap p50 0.524 (0.514–0.570) max 1.241 (1.153–2.781) | step after swap max 0.267 (0.234–0.301) | watched 57 moved 0 | stack top off -0.00828
+windowAwake bun jolt16te     runs 5 | step p99 1.102 (0.926–2.783) | swap p50 0.525 (0.512–0.540) max 1.209 (1.164–1.605) | step after swap max 0.793 (0.746–0.809) | watched 67 moved 0.03041 | stack top off -0.01582
+window bun rapiere           runs 5 | step p99 2.047 (1.635–2.494) | swap p50 0.145 (0.116–0.189) max 1.879 (1.590–2.779) | step after swap max 1.359 (1.228–1.953) | watched 47 moved 14.39675 | stack top off -0.01387
+windowAwake bun rapiere      runs 5 | step p99 2.133 (1.935–3.042) | swap p50 0.145 (0.104–0.176) max 1.733 (1.615–2.621) | step after swap max 1.313 (1.206–6.458) | watched 33 moved 0.0387 | stack top off -0.01387
+seam jolt16    plane  box   endX 0.49498 bump 0 side 0.00001
+seam jolt16    plane  ball  endX 4.22397 bump 0 side 0
+seam jolt16    one    box   endX 0.49499 bump 0 side 0.00002
+seam jolt16    one    ball  endX 2.49585 bump 0.00552 side 0.4079
+seam jolt16    two    box   endX 0.28695 bump 0.10072 side 0.00607
+seam jolt16    two    ball  endX 2.6614 bump 0.00576 side 0.37027
+seam jolt16    joined box   endX 0.28385 bump 0.09994 side 0.00478
+seam jolt16    joined ball  endX 2.6562 bump 0.00576 side 0.37383
+seam jolt16e   plane  box   endX 0.49498 bump 0 side 0.00001
+seam jolt16e   plane  ball  endX 4.22397 bump 0 side 0
+seam jolt16e   one    box   endX 0.49499 bump 0 side 0.00001
+seam jolt16e   one    ball  endX 4.21439 bump 0.00096 side 0.00115
+seam jolt16e   two    box   endX 0.29029 bump 0.10221 side 0.00421
+seam jolt16e   two    ball  endX 4.06575 bump 0.00638 side 0.00125
+seam jolt16e   joined box   endX 0.49499 bump 0 side 0.00001
+seam jolt16e   joined ball  endX 4.21202 bump 0.00092 side 0.00106
+seam jolt16te  plane  box   endX 0.495 bump 0 side 0
+seam jolt16te  plane  ball  endX 4.22397 bump 0 side 0
+seam jolt16te  one    box   endX 0.495 bump 0 side 0
+seam jolt16te  one    ball  endX 4.21314 bump 0.00099 side 0.00218
+seam jolt16te  two    box   endX 0.29978 bump 0.10007 side 0.01553
+seam jolt16te  two    ball  endX 4.06448 bump 0.00637 side 0.00253
+seam jolt16te  joined box   endX 0.495 bump 0 side 0
+seam jolt16te  joined ball  endX 4.21072 bump 0.00093 side 0.00211
+seam rapier    plane  box   endX 0.5257 bump 0.00015 side 0.00003
+seam rapier    plane  ball  endX 4.21665 bump 0.00398 side 0
+seam rapier    one    box   endX -0.02813 bump 0.10384 side 0.00575
+seam rapier    one    ball  endX 2.18555 bump 0.02154 side 0.2592
+seam rapier    two    box   endX 0.52869 bump 0.00016 side 0.00029
+seam rapier    two    ball  endX 2.19808 bump 0.01712 side 0.56456
+seam rapiere   plane  box   endX 0.5257 bump 0.00015 side 0.00003
+seam rapiere   plane  ball  endX 4.21665 bump 0.00398 side 0
+seam rapiere   one    box   endX 0.52914 bump 0.00015 side 0.00033
+seam rapiere   one    ball  endX 4.21723 bump 0.00398 side 0
+seam rapiere   two    box   endX 0.52822 bump 0.00015 side 0.00025
+seam rapiere   two    ball  endX 4.21722 bump 0.00398 side 0
+far jolt16    32000    relative  jitterY 0 restError 0 crept 0.1
+far jolt16    32000    absolute  jitterY 0 restError 0 crept 0.11719
+far jolt16    1000000  relative  jitterY 0 restError -0.00032 crept 0.10002
+far jolt16    1000000  absolute  jitterY 0 restError -0.0003 crept 0
+far rapier    32000    relative  jitterY 0 restError -0.00016 crept 0.1
+far rapier    32000    absolute  jitterY 0.00001 restError -0.00021 crept 0
+far rapier    1000000  relative  jitterY 0 restError -0.00055 crept 0.10002
+far rapier    1000000  absolute  jitterY 0.00023 restError -0.00042 crept 0
+mem jolt16    growth 0
+mem rapier    growth 0
+closed jolt16    C1 fall                    PASS 11.1834
+closed jolt16    C2 holds at 20°            PASS 0
+closed jolt16    C2 slides at 35°           PASS 0.00554
+closed jolt16    C3 pendulum                PASS 0.00036
+closed jolt16    C4 stack of 10             MISS 6.66402
+closed jolt16    C5 80 m/s ball, ccd on     PASS 0.1304
+closed jolt16    C5 80 m/s ball, ccd off    MISS -184.0292
+closed jolt16t   C1 fall                    PASS 11.1834
+closed jolt16t   C2 holds at 20°            PASS 0
+closed jolt16t   C2 slides at 35°           PASS 0.00556
+closed jolt16t   C3 pendulum                PASS 0.00035
+closed jolt16t   C4 stack of 10             MISS 0.05258
+closed jolt16t   C5 80 m/s ball, ccd on     PASS 0.1304
+closed jolt16t   C5 80 m/s ball, ccd off    MISS -184.0292
+closed rapier    C1 fall                    PASS 11.0458
+closed rapier    C2 holds at 20°            PASS 0
+closed rapier    C2 slides at 35°           PASS 0.00387
+closed rapier    C3 pendulum                PASS 0.00097
+closed rapier    C4 stack of 10             MISS 0.0595
+closed rapier    C5 80 m/s ball, ccd on     PASS 0.14434
+closed rapier    C5 80 m/s ball, ccd off    PASS 0.14434
+closed rapiert   C1 fall                    PASS 11.02291
+closed rapiert   C2 holds at 20°            PASS 0
+closed rapiert   C2 slides at 35°           PASS 0.00199
+closed rapiert   C3 pendulum                PASS 0.00097
+closed rapiert   C4 stack of 10             MISS 0.05591
+closed rapiert   C5 80 m/s ball, ccd on     PASS 0.14132
+closed rapiert   C5 80 m/s ball, ccd off    PASS 0.14132

@@ -1,0 +1,427 @@
+/**
+ * The physics layer: a thin wrapper over Jolt (jolt-physics
+ * 1.1.1, the single-threaded wasm-compat flavor) holding every decision the evaluation measured.
+ * ---------------------------------------------------------------------------
+ * - Positions outside are world fp64; Jolt's are fp32, so the world is simulated relative to an origin near the
+ *   player (rebase() moves it). 32 km out, absolute fp32 positions make a slow body creep 17 % wrong.
+ * - The land is ONE height field that follows the player (setWindow): heights 16 bits a sample (8, the default, is
+ *   up to 17 cm off on steep ground), replaced in place with SetShape so nothing at rest on it is disturbed, and no
+ *   seam between tiles for a sliding box to catch on (10 cm bumps on separate tiles).
+ * - Moving bodies: continuous collision (LinearCast: without it a fast small ball goes through the land) and the
+ *   enhanced internal-edge removal (without it a rolling ball is thrown 0.4 m off its line by the land's triangles).
+ * - The solver runs 20 velocity and 4 position passes: at the game's gravity (22 m/s²) the defaults (10, 2) let a
+ *   stack of ten boxes fall over.
+ * - A fixed 60 Hz step from an accumulator, at most three steps a frame; readInterpolated() blends the last two
+ *   steps for drawing.
+ * Everything created with `new` on the Jolt module is destroyed here: the module's heap is a fixed 128 MB.
+ */
+import type Jolt from 'jolt-physics/wasm-compat';
+
+export type JoltModule = typeof Jolt;
+
+export const PHYS = {
+  dt: 1 / 60,
+  maxSteps: 3,
+  velSteps: 20,
+  posSteps: 4,
+  /** The land's window: samples a side, m between them (the renderer's finest clipmap spacing), */
+  windowN: 128,
+  spacing: 0.5,
+  /** … re-centred once the player is this far (m) from its middle, on a lattice of `snap` m: with a sampler 150 ms
+   *  late and a hero at a sprint (8.6 m/s), everything within 20 m of the hero is on the window; */
+  recenter: 6,
+  snap: 4,
+  /** … and a body within `edge` m of its rim is no longer the window's to hold. */
+  edge: 2,
+  /** The origin moves once the player is this far from it (m, across and up). */
+  rebaseXZ: 2048,
+  rebaseY: 512,
+} as const;
+
+/** Object layers. STATIC: the land, trunks, rocks that never moved. MOVING: dynamic bodies. ACTOR: the kinematic
+ *  stand-ins of the hero, foes and beasts, which push MOVING bodies and touch nothing else. */
+export const LAYER = { STATIC: 0, MOVING: 1, ACTOR: 2 } as const;
+
+type BodyKind = 'dynamic' | 'static' | 'actor';
+
+/** Loads the engine (its own chunk: nothing of it is fetched until this is called). */
+export async function loadJolt(): Promise<JoltModule> {
+  const init = (await import('jolt-physics/wasm-compat')).default;
+  return init();
+}
+
+/** Where a window of n samples s apart should start so that (x, z) is at its middle, on the `snap` lattice. */
+export function windowOrigin(x: number, z: number, n: number, s: number, snap: number, out: [number, number]): [number, number] {
+  const half = (n - 1) * s / 2;
+  out[0] = Math.round((x - half) / snap) * snap;
+  out[1] = Math.round((z - half) / snap) * snap;
+  return out;
+}
+
+const POSE = 7; // x, y, z, qx, qy, qz, qw
+
+export class PhysicsWorld {
+  private J: JoltModule;
+  private jolt: Jolt.JoltInterface;
+  private sys: Jolt.PhysicsSystem;
+  private bi: Jolt.BodyInterface;
+  private bodies: (Jolt.Body | null)[] = [];
+  private kinds: BodyKind[] = [];
+  private spare: number[] = [];
+  private dyn: number[] = [];
+  private prev = new Float64Array(64 * POSE);
+  private cur = new Float64Array(64 * POSE);
+  private acc = 0;
+  /** How far between the last two steps the present is (0–1), for readInterpolated(). */
+  alpha = 1;
+  ox: number; oy: number; oz: number;
+  // the land's window
+  private win = -1;
+  private winX = 0; private winZ = 0; private winN = 0; private winS = 0;
+  private winH: Float32Array | null = null;
+  // scratch (made once)
+  private v: Jolt.Vec3; private w: Jolt.Vec3; private rv: Jolt.RVec3; private q: Jolt.Quat;
+  private ray: Jolt.RRayCast; private raySet: Jolt.RayCastSettings; private rayHit: Jolt.CastRayClosestHitCollisionCollector;
+  private bpMoving: Jolt.DefaultBroadPhaseLayerFilter; private olMoving: Jolt.DefaultObjectLayerFilter;
+  private anyBody: Jolt.BodyFilter; private anyShape: Jolt.ShapeFilter;
+
+  constructor(J: JoltModule, gravity: number, ox = 0, oy = 0, oz = 0) {
+    this.J = J;
+    this.ox = ox; this.oy = oy; this.oz = oz;
+    const s = new J.JoltSettings();
+    const pair = new J.ObjectLayerPairFilterTable(3);
+    pair.EnableCollision(LAYER.STATIC, LAYER.MOVING);
+    pair.EnableCollision(LAYER.MOVING, LAYER.MOVING);
+    pair.EnableCollision(LAYER.ACTOR, LAYER.MOVING);
+    const bpStill = new J.BroadPhaseLayer(0), bpMove = new J.BroadPhaseLayer(1);
+    const bp = new J.BroadPhaseLayerInterfaceTable(3, 2);
+    bp.MapObjectToBroadPhaseLayer(LAYER.STATIC, bpStill);
+    bp.MapObjectToBroadPhaseLayer(LAYER.MOVING, bpMove);
+    bp.MapObjectToBroadPhaseLayer(LAYER.ACTOR, bpMove);
+    J.destroy(bpStill); J.destroy(bpMove);
+    s.mObjectLayerPairFilter = pair;
+    s.mBroadPhaseLayerInterface = bp;
+    s.mObjectVsBroadPhaseLayerFilter = new J.ObjectVsBroadPhaseLayerFilterTable(s.mBroadPhaseLayerInterface, 2, s.mObjectLayerPairFilter, 3);
+    this.jolt = new J.JoltInterface(s);
+    J.destroy(s);
+    this.sys = this.jolt.GetPhysicsSystem();
+    this.bi = this.sys.GetBodyInterface();
+    const ps = this.sys.GetPhysicsSettings();
+    ps.mNumVelocitySteps = PHYS.velSteps;
+    ps.mNumPositionSteps = PHYS.posSteps;
+    this.sys.SetPhysicsSettings(ps);
+    this.v = new J.Vec3(0, 0, 0); this.w = new J.Vec3(0, 0, 0); this.rv = new J.RVec3(0, 0, 0); this.q = new J.Quat(0, 0, 0, 1);
+    this.ray = new J.RRayCast();
+    this.raySet = new J.RayCastSettings();
+    this.rayHit = new J.CastRayClosestHitCollisionCollector();
+    this.bpMoving = new J.DefaultBroadPhaseLayerFilter(this.jolt.GetObjectVsBroadPhaseLayerFilter(), LAYER.MOVING);
+    this.olMoving = new J.DefaultObjectLayerFilter(this.jolt.GetObjectLayerPairFilter(), LAYER.MOVING);
+    this.anyBody = new J.BodyFilter();
+    this.anyShape = new J.ShapeFilter();
+    this.setGravity(gravity);
+  }
+
+  /** Frees the bodies, the scratch objects and the engine's world. The instance is dead after this. */
+  dispose(): void {
+    const J = this.J;
+    for (let h = 0; h < this.bodies.length; h++) if (this.bodies[h]) this.remove(h);
+    for (const o of [this.v, this.w, this.rv, this.q, this.ray, this.raySet, this.rayHit, this.bpMoving, this.olMoving, this.anyBody, this.anyShape]) J.destroy(o);
+    J.destroy(this.jolt);
+  }
+
+  // ---- bodies -----------------------------------------------------------------------------------------------
+  private add(shape: Jolt.Shape, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number, kind: BodyKind, turnDamping = 0.05): number {
+    const J = this.J;
+    this.rv.Set(x - this.ox, y - this.oy, z - this.oz);
+    this.q.Set(qx, qy, qz, qw);
+    const type = kind === 'dynamic' ? J.EMotionType_Dynamic : kind === 'actor' ? J.EMotionType_Kinematic : J.EMotionType_Static;
+    const layer = kind === 'dynamic' ? LAYER.MOVING : kind === 'actor' ? LAYER.ACTOR : LAYER.STATIC;
+    const cs = new J.BodyCreationSettings(shape, this.rv, this.q, type, layer);
+    cs.mFriction = 0.5;
+    cs.mRestitution = 0;
+    if (kind === 'dynamic') {
+      cs.mLinearDamping = 0.05;
+      cs.mAngularDamping = turnDamping;
+      cs.mMotionQuality = J.EMotionQuality_LinearCast;
+      cs.mEnhancedInternalEdgeRemoval = true;
+    }
+    const body = this.bi.CreateBody(cs);
+    J.destroy(cs);
+    this.bi.AddBody(body.GetID(), kind === 'static' ? J.EActivation_DontActivate : J.EActivation_Activate);
+    const h = this.spare.length ? this.spare.pop()! : this.bodies.length;
+    this.bodies[h] = body;
+    this.kinds[h] = kind;
+    if (kind === 'dynamic') {
+      this.dyn.push(h);
+      if ((h + 1) * POSE > this.cur.length) {
+        const grow = (a: Float64Array) => { const b = new Float64Array(a.length * 2); b.set(a); return b; };
+        this.prev = grow(this.prev); this.cur = grow(this.cur);
+      }
+      const o = h * POSE;
+      this.cur[o] = x; this.cur[o + 1] = y; this.cur[o + 2] = z; this.cur[o + 3] = qx; this.cur[o + 4] = qy; this.cur[o + 5] = qz; this.cur[o + 6] = qw;
+      this.prev.set(this.cur.subarray(o, o + POSE), o);
+    }
+    return h;
+  }
+
+  addBox(hx: number, hy: number, hz: number, x: number, y: number, z: number, kind: BodyKind = 'dynamic', qx = 0, qy = 0, qz = 0, qw = 1): number {
+    this.v.Set(hx, hy, hz);
+    return this.add(new this.J.BoxShape(this.v, Math.min(0.05, 0.2 * Math.min(hx, hy, hz)), undefined), x, y, z, qx, qy, qz, qw, kind);
+  }
+
+  addSphere(r: number, x: number, y: number, z: number, kind: BodyKind = 'dynamic'): number {
+    return this.add(new this.J.SphereShape(r, undefined), x, y, z, 0, 0, 0, 1, kind);
+  }
+
+  /** An upright cylinder (a trunk): (x, y, z) its middle. */
+  addCylinder(halfHeight: number, radius: number, x: number, y: number, z: number, kind: BodyKind = 'static'): number {
+    return this.add(new this.J.CylinderShape(halfHeight, radius, Math.min(0.05, 0.5 * radius), undefined), x, y, z, 0, 0, 0, 1, kind);
+  }
+
+  /** The convex hull of `points` (x, y, z triples about the body's origin): a rock. `turnDamping` (1/s) slows its rolling. */
+  addHull(points: Float32Array, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number, kind: BodyKind = 'dynamic', turnDamping = 0.05): number {
+    const J = this.J, st = new J.ConvexHullShapeSettings();
+    for (let i = 0; i < points.length; i += 3) { this.v.Set(points[i], points[i + 1], points[i + 2]); st.mPoints.push_back(this.v); }
+    const res = st.Create();
+    if (res.HasError()) { const msg = res.GetError().c_str(); J.destroy(st); throw new Error(`hull: ${msg}`); }
+    const h = this.add(res.Get(), x, y, z, qx, qy, qz, qw, kind, turnDamping);
+    J.destroy(st); // (it held a reference to the shape it made: the body holds its own now)
+    return h;
+  }
+
+  /** A kinematic upright capsule (the hero, a foe): drive it with moveKinematic() from advance()'s step callback. */
+  addActor(halfHeight: number, radius: number, x: number, y: number, z: number): number {
+    return this.add(new this.J.CapsuleShape(halfHeight, radius, undefined), x, y, z, 0, 0, 0, 1, 'actor');
+  }
+
+  remove(h: number): void {
+    const b = this.bodies[h];
+    if (!b) return;
+    this.bi.RemoveBody(b.GetID());
+    this.bi.DestroyBody(b.GetID());
+    this.bodies[h] = null;
+    if (this.kinds[h] === 'dynamic') this.dyn.splice(this.dyn.indexOf(h), 1);
+    if (h === this.win) { this.win = -1; this.winH = null; }
+    this.spare.push(h);
+  }
+
+  get count(): number { return this.bodies.length - this.spare.length; }
+
+  /** Body h's state now into out: position (3, world), rotation (4), velocity (3), turning (3, rad/s). */
+  read(h: number, out: Float64Array): Float64Array {
+    const b = this.bodies[h]!;
+    const p = b.GetPosition();
+    out[0] = p.GetX() + this.ox; out[1] = p.GetY() + this.oy; out[2] = p.GetZ() + this.oz;
+    const r = b.GetRotation();
+    out[3] = r.GetX(); out[4] = r.GetY(); out[5] = r.GetZ(); out[6] = r.GetW();
+    const v = b.GetLinearVelocity();
+    out[7] = v.GetX(); out[8] = v.GetY(); out[9] = v.GetZ();
+    const a = b.GetAngularVelocity();
+    out[10] = a.GetX(); out[11] = a.GetY(); out[12] = a.GetZ();
+    return out;
+  }
+
+  /** A dynamic body's pose for drawing (7 numbers): the last two steps blended by alpha. */
+  readInterpolated(h: number, out: Float64Array): Float64Array {
+    const o = h * POSE, a = this.alpha, p = this.prev, c = this.cur;
+    for (let i = 0; i < 3; i++) out[i] = p[o + i] + (c[o + i] - p[o + i]) * a;
+    const sign = p[o + 3] * c[o + 3] + p[o + 4] * c[o + 4] + p[o + 5] * c[o + 5] + p[o + 6] * c[o + 6] < 0 ? -1 : 1;
+    let n = 0;
+    for (let i = 3; i < 7; i++) { out[i] = p[o + i] + (sign * c[o + i] - p[o + i]) * a; n += out[i] * out[i]; }
+    n = 1 / Math.sqrt(n);
+    for (let i = 3; i < 7; i++) out[i] *= n;
+    return out;
+  }
+
+  setVelocity(h: number, vx: number, vy: number, vz: number, wx = 0, wy = 0, wz = 0): void {
+    this.v.Set(vx, vy, vz); this.w.Set(wx, wy, wz);
+    this.bi.SetLinearAndAngularVelocity(this.bodies[h]!.GetID(), this.v, this.w);
+  }
+
+  /** False once the engine has put the body to sleep (at rest). */
+  isActive(h: number): boolean { return this.bodies[h]!.IsActive(); }
+
+  // ---- stepping ---------------------------------------------------------------------------------------------
+  /**
+   * Advances by the frame's dt in fixed 60 Hz steps (at most PHYS.maxSteps: a long frame is not caught up).
+   * `beforeStep` runs ahead of each step: the place to move kinematic bodies. Returns the steps taken.
+   */
+  advance(dt: number, beforeStep?: () => void): number {
+    this.acc = Math.min(this.acc + dt, PHYS.maxSteps * PHYS.dt);
+    let steps = 0;
+    while (this.acc >= PHYS.dt) {
+      if (beforeStep) beforeStep();
+      this.prev.set(this.cur);
+      this.jolt.Step(PHYS.dt, 1);
+      for (const h of this.dyn) {
+        const b = this.bodies[h]!, o = h * POSE, p = b.GetPosition();
+        this.cur[o] = p.GetX() + this.ox; this.cur[o + 1] = p.GetY() + this.oy; this.cur[o + 2] = p.GetZ() + this.oz;
+        const r = b.GetRotation();
+        this.cur[o + 3] = r.GetX(); this.cur[o + 4] = r.GetY(); this.cur[o + 5] = r.GetZ(); this.cur[o + 6] = r.GetW();
+      }
+      this.acc -= PHYS.dt;
+      steps++;
+    }
+    this.alpha = this.acc / PHYS.dt;
+    return steps;
+  }
+
+  /** Moves a kinematic body so that the next step lands it on the pose (it pushes what is in the way). */
+  moveKinematic(h: number, x: number, y: number, z: number, qx = 0, qy = 0, qz = 0, qw = 1): void {
+    this.rv.Set(x - this.ox, y - this.oy, z - this.oz);
+    this.q.Set(qx, qy, qz, qw);
+    this.bi.MoveKinematic(this.bodies[h]!.GetID(), this.rv, this.q, PHYS.dt);
+  }
+
+  // ---- the land ---------------------------------------------------------------------------------------------
+  /**
+   * The land under the player: n × n heights s apart from (x0, z0), heights[z * n + x] = the land's height − this.oy
+   * (sampleWindow() makes them). The first call adds the window; later ones replace its shape in place.
+   */
+  setWindow(x0: number, z0: number, n: number, s: number, heights: Float32Array): void {
+    const J = this.J, st = new J.HeightFieldShapeSettings();
+    st.mSampleCount = n;
+    st.mBlockSize = 2;
+    st.mBitsPerSample = 16;
+    st.mScale.Set(s, 1, s);
+    st.mOffset.Set(x0 - this.ox, 0, z0 - this.oz);
+    st.mHeightSamples.resize(n * n);
+    new Float32Array(J.HEAPF32.buffer, J.getPointer(st.mHeightSamples.data()), n * n).set(heights);
+    const res = st.Create();
+    if (res.HasError()) { const msg = res.GetError().c_str(); J.destroy(st); throw new Error(`window: ${msg}`); }
+    if (this.win < 0) this.win = this.add(res.Get(), this.ox, this.oy, this.oz, 0, 0, 0, 1, 'static');
+    else this.bi.SetShape(this.bodies[this.win]!.GetID(), res.Get(), false, J.EActivation_DontActivate);
+    J.destroy(st);
+    this.winX = x0; this.winZ = z0; this.winN = n; this.winS = s;
+    this.winH = heights;
+  }
+
+  /** Whether the window holds (x, z) at least `edge` m in from its rim. */
+  windowHolds(x: number, z: number, edge: number = PHYS.edge): boolean {
+    if (this.win < 0) return false;
+    const span = (this.winN - 1) * this.winS;
+    return x >= this.winX + edge && x <= this.winX + span - edge && z >= this.winZ + edge && z <= this.winZ + span - edge;
+  }
+
+  /** Whether the window should be re-centred on (x, z): there is none, or (x, z) is PHYS.recenter from its middle. */
+  windowStale(x: number, z: number): boolean {
+    if (this.win < 0) return true;
+    const half = (this.winN - 1) * this.winS / 2;
+    return Math.max(Math.abs(x - this.winX - half), Math.abs(z - this.winZ - half)) > PHYS.recenter;
+  }
+
+  /** Whether the origin should move to stay near (x, y, z). */
+  originStale(x: number, y: number, z: number): boolean {
+    return Math.max(Math.abs(x - this.ox), Math.abs(z - this.oz)) > PHYS.rebaseXZ || Math.abs(y - this.oy) > PHYS.rebaseY;
+  }
+
+  /** Moves the origin: every body keeps its world pose and its velocity, and the window is made again about it. */
+  rebase(ox: number, oy: number, oz: number): void {
+    const J = this.J, dx = this.ox - ox, dy = this.oy - oy, dz = this.oz - oz;
+    for (let h = 0; h < this.bodies.length; h++) {
+      const b = this.bodies[h];
+      if (!b || h === this.win) continue;
+      const p = b.GetPosition(), r = b.GetRotation();
+      this.rv.Set(p.GetX() + dx, p.GetY() + dy, p.GetZ() + dz);
+      this.q.Set(r.GetX(), r.GetY(), r.GetZ(), r.GetW());
+      this.bi.SetPositionAndRotation(b.GetID(), this.rv, this.q, J.EActivation_DontActivate);
+    }
+    this.ox = ox; this.oy = oy; this.oz = oz;
+    if (this.win >= 0 && this.winH) {
+      const h = this.winH;
+      for (let i = 0; i < h.length; i++) h[i] += dy;
+      this.setWindow(this.winX, this.winZ, this.winN, this.winS, h);
+    }
+  }
+
+  /** The height of the first thing under (x, y, z) within `max` m, or NaN. */
+  rayDown(x: number, y: number, z: number, max: number): number {
+    this.ray.mOrigin.Set(x - this.ox, y - this.oy, z - this.oz);
+    this.ray.mDirection.Set(0, -max, 0);
+    this.rayHit.Reset();
+    this.sys.GetNarrowPhaseQuery().CastRay(this.ray, this.raySet, this.rayHit, this.bpMoving, this.olMoving, this.anyBody, this.anyShape);
+    return this.rayHit.HadHit() ? y - max * this.rayHit.mHit.mFraction : NaN;
+  }
+
+  // ---- hooks for the mechanics to come ----------------------------------------------------------------------
+  setGravity(g: number): void {
+    this.v.Set(0, -g, 0);
+    this.sys.SetGravity(this.v);
+  }
+
+  /** × the world's gravity on one body (0: it floats; −1: it falls up). */
+  setGravityFactor(h: number, f: number): void {
+    this.bi.SetGravityFactor(this.bodies[h]!.GetID(), f);
+    this.bi.ActivateBody(this.bodies[h]!.GetID());
+  }
+
+  /** A force (N) on a body for the next step: the wind. Call it every step it blows. */
+  addForce(h: number, fx: number, fy: number, fz: number): void {
+    this.v.Set(fx, fy, fz);
+    this.bi.AddForce(this.bodies[h]!.GetID(), this.v, this.J.EActivation_Activate);
+  }
+
+  /** Puts a body elsewhere at once, its velocity and turning kept (through a portal). */
+  teleport(h: number, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number): void {
+    this.rv.Set(x - this.ox, y - this.oy, z - this.oz);
+    this.q.Set(qx, qy, qz, qw);
+    this.bi.SetPositionAndRotation(this.bodies[h]!.GetID(), this.rv, this.q, this.J.EActivation_Activate);
+    if (this.kinds[h] === 'dynamic') {
+      const o = h * POSE;
+      this.cur[o] = x; this.cur[o + 1] = y; this.cur[o + 2] = z; this.cur[o + 3] = qx; this.cur[o + 4] = qy; this.cur[o + 5] = qz; this.cur[o + 6] = qw;
+      this.prev.set(this.cur.subarray(o, o + POSE), o);
+    }
+  }
+
+  /** Turns a dynamic body kinematic (to play a recorded path back: rewind) and back. */
+  setKinematic(h: number, on: boolean): void {
+    const J = this.J;
+    this.bi.SetMotionType(this.bodies[h]!.GetID(), on ? J.EMotionType_Kinematic : J.EMotionType_Dynamic, J.EActivation_Activate);
+  }
+
+  /** Wakes the bodies in a box (world): removing a body does not wake what rested on it. */
+  wakeBox(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): void {
+    const J = this.J;
+    this.v.Set(x0 - this.ox, y0 - this.oy, z0 - this.oz); this.w.Set(x1 - this.ox, y1 - this.oy, z1 - this.oz);
+    const box = new J.AABox(this.v, this.w);
+    this.bi.ActivateBodiesInAABox(box, this.bpMoving, this.olMoving);
+    J.destroy(box);
+  }
+
+  /** Bytes of the engine's heap in use (of a fixed 128 MB): for leak tests. */
+  memoryUsed(): number { return this.jolt.sGetTotalMemory() - this.jolt.sGetFreeMemory(); }
+}
+
+/** The land's heights for setWindow(): n × n samples s apart from (x0, z0), less oy, by the world's own function. */
+export function sampleWindow(elevation: (x: number, z: number) => number, x0: number, z0: number, n: number, s: number, oy: number): Float32Array {
+  const h = new Float32Array(n * n);
+  for (let zi = 0; zi < n; zi++) for (let xi = 0; xi < n; xi++) h[zi * n + xi] = elevation(x0 + xi * s, z0 + zi * s) - oy;
+  return h;
+}
+
+/** A body's poses kept for `seconds` at 60 Hz, to be played back newest first (a rewind). */
+export class RewindTrack {
+  private buf: Float64Array;
+  private head = 0;
+  private len = 0;
+  private cap: number;
+  constructor(seconds: number) {
+    this.cap = Math.round(seconds / PHYS.dt);
+    this.buf = new Float64Array(this.cap * POSE);
+  }
+  get length(): number { return this.len; }
+  /** Records the pose (the first 7 numbers of a read()). */
+  push(pose: Float64Array): void {
+    this.buf.set(pose.subarray(0, POSE), this.head * POSE);
+    this.head = (this.head + 1) % this.cap;
+    if (this.len < this.cap) this.len++;
+  }
+  /** Takes the newest pose back into out; false when none is left. */
+  pop(out: Float64Array): boolean {
+    if (!this.len) return false;
+    this.head = (this.head + this.cap - 1) % this.cap;
+    this.len--;
+    out.set(this.buf.subarray(this.head * POSE, this.head * POSE + POSE));
+    return true;
+  }
+}

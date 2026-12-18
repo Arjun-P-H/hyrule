@@ -1,0 +1,9 @@
+{
+  "name": "physics-harness",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "0.21.0",
+    "jolt-physics": "1.1.1"
+  }
+}
