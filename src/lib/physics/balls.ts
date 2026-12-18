@@ -122,6 +122,12 @@ export class Balls {
     return out;
   }
 
+  /** Whether ball b (the engine's handle) is another player's game's to move here (told of in the last FOLLOW s). */
+  isTheirs(b: number, clock: number): boolean {
+    for (const [key, o] of this.out) if (o.b === b) return clock - (this.theirs.get(key) ?? -Infinity) < FOLLOW;
+    return false;
+  }
+
   /**
    * Another player's game moves the ball of the camp at (cx, cz) (rounded, as its name has them): s its middle, mean
    * velocity, how far their player is from it, 1 at rest (states). It is put there, moving as they had it, and is theirs

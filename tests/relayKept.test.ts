@@ -57,6 +57,18 @@ test('keeps a camp\'s ball by name (18), its latest only; a crate broken (19) as
   expect([...k.all()]).toEqual([msg(18, 7, 8, 9, 9, 9, 0, 0, 0, 0, 0, 0, 2), late]);
 });
 
+test('keeps a banner set alight (23) by where it hangs, its first only, marked as told long ago (d[16] 1)', () => {
+  const k = new WorldKept();
+  const lit = msg(23, 0, 0, 19084.5, 37.2, 21223.1, 42), again = msg(23, 0, 0, 19084.5, 37.2, 21223.1, 3), other = msg(23, 0, 0, 19090, 37, 21220, 0);
+  expect(k.take(lit)).toBe(true);
+  // (it burns once: a later word of the same banner is kept as the first)
+  k.take(again);
+  k.take(other);
+  expect(lit[16]).toBe(0);
+  const late = (d: number[]) => { const l = [...d]; l[16] = 1; return l; };
+  expect([...k.all()]).toEqual([late(lit), late(other)]);
+});
+
 test('keeps at most its bound, the oldest going first; cleared, keeps nothing', () => {
   const k = new WorldKept(3);
   for (let i = 0; i < 5; i++) k.take(msg(11, i, 0));

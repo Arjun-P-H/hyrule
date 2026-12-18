@@ -126,6 +126,14 @@ const LATE = process.argv.includes('--late');
  */
 const LANTERN = process.argv.includes('--lantern');
 /**
+ * --fire: both players 3 m from the spawn camp's standard, facing its banner: the first's game sets it alight at its
+ * foot (the session's ignite, as a camp's fire or a foe alight does); flames on it in both games within 1.5 s (the
+ * other's by the word told), drawn (a screenshot, bench/out/banner-fire.png); burnt through in both by 12 s (no face
+ * left, no flame); then the first walks through the camp's ball: heard as leather (cloth) in both games; no page
+ * errors, none from WebGPU in the console.
+ */
+const FIRE = process.argv.includes('--fire');
+/**
  * --sound: the spawn camp's objects let fall by the hero (a crate, a barrel): the game's impact events name what met
  * (physics/ground.ts MATTER), and its sounds are made (Web Audio nodes, the context running), with no page errors; and
  * a crate shoved along the land is heard sliding each tick it goes, wood on the ground there, its voices made; and another
@@ -536,6 +544,72 @@ try {
     } finally {
       await c.chrome.close();
     }
+  } else if (FIRE) {
+    stones = [];
+    const sp = spawnCamp(seed);
+    if (!sp) throw new Error('no spawn camp');
+    const st = standardOf(sp, seed), HALF = (BANNER.nx - 1) * BANNER.s / 2;
+    const bn = st && bannerSites(sp.x, sp.z, 10, seed, []).find((q) => Math.hypot(q.x + q.ux * HALF - st.x, q.y - (st.y - 0.03), q.z + q.uz * HALF - st.z) < 0.01);
+    if (!bn) throw new Error('no banner on the spawn camp\'s standard');
+    const SES = 'window.__hyrule.combat.rockPhysics', errs: string[] = [];
+    for (const p of [a, b]) {
+      p.cdp.on('Runtime.exceptionThrown', (e) => { errs.push((e as { exceptionDetails: { text: string } }).exceptionDetails.text); });
+      p.cdp.on('Runtime.consoleAPICalled', (e) => {
+        const m = e as { type: string; args: { value?: unknown; description?: string }[] };
+        const t = m.args.map((x) => String(x.value ?? x.description ?? '')).join(' ');
+        if ((m.type === 'error' || m.type === 'warning') && /wgsl|shader|gpuvalidation|pipeline/i.test(t)) errs.push(t);
+      });
+    }
+    // (3 m off its middle on the downwind side, facing it)
+    const mx = bn.x + bn.ux * HALF, mz = bn.z + bn.uz * HALF, wl = Math.hypot(WIND.x, WIND.z);
+    const sg = -bn.uz * WIND.x / wl + bn.ux * WIND.z / wl >= 0 ? 1 : -1, nx = -bn.uz * sg, nz = bn.ux * sg, yaw = Math.atan2(-nx, -nz);
+    const hx = mx + 3 * nx, hz = mz + 3 * nz;
+    for (const p of [a, b]) await evalIn(p.cdp, `(() => { const cm = window.__hyrule.cam, h = cm.hero; h.x = ${hx}; h.y = ${elevation(hx, hz, seed, 0) + PLAYER.groundBias}; h.z = ${hz}; h.vx = 0; h.vy = 0; h.vz = 0; h.yaw = ${yaw}; cm.yaw = ${yaw}; })()`);
+    await Bun.sleep(3000);
+    // (the banner as one game holds it: its faces left, by its name)
+    const faces = (cdp: CDPSession) => evalIn<number>(cdp, `(() => { const s = ${SES}, h = s.banners.hung.get(${JSON.stringify(bn.key)}); return h ? s.world.clothFaces(h.c).length / 3 : -1; })()`);
+    const flames = (cdp: CDPSession) => evalIn<number>(cdp, `${SES}.clothFlames.length / 3`);
+    const before = [await faces(a.cdp), await faces(b.cdp)];
+    // (its foot: 1.6 m under its top row's middle, give or take the wind: the fire reaches 0.6 m)
+    const lit = await evalIn<boolean>(a.cdp, `${SES}.ignite(${mx + 0.2 * nx}, ${bn.y - 1.5}, ${mz + 0.2 * nz}, 0.6)`);
+    const t0 = Date.now();
+    for (const p of [a, b]) await waitFor(p.cdp, `${SES}.clothFlames.length > 0`, 'flames on the banner', 1500);
+    const caught = (Date.now() - t0) / 1000;
+    await Bun.sleep(2500);
+    mkdirSync('bench/out', { recursive: true });
+    const shot = await a.cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
+    await Bun.write('bench/out/banner-fire.png', Buffer.from(shot.data, 'base64'));
+    const mid = [await faces(a.cdp), await faces(b.cdp), await flames(a.cdp), await flames(b.cdp)];
+    for (const p of [a, b]) await waitFor(p.cdp, `(() => { const s = ${SES}, h = s.banners.hung.get(${JSON.stringify(bn.key)}); return h && s.world.clothFaces(h.c).length === 0 && s.clothFlames.length === 0; })()`, 'the banner burnt through', 12_000);
+    const burnt = (Date.now() - t0) / 1000;
+    console.log(`the banner: ${before.join(' / ')} faces; set alight (${lit}), flames in both games ${caught.toFixed(2)} s on; 3 s later ${mid[0]} / ${mid[1]} faces, ${mid[2]} / ${mid[3]} flames (bench/out/banner-fire.png); burnt through in both ${burnt.toFixed(1)} s on`);
+    // (then through the camp's ball at a run: heard as leather on what it met, in both games)
+    const bs = ballSite(sp, seed);
+    if (!bs) throw new Error('no ball by the spawn camp');
+    for (const p of [a, b]) await evalIn(p.cdp, `(() => {
+      const c = window.__hyrule.combat, step = c.step, w = window;
+      w.__heard = [];
+      c.step = function (dt, i) { const r = step.call(this, dt, i); for (let k = 0; k < this.eventCount; k++) { const e = this.events[k]; if (e.type === 'impact') w.__heard.push([e.m, e.n, e.a]); } return r; };
+    })()`);
+    const bx = bs.x - 3 * nx, bz = bs.z - 3 * nz, by = (await evalIn<number[] | null>(a.cdp, `(() => { const s = ${SES}, o = [...s.balls.out.values()][0]; if (!o) return null; const t = new Float64Array(6); s.world.ballState(o.b, t); return [t[0], t[1], t[2]]; })()`));
+    if (!by) throw new Error('the camp\'s ball not in play');
+    const ux = (by[0] - bx) / Math.hypot(by[0] - bx, by[2] - bz), uz = (by[2] - bz) / Math.hypot(by[0] - bx, by[2] - bz);
+    await evalIn(a.cdp, `(() => { const cm = window.__hyrule.cam, h = cm.hero; h.x = ${by[0] - 3 * ux}; h.y = ${elevation(by[0] - 3 * ux, by[2] - 3 * uz, seed, 0) + PLAYER.groundBias}; h.z = ${by[2] - 3 * uz}; h.vx = 0; h.vz = 0; h.yaw = ${Math.atan2(ux, uz)}; cm.yaw = ${Math.atan2(ux, uz)}; })()`);
+    await Bun.sleep(3000);
+    for (const p of [a, b]) await evalIn(p.cdp, 'window.__heard.length = 0');
+    await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'w', code: 'KeyW', windowsVirtualKeyCode: 87 });
+    await Bun.sleep(1500);
+    await a.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'w', code: 'KeyW', windowsVirtualKeyCode: 87 });
+    await Bun.sleep(1500);
+    const heardA = (await evalIn<number[][]>(a.cdp, 'window.__heard.slice()')).filter((e) => e[0] === MATTER.indexOf('cloth')), heardB = (await evalIn<number[][]>(b.cdp, 'window.__heard.slice()')).filter((e) => e[0] === MATTER.indexOf('cloth'));
+    console.log(`walked through the camp's ball: heard as leather ${heardA.map((e) => `on ${MATTER[e[1]]} (${e[2].toFixed(2)})`).join(', ') || 'never'} in the first's game; ${heardB.length} in the other's`);
+    const check = (what: string, good: boolean, how: string) => { console.log(`${what}: ${good ? 'ok' : 'FAILED'}: ${how}`); if (!good) ok = false; };
+    check('set alight in the first\'s game', lit && before[0] > 0, `faces before ${before.join(' / ')}`);
+    check('flames in both games', caught < 1.5, `${caught.toFixed(2)} s`);
+    check('burning in both after 3 s', mid[0] > 0 && mid[1] > 0 && mid[2] > 0 && mid[3] > 0, mid.join(' / '));
+    check('burnt through in both', burnt < 12, `${burnt.toFixed(1)} s`);
+    check('the ball heard as leather in both games', heardA.length > 0 && heardB.length > 0, `${heardA.length} / ${heardB.length}`);
+    check('page errors', errs.length === 0, errs.slice(0, 3).join(' | ') || 'none');
   } else if (LANTERN) {
     stones = [];
     const sp = spawnCamp(seed);

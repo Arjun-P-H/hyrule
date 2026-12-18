@@ -810,9 +810,10 @@ export const chainLines: number[] = [];
  * The banners to draw this frame: each one's points (3 numbers each, world m, row by row from the top, `nx` a row) and
  * its faces (three points each), and whether it is canvas (a tent's) rather than dyed wool; or clothes (`kind`: a cape's
  * armor's model, or a piece of the plain outfit, `dress` its tunic's character: physics/capes.ts clothOf, packed by
- * gpu/rocks.ts); filled by the physics session each frame (Banners.draw), drawn by packRocks (docs/PHYSICS.md, "Banners").
+ * gpu/rocks.ts), and how far a fire has burnt each point (`char`, 0 to 1: Banners.burn); filled by the physics session
+ * each frame (Banners.draw), drawn by packRocks (docs/PHYSICS.md, "Banners").
  */
-export const clothDrawn: Array<{ pts: Float64Array; faces: readonly number[]; nx: number; canvas?: boolean; kind?: number; dress?: number }> = [];
+export const clothDrawn: Array<{ pts: Float64Array; faces: readonly number[]; nx: number; canvas?: boolean; kind?: number; dress?: number; char?: Float32Array }> = [];
 /**
  * The pieces of built things to draw this frame (a trebuchet's frame and arm), 11 numbers a piece: its middle (x, y, z,
  * world m), its turn (qx, qy, qz, qw), its full size along its own axes (sx, sy, sz, m) and its kind (0 a wooden beam,
@@ -917,7 +918,7 @@ export function packRocks(camX: number, camZ: number, out: RockFrame, t = 0): Ro
 export function packCloth(out: RockFrame, cloth: readonly (typeof clothDrawn)[number][], ox: number, oz: number): void {
   const cf = new Float32Array(out.cloth), cn = new Int8Array(out.cloth), cu = new Uint8Array(out.cloth), N = clothN, I = out.clothIdx;
   let nv = out.nCloth, ni = out.nClothIdx;
-  for (const { pts, faces, nx, canvas, kind, dress } of cloth) {
+  for (const { pts, faces, nx, canvas, kind, dress, char } of cloth) {
     const np = pts.length / 3, ny = np / nx, B = 3 * nv;
     if (nv + np > CLOTH_VERT_CAP || ni + faces.length > CLOTH_IDX_CAP) break;
     N.fill(0, B, B + 3 * np);
@@ -936,7 +937,8 @@ export function packCloth(out: RockFrame, cloth: readonly (typeof clothDrawn)[nu
       cf[o / 4] = pts[3 * p] - ox; cf[o / 4 + 1] = pts[3 * p + 1]; cf[o / 4 + 2] = pts[3 * p + 2] - oz;
       // (a point no face holds any more is not drawn: any normal)
       const k = l > 0 ? 127 / l : 0;
-      cn[o + 12] = Math.round(N[q] * k); cn[o + 13] = Math.round(N[q + 1] * k); cn[o + 14] = Math.round(N[q + 2] * k); cn[o + 15] = 0;
+      // (its char, 0 to 1, in the normal's fourth: how far a fire has burnt it, physics/banners.ts)
+      cn[o + 12] = Math.round(N[q] * k); cn[o + 13] = Math.round(N[q + 1] * k); cn[o + 14] = Math.round(N[q + 2] * k); cn[o + 15] = char ? Math.round(127 * char[p]) : 0;
       cu[o + 16] = Math.round(255 * (p % nx) / (nx - 1)); cu[o + 17] = Math.round(255 * Math.floor(p / nx) / (ny - 1)); cu[o + 18] = canvas ? 255 : dress ?? 0; cu[o + 19] = kind ?? 0;
     }
     nv += np;

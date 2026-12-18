@@ -96,14 +96,20 @@ const POSE = 7; // x, y, z, qx, qy, qz, qw
  *  fast (m/s) a cut drags the cloth it tears through along its way. */
 const CLOTH = { density: 0.3, passes: 3, radius: 0.03, damping: 0.1, drag: 0.6, tear: 0.2, tug: 1 } as const;
 /** Where a banner vertex's position and velocity are in the engine's heap: 20 floats a vertex, position at 4,
- *  velocity at 8 (both in the body's frame, which sits at the banner's anchor). */
-const VTX = 20, VPOS = 4, VVEL = 8;
+ *  velocity at 8 (both in the body's frame, which sits at the banner's anchor); the plane it last met at 12 (its normal
+ *  out of what it met, then its offset), the index of the shape it met at 16 (an int) and whether it touched anything in
+ *  the last step at byte 68 (VTOUCH: 1 if it did, measured against the engine's SoftBodyManifold.HasContact). */
+const VTX = 20, VPOS = 4, VVEL = 8, VPLANE = 12, VSHAPE = 16, VTOUCH = 68;
 /** A soft body of a banner: which of the banner's faces it holds, those faces by its own vertices, the banner's point
  *  at each vertex, and where its vertices start in the engine's heap (in floats). */
 type ClothPart = { body: Jolt.Body; faces: number[]; tri: Int32Array; pts: Int32Array; base: number };
+/** A soft body the contact listener tells of (softs), by its body: a ball's handle, or a banner's and the part. */
+type Soft = { ball: number; cloth?: undefined; part?: undefined } | { ball?: undefined; cloth: number; part: ClothPart };
 /** A banner: nx × ny points s apart, its top row from its anchor (ax, ay, az) along (ux, uz); its faces (3 points
  *  each) and which of them still hold; the part that hangs and the part torn off; its points at the last two steps. */
 type Cloth = {
+  /** Its handle. */
+  id: number;
   nx: number; ny: number; s: number; ax: number; ay: number; az: number; ux: number; uz: number;
   tri: Int32Array; live: Uint8Array; faces: number[]; hang: ClothPart | null; loose: ClothPart | null;
   prev: Float64Array; cur: Float64Array;
@@ -136,7 +142,11 @@ function triArea(p: ArrayLike<number>, a: number, b: number, c: number): number 
 }
 /** A soft ball (addBall): its body, its points' base in the engine's heap and how many, where it was made (its body's
  *  frame), its faces, its points at the last two steps (world m). */
-type Ball = { body: Jolt.Body; base: number; n: number; ax: number; ay: number; az: number; faces: readonly number[]; prev: Float64Array; cur: Float64Array; roll: number; still: number };
+type Ball = {
+  body: Jolt.Body; base: number; n: number; ax: number; ay: number; az: number; faces: readonly number[]; prev: Float64Array; cur: Float64Array; roll: number; still: number;
+  /** Its points' mean velocity after its last step (m/s), the bodies it touched in that step, and the step it last touched any (steps). */
+  v: number[]; touch: number[]; at: number;
+};
 /**
  * A body's state as the engine held it (PhysicsWorld.saveBody): the origin then, Jolt's bytes, awake or not, its
  * wheels', and a dynamic one's pose at the step before (world m: drawn between the two).
@@ -311,6 +321,26 @@ export class PhysicsWorld {
   private bpMoving: Jolt.DefaultBroadPhaseLayerFilter; private olMoving: Jolt.DefaultObjectLayerFilter; private seen: Jolt.ObjectLayerPairFilterTable;
   private anyBody: Jolt.BodyFilter; private anyShape: Jolt.ShapeFilter;
   private listener: Jolt.ContactListenerJS;
+  private softListener: Jolt.SoftBodyContactListenerJS;
+  /** The body interface that takes no locks: the one to ask in the engine's step (the other waits for it, for ever). */
+  private nl: Jolt.BodyInterface;
+  /** The soft bodies the contact listener tells of, by their body's place in the heap. */
+  private softs = new Map<number, Soft>();
+  /** The bodies met in one listener call, by the index of their shape there (a handle each). */
+  private softSeen: number[] = [];
+  /** The steps taken (a ball's touches are a step's). */
+  private steps = 0;
+  /**
+   * What the balls met in the last advance(), six numbers each: the ball's handle, the body's, where (world m) and how
+   * fast they closed (m/s: the body's velocity less the ball's before the step, along the normal out of the body), each
+   * a body the ball was not touching the step before, closing at PHYS.contactMin m/s or more.
+   */
+  readonly ballHits: number[] = [];
+  /** The bodies a banner's touch on is told (clothTouches): the session's, what burns. */
+  readonly hot = new Set<number>();
+  /** What the banners touched of `hot` in the last advance(), three numbers each: the banner's handle, its point and the
+   *  body's handle; each body once a step a banner. */
+  readonly clothTouches: number[] = [];
   private tape: Tape;
   /**
    * The blows of the last advance(): per contact begun at a closing speed over PHYS.contactMin m/s, six numbers: the
@@ -431,6 +461,58 @@ export class PhysicsWorld {
       out.push(px + this.ox, py + this.oy, pz + this.oz, speed);
     };
     this.sys.SetContactListener(L);
+    // (the soft bodies' contacts, as the engine finds them in its step: a ball's meetings, a banner's touch on what burns)
+    this.nl = this.sys.GetBodyInterfaceNoLock();
+    const S = this.softListener = new J.SoftBodyContactListenerJS();
+    S.OnSoftBodyContactValidate = () => J.SoftBodyValidateResult_AcceptContact;
+    S.OnSoftBodyContactAdded = (pb: number, pm: number) => this.softTouched(pb, pm);
+    this.sys.SetSoftBodyContactListener(S);
+  }
+
+  /**
+   * The engine's word, in its step, that soft body `pb` touches something (`pm` its manifold): a ball's meeting with a
+   * body it was not touching the step before into ballHits, closing at PHYS.contactMin m/s or more; a banner's point on
+   * a hot body into clothTouches. Each vertex's touch is read from the heap (VTOUCH); the body it touched is asked of the
+   * engine once a body a call, of the body interface that takes no locks.
+   * shortcut: the engine's wrapper of each vertex asked about is kept by the binding (one per vertex place in the heap,
+   * the first touching a body); clear J.getCache(J.SoftBodyVertex) if a long game's heap shows them.
+   */
+  private softTouched(pb: number, pm: number): void {
+    const o = this.softs.get(pb);
+    if (!o || (o.cloth !== undefined && !this.hot.size)) return;
+    const J = this.J, U8 = J.HEAPU8, I32 = J.HEAP32, F = J.HEAPF32, man = J.wrapPointer(pm, J.SoftBodyManifold), seen = this.softSeen;
+    seen.length = 0;
+    const bodyAt = (q: number) => {
+      const k = I32[(q >> 2) + VSHAPE];
+      return seen[k] ??= this.nl.GetUserData(man.GetContactBodyID(J.wrapPointer(q, J.SoftBodyVertex))) - 1;
+    };
+    if (o.cloth !== undefined) {
+      const { part } = o, told = new Set<number>();
+      for (let m = 0; m < part.pts.length; m++) {
+        const q = 4 * (part.base + VTX * m);
+        if (!U8[q + VTOUCH]) continue;
+        const h = bodyAt(q);
+        if (this.hot.has(h) && !told.has(h)) { told.add(h); this.clothTouches.push(o.cloth, part.pts[m], h); }
+      }
+      return;
+    }
+    const ball = this.balls[o.ball]!, now: number[] = [];
+    for (let m = 0; m < ball.n; m++) {
+      const q = 4 * (ball.base + VTX * m);
+      if (!U8[q + VTOUCH]) continue;
+      const k = I32[(q >> 2) + VSHAPE], fresh = seen[k] === undefined, h = bodyAt(q);
+      if (!fresh || h < 0) continue;
+      now.push(h);
+      if (ball.touch.includes(h)) continue;
+      // (closing: the body's velocity less the ball's before the step, along the plane's normal, out of the body)
+      const v = this.nl.GetLinearVelocity(man.GetContactBodyID(J.wrapPointer(q, J.SoftBodyVertex))), f = (q >> 2) + VPLANE;
+      const close = (v.GetX() - ball.v[0]) * F[f] + (v.GetY() - ball.v[1]) * F[f + 1] + (v.GetZ() - ball.v[2]) * F[f + 2];
+      if (close < PHYS.contactMin) continue;
+      const p = (q >> 2) + VPOS;
+      this.ballHits.push(o.ball, h, F[p] + ball.ax, F[p + 1] + ball.ay, F[p + 2] + ball.az, close);
+    }
+    ball.touch = now;
+    ball.at = this.steps;
   }
 
   /**
@@ -549,6 +631,8 @@ export class PhysicsWorld {
     for (const o of [this.v, this.w, this.rv, this.q, this.g, this.ray, this.raySet, this.rayHit, this.bpMoving, this.olMoving, this.seen, this.anyBody, this.anyShape]) J.destroy(o);
     J.destroy(this.jolt);
     J.destroy(this.listener);
+    J.destroy(this.softListener);
+    this.softs.clear();
     this.tape.dispose();
   }
 
@@ -931,7 +1015,7 @@ export class PhysicsWorld {
    */
   advance(dt: number, beforeStep?: (k: number, n: number) => void): number {
     this.acc = Math.min(this.acc + dt, PHYS.maxSteps * PHYS.dt);
-    this.contacts.length = 0; this.blows.length = 0;
+    this.contacts.length = 0; this.blows.length = 0; this.ballHits.length = 0; this.clothTouches.length = 0;
     this.advances++;
     let steps = 0, n = 0;
     for (let a = this.acc; a >= PHYS.dt; a -= PHYS.dt) n++;
@@ -940,6 +1024,7 @@ export class PhysicsWorld {
       for (const o of this.balls) if (o && o.roll > 0) this.ballRoll(o);
       if (this.dragged.size) this.drag();
       this.prev.set(this.cur);
+      this.steps++;
       this.jolt.Step(PHYS.dt, 1);
       for (const h of this.dyn) {
         const b = this.bodies[h]!, o = h * POSE, p = b.GetPosition();
@@ -1007,6 +1092,9 @@ export class PhysicsWorld {
       }
     }
   }
+
+  /** Whether body h is an actor (addActor: the hero's, a foe's, a beast's stand-in). */
+  isActor(h: number): boolean { return this.kinds[h] === 'actor'; }
 
   /** Moves a kinematic body so that the next step lands it on the pose (it pushes what is in the way). */
   moveKinematic(h: number, x: number, y: number, z: number, qx = 0, qy = 0, qz = 0, qw = 1): void {
@@ -1932,12 +2020,11 @@ export class PhysicsWorld {
       if (!held) pin[j * nx + k] = j === 0 ? 1 : 0;
       cur[o] = x + rest[o]; cur[o + 1] = y + rest[o + 1]; cur[o + 2] = z + rest[o + 2];
     }
-    const n = tri.length / 3, cl: Cloth = {
-      nx, ny, s, ax: x, ay: y, az: z, ux, uz, tri, live: new Uint8Array(n).fill(1), faces: Array.from(tri),
+    const n = tri.length / 3, c = this.clothSpare.pop() ?? this.cloths.length, cl: Cloth = {
+      id: c, nx, ny, s, ax: x, ay: y, az: z, ux, uz, tri, live: new Uint8Array(n).fill(1), faces: Array.from(tri),
       hang: null, loose: null, prev: cur.slice(), cur, rest, pin, parked: false,
     };
     cl.hang = this.clothPart(cl, Array.from({ length: n }, (_, f) => f), false, null, true);
-    const c = this.clothSpare.pop() ?? this.cloths.length;
     this.cloths[c] = cl;
     return c;
   }
@@ -2031,6 +2118,20 @@ export class PhysicsWorld {
     const l = Math.hypot(dx, dy, dz);
     this.regroup(cl, torn, CLOTH.tug * dx / l, CLOTH.tug * dy / l, CLOTH.tug * dz / l);
     return true;
+  }
+
+  /**
+   * Burns away each face of banner `c` whose three points `burnt` marks (1); what no longer hangs from the top row falls
+   * as with tearCloth (not dragged). False: none went.
+   */
+  burnCloth(c: number, burnt: Uint8Array): boolean {
+    const cl = this.cloths[c];
+    if (!cl) return false;
+    const { tri, live } = cl;
+    let any = false;
+    for (let f = 0; f < live.length; f++) if (live[f] && burnt[tri[3 * f]] && burnt[tri[3 * f + 1]] && burnt[tri[3 * f + 2]]) { live[f] = 0; any = true; }
+    if (any) this.regroup(cl, new Uint8Array(cl.nx * cl.ny), 0, 0, 0);
+    return any;
   }
 
   /**
@@ -2284,7 +2385,8 @@ export class PhysicsWorld {
     const cur = new Float64Array(3 * n);
     for (let i = 0; i < n; i++) { cur[3 * i] = x + pts[3 * i] * r; cur[3 * i + 1] = y + pts[3 * i + 1] * r; cur[3 * i + 2] = z + pts[3 * i + 2] * r; }
     const b = this.ballSpare.pop() ?? this.balls.length;
-    this.balls[b] = { body, base, n, ax: x, ay: y, az: z, faces, prev: cur.slice(), cur, roll, still: 0 };
+    this.balls[b] = { body, base, n, ax: x, ay: y, az: z, faces, prev: cur.slice(), cur, roll, still: 0, v: [0, 0, 0], touch: [], at: -1 };
+    this.softs.set(J.getPointer(body), { ball: b });
     return b;
   }
 
@@ -2310,6 +2412,7 @@ export class PhysicsWorld {
   removeBall(b: number): void {
     const o = this.balls[b];
     if (!o) return;
+    this.softs.delete(this.J.getPointer(o.body));
     this.bi.RemoveBody(o.body.GetID());
     this.bi.DestroyBody(o.body.GetID());
     this.balls[b] = null;
@@ -2386,11 +2489,15 @@ export class PhysicsWorld {
 
   /** Ball `o`'s points as it last stepped (if it did, awake). */
   private ballSync(o: Ball): void {
+    // (touching nothing this step: the listener was not told of it)
+    if (o.at !== this.steps) o.touch.length = 0;
+    o.v[0] = o.v[1] = o.v[2] = 0;
     if (!o.body.IsActive()) return;
-    const F = this.J.HEAPF32, { base, cur } = o;
+    const F = this.J.HEAPF32, { base, cur, v } = o;
     for (let m = 0; m < o.n; m++) {
-      const q = base + VTX * m + VPOS;
+      const q = base + VTX * m + VPOS, u = base + VTX * m + VVEL;
       cur[3 * m] = F[q] + o.ax; cur[3 * m + 1] = F[q + 1] + o.ay; cur[3 * m + 2] = F[q + 2] + o.az;
+      v[0] += F[u] / o.n; v[1] += F[u + 1] / o.n; v[2] += F[u + 2] / o.n;
     }
   }
 
@@ -2564,7 +2671,9 @@ export class PhysicsWorld {
       for (let e = 0; e < 3; e++) { F[o + VPOS + e] = state[p + e]; F[o + VVEL + e] = state[p + 3 + e]; }
     }
     this.bi.AddBody(body.GetID(), wake ? J.EActivation_Activate : J.EActivation_DontActivate);
-    return { body, faces: ids, tri: own, pts: Int32Array.from(pts), base };
+    const part = { body, faces: ids, tri: own, pts: Int32Array.from(pts), base };
+    this.softs.set(J.getPointer(body), { cloth: cl.id, part });
+    return part;
   }
 
   /** Part `part`'s points as it last stepped (if it did) into its banner's present. */
@@ -2589,6 +2698,7 @@ export class PhysicsWorld {
 
   private dropClothPart(part: ClothPart | null): void {
     if (!part) return;
+    this.softs.delete(this.J.getPointer(part.body));
     this.bi.RemoveBody(part.body.GetID());
     this.bi.DestroyBody(part.body.GetID());
   }

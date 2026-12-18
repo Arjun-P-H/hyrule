@@ -33,7 +33,7 @@ import { ROCK_KINDS } from '../rocks/models';
 import { worldOf } from '../world';
 import { ruinSiteAt, toBoxLocal } from '../ruins';
 import { CART, CART_PARTS, cartWheel, isCartWheel } from './cart';
-import { MATTER, WOOD, groundKind, kindMatter } from './ground';
+import { CLOTH, MATTER, WOOD, groundKind, kindMatter } from './ground';
 import { Wagons } from './wagons';
 import { Splinters } from './splinters';
 import { FELL, Felling, isFelledLog } from './felling';
@@ -190,7 +190,7 @@ const CUT = { rad: 0.4 };
  * hangs within 96), at most `tries` strokes a time (each played again costs 0.5 to 1.3 µs, measured:
  * bench/physicsSyncCost.ts).
  */
-const SAY = { stroke: 10, felled: 11, set: 12, struck: 13, impact: 14, haul: 15, wagon: 16, ask: 17, ball: 18, broke: 19, seat: 20, left: 21, shove: 22, last: 22, leave: 1, reach: 20, most: 256, rope: 0.5, ropes: 8, snap: 1, owed: 256, retry: 0.5, near: 100, tries: 16, gap: 1000 } as const;
+const SAY = { stroke: 10, felled: 11, set: 12, struck: 13, impact: 14, haul: 15, wagon: 16, ask: 17, ball: 18, broke: 19, seat: 20, left: 21, shove: 22, burn: 23, last: 23, leave: 1, reach: 20, most: 256, rope: 0.5, ropes: 8, snap: 1, owed: 256, retry: 0.5, near: 100, tries: 16, gap: 1000 } as const;
 /**
  * The things SAY.set names (each by its key's two numbers, or its part's (ix, iz)), and what its 1 is: down, open, in,
  * up, wound back, let go, on; a raft cast off, a sail raft's sail set (to its 3rd number, the yaw it faces): each raft's
@@ -432,6 +432,8 @@ export class PhysicsSession {
   private outAt = -Infinity;
   /** The impacts this frame of this game's own moving objects that the others see as puppets (x, y, z, speed, m, n each): for outgoing. */
   private impactsOut: number[] = [];
+  /** When each ball (its handle) was last heard (the session's clock, s): once each IMPACT.every s at most. */
+  private ballHeard = new Map<number, number>();
   /** Impacts the others' games told of since the last frame: heard here with this frame's (impacts). */
   private heard: Impact[] = [];
   /** The others' haul ropes as told (SAY.haul), by what each is tied to: the hauler's middle, where it is tied, its length, shafts or a rope, when last told (clock), its engine rope (−1 none). */
@@ -909,6 +911,9 @@ export class PhysicsSession {
     this.wagons.pull(ha ? hr!.wagon : -1, ha?.x ?? 0, ha?.z ?? 0, this.clock);
     this.rocks.splashes.length = 0;
     this.capes.frame(x, z);
+    // (what burns, whose touch on a banner sets it alight: docs/PHYSICS.md, "What soft bodies touch")
+    w.hot.clear();
+    for (const b of this.burning.keys()) { const h = this.rocks.handle(b); if (h !== undefined) w.hot.add(h); }
     w.advance(dt, this.push);
     this.capes.after();
     this.impacts.length = 0;
@@ -931,6 +936,20 @@ export class PhysicsSession {
       // the land or another such; one of their own it met makes its own impact there)
       if ((f1 && this.sends(r1) && (!r2 || this.sends(r2))) || (f2 && this.sends(r2) && (!r1 || this.sends(r1)))) this.impactsOut.push(c[k + 2], c[k + 3], c[k + 4], c[k + 5], m, n);
     }
+    // (a ball's meetings, as the engine told them: leather on what it met (a body: leather too); told to the others
+    // when this game moves it, one another player's game moves being theirs to tell)
+    const bh = w.ballHits;
+    for (let k = 0; k < bh.length && this.impacts.length < IMPACT.max; k += 6) {
+      const b = bh[k], h = bh[k + 1];
+      if (bh[k + 5] < IMPACT.min || this.balls.isTheirs(b, this.clock) || this.clock - (this.ballHeard.get(b) ?? -Infinity) < IMPACT.every) continue;
+      this.ballHeard.set(b, this.clock);
+      const n = w.isActor(h) ? CLOTH : this.matter(h, this.rocks.rock(h), bh[k + 2], bh[k + 4]);
+      this.impacts.push({ x: bh[k + 2], y: bh[k + 3], z: bh[k + 4], speed: bh[k + 5], water: false, m: CLOTH, n });
+      this.impactsOut.push(bh[k + 2], bh[k + 3], bh[k + 4], bh[k + 5], CLOTH, n);
+    }
+    // (a banner touching what burns catches there)
+    const ct = w.clothTouches;
+    for (let k = 0; k < ct.length; k += 3) this.banners.touched(ct[k], ct[k + 1], this.clock);
     this.rubsNear(x, z);
     for (let k = 0; k < sp.length && this.impacts.length < IMPACT.max; k += 4) this.impacts.push({ x: sp[k], y: sp[k + 1], z: sp[k + 2], speed: sp[k + 3], water: true, m: 0, n: 0 });
     // (a body striking a rockslide's wedge log hard lets it go)
@@ -976,6 +995,9 @@ export class PhysicsSession {
     this.driveSeats(foes);
     this.driveHoists();
     this.trebs.step();
+    // (a banner set alight here is said once too)
+    for (const { site: b, p } of this.banners.lit) this.notes.push([ROCK_MSG.state, 0, 0, 0, SAY.burn, b.x, b.y, b.z, p, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    this.banners.lit.length = 0;
     // (playing alone nothing takes them)
     if (this.notes.length > 64) this.notes.splice(0, this.notes.length - 64);
     if (this.armed && !free.includes(this.armed)) this.armed = null;
@@ -986,6 +1008,7 @@ export class PhysicsSession {
     for (const l of this.limps) if (l.body.live && this.clock - l.readAt > 0.1) { l.body.dispose(); l.owner = null; }
     this.obstacles.sweep(dt);
     this.drawRopes(dt);
+    this.banners.burn(this.clock);
     this.banners.draw();
     this.balls.draw();
     this.trebs.draw();
@@ -1281,7 +1304,8 @@ export class PhysicsSession {
   ignite(x: number, y: number, z: number, r: number): boolean {
     let lit = false;
     for (const b of freeRocks()) if (!this.burning.has(b) && !b.afloat && b.burn < 1 && this.breakable(b) && meetsBox(b, x, y, z, x, y, z, r)) { this.burning.set(b, 0); lit = true; }
-    return lit;
+    // (and the banners it reaches: docs/PHYSICS.md, "What soft bodies touch")
+    return this.banners.ignite(x, y, z, r, this.clock) || lit;
   }
 
   /** b, broken, held something (the game's loot): a camp's crate, not the conjured one, which is conjured again and again. */
@@ -1289,6 +1313,9 @@ export class PhysicsSession {
 
   /** The crates alight now (for their flames). */
   get alight(): IterableIterator<RockBody> { return this.burning.keys(); }
+
+  /** Where flames are on the banners alight this frame (3 numbers each, world m). */
+  get clothFlames(): readonly number[] { return this.banners.flames; }
 
   /**
    * The ruin cages in play hanging on their chains (CAGE): each has a lantern alight in it, which the game draws
@@ -2354,7 +2381,7 @@ export class PhysicsSession {
     // (in the world anew, or back after a while without: the relay asked for what the others changed that lasts)
     if (now - this.outAt > SAY.gap) out.push([ROCK_MSG.state, 0, 0, 0, SAY.ask, this.seed, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     this.outAt = now;
-    // (a joint made or broken is said once, so it does not wait)
+    // (a joint made or broken is said once, so it does not wait; so is a banner set alight here)
     if (this.notes.length) { out.push(...this.notes); this.notes.length = 0; }
     // (this frame's impacts the others would not hear on their own, and the haul rope in hand twenty times a second)
     const io = this.impactsOut;
@@ -2445,7 +2472,8 @@ export class PhysicsSession {
     const smashed = !o && this.smash(x0, y0, z0, x1, y1, z1, y0 === y1 ? CUT.rad : BREAK.arrow, fire);
     // (another player's stroke chops nothing here: their felling is told as it falls, and their strokes come bunched)
     const chopped = !this.replaying && y0 === y1 && this.felling.chop(x0, y0, z0, x1, z1);
-    const tore = this.banners.cut(x0, y0, z0, x1, y1, z1);
+    // (a banner a fire stroke tore here catches, told to the others: their replay of the stroke only tears it)
+    const tore = this.banners.cut(x0, y0, z0, x1, y1, z1, fire && !this.replaying, this.clock);
     if (fired) this.tellTreb(fired, true);
     const torn = tore || !!fired || dropped || struck || smashed || chopped, passing = !!fired || struck || smashed;
     const r = this.stuck.ropeAt(x0, y0, z0, x1, y1, z1, CUT.rad);
@@ -2645,6 +2673,14 @@ export class PhysicsSession {
       for (const p of this.players) { const e = Math.hypot(p.x - d[9], p.z - d[10]); if (e < far) { far = e; by = p; } }
       for (const p of this.players) if (p !== by && Math.hypot(p.x - d[5], p.z - d[6]) < mine) return;
       this.shoved = { vx: d[7], vz: d[8], at: this.clock };
+      return;
+    }
+    if (st === SAY.burn) {
+      // a banner set alight in their game: d[5..7] where its top row starts, d[8] the point it caught at, d[16] 1 if told
+      // long ago (kept for a later joiner: burnt through); the rest is 0
+      if (tier || ix || iz || !Number.isInteger(d[8]) || d[8] < 0 || (d[16] !== 0 && d[16] !== 1) || d[17] !== 0) return;
+      for (let i = 9; i < 16; i++) if (d[i] !== 0) return;
+      this.banners.told(d[5], d[6], d[7], d[8], d[16] === 1, this.clock);
       return;
     }
     if (st === SAY.felled) {

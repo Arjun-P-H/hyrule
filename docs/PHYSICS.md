@@ -118,7 +118,8 @@ on 2026-12-18 and the better kept, for the game's look and its speed. Only the r
   are read in 2 places (`GetActiveContacts`), where callbacks would call into the page for each; bodies' sleep is asked
   of a few bodies a step, not watched by a listener; one engine character a game (other players' bodies are actors,
   which the walker meets since: "Players shove each other"); floating is already the engine's
-  (`ApplyBuoyancyImpulse`). Vehicles: not used, by the user's word.
+  (`ApplyBuoyancyImpulse`). Vehicles: not used, by the user's word. The soft bodies' contact listener is used since
+  2026-12-18: "What soft bodies touch".
 
 Rulings (2026-12-18):
 
@@ -489,6 +490,57 @@ Rulings (2026-12-18):
 - Foes are left as they were — cost: the engine's walker still passes through a foe; the combat world keeps them apart.
 - A shove moves the hero, not their speed — cost: shoved, they slide without stepping (their legs at rest). Upgrade
   with a stagger pose (hero/rig.ts).
+
+## What soft bodies touch
+
+Since 2026-12-18 the engine's soft-body contact listener (`SetSoftBodyContactListener`, `PhysicsWorld.softTouched`)
+tells what the balls and banners touch, in its step. It is called once a step for each soft body touching anything;
+each vertex's touch is read from the engine's heap (byte 68 of its 80: matched the binding's `HasContact` on every
+vertex of a ball), and the body touched is asked once a body a call, of the body interface that takes no locks (the
+locking one, asked in the step, waits for the step for ever: a probe hung so).
+
+**Balls heard.** A ball's meeting with a body it was not touching the step before (`ballHits`) is told with where and
+how fast they closed: the body's velocity less the ball's mean before the step, along the normal out of the body.
+Dropped from 0.9 m it was told at 5.42 m/s (its damped fall: 5.65 by a sum), then 2.86 and 1.27 as it bounced, and no
+more as it rested; walked into at 4 m/s, at 3.32 (the capsule met it below its middle). The session hears each at
+`IMPACT.min` (1.5 m/s) or more, once each `IMPACT.every` (0.2 s) a ball, as leather (`cloth`) on what it met (a body,
+a player or a foe: leather too), and tells the others; a ball another player's game moves (`Balls.isTheirs`) is theirs
+to tell, so none is heard twice. Thrown up at 6 m/s by the camp it was heard landing at 4.61 m/s on earth, then 2.28.
+
+**Banners on fire** (`Banners.burn`, `CLOTH_FIRE`). A banner catches where a fire reaches it (`ignite`: a camp's fire,
+0.45 m; a foe alight, 0.5 m round its chest), where something burning touches it (a crate alight: the listener tells a
+banner's touch on the bodies the session marks hot, `hot`, `clothTouches`) or where a Kindling stroke tears it (its
+point nearest the stroke, within 0.3 m). The fire goes out over the cloth from there at 0.25 m/s (as the cloth was
+hung); each point chars for 1.5 s once it comes (drawn darkening, embers in the char's cracks as a burning crate's,
+`rocks.wgsl.ts`; its char in the normal's fourth byte), then is burnt through; a face goes once its three points
+are, and what no longer hangs falls (`PhysicsWorld.burnCloth`), burning on. A few small flames ride the burning points
+(`clothFlames`, 6 a banner at most, with embers: `combat/scene.ts`). Lit at its foot, the camp's banner was burnt
+through in about 8 s; no banner or tent hangs within 2.66 m of a camp's fire (28 camps), so none catches from its own.
+The game that lights it tells the others (`SAY.burn`, 23: where its top row starts and the point); they light it there
+(a stroke replayed from their word only tears). The relay keeps each banner's first word, as told long ago: a later
+joiner sees it burnt through. Kept as left: one burning or burnt comes back so (`burns`, by name).
+
+**In the game** (`bench/physicsSync.ts --fire`, two headless Chromes, 2026-12-18): lit in the first game, flames in
+both 0.11 s on, burning in both 3 s on (62 of 64 faces left, 6 flames, `bench/out/banner-fire.png`), burnt through in
+both 8.8 s on; the first walking through the camp's ball was heard as leather on cloth at 5.02 m/s, and in the other's
+game once; no page errors, none from WebGPU. Cost: none seen at the spawn camp walking circles (94–102 µs a frame either
+way, both orders; about 2 validate calls and 0.08 contact calls a frame); a rolling ball's calls cost about 0.8 µs a
+step on average (about 4 µs a call, noisy).
+
+Rulings (2026-12-18):
+
+- A ball's meeting is told once, as it begins — cost: one sliding along a wall it keeps touching is heard only as it
+  met it. Upgrade with a scrape (the rubs) if balls are seen sliding.
+- The vertex's touch is read from the heap, not asked of the binding — cost: an engine whose vertex moves the field
+  tells nothing (the tests of a ball landing and a banner's touch fail first).
+- A banner burns by a set rule (0.25 m/s over the cloth, as fast down as up, 1.5 s of char a point), not by heat — cost:
+  a fire lit at its top burns down as fast as one lit at its foot burns up. Upgrade with a faster way up.
+- Burning cloth sets nothing alight (a crate it falls on, the grass) — upgrade: mark a banner's burning points hot for
+  the crates (`ignite` at each flame).
+- Only crates alight are hot for the touch; a foe alight reaches a banner by the combat world's `ignite` round it
+  (0.5 m), not by its capsule's touch — cost: a burning foe's legs brushing a banner below its chest light it only
+  within 0.5 m.
+- The fire is told, not replayed — cost: the others see it catch a round trip later, and where the first game said.
 
 ## Sticking objects together
 
@@ -4683,7 +4735,7 @@ found the ball 0.037 to 0.041 m from where the kicker's lies and the crate gone.
 was put 1.7 m over the stone and fell onto it, a blow only their own game feels (the ruling's cost, above), and the
 stone was read at one moment: 1.40 to 1.69° there, 0.81 to 1.60° in the other game, the third run 0.59° apart.
 
-`tests/relayKept.test.ts` (6): what the relay keeps, by name, its bound, and the ask. Cost, `bench/physicsSyncCost.ts`
+`tests/relayKept.test.ts` (8): what the relay keeps, by name, its bound, and the ask. Cost, `bench/physicsSyncCost.ts`
 (the engine alone, M1): levers kept to 0.47 µs a frame with 16 told and 2.89 µs with 256 (`SAY.most`); owed changes
 tried again 20.0 µs with 16 owed strokes by the hero that meet nothing and 43.8 µs with 256 (twice a second); a stroke
 told played here 4.0 to 5.8 µs. Before the lever's key was kept with it, 256 told cost 14.1 µs a frame and 1024 cost
