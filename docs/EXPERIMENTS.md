@@ -1569,6 +1569,38 @@ trunk's bark are now texture. Same species and placement.
   against 246 at 60 m, 230 against 236 from 350 m up). Triangles a pine draws: 204 + 1.7 k cut-out
   near (the cut-out ones twice, depth then colour), 35 + 0.8 k in the middle, 90 far (was 328 / 135 / 53).
 
+### Dynamic resolution holds 60 fps
+
+On a Retina window (1440×810 CSS pixels at DPR 2, a 2880×1620 canvas, Medium) the M1 Air's GPU could not hold 60 fps
+with the hero by a raider camp, and dynamic resolution stepped in only below 22 fps. It now aims at 60
+(`src/lib/engine/drs.ts`; its header has the rules):
+- The engine reports every display refresh, drawn or skipped because the GPU still had frames in flight. A second that
+  skipped refreshes and drew under 59.5 frames is bad.
+- Two bad seconds in a row step the internal scale down 10 %, to 0.7 of the preset's at the lowest (below 22 fps, as
+  before, 15 % at a time to 0.35).
+- Five calm seconds step it up 5 %, on trial: a bad second within five undoes the step, and that scale then waits 30 s,
+  then 60 and 120 s, before the next try.
+- A second that holds a main-thread stall (a gap between refreshes over 40 ms) is not judged: in game, stalls of
+  50–100 ms came with 3–7 skipped refreshes at any scale and undid good steps.
+
+**How it was measured.** Production builds of main (`a16e0ea`) and of this change, `bench/play.ts`'s scripted run
+(hero mode with the camps, or walking) capped at 60 Hz, WebGPU, headless Chrome and once in a visible window. The HUD's
+"% native" was read each second.
+
+| Session | Frames/s | Internal resolution (Medium: 50 % native) | Changes seen |
+| :--- | ---: | :--- | ---: |
+| Hero + camps, main, 90 s | 52.9 (last 60 s) | 50 % throughout | 0 |
+| Hero + camps, this change, 120 s | **59.6** (last 90 s) | 36 % in the heavy first 10 s, then 40 % | 10 (3 past 26 s) |
+| The same, visible window, 90 s | **59.5** (last 60 s) | 35 % in the first 10 s, then 39 % | 10 (2 past 27 s) |
+| Walking, this change, 90 s | 60.0 (last 60 s) | 50 % throughout | 0 |
+
+- A lower internal scale does shorten that frame: uncapped, the same view took 14.5 ms at Low's 0.35, 18.5 ms at
+  Medium's 0.5 and 28.7 ms at High's 0.75 (two runs each, within 2.5 %).
+- The dips left (one second at 44–54 frames, at 27 s and the stalls at 66 and 87 s) are in main's runs too.
+- Every change reallocates the TAA targets and restarts their history; how visible that is was not checked.
+- Not measured in game: WebGL2 (its fence draws 60 or 30 fps; the closed-loop tests in `tests/drs.test.ts` cover it),
+  120 Hz displays, other GPUs.
+
 ## Next
 
 - High at 120 fps on this M1 Air: High is at 96–103 fps. What remains, each 4–12 % at High:

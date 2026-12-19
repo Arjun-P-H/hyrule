@@ -44,7 +44,7 @@ import {
 } from '../src/lib/constants';
 import { BI, BIOMES, BIOME_COUNT } from '../src/lib/biomes';
 import { TERRAIN_VS, TERRAIN_FS } from '../src/components/terrain/demoShader';
-import { drsStep, DRS_HARDWARE, DRS_SOFTWARE, type DrsState } from '../src/lib/engine/drs';
+import { createDrsState, drsStep, DRS_HARDWARE, DRS_SOFTWARE, type DrsState } from '../src/lib/engine/drs';
 
 describe('1. MurmurHash3 & Integer Determinism', () => {
   it('hashU produces deterministic 32-bit unsigned integers', () => {
@@ -1295,73 +1295,75 @@ describe('29. Zero-Allocation Hot-Loop Conformance & Heap Invariance (§IV.C.1, 
   });
 });
 
-describe('30. Dynamic Resolution Scaling (DRS) Deadband & Hysteresis (§IV.D, §28)', () => {
+describe('30. Dynamic Resolution Scaling (DRS): skipped refreshes, hold floor, trial steps up (§IV.D, §28)', () => {
   // Exercises the controller the engine actually runs (src/lib/engine/drs.ts),
-  // not a copy of it; closed-loop thrash tests live in tests/drs.test.ts.
-  function simulateDrsStep(
-    state: DrsState,
-    fpsEma: number,
-    now: number,
-    t0: number,
-    software = false,
-  ): boolean {
-    return drsStep(state, software ? DRS_SOFTWARE : DRS_HARDWARE, fpsEma, now, t0);
+  // not a copy of it; closed-loop tests live in tests/drs.test.ts.
+  const V = 1000 / 60;
+  /** A 60 Hz display from `from` to `to` ms; `drawn(k)`: did its k-th refresh draw? Returns the change times. */
+  function refreshes(state: DrsState, from: number, to: number, drawn: (k: number) => boolean): number[] {
+    const changes: number[] = [];
+    for (let k = 0; from + k * V < to; k++) {
+      if (drsStep(state, DRS_HARDWARE, drawn(k), from + k * V, 0)) changes.push(from + k * V);
+    }
+    return changes;
   }
 
-  it('warmup window ignores low framerates during first 2500 ms', () => {
-    const state: DrsState = { scale: 1.0, lastDownscaleAt: 0, lastUpscaleAt: 0 };
-    const t0 = 1000;
-    for (let t = t0; t < t0 + 2500; t += 100) {
-      simulateDrsStep(state, 12, t, t0);
-    }
+  it('warm-up ignores skipped refreshes during the first 2500 ms', () => {
+    const state = createDrsState(DRS_HARDWARE);
+    expect(refreshes(state, 0, DRS_HARDWARE.warmupMs, () => false)).toEqual([]);
     expect(state.scale).toBe(1.0);
   });
 
-  it('deadband [22, 45] FPS maintains constant resolution scale indefinitely', () => {
-    const state: DrsState = { scale: 0.85, lastDownscaleAt: 0, lastUpscaleAt: 0 };
-    const t0 = 0;
-    for (let t = 3000; t < 20000; t += 50) {
-      simulateDrsStep(state, 30, t, t0);
-    }
-    expect(state.scale).toBe(0.85);
+  it('between panicFps and 60, at or below holdFloor, the scale holds: every other refresh at 0.6', () => {
+    const state = { ...createDrsState(DRS_HARDWARE), scale: 0.6 };
+    expect(refreshes(state, 3000, 20_000, (k) => k % 2 === 0)).toEqual([]);
+    expect(state.scale).toBe(0.6);
   });
 
-  it('sustained 14-FPS load downscales at 1500 ms intervals and clamps at minScale without thrashing', () => {
-    const state: DrsState = { scale: 1.0, lastDownscaleAt: 0, lastUpscaleAt: 0 };
-    const t0 = 0;
-    const downscaleTimestamps: number[] = [];
-
-    for (let t = 2600; t < 15000; t += 16) {
-      const changed = simulateDrsStep(state, 14, t, t0);
-      if (changed) downscaleTimestamps.push(t);
-    }
-
-    // Downscale must obey minimum 1500 ms dwell between changes
-    for (let i = 1; i < downscaleTimestamps.length; i++) {
-      expect(downscaleTimestamps[i] - downscaleTimestamps[i - 1]).toBeGreaterThanOrEqual(1500);
-    }
-
-    // Clamps at exactly minScale (0.35)
-    expect(state.scale).toBe(0.35);
+  it('missing 60 by a few frames steps down by holdFactor to holdFloor, and no further', () => {
+    const state = createDrsState(DRS_HARDWARE);
+    const changes = refreshes(state, 3000, 30_000, (k) => k % 20 !== 0); // 57 FPS
+    expect(changes.length).toBe(Math.ceil(Math.log(DRS_HARDWARE.holdFloor) / Math.log(DRS_HARDWARE.holdFactor)));
+    expect(state.scale).toBe(DRS_HARDWARE.holdFloor);
   });
 
-  it('upscale recovery enforces asymmetric 4000 ms dwell and 5000 ms cooldown from downscale', () => {
-    const state: DrsState = { scale: 0.5, lastDownscaleAt: 3000, lastUpscaleAt: 3000 };
-    const t0 = 0;
+  it('sustained 15-FPS load steps down two windows apart and clamps at exactly minScale', () => {
+    const state = createDrsState(DRS_HARDWARE);
+    const changes = refreshes(state, 3000, 30_000, (k) => k % 4 === 0);
+    const gaps = changes.slice(1).map((t, i) => t - changes[i]);
+    for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(2 * DRS_HARDWARE.windowMs);
+    expect(state.scale).toBe(DRS_HARDWARE.minScale);
+  });
 
-    // Advance to 7900 ms (< 5000 ms from lastDownscaleAt): must NOT upscale yet
-    for (let t = 3100; t <= 7900; t += 100) {
-      simulateDrsStep(state, 60, t, t0);
-    }
-    expect(state.scale).toBe(0.5);
+  it('below panicFps it steps down with no refresh skipped: back-pressure slows the refreshes themselves', () => {
+    const state = createDrsState(DRS_SOFTWARE);
+    for (let t = 3000; t < 20_000; t += 175) drsStep(state, DRS_SOFTWARE, true, t, 0); // SwiftShader: 5.7 frames/s
+    expect(state.scale).toBe(DRS_SOFTWARE.minScale);
+  });
 
-    // At t = 8100 ms (now - lastDownscaleAt = 5100 > 5000 and now - lastUpscaleAt = 5100 > 4000): should upscale
-    simulateDrsStep(state, 60, 8100, t0);
-    expect(state.scale).toBeCloseTo(0.5 * 1.15, 6);
+  it('every refresh drawn: one step up per upDwellMs, by upFactor above holdFloor and 1/downFactor below it', () => {
+    const cfg = DRS_HARDWARE;
+    const state = { ...createDrsState(cfg), scale: 0.6 };
+    const changes = refreshes(state, 3000, 3000 + 3 * cfg.upDwellMs + 3 * cfg.windowMs, () => true);
+    expect(changes.length).toBe(3);
+    expect(changes[0] - 3000).toBeGreaterThanOrEqual(cfg.upDwellMs);
+    for (let i = 1; i < changes.length; i++) expect(changes[i] - changes[i - 1]).toBeGreaterThanOrEqual(cfg.upDwellMs);
+    expect(state.scale).toBeCloseTo((0.6 / cfg.downFactor) * cfg.upFactor ** 2, 9); // 0.6 → 0.706 → 0.741 → 0.778
+  });
 
-    // Immediate next frame must not upscale again (must wait 4000 ms)
-    simulateDrsStep(state, 60, 8200, t0);
-    expect(state.scale).toBeCloseTo(0.5 * 1.15, 6);
+  it('a main-thread stall leaves a step up on trial; one bad window without a stall undoes it', () => {
+    const cfg = DRS_HARDWARE;
+    const state = { ...createDrsState(cfg), scale: 0.8 };
+    const t = 3000 + cfg.upDwellMs + 1.5 * cfg.windowMs;
+    expect(refreshes(state, 3000, t, () => true).length).toBe(1);
+    expect(state.scale).toBeCloseTo(0.84, 9);
+    // no refresh for 150 ms (a stall), then a third of the refreshes skipped for 0.25 s, then all drawn again
+    const t2 = t + 2 * cfg.windowMs;
+    expect(refreshes(state, t + 150, t + 400, (k) => k % 3 !== 0)).toEqual([]);
+    expect(refreshes(state, t + 400, t2, () => true)).toEqual([]);
+    // skipped refreshes with no stall: the trial's scale misses 60
+    expect(refreshes(state, t2, t2 + 1.5 * cfg.windowMs, (k) => k % 20 !== 0).length).toBe(1);
+    expect(state.scale).toBe(0.8);
   });
 });
 

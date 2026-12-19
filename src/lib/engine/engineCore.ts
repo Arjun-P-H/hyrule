@@ -1847,6 +1847,7 @@ export function startEngine(
       if (mapHud) feedMap(mapHud, dt, px, py, pz, blocked);
 
       if (view.busy()) {
+        drsStep(auto, drsCfg, false, now, t0); // a refresh the GPU was too far behind to take (§28, drs.ts)
         if (now - statsAt > 200) publishStats(now, px, py, pz, grounded, ox, oz, p.resScale);
         return;
       }
@@ -1880,8 +1881,8 @@ export function startEngine(
       // interval would read as 10,000 FPS and skew the average for seconds.
       if (rdt > 0) fpsEma = updateFpsEma(fpsEma, rdt);
 
-      // Dynamic Resolution Scaling with deadband and hysteresis (§28, drs.ts)
-      if (drsStep(auto, drsCfg, fpsEma, now, t0) && !view.upscales) applySize();
+      // Dynamic Resolution Scaling: holds 60 FPS from the refreshes drawn and skipped (§28, drs.ts)
+      if (drsStep(auto, drsCfg, true, now, t0) && !view.upscales) applySize();
 
       if (now - statsAt > 200) publishStats(now, px, py, pz, grounded, ox, oz, p.resScale);
     };
