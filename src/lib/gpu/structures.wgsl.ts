@@ -738,7 +738,7 @@ fn fsStructure(i: StOut) -> @location(0) vec4f {
   // Light: the key light (shadowed by the realm, the trees and buildings, the hero), sky fill, bounce;
   // inside, a third of the sky's light and the warmth of the room's lamps and hearth.
   let L = keyDir();
-  var sun = skyShadowAt(p) * treeShadowAt(p);
+  var sun = skyShadowAt(p) * treeShadowAt(p) * cloudShadowAt(p.xz + u.origin, L);
   if (sun > 0.0) { sun = min(sun, heroShadowAt(i.rel)); }
   let ndl = dot(n, L);
   let ramp = smoothstep(-0.1, 0.5, ndl);
@@ -749,10 +749,28 @@ fn fsStructure(i: StOut) -> @location(0) vec4f {
   if (inside || (flags & ST_INDOOR) != 0u) {
     amb = amb * (0.62 - 0.2 * lamps) + vec3f(0.9, 0.55, 0.25) * (0.09 - 0.078 * lamps) * ao;
     sun = 0.0; s.gloss = 0.0; s.metal = 0.0;
+  } else {
+    // Live weather snow dusting and wet gloss boost on exposed exterior surfaces.
+    let upSnow = wxSnow() * smoothstep(0.45, 0.82, n.y) * 0.72;
+    if (upSnow > 0.01) {
+      s.albedo = mix(s.albedo, vec3f(0.82, 0.86, 0.92), upSnow);
+      s.gloss *= 1.0 - upSnow;
+    }
+    let stWet = wxWetness() * (1.0 - upSnow);
+    if (stWet > 0.01) {
+      s.albedo *= 1.0 - stWet * 0.26;
+      s.gloss = mix(s.gloss, max(s.gloss, 0.42), stWet * 0.85);
+    }
   }
   var col = s.albedo * (keyCol(p.y) * 0.62 * ramp * sun + amb);
   // the lanterns' warm pools by night (outdoors: an inside has its own lamps)
-  if (!inside && (flags & ST_INDOOR) == 0u) { col += s.albedo * lanternLight(p); }
+  if (!inside && (flags & ST_INDOOR) == 0u) {
+    col += s.albedo * lanternLight(p);
+    let sFlash = wxFlash().x;
+    if (sFlash > 0.005) {
+      col += s.albedo * vec3f(0.45, 0.56, 0.88) * (sFlash * 0.30 * (0.4 + 0.6 * max(n.y, 0.0)));
+    }
+  }
   if (s.gloss > 0.0) {
     let refl = reflect(rd, n);
     let F = mix(0.04, 1.0, pow(1.0 - max(dot(-rd, n), 0.0), 5.0));

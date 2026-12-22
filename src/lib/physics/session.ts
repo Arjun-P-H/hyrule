@@ -20,7 +20,7 @@ import { Joints, pieces, segments, turned, twist, type Cable, type Link, type Pi
 import { railAt, railNear, railTurn } from './rails';
 import { CAGE, DRAW, FERRY, HOIST, LIFT, MILL, PLATE, PORT, Props, QUINTAIN, RAIL, SLIDE, SLIDE_BALL, RAFT, ROPE, SAIL, STANDARD, SWING, TRAP, WHEEL, ZIP, isRideAnchor, type Ferry, type Raft, type TrapSite } from './props';
 import { Rewinds, viewPick } from './rewind';
-import { Forces, WIND } from './forces';
+import { Forces, WIND, activeWind, resetWeatherWind, setWeatherWind } from './forces';
 import { vnoise } from '../noise';
 import { Banners, breeze } from './banners';
 import { Trebuchets } from './trebuchets';
@@ -34,7 +34,7 @@ import { ROCK_KINDS } from '../rocks/models';
 import { worldOf } from '../world';
 import { ruinSiteAt, toBoxLocal } from '../ruins';
 import { CART, CART_PARTS, cartWheel, isCartWheel } from './cart';
-import { CLOTH, MATTER, WOOD, groundKind, kindMatter } from './ground';
+import { CLOTH, MATTER, WOOD, groundKind, kindMatter, setWeatherGround } from './ground';
 import { Wagons } from './wagons';
 import { Splinters } from './splinters';
 import { FELL, Felling, isFelledLog } from './felling';
@@ -42,6 +42,24 @@ import { LimpBody } from './limp';
 import { Capes } from './capes';
 import type { Solids } from '../hero/ragdoll';
 import type { WindowReply, WindowRequest } from './windowWorker';
+
+/** Plain weather subset accepted by PhysicsSession.setWeather (structurally compatible with WeatherFrame). */
+export type WeatherPhysicsInput = {
+  rain: number;
+  snow?: number;
+  sand?: number;
+  ash?: number;
+  blizzard?: number;
+  snowDrop: number;
+  wetness: number;
+  windX: number;
+  windZ: number;
+  windStrength: number;
+  hazards?: boolean;
+};
+
+const STORM_SNOW = (w: WeatherPhysicsInput): number =>
+  w.blizzard ?? ((w.snow ?? 0) > 0.4 && w.windStrength > 0.55 ? (w.snow ?? 0) : 0);
 
 /** A pressure plate: the sensor over it (its handle, made for the plate's handle `on`; −1 none) and whether it was weighed last frame. */
 type Plate = { b: RockBody; s: number; on: number; felt: boolean };
@@ -317,8 +335,10 @@ export class PhysicsSession {
   private readonly doomed = new Set<RockBody>();
   /** Of those, the crates another player's game said broke (SAY.broke). */
   private readonly heardBroke = new Set<RockBody>();
-  /** The crates alight, each with the s it has been. */
+    /** The crates alight, each with the s it has been. */
   private readonly burning = new Map<RockBody, number>();
+  private readonly rainSoak = new WeakMap<RockBody, number>();
+  private weather: WeatherPhysicsInput | null = null;
   /** The most speed, level speed and downward speed each breakable crate had lately (see BREAK). */
   private peak = new WeakMap<RockBody, [number, number, number, number, number, number]>();
   /** This player's conjured crate, and the other players' conjured objects by name (ix × 8 + iz). */
@@ -648,7 +668,7 @@ export class PhysicsSession {
   constructor(J: JoltModule, readonly seed: number, private sample: Sampler, x: number, y: number, z: number, private stop: () => void = () => {}) {
     this.world = new PhysicsWorld(J, PLAYER.gravity, near64(x), Math.round(y), near64(z));
     // (what touches the land grips and drags as the ground there does: docs/PHYSICS.md, "The ground")
-    this.world.groundOf = (x, z, sl) => groundKind(x, z, seed, sl);
+    this.world.groundOf = (x, z, sl) => groundKind(x, z, seed, sl, this.weather?.snowDrop ?? 0);
     this.rocks = new RockBodies(this.world, seed);
     this.rocks.ball = (b) => (b.tier === PROP_TIER && b.ix >= SLIDE.from && b.ix < SLIDE.to && (b.iz & 3) > 0 ? SLIDE_BALL : null);
     this.rocks.roll = (b) => (isFelledLog(b) ? FELL.roll : 0);
@@ -1316,11 +1336,34 @@ export class PhysicsSession {
     return hit;
   }
 
+  /** Update live weather driving wind forces on banners/capes/sails, ground snowline/wetness, and fire quenching. */
+  setWeather(w: WeatherPhysicsInput | null): void {
+    this.weather = w;
+    if (!w) {
+      resetWeatherWind();
+      setWeatherGround(0);
+      return;
+    }
+    setWeatherWind(w.windX, w.windZ, w.windStrength);
+    setWeatherGround(w.snowDrop);
+  }
+
+  /** Nearby hanging iron cages (KIND_MATTER.cage = IRON) within `range` m of (x, z), for lightning attraction. */
+  ironTargets(x: number, z: number, range: number, out: { x: number; y: number; z: number }[] = []): { x: number; y: number; z: number }[] {
+    out.length = 0;
+    for (const b of this.lanterns) {
+      if (Math.hypot(b.x - x, b.z - z) <= range) out.push({ x: b.x, y: b.y, z: b.z });
+    }
+    return out;
+  }
+
   /**
    * A fire at (x, y, z) reaching `r` m (a camp's fire, a flame): each crate that breaks (BREAK) whose box it reaches is
    * set alight (BURN); not one afloat. True if one caught.
    */
   ignite(x: number, y: number, z: number, r: number): boolean {
+    const w = this.weather;
+    if (w && w.hazards !== false && (w.rain > 0.55 || STORM_SNOW(w) > 0.65)) return false;
     let lit = false;
     for (const b of freeRocks()) if (!this.burning.has(b) && !b.afloat && b.burn < 1 && this.breakable(b) && meetsBox(b, x, y, z, x, y, z, r)) { this.burning.set(b, 0); lit = true; }
     // (and the banners it reaches: docs/PHYSICS.md, "What soft bodies touch")
@@ -1373,17 +1416,28 @@ export class PhysicsSession {
   }
   private lamps = { pts: new Float64Array(16), n: 0, version: 0 };
 
-  /** Each crate alight, by dt: burning on (afloat: out), setting alight those against it, broken when burnt through. */
+  /** Each crate alight, by dt: burning on (afloat or soaked by heavy rain/blizzard: out), setting alight those against it, broken when burnt through. */
   private burn(dt: number): void {
+    const w = this.weather;
+    const hazards = !w || w.hazards !== false;
+    const quench = w && hazards ? Math.max(w.rain > 0.35 ? w.rain : 0, STORM_SNOW(w) > 0.45 ? STORM_SNOW(w) * 0.85 : 0) : 0;
+    if (quench > 0.45) this.banners.extinguishAll();
     if (!this.burning.size) return;
     const free = freeRocks();
     for (const [b, t] of this.burning) {
-      if (!free.includes(b) || b.afloat) { this.burning.delete(b); continue; }
+      if (!free.includes(b) || b.afloat) { this.burning.delete(b); this.rainSoak.delete(b); continue; }
+      if (quench > 0) {
+        const s = (this.rainSoak.get(b) ?? 0) + dt * quench * 1.4;
+        if (s >= 1.5) { this.burning.delete(b); this.rainSoak.delete(b); continue; }
+        this.rainSoak.set(b, s);
+      } else {
+        this.rainSoak.delete(b);
+      }
       this.burning.set(b, t + dt);
       b.burn = Math.min(1, b.burn + dt / BURN.time);
       // (one this game cannot break, theirs here or bodiless, breaks as they tell, or once it can)
       if (b.burn >= 1 - 1e-9) { b.burn = 1; if (this.breakable(b)) this.doom(b); continue; }
-      if (t + dt < BURN.spread) continue;
+      if (t + dt < BURN.spread || quench > 0.45) continue;
       for (const c of free) {
         if (c === b || this.burning.has(c) || c.afloat || c.burn >= 1 || !this.breakable(c)) continue;
         if (Math.hypot(c.x - b.x, c.y - b.y, c.z - b.z) <= 0.5 * (b.size + c.size) + BURN.reach) this.burning.set(c, 0);
@@ -1915,15 +1969,16 @@ export class PhysicsSession {
    * shortcut: this clock is the session's own, out of phase with the grass's and the banners'; share one if they are seen to differ
    */
   private sailWind(): void {
-    const W = WIND, S = SAIL, wl = Math.hypot(W.x, W.z);
+    const W = activeWind(), S = SAIL, wl = Math.hypot(W.x, W.z) || 1;
+    const scale = W.strength / WIND.strength;
     for (const g of this.props.rafts.values()) {
       const m = g.logs[2], s = g.sail;
       if (!m || !s) continue;
       const hm = this.rocks.handle(m);
       if (hm === undefined || (g.mooring && this.stuck.has(g.mooring)) || this.rocks.handle(s) === undefined || !this.stuck.group(m).includes(s)) continue;
       this.world.read(hm, B);
-      const gust = 0.5 + 0.5 * vnoise(B[0] * W.gust - W.x * this.clock * 0.35, B[2] * W.gust - W.z * this.clock * 0.35, 991);
-      const v = S.wind * (S.calm + (1 - S.calm) * gust), rx = (W.x / wl) * v - B[7], rz = (W.z / wl) * v - B[9];
+      const gust = 0.5 + 0.5 * vnoise(B[0] * W.gust - (W.x / wl) * this.clock * 0.35, B[2] * W.gust - (W.z / wl) * this.clock * 0.35, 991);
+      const v = S.wind * scale * (S.calm + (1 - S.calm) * gust), rx = (W.x / wl) * v - B[7], rz = (W.z / wl) * v - B[9];
       const [fx, , fz] = turned(s, [0, 0, 1]), nl = Math.hypot(fx - s.x, fz - s.z), nx = (fx - s.x) / nl, nz = (fz - s.z) / nl;
       const p = rx * nx + rz * nz, f = S.pull * p * Math.abs(p);
       this.world.addForceAt(hm, f * nx, 0, f * nz, B[0], B[1], B[2]);

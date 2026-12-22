@@ -34,7 +34,7 @@ export const FX_VORTEX_LAYERS = 6;
 /** Segments round a vortex's eyewall (a triangle strip of 2 (n + 1) vertices). */
 export const FX_EYEWALL_SEG = 48;
 
-export function effectsWGSL(): string {
+export function effectsWGSL(useParticles = false): string {
   return /* wgsl */ `
 // ---- effects (structures.ts lists them, nearest kinds together) ---------------------------------------
 struct Fx {
@@ -73,7 +73,10 @@ fn fxThrough(col: vec3f, rel: vec3f) -> vec3f {
 
 // Added light as the display shows it: what it adds over black (the output's black level lifts
 // black a little, which added over a whole quad would show as its square).
-fn fxAdded(col: vec3f) -> vec3f { return max(display(col).rgb - display(vec3f(0.0)).rgb, vec3f(0.0)); }
+fn fxAdded(col: vec3f) -> vec3f {
+  if (STUB_DISPLAY || LINEAR_HDR) { return max(col, vec3f(0.0)); }
+  return max(display(col).rgb - display(vec3f(0.0)).rgb, vec3f(0.0));
+}
 
 @vertex
 fn vsBeam(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> FxOut {
@@ -144,20 +147,33 @@ fn vsSmoke(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
 fn fsSmoke(i: FxOut) -> @location(0) vec4f {
   let F = fxList[i.id];
   let age = i.a.x;
+  let dist = max(length(i.rel), 1e-3);
+  let rd = i.rel / dist;
+  let p = u.camPos + i.rel;
+  let L = keyDir();
+  let lamps = lampLevel();
+  var alpha: f32;
+  var col: vec3f;
+  ${useParticles ? `
+  let right = normalize(cross(vec3f(0.0, 1.0, 0.0), -rd) + vec3f(1e-4, 0.0, 0.0));
+  let upv = cross(-rd, right);
+  let s6 = fxSampleSixWay(i.q, age * 0.7 + i.a.y * 0.0625 + F.q.x, i.rel, right, upv);
+  let soft = fxSoftFade(i.pos, max(dot(i.rel, u.basis[2]), 0.05), max(0.8, F.p.w * 0.65));
+  alpha = s6.w * smoothstep(0.0, 0.06, age) * (1.0 - age) * (1.0 - age * 0.5) * 0.78 * F.q.z * soft;
+  if (alpha < 0.004) { discard; }
+  col = vec3f(0.24, 0.23, 0.23) * (1.0 - 0.55 * lamps) * (keyCol(p.y) * (0.18 + 0.85 * s6.x) + skyAmb(vec3f(0.0, 1.0, 0.0), 0.75) + lanternLight(p));
+  col += keyCol(p.y) * s6.y * 0.45;
+  col += vec3f(2.2, 0.68, 0.14) * (0.12 + 0.85 * lamps) * pow(1.0 - age, 2.4) * s6.z;
+  ` : `
   let n = 0.5 + 0.5 * vnoise(i.q.x * 2.1 + i.a.y * 5.3, i.q.y * 2.1 + age * 2.5, 3301 + i32(i.a.y));
   let shape = 1.0 - smoothstep(0.2, 1.0, length(i.q) + 0.4 * (n - 0.5));
-  let alpha = shape * smoothstep(0.0, 0.05, age) * (1.0 - age) * (1.0 - age) * 0.7 * F.q.z;
+  alpha = shape * smoothstep(0.0, 0.05, age) * (1.0 - age) * (1.0 - age) * 0.7 * F.q.z;
   if (alpha < 0.004) { discard; }
-  let p = u.camPos + i.rel;
-  let dist = length(i.rel);
-  let L = keyDir();
-  // lit from above and from the sun's side of the puff; the youngest glow with the fire at night
   let lit = 0.55 + 0.45 * clamp(dot(normalize(vec3f(i.q.x, i.q.y, 0.6)), normalize(vec3f(0.0, 0.7, 0.3) + L * 0.5)), 0.0, 1.0);
-  // (soot drinks the light: darker still by night, but for the fire under it)
-  let lamps = lampLevel();
-  var col = vec3f(0.24, 0.23, 0.23) * (0.7 + 0.3 * n) * (1.0 - 0.6 * lamps) * (keyCol(p.y) * 0.4 * lit + skyAmb(vec3f(0.0, 1.0, 0.0), 0.8));
+  col = vec3f(0.24, 0.23, 0.23) * (0.7 + 0.3 * n) * (1.0 - 0.6 * lamps) * (keyCol(p.y) * 0.4 * lit + skyAmb(vec3f(0.0, 1.0, 0.0), 0.8));
   col += vec3f(0.85, 0.3, 0.07) * (0.08 + 0.4 * lamps) * pow(1.0 - age, 2.5) * (1.0 - 0.5 * length(i.q));
-  let shown = display(surfaceFog(col, dist, p.y, i.rel / dist));
+  `}
+  let shown = display(surfaceFog(col, dist, p.y, rd));
   return vec4f(shown.rgb * alpha, alpha);
 }
 

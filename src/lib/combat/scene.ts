@@ -17,6 +17,7 @@ import type { HeroState } from '../hero/locomotion';
 import type { CombatFrame } from '../gpu/frame';
 import { FOE_STRIDE, PART_BYTES, SPRITE, SPRITE_BYTES, packFoeWgsl } from '../gpu/combat.wgsl';
 import { MAX_PARTS, MAX_SPRITES } from '../gpu/combatGpu';
+import { EMIT_CMD_BYTES, MAX_EMIT_CMDS, P_FLAG, P_KIND, packEmitFlags } from '../gpu/particles.wgsl';
 import { packHeroUniforms } from '../hero/rig';
 import { FOE_KINDS, foeJoint, type Camp } from './foes';
 import { MOVES } from './moves';
@@ -72,7 +73,13 @@ function rnd(): number {
 
 export class CombatScene {
   readonly frame: CombatFrame;
+  /** When true (WebGPU backend), sparks/smoke/flames/splashes emit into the GPU compute pool instead of cbSprites. */
+  useGpuEmits = false;
   private particles: Particle[] = [];
+  private emitBuf = new Float32Array((MAX_EMIT_CMDS * EMIT_CMD_BYTES) / 4);
+  private emitU = new Uint32Array(this.emitBuf.buffer);
+  private emitWorld = new Float64Array(MAX_EMIT_CMDS * 3);
+  private nEmits = 0;
   private foeSrc = new Float32Array(HERO_UNIFORM.length);
   private tint = new Float32Array(3); // a burning or frozen foe's skin this frame
   // the slash's trail: the blade's base and tip (world) the last TRAIL frames, newest first; their ages
@@ -84,6 +91,7 @@ export class CombatScene {
   /** Where the fire is eating the banners alight this frame (3 numbers each, world m: physics/banners.ts flames). */
   private clothFire: readonly number[] = [];
   private lanterns: RockBody[] = [];
+  private campsLit = true;
   private time = 0;
 
   constructor() {
@@ -98,6 +106,28 @@ export class CombatScene {
     for (let k = 0; k < MAX_PARTICLES; k++) {
       this.particles.push({ live: false, kind: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, gravity: 0, drag: 0, age: 0, life: 1, size0: 0.1, size1: 0.1, r: 1, g: 1, b: 1, a: 0, spin: 0 });
     }
+  }
+
+  /** Queue one GPU compute particle burst/emitter in world fp64 metres (converted to chunk-local in pack()). */
+  private queueEmit(
+    kind: number, flags: number, count: number,
+    x: number, y: number, z: number,
+    vx: number, vy: number, vz: number, speedSpread: number,
+    size0: number, size1: number, life: number,
+    r: number, g: number, b: number, a: number,
+    drag = 0.8, spawnRadius = 0.08, coneSpread = 0.5, lifeJitter = 0.25,
+  ): void {
+    if (this.nEmits >= MAX_EMIT_CMDS || count <= 0) return;
+    const i = this.nEmits++;
+    const w = i * 3;
+    this.emitWorld[w] = x; this.emitWorld[w + 1] = y; this.emitWorld[w + 2] = z;
+    const o = i * (EMIT_CMD_BYTES / 4);
+    const f = this.emitBuf, u = this.emitU;
+    f[o] = 0; f[o + 1] = 0; f[o + 2] = 0; u[o + 3] = count >>> 0;
+    f[o + 4] = vx; f[o + 5] = vy; f[o + 6] = vz; f[o + 7] = speedSpread;
+    f[o + 8] = size0; f[o + 9] = size1; f[o + 10] = life; u[o + 11] = packEmitFlags(kind, flags, drag) >>> 0;
+    f[o + 12] = r; f[o + 13] = g; f[o + 14] = b; f[o + 15] = a;
+    f[o + 16] = 0; f[o + 17] = spawnRadius; f[o + 18] = coneSpread; f[o + 19] = lifeJitter;
   }
 
   private emit(kind: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number,
@@ -129,8 +159,13 @@ export class CombatScene {
   /** Effects for what happened this tick (world.events), aging and moving those alive; the blade's trail. */
   update(w: CombatWorld, rig: HeroRig, dt: number): void {
     this.time += dt;
+    const gpu = this.useGpuEmits;
     for (let k = 0; k < w.eventCount; k++) {
       const e = w.events[k];
+      if (gpu) {
+        this.emitGpuEvent(e);
+        continue;
+      }
       switch (e.type) {
         case 'hit': case 'sneak':
           this.sparks(e.x, e.y, e.z, 9, 5, 4, 3.2, 1.8);
@@ -244,48 +279,129 @@ export class CombatScene {
           this.sparks(e.x, e.y, e.z, 12, 4, 2.2, 1.8, 1.2);
           this.smoke(e.x, e.y, e.z, 4, 0.35, 0.3, 0.26, 0.2, 0.6, 0.5, 0.6);
           break;
+        case 'lightning':
+          this.sparks(e.x, e.y, e.z, 24, 9, 3.5, 5.0, 9.0);
+          this.emit(SPRITE.star, e.x, e.y, e.z, 0, 0, 0, 0.22, 1.2, 2.4, 4.5, 6.0, 9.5, 0);
+          this.emit(SPRITE.ring, e.x, e.y, e.z, 0, 0, 0, 0.45, 0.4, 3.8, 2.2, 3.6, 6.5, 0);
+          this.smoke(e.x, e.y - 0.5, e.z, 6, 0.9, 0.14, 0.14, 0.18, 0.72, 1.2, 1.2);
+          break;
       }
     }
-    // the camps' fires: embers now and then
+    const wx = w.getWeather();
+    const rain = wx ? wx.rain : 0;
+    const campsLit = w.campfiresLit;
+    this.campsLit = campsLit;
+    const fireScale = campsLit ? Math.max(0.25, 1 - rain * 0.7) : 0;
+    // the camps' fires: embers now and then (dampened or steaming when quenched by rain)
     w.awakeCamps(this.camps);
     for (const c of this.camps) {
-      if (rnd() < dt * 3) this.emit(SPRITE.streak, c.x + (rnd() - 0.5) * 0.4, c.y + 0.5, c.z + (rnd() - 0.5) * 0.4, (rnd() - 0.5) * 0.6, 1.5 + rnd(), (rnd() - 0.5) * 0.6, 1.0, 0.012, 0.004, 4, 1.6, 0.4, 0, -0.5, 0.3);
+      if (fireScale > 0) {
+        if (gpu) {
+          if (rnd() < dt * 28 * fireScale) this.queueEmit(P_KIND.flame, P_FLAG.add | P_FLAG.buoyant, 1, c.x + (rnd() - 0.5) * 0.34, c.y + 0.18, c.z + (rnd() - 0.5) * 0.34, 0, 0.7 * fireScale, 0, 0.25, 0.42 * fireScale, 0.55 * fireScale, 0.45, 1.35, 1.0, 0.85, 0, 0.8, 0.12, 0.25, 0.2);
+          if (rnd() < dt * 16 * fireScale) this.queueEmit(P_KIND.streak, P_FLAG.add | P_FLAG.curl | P_FLAG.buoyant, 1, c.x, c.y + 0.4, c.z, 0, 1.8 * fireScale, 0, 0.9, 0.015, 0.005, 1.3, 6.0, 2.2, 0.45, 0, 0.4, 0.26, 0.65, 0.35);
+          if (rnd() < dt * (6 + rain * 4)) this.queueEmit(P_KIND.smoke, P_FLAG.lit | P_FLAG.curl | P_FLAG.buoyant | P_FLAG.fireGlow, 1, c.x, c.y + 0.8, c.z, 0, 1.0, 0, 0.3, 0.55, 2.1, 3.6, 0.28, 0.26, 0.25, 0.52, 0.5, 0.25, 0.4, 0.25);
+        } else if (rnd() < dt * 3 * fireScale) {
+          this.emit(SPRITE.streak, c.x + (rnd() - 0.5) * 0.4, c.y + 0.5, c.z + (rnd() - 0.5) * 0.4, (rnd() - 0.5) * 0.6, 1.5 + rnd(), (rnd() - 0.5) * 0.6, 1.0, 0.012, 0.004, 4, 1.6, 0.4, 0, -0.5, 0.3);
+        }
+      } else if (rain > 0.15 && rnd() < dt * 5) {
+        if (gpu) {
+          this.queueEmit(P_KIND.smoke, P_FLAG.lit | P_FLAG.curl | P_FLAG.buoyant, 1, c.x, c.y + 0.3, c.z, 0, 0.8, 0, 0.2, 0.25, 0.9, 1.5, 0.62, 0.64, 0.68, 0.32, 0.8, 0.22, 0.4, 0.25);
+        } else {
+          this.smoke(c.x, c.y + 0.25, c.z, 1, 0.35, 0.62, 0.64, 0.68, 0.25, 0.6, 1.1);
+        }
+      }
+    }
+    // subtle hero-proximal rain splash rings & spray when GPU particles are active
+    if (gpu && rain > 0.15) {
+      const hs = w.hero;
+      const splashRate = 10 + rain * 34;
+      if (rnd() < dt * splashRate) {
+        const ang = rnd() * 6.283, rad = 1.0 + rnd() * 14.0;
+        const sx = hs.x + Math.cos(ang) * rad, sz = hs.z + Math.sin(ang) * rad;
+        const sy = Math.max(hs.ground, hs.water);
+        if (Math.abs(sy - hs.y) < 6) {
+          this.queueEmit(P_KIND.ring, P_FLAG.lit | P_FLAG.flat, 1, sx, sy + 0.04, sz, 0, 0, 0, 0, 0.04, 0.28 + 0.2 * rain, 0.26, 0.86, 0.92, 1.0, 0.42 * rain, 0, 0, 0, 0);
+          if (rnd() < 0.35) {
+            this.queueEmit(P_KIND.spray, P_FLAG.lit | P_FLAG.collide, 2, sx, sy + 0.05, sz, 0, 1.2 + 0.8 * rain, 0, 0.7, 0.03, 0.06, 0.28, 0.88, 0.94, 1.0, 0.48 * rain, 0.7, 0.05, 0.6, 0.2);
+          }
+        }
+      }
+    }
+    // conductive-gear lightning attraction sparks around the hero
+    if (w.lightningCharge > 0.15 && rnd() < dt * (8 + 38 * w.lightningCharge)) {
+      const hs = w.hero, q = w.lightningCharge;
+      const ox = (rnd() - 0.5) * 0.9, oy = 0.7 + rnd() * 1.1, oz = (rnd() - 0.5) * 0.9;
+      if (gpu) {
+        this.queueEmit(P_KIND.streak, P_FLAG.add | P_FLAG.curl, 2, hs.x + ox, hs.y + oy, hs.z + oz, 0, 1.4, 0, 2.2 * q, 0.014, 0.004, 0.22, 2.5, 4.4, 8.5, 0, 0.9, 0.12, 0.9, 0.2);
+      } else {
+        this.emit(SPRITE.streak, hs.x + ox, hs.y + oy, hs.z + oz, (rnd() - 0.5) * 2.5, 1.2 + rnd(), (rnd() - 0.5) * 2.5, 0.18, 0.014, 0.004, 2.5, 4.4, 8.5, 0, 0, 1.5);
+      }
     }
     // the ruin cages' lanterns, alight while their cages hang
     this.lanterns.length = 0;
-    for (const b of w.rockPhysics?.lanterns ?? []) this.lanterns.push(b);
+    for (const b of w.rockPhysics?.lanterns ?? []) {
+      this.lanterns.push(b);
+      if (gpu && rnd() < dt * 14) {
+        this.queueEmit(P_KIND.flame, P_FLAG.add | P_FLAG.buoyant, 1, b.x, b.y - 0.14, b.z, 0, 0.25, 0, 0.08, 0.13, 0.16, 0.32, 1.1, 0.9, 0.7, 0, 1.0, 0.02, 0.1, 0.2);
+      }
+    }
     // crates alight: embers now and then, as a camp's fire
     this.crates.length = 0;
     for (const b of w.rockPhysics?.alight ?? []) {
       this.crates.push(b);
-      if (rnd() < dt * 4) this.emit(SPRITE.streak, b.x + (rnd() - 0.5) * 0.5 * b.size, b.y + 0.5 * b.size, b.z + (rnd() - 0.5) * 0.5 * b.size, (rnd() - 0.5) * 0.6, 1.5 + rnd(), (rnd() - 0.5) * 0.6, 1.0, 0.012, 0.004, 4, 1.6, 0.4, 0, -0.5, 0.3);
+      if (gpu) {
+        const sc = b.size / 0.8;
+        if (rnd() < dt * 22) this.queueEmit(P_KIND.flame, P_FLAG.add | P_FLAG.buoyant, 1, b.x + (rnd() - 0.5) * 0.3 * b.size, b.y + 0.45 * b.size, b.z + (rnd() - 0.5) * 0.3 * b.size, 0, 0.7, 0, 0.25, 0.34 * sc, 0.45 * sc, 0.42, 1.25, 0.95, 0.8, 0, 0.8, 0.12 * sc, 0.3, 0.2);
+        if (rnd() < dt * 14) this.queueEmit(P_KIND.streak, P_FLAG.add | P_FLAG.curl | P_FLAG.buoyant, 1, b.x, b.y + 0.5 * b.size, b.z, 0, 1.7, 0, 0.8, 0.014, 0.005, 1.1, 5.5, 2.0, 0.4, 0, 0.4, 0.25 * sc, 0.6, 0.35);
+        if (rnd() < dt * 5) this.queueEmit(P_KIND.smoke, P_FLAG.lit | P_FLAG.curl | P_FLAG.buoyant | P_FLAG.fireGlow, 1, b.x, b.y + 0.7 * b.size, b.z, 0, 1.0, 0, 0.35, 0.45 * sc, 1.6 * sc, 2.9, 0.25, 0.23, 0.22, 0.55, 0.5, 0.2 * sc, 0.4, 0.25);
+      } else if (rnd() < dt * 4) {
+        this.emit(SPRITE.streak, b.x + (rnd() - 0.5) * 0.5 * b.size, b.y + 0.5 * b.size, b.z + (rnd() - 0.5) * 0.5 * b.size, (rnd() - 0.5) * 0.6, 1.5 + rnd(), (rnd() - 0.5) * 0.6, 1.0, 0.012, 0.004, 4, 1.6, 0.4, 0, -0.5, 0.3);
+      }
     }
     // banners alight (physics/banners.ts): embers now and then from where the fire is eating them
     const cf = this.clothFire = w.rockPhysics?.clothFlames ?? [];
-    if (cf.length && rnd() < dt * 3) {
+    if (cf.length && rnd() < dt * (gpu ? 16 : 3)) {
       const k = 3 * Math.floor(rnd() * cf.length / 3);
-      this.emit(SPRITE.streak, cf[k], cf[k + 1], cf[k + 2], (rnd() - 0.5) * 0.4, 1.2 + rnd(), (rnd() - 0.5) * 0.4, 0.8, 0.01, 0.003, 4, 1.6, 0.4, 0, -0.5, 0.3);
+      if (gpu) {
+        this.queueEmit(P_KIND.flame, P_FLAG.add | P_FLAG.buoyant, 1, cf[k], cf[k + 1], cf[k + 2], 0, 0.5, 0, 0.2, 0.14, 0.18, 0.35, 1.2, 0.9, 0.7, 0, 0.8, 0.04, 0.2, 0.2);
+        this.queueEmit(P_KIND.streak, P_FLAG.add | P_FLAG.curl | P_FLAG.buoyant, 2, cf[k], cf[k + 1], cf[k + 2], 0, 1.3, 0, 0.5, 0.011, 0.004, 0.85, 5.2, 1.9, 0.35, 0, 0.4, 0.05, 0.5, 0.3);
+      } else {
+        this.emit(SPRITE.streak, cf[k], cf[k + 1], cf[k + 2], (rnd() - 0.5) * 0.4, 1.2 + rnd(), (rnd() - 0.5) * 0.4, 0.8, 0.01, 0.003, 4, 1.6, 0.4, 0, -0.5, 0.3);
+      }
     }
     // foes alight shed embers; frozen ones a thin rime
     for (const f of w.foes) {
       if (!f.live || (f.burn <= 0 && f.frozen <= 0)) continue;
       const k = FOE_KINDS[f.kind].scale;
-      if (f.burn > 0 && rnd() < dt * 26) {
+      if (f.burn > 0 && rnd() < dt * (gpu ? 36 : 26)) {
         foeJoint(f, rnd() < 0.5 ? J.chest : J.pelvis, P3);
-        this.emit(SPRITE.streak, P3[0] + (rnd() - 0.5) * 0.4 * k, P3[1] + (rnd() - 0.3) * 0.5 * k, P3[2] + (rnd() - 0.5) * 0.4 * k,
-          (rnd() - 0.5) * 0.8, 1.6 + 1.4 * rnd(), (rnd() - 0.5) * 0.8, 0.7, 0.016, 0.004, 4, 1.6, 0.4, 0, -0.6, 0.4);
-        if (rnd() < 0.35) this.emit(SPRITE.glow, P3[0], P3[1], P3[2], 0, 1.1, 0, 0.45, 0.22 * k, 0.05, 2.6, 0.9, 0.15, 0, -0.3, 0.5);
-      } else if (f.frozen > 0 && rnd() < dt * 8) {
+        if (gpu) {
+          this.queueEmit(P_KIND.flame, P_FLAG.add | P_FLAG.buoyant, 1, P3[0], P3[1], P3[2], 0, 0.8, 0, 0.3, 0.22 * k, 0.3 * k, 0.35, 1.2, 0.9, 0.7, 0, 0.9, 0.22 * k, 0.35, 0.25);
+          this.queueEmit(P_KIND.streak, P_FLAG.add | P_FLAG.curl | P_FLAG.buoyant, 2, P3[0], P3[1], P3[2], 0, 1.9, 0, 0.9, 0.015, 0.004, 0.8, 5.5, 2.0, 0.4, 0, 0.4, 0.25 * k, 0.65, 0.3);
+        } else {
+          this.emit(SPRITE.streak, P3[0] + (rnd() - 0.5) * 0.4 * k, P3[1] + (rnd() - 0.3) * 0.5 * k, P3[2] + (rnd() - 0.5) * 0.4 * k,
+            (rnd() - 0.5) * 0.8, 1.6 + 1.4 * rnd(), (rnd() - 0.5) * 0.8, 0.7, 0.016, 0.004, 4, 1.6, 0.4, 0, -0.6, 0.4);
+          if (rnd() < 0.35) this.emit(SPRITE.glow, P3[0], P3[1], P3[2], 0, 1.1, 0, 0.45, 0.22 * k, 0.05, 2.6, 0.9, 0.15, 0, -0.3, 0.5);
+        }
+      } else if (f.frozen > 0 && rnd() < dt * (gpu ? 16 : 8)) {
         foeJoint(f, J.chest, P3);
-        this.emit(SPRITE.glow, P3[0] + (rnd() - 0.5) * 0.6 * k, P3[1] + (rnd() - 0.5) * 0.8 * k, P3[2] + (rnd() - 0.5) * 0.6 * k,
-          0, 0.25, 0, 0.8, 0.05, 0.015, 1.4, 1.9, 2.4, 0.4, 0, 0.6);
+        if (gpu) {
+          this.queueEmit(P_KIND.smoke, P_FLAG.lit | P_FLAG.curl, 1, P3[0], P3[1], P3[2], 0, 0.25, 0, 0.25, 0.28 * k, 0.65 * k, 1.1, 0.8, 0.92, 1.0, 0.35, 0.6, 0.3 * k, 0.6, 0.25);
+        } else {
+          this.emit(SPRITE.glow, P3[0] + (rnd() - 0.5) * 0.6 * k, P3[1] + (rnd() - 0.5) * 0.8 * k, P3[2] + (rnd() - 0.5) * 0.6 * k,
+            0, 0.25, 0, 0.8, 0.05, 0.015, 1.4, 1.9, 2.4, 0.4, 0, 0.6);
+        }
       }
     }
     // a charged blade's glint
     const s = w.hero, g = rig.gear;
     if (w.pose.glow > 0.05 && g[GEAR.grip + 3] > 0 && rnd() < dt * 20 * w.pose.glow) {
       this.heroPoint(s, rig, g[GEAR.grip] + g[GEAR.axis] * 0.9, g[GEAR.grip + 1] + g[GEAR.axis + 1] * 0.9, g[GEAR.grip + 2] + g[GEAR.axis + 2] * 0.9);
-      this.emit(SPRITE.glow, P3[0], P3[1], P3[2], 0, 0.3, 0, 0.25, 0.08, 0.16, 0.8, 1.6, 3, 0);
+      if (gpu) {
+        this.queueEmit(P_KIND.glow, P_FLAG.add | P_FLAG.curl, 2, P3[0], P3[1], P3[2], 0, 0.5, 0, 0.45, 0.08, 0.16, 0.32, 1.2, 2.6, 5.2, 0, 0.6, 0.14, 0.8, 0.2);
+      } else {
+        this.emit(SPRITE.glow, P3[0], P3[1], P3[2], 0, 0.3, 0, 0.25, 0.08, 0.16, 0.8, 1.6, 3, 0);
+      }
     }
     for (const p of this.particles) {
       if (!p.live) continue;
@@ -307,6 +423,117 @@ export class CombatScene {
       this.heroPoint(s, rig, g[GEAR.grip] + g[GEAR.axis] * len, g[GEAR.grip + 1] + g[GEAR.axis + 1] * len, g[GEAR.grip + 2] + g[GEAR.axis + 2] * len);
       this.trail[3] = P3[0]; this.trail[4] = P3[1]; this.trail[5] = P3[2];
       this.trailAge[0] = 0;
+    }
+  }
+
+  /** High-density GPU compute particle emits for gameplay/physics events. */
+  private emitGpuEvent(e: CombatWorld['events'][number]): void {
+    const x = e.x, y = e.y, z = e.z;
+    switch (e.type) {
+      case 'hit': case 'sneak':
+        this.queueEmit(P_KIND.streak, P_FLAG.add | P_FLAG.collide, 36, x, y, z, 0, 2.6, 0, 6.2, 0.018, 0.005, 0.42, 6.0, 4.1, 1.8, 0, 1.1, 0.06, 0.9, 0.3);
+        this.queueEmit(P_KIND.star, P_FLAG.add, 1, x, y, z, 0, 0, 0, 0, 0.38, 0.65, 0.16, 5.0, 4.4, 2.9, 0, 0, 0, 0, 0);
+        this.queueEmit(P_KIND.smoke, P_FLAG.lit | P_FLAG.curl, 4, x, y, z, 0, 0.4, 0, 1.2, 0.24, 0.65, 0.65, 0.55, 0.5, 0.42, 0.32, 1.4, 0.15, 0.8, 0.25);
+        break;
+      case 'crit':
+        this.queueEmit(P_KIND.streak, P_FLAG.add | P_FLAG.collide, 64, x, y, z, 0, 3.2, 0, 7.8, 0.022, 0.006, 0.52, 7.2, 4.4, 1.7, 0, 1.0, 0.08, 0.9, 0.35);
+        this.queueEmit(P_KIND.star, P_FLAG.add, 1, x, y, z, 0, 0, 0, 0, 0.55, 1.05, 0.22, 6.2, 5.0, 2.6, 0, 0, 0, 0, 0);
+        this.queueEmit(P_KIND.ring, P_FLAG.add, 1, x, y, z, 0, 0, 0, 0, 0.2, 1.45, 0.28, 4.0, 3.0, 1.4, 0, 0, 0, 0, 0);
+        break;
+      case 'parry': case 'parried':
+        this.queueEmit(P_KIND.streak, P_FLAG.add | P_FLAG.collide, 80, x, y, z, 0, 3.0, 0, 8.2, 0.022, 0.006, 0.55, 2.2, 4.0, 7.5, 0, 1.0, 0.08, 0.9, 0.35);
+        this.queueEmit(P_KIND.ring, P_FLAG.add, 1, x, y, z, 0, 0, 0, 0, 0.25, 2.0, 0.34, 1.8, 3.4, 6.5, 0, 0, 0, 0, 0);
+        this.queueEmit(P_KIND.star, P_FLAG.add, 1, x, y, z, 0, 0, 0, 0, 0.65, 1.25, 0.26, 3.5, 5.0, 8.0, 0, 0, 0, 0, 0);
+        break;
+      case 'block':
+        this.queueEmit(P_KIND.streak, P_FLAG.add | P_FLAG.collide, 26, x, y, z, 0, 1.8, 0, 4.8, 0.015, 0.005, 0.32, 4.5, 3.1, 1.4, 0, 1.2, 0.06, 0.85, 0.25);
+        break;
+      case 'hurt':
+        this.queueEmit(P_KIND.streak, P_FLAG.add | P_FLAG.collide, 28, x, y, z, 0, 1.6, 0, 4.2, 0.016, 0.005, 0.34, 5.5, 0.55, 0.4, 0, 1.2, 0.06, 0.85, 0.25);
+        break;
+      case 'vanish':
+        this.queueEmit(P_KIND.glow, P_FLAG.add | P_FLAG.curl | P_FLAG.buoyant, 48, x, y, z, 0, 1.1, 0, 0.85, 0.075, 0.018, 1.8, 2.0, 1.85, 1.35, 0, 0.55, 0.65, 0.7, 0.3);
+        this.queueEmit(P_KIND.smoke, P_FLAG.lit | P_FLAG.curl | P_FLAG.buoyant, 12, x, y - 0.1, z, 0, 0.7, 0, 0.5, 0.55, 1.5, 1.8, 0.85, 0.82, 0.76, 0.3, 0.7, 0.75, 0.6, 0.25);
+        break;
+      case 'quake': {
+        const reach = Math.max(1.5, e.a);
+        this.queueEmit(P_KIND.smoke, P_FLAG.lit | P_FLAG.hugGround | P_FLAG.curl, Math.min(48, 20 + Math.round(reach * 2)), x, y + 0.45, z, 0, 0.9, 0, reach * 0.7, reach * 0.22, reach * 0.65, 2.6, 0.45, 0.39, 0.31, 0.68, 0.85, reach * 0.42, 0.8, 0.3);
+        this.queueEmit(P_KIND.shard, P_FLAG.lit | P_FLAG.collide, 24, x, y + 0.35, z, 0, 3.8, 0, reach * 0.9, 0.06, 0.03, 1.1, 0.34, 0.3, 0.26, 0.95, 0.3, reach * 0.3, 0.8, 0.3);
+        break;
+      }
+      case 'poof':
+        this.queueEmit(P_KIND.smoke, P_FLAG.lit | P_FLAG.curl | P_FLAG.buoyant, 18, x, y, z, 0, 1.3, 0, 1.2, 0.55, 1.6, 1.5, 0.11, 0.06, 0.16, 0.86, 0.7, 0.55, 0.75, 0.25);
+        this.queueEmit(P_KIND.glow, P_FLAG.add | P_FLAG.curl, 12, x, y, z, 0, 0.6, 0, 2.2, 0.16, 0.04, 0.55, 2.8, 0.65, 3.8, 0, 1.4, 0.35, 0.9, 0.25);
+        break;
+      case 'down': case 'thud': case 'surf': {
+        const heavy = e.type !== 'thud';
+        this.queueEmit(P_KIND.smoke, P_FLAG.lit | P_FLAG.hugGround | P_FLAG.curl, heavy ? 8 : 4, x, y - (e.type === 'down' ? 0.6 : 0), z, 0, 0.45, 0, 0.9, heavy ? 0.38 : 0.18, heavy ? 0.95 : 0.45, 0.85, 0.38, 0.33, 0.26, 0.56, 1.0, heavy ? 0.3 : 0.15, 0.8, 0.25);
+        break;
+      }
+      case 'impact': {
+        const k = Math.min(e.a, 16), d = dustOf(e.m, e.n);
+        this.queueEmit(P_KIND.smoke, P_FLAG.lit | P_FLAG.hugGround | P_FLAG.curl, 2 + Math.round(k), x, y, z, 0, 0.35 + 0.06 * k, 0, 0.6 + 0.14 * k, 0.14 + 0.03 * k, 0.42 + 0.08 * k, 0.95, d.r, d.g, d.b, d.a, 1.1, 0.12 + 0.02 * k, 0.8, 0.25);
+        if (e.a > 4 && ((e.m === IRON && e.n === STONE) || (e.m === STONE && e.n === IRON))) {
+          this.queueEmit(P_KIND.streak, P_FLAG.add | P_FLAG.collide, 14 + Math.round(k), x, y, z, 0, 2.0, 0, 4.5, 0.015, 0.004, 0.38, 5.5, 3.8, 1.6, 0, 1.1, 0.05, 0.9, 0.3);
+        }
+        break;
+      }
+      case 'slide': case 'roll': {
+        const d = dustOf(e.m, e.n);
+        if (rnd() < d.rate * e.a * (1 / 60) * (e.type === 'roll' ? 0.5 : 1)) {
+          this.queueEmit(P_KIND.smoke, P_FLAG.lit | P_FLAG.hugGround | P_FLAG.curl, 1, x, y, z, 0, 0.28, 0, 0.3, 0.13 + 0.02 * Math.min(e.a, 8), 0.38 + 0.05 * Math.min(e.a, 8), 0.72, d.r, d.g, d.b, d.a, 1.1, 0.08, 0.6, 0.2);
+        }
+        break;
+      }
+      case 'splash': {
+        const k = e.a ? Math.min(1.6, e.a / 8) : 1;
+        this.queueEmit(P_KIND.spray, P_FLAG.lit | P_FLAG.collide | P_FLAG.waterRing, Math.round(32 * k), x, y + 0.05, z, 0, 3.6 * k, 0, 2.6 * k, 0.12 * k, 0.28 * k, 0.85, 0.92, 0.96, 1.0, 0.82, 0.55, 0.18 * k, 0.75, 0.3);
+        this.queueEmit(P_KIND.streak, P_FLAG.lit | P_FLAG.collide | P_FLAG.waterRing, Math.round(16 * k), x, y + 0.05, z, 0, 4.4 * k, 0, 2.2 * k, 0.02, 0.008, 0.65, 0.9, 0.95, 1.0, 0.78, 0.4, 0.12 * k, 0.7, 0.25);
+        this.queueEmit(P_KIND.ring, P_FLAG.lit | P_FLAG.flat, 1, x, y + 0.04, z, 0, 0, 0, 0, 0.15, 1.55 * k, 0.65, 0.88, 0.94, 1.0, 0.68, 0, 0, 0, 0);
+        break;
+      }
+      case 'dodge':
+        if (e.a === 2) this.queueEmit(P_KIND.ring, P_FLAG.add, 1, x, y, z, 0, 0, 0, 0, 0.4, 2.4, 0.45, 0.9, 3.2, 4.4, 0, 0, 0, 0, 0);
+        else this.queueEmit(P_KIND.smoke, P_FLAG.lit | P_FLAG.hugGround | P_FLAG.curl, 5, x, y - 0.3, z, 0, 0.35, 0, 0.75, 0.28, 0.65, 0.6, 0.38, 0.33, 0.26, 0.48, 1.1, 0.2, 0.8, 0.25);
+        break;
+      case 'flurry':
+        this.queueEmit(P_KIND.ring, P_FLAG.add, 1, x, y, z, 0, 0, 0, 0, 0.3, 2.8, 0.42, 1.6, 3.6, 5.8, 0, 0, 0, 0, 0);
+        break;
+      case 'charged':
+        this.queueEmit(P_KIND.star, P_FLAG.add, 1, x, y + 0.3, z, 0, 0, 0, 0, 0.35, 0.82, 0.3, 2.5, 4.2, 7.0, 0, 0, 0, 0, 0);
+        break;
+      case 'pickup': case 'return':
+        this.queueEmit(P_KIND.star, P_FLAG.add | P_FLAG.buoyant, 1, x, y + 0.3, z, 0, 0.8, 0, 0, 0.22, 0.5, 0.38, 3.4, 3.2, 1.9, 0, 0.6, 0, 0, 0);
+        break;
+      case 'eat':
+        this.queueEmit(P_KIND.star, P_FLAG.add | P_FLAG.buoyant, 1, x, y + 0.3, z, 0, 0.9, 0, 0, 0.22, 0.65, 0.45, 4.2, 0.65, 0.8, 0, 0.5, 0, 0, 0);
+        this.queueEmit(P_KIND.glow, P_FLAG.add | P_FLAG.curl | P_FLAG.buoyant, 16, x, y, z, 0, 0.9, 0, 0.8, 0.08, 0.22, 0.65, 3.5, 0.5, 0.6, 0, 0.8, 0.2, 0.8, 0.25);
+        break;
+      case 'ignite':
+        this.queueEmit(P_KIND.streak, P_FLAG.add | P_FLAG.curl | P_FLAG.buoyant, 48, x, y, z, 0, 2.2, 0, 4.5, 0.018, 0.005, 0.85, 6.5, 2.1, 0.4, 0, 0.8, 0.16, 0.85, 0.3);
+        this.queueEmit(P_KIND.flame, P_FLAG.add | P_FLAG.buoyant, 6, x, y, z, 0, 1.1, 0, 0.7, 0.36, 0.72, 0.48, 1.5, 1.0, 0.8, 0, 1.0, 0.22, 0.6, 0.2);
+        this.queueEmit(P_KIND.smoke, P_FLAG.lit | P_FLAG.curl | P_FLAG.buoyant | P_FLAG.fireGlow, 8, x, y + 0.2, z, 0, 1.2, 0, 0.6, 0.42, 1.35, 1.8, 0.24, 0.22, 0.21, 0.62, 0.7, 0.25, 0.6, 0.25);
+        break;
+      case 'freeze':
+        this.queueEmit(P_KIND.streak, P_FLAG.add | P_FLAG.collide, 44, x, y, z, 0, 1.8, 0, 4.2, 0.018, 0.005, 0.58, 1.9, 3.4, 5.8, 0, 1.0, 0.15, 0.85, 0.3);
+        this.queueEmit(P_KIND.ring, P_FLAG.add, 1, x, y, z, 0, 0, 0, 0, 0.22, 1.5, 0.42, 1.6, 3.1, 5.2, 0, 0, 0, 0, 0);
+        this.queueEmit(P_KIND.smoke, P_FLAG.lit | P_FLAG.curl, 12, x, y - 0.2, z, 0, 0.45, 0, 0.8, 0.36, 0.95, 1.2, 0.82, 0.93, 1.0, 0.48, 0.8, 0.35, 0.7, 0.25);
+        break;
+      case 'shatter':
+        this.queueEmit(P_KIND.shard, P_FLAG.add | P_FLAG.collide, 64, x, y, z, 0, 3.2, 0, 6.8, 0.036, 0.012, 0.82, 2.2, 3.8, 5.6, 0, 0.55, 0.18, 0.9, 0.35);
+        this.queueEmit(P_KIND.star, P_FLAG.add, 1, x, y, z, 0, 0, 0, 0, 0.65, 1.35, 0.26, 3.2, 4.4, 6.2, 0, 0, 0, 0, 0);
+        this.queueEmit(P_KIND.ring, P_FLAG.add, 1, x, y, z, 0, 0, 0, 0, 0.2, 2.0, 0.32, 2.4, 3.8, 5.5, 0, 0, 0, 0, 0);
+        break;
+      case 'break':
+        this.queueEmit(P_KIND.streak, P_FLAG.add | P_FLAG.collide, 40, x, y, z, 0, 2.4, 0, 5.5, 0.018, 0.005, 0.5, 3.6, 2.6, 1.5, 0, 0.9, 0.12, 0.9, 0.3);
+        this.queueEmit(P_KIND.smoke, P_FLAG.lit | P_FLAG.curl, 10, x, y, z, 0, 0.6, 0, 0.9, 0.28, 0.78, 0.85, 0.32, 0.27, 0.22, 0.62, 1.0, 0.22, 0.8, 0.25);
+        break;
+      case 'lightning':
+        this.queueEmit(P_KIND.streak, P_FLAG.add | P_FLAG.collide, 72, x, y, z, 0, 4.2, 0, 9.5, 0.025, 0.006, 0.55, 3.5, 5.2, 9.5, 0, 0.9, 0.18, 0.95, 0.35);
+        this.queueEmit(P_KIND.star, P_FLAG.add, 1, x, y, z, 0, 0, 0, 0, 1.2, 2.6, 0.22, 5.0, 6.5, 10.5, 0, 0, 0, 0, 0);
+        this.queueEmit(P_KIND.ring, P_FLAG.add | P_FLAG.flat, 1, x, y - 0.85, z, 0, 0, 0, 0, 0.4, 4.4, 0.5, 2.4, 4.0, 7.5, 0, 0, 0, 0, 0);
+        this.queueEmit(P_KIND.smoke, P_FLAG.lit | P_FLAG.curl | P_FLAG.buoyant, 14, x, y - 0.5, z, 0, 1.5, 0, 1.2, 0.45, 1.5, 1.6, 0.16, 0.16, 0.19, 0.68, 0.7, 0.3, 0.8, 0.3);
+        break;
     }
   }
 
@@ -463,8 +690,8 @@ export class CombatScene {
     }
   }
 
-  /** This frame's combat for a camera at (cx, cy, cz). */
-  pack(w: CombatWorld, cx: number, cy: number, cz: number): CombatFrame {
+  /** This frame's combat for a camera at (cx, cy, cz), with chunk origin (ox, oz) for GPU emits. */
+  pack(w: CombatWorld, cx: number, cy: number, cz: number, ox = 0, oz = 0): CombatFrame {
     this.cx = cx; this.cy = cy; this.cz = cz;
     this.nParts = 0; this.nSprites = 0;
     const fr = this.frame;
@@ -552,26 +779,36 @@ export class CombatScene {
         const a = (k / 9) * 6.283;
         this.box(c.x + Math.cos(a) * 0.62, c.y + 0.06, c.z + Math.sin(a) * 0.62, Math.cos(a), 0, Math.sin(a), 0, 1, 0, 0.09, 0.08, 0.11, 0.2, 0.19, 0.18);
       }
-      for (let k = 0; k < 3; k++) {
-        const fl = 0.85 + 0.15 * Math.sin(this.time * (7 + k) + k * 2);
-        this.sprite(SPRITE.flame, c.x + (k - 1) * 0.1, c.y + 0.38 * fl, c.z + (k % 2) * 0.08, 0, 0, 0, 0.36 * fl - 0.04 * k, 3.2, 1.25, 0.28, 0, k * 1.7);
+      if (this.campsLit) {
+        if (!this.useGpuEmits) {
+          for (let k = 0; k < 3; k++) {
+            const fl = 0.85 + 0.15 * Math.sin(this.time * (7 + k) + k * 2);
+            this.sprite(SPRITE.flame, c.x + (k - 1) * 0.1, c.y + 0.38 * fl, c.z + (k % 2) * 0.08, 0, 0, 0, 0.36 * fl - 0.04 * k, 3.2, 1.25, 0.28, 0, k * 1.7);
+          }
+        }
+        this.sprite(SPRITE.glow, c.x, c.y + 0.35, c.z, 0, 0, 0, 1.3, 0.9, 0.35, 0.08, 0);
+      } else {
+        this.sprite(SPRITE.glow, c.x, c.y + 0.2, c.z, 0, 0, 0, 0.45, 0.12, 0.05, 0.02, 0);
       }
-      this.sprite(SPRITE.glow, c.x, c.y + 0.35, c.z, 0, 0, 0, 1.3, 0.9, 0.35, 0.08, 0);
     }
     // crates alight: flames over them as over a camp's fire, lower as they burn through, and their glow
     for (const b of this.crates) {
-      for (let k = 0; k < 2; k++) {
-        const fl = 0.85 + 0.15 * Math.sin(this.time * (7 + k) + k * 2 + b.x * 3);
-        // (as big as the crate or barrel burning: a 0.8 m crate's the measure)
-        this.sprite(SPRITE.flame, b.x + (k - 0.5) * 0.25 * b.size, b.y + 0.5 * b.size + 0.25 * fl * b.size / 0.8, b.z + (k - 0.5) * 0.1, 0, 0, 0, (0.3 * fl - 0.04 * k) * (1.2 - b.burn) * b.size / 0.8, 3.2, 1.25, 0.28, 0, k * 1.7);
+      if (!this.useGpuEmits) {
+        for (let k = 0; k < 2; k++) {
+          const fl = 0.85 + 0.15 * Math.sin(this.time * (7 + k) + k * 2 + b.x * 3);
+          // (as big as the crate or barrel burning: a 0.8 m crate's the measure)
+          this.sprite(SPRITE.flame, b.x + (k - 0.5) * 0.25 * b.size, b.y + 0.5 * b.size + 0.25 * fl * b.size / 0.8, b.z + (k - 0.5) * 0.1, 0, 0, 0, (0.3 * fl - 0.04 * k) * (1.2 - b.burn) * b.size / 0.8, 3.2, 1.25, 0.28, 0, k * 1.7);
+        }
       }
       this.sprite(SPRITE.glow, b.x, b.y + 0.4 * b.size, b.z, 0, 0, 0, 0.9, 0.9, 0.35, 0.08, 0);
     }
     // banners alight: a small flame at each place the fire is eating one (a few a banner)
     const cf = this.clothFire;
-    for (let k = 0; k + 2 < cf.length; k += 3) {
-      const fl = 0.8 + 0.2 * Math.sin(this.time * 8 + k * 1.7);
-      this.sprite(SPRITE.flame, cf[k], cf[k + 1] + 0.05 * fl, cf[k + 2], 0, 0, 0, 0.1 * fl, 3.2, 1.25, 0.28, 0, k * 0.9);
+    if (!this.useGpuEmits) {
+      for (let k = 0; k + 2 < cf.length; k += 3) {
+        const fl = 0.8 + 0.2 * Math.sin(this.time * 8 + k * 1.7);
+        this.sprite(SPRITE.flame, cf[k], cf[k + 1] + 0.05 * fl, cf[k + 2], 0, 0, 0, 0.1 * fl, 3.2, 1.25, 0.28, 0, k * 0.9);
+      }
     }
     // a cage's lantern: a small flame in its middle and its warm glow (softer than a camp fire's), going where the cage swings
     // (its light on the land and the ruin's stones by night is the light map's: FrameParams.lamps, gpu/lanterns.ts)
@@ -579,7 +816,9 @@ export class CombatScene {
     // lampLevel if it should brighten at dusk
     for (const b of this.lanterns) {
       const fl = 0.9 + 0.1 * Math.sin(this.time * 9 + b.iz) * Math.sin(this.time * 6.1 + b.ix);
-      this.sprite(SPRITE.flame, b.x, b.y - 0.12, b.z, 0, 0, 0, 0.12 * fl, 3.2, 1.4, 0.35, 0, (b.iz & 7) * 0.7);
+      if (!this.useGpuEmits) {
+        this.sprite(SPRITE.flame, b.x, b.y - 0.12, b.z, 0, 0, 0, 0.12 * fl, 3.2, 1.4, 0.35, 0, (b.iz & 7) * 0.7);
+      }
       // (dim: the eye's exposure makes it show at night, as it would; bright, it is a white disc then)
       this.sprite(SPRITE.glow, b.x, b.y, b.z, 0, 0, 0, 0.6 * fl, 0.045, 0.022, 0.006, 0);
     }
@@ -608,6 +847,21 @@ export class CombatScene {
     }
     fr.nParts = this.nParts;
     fr.nSprites = this.nSprites;
+    if (this.useGpuEmits && this.nEmits > 0) {
+      const stride = EMIT_CMD_BYTES / 4;
+      for (let i = 0; i < this.nEmits; i++) {
+        const w = i * 3, o = i * stride;
+        this.emitBuf[o] = this.emitWorld[w] - ox;
+        this.emitBuf[o + 1] = this.emitWorld[w + 1];
+        this.emitBuf[o + 2] = this.emitWorld[w + 2] - oz;
+      }
+      fr.emits = this.emitBuf;
+      fr.nEmits = this.nEmits;
+      this.nEmits = 0;
+    } else {
+      fr.emits = undefined;
+      fr.nEmits = 0;
+    }
     return fr;
   }
 }

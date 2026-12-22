@@ -6,6 +6,7 @@
  */
 
 import type { CamMode } from '@/lib/engine/statsStore';
+import type { WeatherId } from '@/lib/weather';
 import type { World } from '@/lib/world';
 
 /** What the maps show in the cloud world, in place of the land's tiles. */
@@ -33,6 +34,16 @@ export type MapHudState = {
   mode: CamMode;
   /** The air temperature round the hero (°C), refreshed about five times a second. */
   temp: number;
+  /** The active weather state and metrics, refreshed about five times a second beside `temp`. */
+  weather: WeatherId;
+  weatherIntensity: number;
+  /** Wind bearing (rad, 0 is north, clockwise) and normalized strength (0+). */
+  windDir: number;
+  windStrength: number;
+  /** Conductive-gear lightning attraction charge (0..1). */
+  lightningCharge: number;
+  /** Four 4-hour forecast slots (current + next three). */
+  forecast: [WeatherId, WeatherId, WeatherId, WeatherId];
   /** How much noise the hero makes (0 silent … 1 loud), every frame. */
   noise: number;
   /** The land under the hero (sky/air.ts landName). */
@@ -48,7 +59,10 @@ export function createMapHud(): MapHudState {
   const peers: MapPeer[] = [];
   for (let k = 0; k < MAP_PEERS; k++) peers.push({ id: '', name: '', char: 0, x: 0, y: 0, z: 0, yaw: 0 });
   return {
-    seed: 0, world: 'land', x: 0, y: 0, z: 0, heading: 0, facing: 0, mode: 'hero', temp: 15, noise: 0, land: '', live: false,
+    seed: 0, world: 'land', x: 0, y: 0, z: 0, heading: 0, facing: 0, mode: 'hero', temp: 15,
+    weather: 'clear', weatherIntensity: 0, windDir: 0, windStrength: 0.3, lightningCharge: 0,
+    forecast: ['clear', 'clear', 'clear', 'clear'],
+    noise: 0, land: '', live: false,
     peers, peerCount: 0,
   };
 }

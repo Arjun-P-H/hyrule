@@ -21,10 +21,10 @@
  * sharpening's gain.
  */
 
-export const TAA_BYTES = 48 * 2 + 16 * 5;
+export const TAA_BYTES = 48 * 2 + 16 * 6;
 
-export function taaWGSL(f16: boolean): string {
-  return /* wgsl */ `${f16 ? 'enable f16;\nalias H = f16;\nalias H3 = vec3<f16>;' : 'alias H = f32;\nalias H3 = vec3f;'}
+export function taaWGSL(f16: boolean, linearHdr = false): string {
+  return /* wgsl */ `${f16 ? 'enable f16;\nalias H = f16;\nalias H3 = vec3<f16>;' : 'alias H = f32;\nalias H3 = vec3f;'}\nconst TAA_LINEAR_HDR: bool = ${linearHdr};
 struct TaaU {
   basis: mat3x3f,     // current view → world (unjittered)
   prevBasis: mat3x3f, // last frame's view → world
@@ -33,6 +33,7 @@ struct TaaU {
   jitter: vec4f,      // this frame's jitter (NDC), sharpening, bloom strength
   res: vec4f,         // internal width, height, 1/width, 1/height
   outRes: vec4f,      // output width, height, 1/width, 1/height
+  grade: vec4f,       // linearHdr (0/1), cycleSky (0/1), classicExposure (1.05), classicSat (1.07)
 };
 @group(0) @binding(0) var<uniform> t: TaaU;
 @group(0) @binding(1) var sceneTex: texture_2d<f32>;
@@ -42,6 +43,40 @@ struct TaaU {
 // bloom (taa.ts): its half-resolution result, read by the present; a pass's source mip
 @group(0) @binding(5) var bloomTex: texture_2d<f32>;
 @group(0) @binding(6) var bloomSrc: texture_2d<f32>;
+// optional day-night sky grade + weather buffers (sky.ts: [9]=SkyLight.grade, [8].w=time, [10]=SkyU.grade, [23..27]=wx0..wx4)
+@group(0) @binding(7) var<uniform> skyLightG: array<vec4f, 10>;
+@group(0) @binding(8) var<uniform> skyG: array<vec4f, 28>;
+
+const TAA_LUMA: vec3f = vec3f(0.2126, 0.7152, 0.0722);
+
+fn karisCompress(c: H3) -> H3 {
+  let cf = vec3f(c);
+  let l = max(dot(cf, TAA_LUMA), 0.0);
+  return H3(cf / (1.0 + l));
+}
+
+fn karisExpand(c: H3) -> H3 {
+  let cf = vec3f(c);
+  let l = clamp(dot(cf, TAA_LUMA), 0.0, 0.998);
+  return H3(cf / (1.0 - l));
+}
+
+fn taaOutputTransform(col: vec3f) -> vec3f {
+  let exposure = select(t.grade.z, skyLightG[9].x, t.grade.y > 0.5);
+  let sat = select(t.grade.w, skyG[10].y, t.grade.y > 0.5);
+  let nightShift = select(0.0, skyG[10].z, t.grade.y > 0.5);
+  var c = max(col * exposure, vec3f(0.0));
+  let l = dot(c, TAA_LUMA);
+  c *= mix(vec3f(0.9, 0.97, 1.14), vec3f(1.04, 1.0, 0.94), smoothstep(0.015, 0.35, l));
+  c += vec3f(0.004, 0.006, 0.011) * (1.0 - smoothstep(0.0, 0.08, l));
+  if (nightShift > 0.001) {
+    let ln = dot(c, TAA_LUMA);
+    c = mix(c, ln * vec3f(0.62, 0.82, 1.18), nightShift * 0.4);
+  }
+  c = clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), vec3f(0.0), vec3f(1.0));
+  let l2 = dot(c, TAA_LUMA);
+  return mix(vec3f(l2), c, sat);
+}
 
 fn toYCoCg(c: H3) -> H3 {
   return H3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b);
@@ -86,14 +121,16 @@ fn fsResolve(@builtin(position) fc: vec4f) -> @location(0) vec4f {
   let px = vec2i(fc.xy);
   let maxPx = vec2i(t.res.xy) - 1;
   let cur = H3(textureLoad(sceneTex, px, 0).rgb);
-  let curY = toYCoCg(cur);
+  let curW = select(cur, karisCompress(cur), TAA_LINEAR_HDR);
+  let curY = toYCoCg(curW);
   var m1 = H3(0.0);
   var m2 = H3(0.0);
   var mn = curY;
   var mx = curY;
   for (var dy = -1; dy <= 1; dy++) {
     for (var dx = -1; dx <= 1; dx++) {
-      let c = toYCoCg(H3(textureLoad(sceneTex, clamp(px + vec2i(dx, dy), vec2i(0), maxPx), 0).rgb));
+      let s = H3(textureLoad(sceneTex, clamp(px + vec2i(dx, dy), vec2i(0), maxPx), 0).rgb);
+      let c = toYCoCg(select(s, karisCompress(s), TAA_LINEAR_HDR));
       m1 += c;
       m2 += c * c;
       mn = min(mn, c);
@@ -123,14 +160,16 @@ fn fsResolve(@builtin(position) fc: vec4f) -> @location(0) vec4f {
   let pn = vec2f(prev.x / (prev.z * t.proj.x * t.proj.y), prev.y / (prev.z * t.proj.x));
   let uv = vec2f(pn.x * 0.5 + 0.5, 0.5 - pn.y * 0.5);
   if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(vec3f(cur), 1.0); }
-  let hist = clamp(toYCoCg(catmullRom(histTex, uv, t.res.xy)), lo, hi);
-  return vec4f(vec3f(fromYCoCg(mix(hist, curY, H(t.camDelta.w)))), 1.0);
+  let histRaw = catmullRom(histTex, uv, t.res.xy);
+  let hist = clamp(toYCoCg(select(histRaw, karisCompress(histRaw), TAA_LINEAR_HDR)), lo, hi);
+  let blended = fromYCoCg(mix(hist, curY, H(t.camDelta.w)));
+  let outRgb = select(blended, karisExpand(max(blended, H3(0.0))), TAA_LINEAR_HDR);
+  return vec4f(max(vec3f(outRgb), vec3f(0.0)), 1.0);
 }
 
 // ---- bloom: the bright light of lamps, windows, the Thread, glowing stone, spread round it -----------
-// (a soft knee under the threshold; the image is display-ready, 0 … 1)
-const BLOOM_T: f32 = 0.72;
-const BLOOM_K: f32 = 0.18;
+const BLOOM_T: f32 = ${linearHdr ? '1.15' : '0.72'};
+const BLOOM_K: f32 = ${linearHdr ? '0.35' : '0.18'};
 
 fn bloomAt(uv: vec2f) -> vec3f { return textureSampleLevel(bloomSrc, linSamp, uv, 0.0).rgb; }
 
@@ -147,7 +186,7 @@ fn bloomDown13(uv: vec2f, o: vec2f) -> vec3f {
 fn fsBloomPrefilter(@builtin(position) fc: vec4f) -> @location(0) vec4f {
   let src = vec2f(textureDimensions(bloomSrc));
   let uv = fc.xy / max(floor(src * 0.5), vec2f(1.0));
-  let c = bloomDown13(uv, 1.0 / src);
+  let c = min(bloomDown13(uv, 1.0 / src), vec3f(select(1.5, 16.0, TAA_LINEAR_HDR)));
   let l = dot(c, vec3f(0.2126, 0.7152, 0.0722));
   let k = clamp(l - BLOOM_T + BLOOM_K, 0.0, 2.0 * BLOOM_K);
   let w = max(l - BLOOM_T, k * k / (4.0 * BLOOM_K)) / max(l, 1e-4);
@@ -175,21 +214,41 @@ fn fsBloomUp(@builtin(position) fc: vec4f) -> @location(0) vec4f {
 @fragment
 fn fsPresent(@builtin(position) fc: vec4f) -> @location(0) vec4f {
   let uv = fc.xy * t.outRes.zw;
-  let c = catmullRom(histTex, uv, t.res.xy);
-  // Contrast-adaptive sharpening on the source texel neighbourhood.
+  let cycleOn = t.grade.y > 0.5;
+  let cRaw = catmullRom(histTex, uv, t.res.xy);
+  // Contrast-adaptive sharpening on the source texel neighbourhood (in compressed space for HDR).
   let o = t.res.zw;
-  let n = tap(histTex, uv + vec2f(0.0, -o.y));
-  let s = tap(histTex, uv + vec2f(0.0, o.y));
-  let e = tap(histTex, uv + vec2f(o.x, 0.0));
-  let w = tap(histTex, uv + vec2f(-o.x, 0.0));
+  let c = select(cRaw, karisCompress(cRaw), TAA_LINEAR_HDR);
+  let n0 = tap(histTex, uv + vec2f(0.0, -o.y));
+  let s0 = tap(histTex, uv + vec2f(0.0, o.y));
+  let e0 = tap(histTex, uv + vec2f(o.x, 0.0));
+  let w0 = tap(histTex, uv + vec2f(-o.x, 0.0));
+  let n = select(n0, karisCompress(n0), TAA_LINEAR_HDR);
+  let s = select(s0, karisCompress(s0), TAA_LINEAR_HDR);
+  let e = select(e0, karisCompress(e0), TAA_LINEAR_HDR);
+  let w = select(w0, karisCompress(w0), TAA_LINEAR_HDR);
   let mn = min(min(min(n, s), min(e, w)), c);
   let mx = max(max(max(n, s), max(e, w)), c);
-  let amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, H3(1e-4)), H3(0.0), H3(1.0)));
+  let amp = sqrt(clamp(min(mn, H3(1.0) - mx) / max(mx, H3(1e-4)), H3(0.0), H3(1.0)));
   let k = -amp * H(mix(0.125, 0.2, t.jitter.z) * step(0.001, t.jitter.z));
-  let outc = (c + (n + s + e + w) * k) / (1.0 + 4.0 * k);
+  let sharp = max((c + (n + s + e + w) * k) / (H(1.0) + H(4.0) * k), H3(0.0));
+  var outc = vec3f(select(sharp, karisExpand(sharp), TAA_LINEAR_HDR));
   // the bloom over it, its strength the hour's (t.jitter.w: faint by day, strong by night)
   let glow = textureSampleLevel(bloomTex, linSamp, uv, 0.0).rgb * t.jitter.w;
-  return vec4f(clamp(vec3f(outc) + glow, vec3f(0.0), vec3f(1.0)), 1.0);
+  var post = outc + glow;
+  if (cycleOn) {
+    let invEx = clamp(skyLightG[9].y, 0.02, 8.0);
+    let flash = skyG[26].x;
+    // Two-phase lightning flash linear HDR exposure surge (ACES rolls off cleanly).
+    if (flash > 0.002) {
+      post = post * (1.0 + flash * 0.55) + vec3f(0.24, 0.31, 0.48) * (flash * 0.42 * invEx);
+    }
+  }
+  if (TAA_LINEAR_HDR) {
+    let mapped = taaOutputTransform(post);
+    return vec4f(pow(max(mapped, vec3f(0.0)), vec3f(1.0 / 2.2)), 1.0);
+  }
+  return vec4f(clamp(post, vec3f(0.0), vec3f(1.0)), 1.0);
 }
 `;
 }

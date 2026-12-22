@@ -142,7 +142,7 @@ export class Structures {
    * the shadow pass into their map.
    */
   async init(module: GPUShaderModule, layout: GPUBindGroupLayout, target: GPUColorTargetState[], depth: GPUDepthStencilState,
-    multisample: GPUMultisampleState, shadowLayout?: GPUBindGroupLayout | null): Promise<void> {
+    multisample: GPUMultisampleState, shadowLayout?: GPUBindGroupLayout | null, fxGroup2Layout?: GPUBindGroupLayout | null): Promise<void> {
     const d = this.device;
     const vertex: GPUVertexBufferLayout = {
       arrayStride: KIT_VERTEX_BYTES,
@@ -158,12 +158,12 @@ export class Structures {
       format: target[0].format,
       blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' } },
     };
-    const fxPipe = (vs: string, fs: string) => d.createRenderPipelineAsync({
-      layout: d.createPipelineLayout({ bindGroupLayouts: [layout, this.layout1] }),
+    const fxPipe = (vs: string, fs: string, useG2 = false) => d.createRenderPipelineAsync({
+      layout: d.createPipelineLayout({ bindGroupLayouts: useG2 && fxGroup2Layout ? [layout, this.layout1, fxGroup2Layout] : [layout, this.layout1] }),
       vertex: { module, entryPoint: vs }, fragment: { module, entryPoint: fs, targets: [blended] },
       primitive: { topology: 'triangle-strip', cullMode: 'none' }, depthStencil: { ...depth, depthWriteEnabled: false }, multisample,
     });
-    const fxPipes = Promise.all([fxPipe('vsVortex', 'fsVortex'), fxPipe('vsSmoke', 'fsSmoke'), fxPipe('vsBeam', 'fsBeam'), fxPipe('vsEyewall', 'fsEyewall')]);
+    const fxPipes = Promise.all([fxPipe('vsVortex', 'fsVortex'), fxPipe('vsSmoke', 'fsSmoke', true), fxPipe('vsBeam', 'fsBeam'), fxPipe('vsEyewall', 'fsEyewall')]);
     const [pipe, shadow] = await Promise.all([
       d.createRenderPipelineAsync({
         layout: d.createPipelineLayout({ bindGroupLayouts: [layout, this.layout1] }),
@@ -423,7 +423,7 @@ export class Structures {
   }
 
   /** The effects in view (blended, after the falls; group 0 already set): the Gyre's Eye, smoke, then the Thread. */
-  drawEffects(pass: GPURenderPassEncoder): void {
+  drawEffects(pass: GPURenderPassEncoder, fxGroup2?: GPUBindGroup | null): void {
     const p = this.fxPipes, c = this.fxCount;
     if (!p || !(c[0] + c[1] + c[2])) return;
     pass.setBindGroup(1, this.bind);
@@ -434,7 +434,11 @@ export class Structures {
       pass.setPipeline(p[0]);
       pass.draw(4, c[0] * FX_VORTEX_LAYERS, 0, 0);
     }
-    if (c[1]) { pass.setPipeline(p[1]); pass.draw(4, c[1] * FX_SMOKE_PUFFS, 0, c[0] * FX_SMOKE_PUFFS); }
+    if (c[1]) {
+      if (fxGroup2) pass.setBindGroup(2, fxGroup2);
+      pass.setPipeline(p[1]);
+      pass.draw(4, c[1] * FX_SMOKE_PUFFS, 0, c[0] * FX_SMOKE_PUFFS);
+    }
     if (c[2]) { pass.setPipeline(p[2]); pass.draw(2 * (FX_BEAM_SEG + 1), c[2], 0, c[0] + c[1]); }
   }
 

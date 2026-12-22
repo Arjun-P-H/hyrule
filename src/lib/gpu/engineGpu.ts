@@ -80,8 +80,9 @@ export async function createGpuBackend(canvas: HTMLCanvasElement, initialSky: Sk
   // The clipmap is sampled with hardware bilinear filtering of rg32float (heights, water).
   if (!adapter.features.has('float32-filterable')) throw new Error('WebGPU adapter lacks float32-filterable');
   // Clip distances cut the sky islands' tops along their outlines (else the renderer discards there);
-  // half-precision shader arithmetic runs the TAA's colour maths at twice the rate (else in f32).
-  const optional: GPUFeatureName[] = ['clip-distances', 'shader-f16'];
+  // half-precision shader arithmetic runs the TAA's colour maths at twice the rate (else in f32);
+  // rg11b10ufloat-renderable enables 32-bit linear HDR scene targets (else rgba16float).
+  const optional: GPUFeatureName[] = ['clip-distances', 'shader-f16', 'rg11b10ufloat-renderable'];
   const device = await adapter.requestDevice({
     requiredFeatures: ['float32-filterable', ...optional.filter((f) => adapter.features.has(f))],
   });
@@ -97,6 +98,7 @@ export async function createGpuBackend(canvas: HTMLCanvasElement, initialSky: Sk
   try {
     await renderer.init();
   } catch (e) {
+    console.error(`WebGPU init failed: ${(e as { reason?: string })?.reason ?? ''} ${(e as Error)?.message ?? String(e)}`);
     ctx.unconfigure();
     device.destroy();
     throw e;
@@ -134,6 +136,9 @@ export async function createGpuBackend(canvas: HTMLCanvasElement, initialSky: Sk
   void device.lost.then((info) => {
     lost = true;
     if (info.reason !== 'destroyed') console.error(`WebGPU device lost: ${info.message}`);
+  });
+  device.addEventListener('uncapturederror', (ev) => {
+    console.error(`WebGPU error: ${ev.error.message}`);
   });
   const finished = () => { inflight--; };
   const info = adapter.info;

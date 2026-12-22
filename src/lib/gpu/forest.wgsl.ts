@@ -1264,12 +1264,19 @@ fn fsTree(i: TreeOut, @builtin(front_facing) front: bool) -> @location(0) vec4f 
   }
   // The relief (bark, leaflets) bends the normal; out here in uniform control flow, for the derivatives.
   if (TREE_DETAIL) { n = bumped(n, i.rel, i.uv, slope * i.inst.z); }
-  if ((i.info & F_SNOW) != 0u) {
+  let liveSnow = max(select(0.0, 1.0, (i.info & F_SNOW) != 0u), clamp(wxSnow() * 0.85, 0.0, 1.0));
+  var snowCover = 0.0;
+  if (liveSnow > 0.01) {
     // Snow settles on whatever faces up: skirt tops, branch crooks, bush crowns.
-    let cover = smoothstep(0.5, 0.82, n.y + 0.55 * (pat - 0.5)) * smoothstep(0.2, 0.6, ao);
-    albedo = mix(albedo, vec3f(0.82, 0.86, 0.92), cover);
-    leafy *= 1.0 - cover;
-    gloss *= 1.0 - cover;
+    snowCover = smoothstep(0.5, 0.82, n.y + 0.55 * (pat - 0.5)) * smoothstep(0.2, 0.6, ao) * liveSnow;
+    albedo = mix(albedo, vec3f(0.82, 0.86, 0.92), snowCover);
+    leafy *= 1.0 - snowCover;
+    gloss *= 1.0 - snowCover;
+  }
+  let treeWet = wxWetness() * (1.0 - snowCover);
+  if (treeWet > 0.01) {
+    albedo *= 1.0 - treeWet * 0.22;
+    gloss = mix(gloss, max(gloss, 0.45), treeWet * 0.65);
   }
   var sun = i.inst.x * i.shade * shadow;
   if (sun > 0.0 && i.inst.y < 0.5) { sun = min(sun, heroShadowAt(i.rel)); }
@@ -1304,13 +1311,18 @@ fn treeLight(albedo: vec3f, n: vec3f, rel: vec3f, rd: vec3f, dist: f32, sun: f32
   let p = u.camPos + rel;
   let L = keyDir();
   let kc = keyCol(p.y);
+  let sunLit = sun * cloudShadowAt(p.xz + u.origin, L);
   let ramp = smoothstep(-0.3 * leafy - 0.05, 0.7, dot(n, L));
   let back = pow(clamp(dot(rd, L), 0.0, 1.0), 3.0) * leafy * (1.0 - 0.4 * ao) * (0.75 + 0.5 * thin);
   let amb = skyAmb(n, 0.3 + 0.24 * n.y) + bounceCol(vec3f(0.035, 0.04, 0.02)) * (1.0 - n.y);
   let fill = mix(0.55 + 0.45 * ao, 0.35 + 0.65 * ao, leafy);
   // (no glint with the light at the horizon: glints would line up into a glitter path)
   let glint = pow(max(dot(reflect(rd, n), L), 0.0), 20.0) * gloss * ao * smoothstep(0.0, 0.2, L.y);
-  var col = albedo * (kc * sun * (0.6 * ramp + 0.32 * back) + amb * fill) + kc * (sun * 0.12 * glint);
+  var col = albedo * (kc * sunLit * (0.6 * ramp + 0.32 * back) + amb * fill) + kc * (sunLit * 0.12 * glint);
+  let tFlash = wxFlash().x;
+  if (tFlash > 0.005) {
+    col += albedo * vec3f(0.45, 0.56, 0.88) * (tFlash * 0.28 * (0.35 + 0.65 * max(n.y, 0.0)));
+  }
   col = surfaceFog(col, dist, p.y, rd);
   return display(col);
 }
@@ -1449,13 +1461,19 @@ fn fsCard(i: CardOut, @builtin(front_facing) front: bool) -> @location(0) vec4f 
     albedo = mix(pal[0], pal[1], clamp(0.05 + 0.4 * vary + 0.35 * ao + 0.25 * (tint - 0.5) + 0.6 * (tone - 0.55), 0.0, 1.0)) * (0.7 + 0.5 * tone);
     cover = smoothstep(0.55, 0.85, n.y) * smoothstep(0.3, 0.7, ao);
   }
-  if ((i.info & F_SNOW) != 0u) {
-    albedo = mix(albedo, vec3f(0.82, 0.86, 0.92), cover);
-    leafy = 1.0 - cover;
+  let liveSnowC = max(select(0.0, 1.0, (i.info & F_SNOW) != 0u), clamp(wxSnow() * 0.85, 0.0, 1.0));
+  var snowCovC = 0.0;
+  if (liveSnowC > 0.01) {
+    snowCovC = cover * liveSnowC;
+    albedo = mix(albedo, vec3f(0.82, 0.86, 0.92), snowCovC);
+    leafy = 1.0 - snowCovC;
   }
+  let cardWet = wxWetness() * (1.0 - snowCovC);
+  if (cardWet > 0.01) { albedo *= 1.0 - cardWet * 0.22; }
   var sun = i.look.x * i.shade;
   if (sun > 0.0 && i.turn.z < 0.5) { sun = min(sun, heroShadowAt(i.rel)); }
-  return treeLight(albedo, n, i.rel, rd, dist, sun, occl, leafy, 1.0, SP_GLOSS[sp] * leafy);
+  let cardGloss = mix(SP_GLOSS[sp] * leafy, max(SP_GLOSS[sp], 0.45) * leafy, cardWet * 0.65);
+  return treeLight(albedo, n, i.rel, rd, dist, sun, occl, leafy, 1.0, cardGloss);
 }
 `;
 }

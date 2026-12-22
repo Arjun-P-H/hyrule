@@ -342,7 +342,10 @@ export class Capes {
       }
       this.hang(r, false, X);
       this.wind(at[9], at[11], this.t, g);
-      for (const p of r.parts) this.world.skinnedWind(p.c, g[0], 0, g[1]);
+      // (clamp extreme storm gusts so skinned cloth does not invert against its back stops)
+      const wMag = Math.hypot(g[0], g[1]);
+      const ws = wMag > 14 ? 14 / wMag : 1;
+      for (const p of r.parts) this.world.skinnedWind(p.c, g[0] * ws, 0, g[1] * ws);
     }
   }
 

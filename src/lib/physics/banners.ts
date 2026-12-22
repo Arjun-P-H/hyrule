@@ -7,7 +7,7 @@ import { campsNear, type Camp } from '../combat/foes';
 import { ruinSitesNear } from '../ruins';
 import { vnoise } from '../noise';
 import { clothDrawn } from '../rocks/field';
-import { WIND, type Forces } from './forces';
+import { WIND, activeWind, type Forces } from './forces';
 import { STANDARD, TENT, gateGap, standardOf, tentOf, type TentSite } from './props';
 import { elevation } from '../terrainMath';
 import type { KeptCloth, PhysicsWorld } from './world';
@@ -41,9 +41,10 @@ const BLOW = { speed: 14 };
  * The wind over the land at (x, z) at `t` s, as the grass sways to it (WIND, BLOW): its x and z (m/s) into `out`.
  */
 export function breeze(x: number, z: number, t: number, out: number[]): number[] {
-  const W = WIND, g = 0.5 + 0.5 * vnoise(x * W.gust - W.x * t * 0.35, z * W.gust - W.z * t * 0.35, 991);
+  const W = activeWind();
+  const g = 0.5 + 0.5 * vnoise(x * W.gust - W.x * t * 0.35, z * W.gust - W.z * t * 0.35, 991);
   const flutter = Math.sin((x * W.x + z * W.z) * 1.7 - t * 3.1 + x * 0.3) * 0.12;
-  const v = W.strength * (g * g * 1.4 + flutter) * BLOW.speed;
+  const v = Math.max(0, W.strength * (g * g * 1.4 + flutter) * BLOW.speed);
   out[0] = W.x * v; out[1] = W.z * v;
   return out;
 }
@@ -253,6 +254,21 @@ export class Banners {
       if (fresh && this.world.burnCloth(h.c, f.burnt)) h.torn = true;
       f.done = !left;
     }
+  }
+
+  /**
+   * Under heavy rain or blizzard, stop active cloth fires from spreading further by advancing their
+   * burn origin (keeping already-burnt faces burnt). Returns the number of fires quenched.
+   */
+  extinguishAll(): number {
+    let n = 0;
+    for (const h of this.hung.values()) {
+      const f = h.fire;
+      if (!f || f.done) continue;
+      f.done = true;
+      n++;
+    }
+    return n;
   }
 
   /**

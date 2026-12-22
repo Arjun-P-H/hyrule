@@ -27,7 +27,7 @@ const MOTE_BOX = 44;
 /** Bytes of the motes' uniform. */
 export const MOTES_BYTES = 48;
 
-export function motesWGSL(): string {
+export function motesWGSL(useParticles = false): string {
   return /* wgsl */ `
 // ---- motes (motes.ts: the air round the camera) ------------------------------------------------------
 struct Motes {
@@ -143,15 +143,16 @@ fn fsMote(i: MoteOut) -> @location(0) vec4f {
   let rd = i.rel / max(dist, 1e-3);
   let p = u.camPos + i.rel;
   let r = length(i.q);
-  let light = keyCol(p.y) * 0.6 + skyAmb(vec3f(0.0, 1.0, 0.0), 0.9);
+  let light = keyCol(p.y) * 0.6 + skyAmb(vec3f(0.0, 1.0, 0.0), 0.9) + lanternLight(p) * 0.85;
+  ${useParticles ? `let moteSoft = fxSoftFade(i.pos, max(dot(i.rel, u.basis[2]), 0.05), 0.35);` : 'let moteSoft = 1.0;'}
   if (kind == MOTE_FIREFLIES || kind == MOTE_EMBERS) {
     // added light: a soft point that blinks (fireflies) or flickers (sparks); exactly nothing at the
     // quad's edge (the night's exposure would lift a faint tail into a square)
     let glow = max(exp(-4.0 * r * r) - 0.0183, 0.0) * (1.0 - smoothstep(0.7, 1.0, r));
     var col: vec3f;
-    if (kind == MOTE_FIREFLIES) { col = vec3f(0.55, 0.9, 0.12) * 0.9 * pow(0.5 + 0.5 * sin(1.7 * u.time + i.a.z), 4.0); }
-    else { col = vec3f(1.0, 0.45, 0.1) * (1.4 + 0.6 * sin(23.0 * u.time + i.a.z)); }
-    let lit = col * glow * i.a.x;
+    if (kind == MOTE_FIREFLIES) { col = vec3f(0.55, 0.9, 0.12) * 1.15 * pow(0.5 + 0.5 * sin(1.7 * u.time + i.a.z), 4.0); }
+    else { col = vec3f(1.8, 0.62, 0.14) * (1.4 + 0.6 * sin(23.0 * u.time + i.a.z)); }
+    let lit = col * glow * i.a.x * moteSoft;
     return vec4f(fxAdded(surfaceFog(lit, dist, p.y, rd) - surfaceFog(vec3f(0.0), dist, p.y, rd)), 0.0);
   }
   var col: vec3f;
@@ -174,7 +175,7 @@ fn fsMote(i: MoteOut) -> @location(0) vec4f {
     let wc = array<vec3f, 4>(vec3f(0.95, 0.55, 0.1), vec3f(0.25, 0.45, 0.95), vec3f(0.98, 0.9, 0.35), vec3f(0.95, 0.95, 0.92))[min(pick, 3u)];
     col = mix(wc, vec3f(0.05), smoothstep(0.55, 0.9, length(vec2f(wing - 0.45, i.q.y) * vec2f(1.6, 1.0)))) * light;
   }
-  alpha *= i.a.x;
+  alpha *= i.a.x * moteSoft;
   if (alpha < 0.01) { discard; }
   let shown = display(surfaceFog(col, dist, p.y, rd));
   return vec4f(shown.rgb * alpha, alpha);

@@ -33,34 +33,44 @@ export class Motes {
   }
 
   /** The pipeline (group 0 the renderer's `layout`): blended premultiplied, tested against depth, not writing it. */
-  async init(module: GPUShaderModule, layout: GPUBindGroupLayout, target: GPUColorTargetState[], depth: GPUDepthStencilState, multisample: GPUMultisampleState): Promise<void> {
+  async init(module: GPUShaderModule, layout: GPUBindGroupLayout, target: GPUColorTargetState[], depth: GPUDepthStencilState, multisample: GPUMultisampleState, fxGroup2Layout?: GPUBindGroupLayout | null): Promise<void> {
     const blend: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
     this.pipe = await this.device.createRenderPipelineAsync({
-      layout: this.device.createPipelineLayout({ bindGroupLayouts: [layout, this.layout1] }),
+      layout: this.device.createPipelineLayout({ bindGroupLayouts: fxGroup2Layout ? [layout, this.layout1, fxGroup2Layout] : [layout, this.layout1] }),
       vertex: { module, entryPoint: 'vsMote' }, fragment: { module, entryPoint: 'fsMote', targets: [{ format: target[0].format, blend: { color: blend, alpha: blend } }] },
       primitive: { topology: 'triangle-strip', cullMode: 'none' }, depthStencil: { ...depth, depthWriteEnabled: false }, multisample,
     });
   }
 
-  /** Look up the air round the camera again (a few times a second). */
-  setFrame(fp: FrameParams): void {
+  /** Look up the air round the camera again (a few times a second); updates wind live when changed. */
+  setFrame(fp: FrameParams, wind?: readonly [number, number]): void {
+    const w = fp.weather;
+    const wx = wind ? wind[0] : w ? w.windX * w.windStrength * 3.5 : WIND[0];
+    const wz = wind ? wind[1] : w ? w.windZ * w.windStrength * 3.5 : WIND[1];
     const now = performance.now();
-    if (now - this.looked < LOOK_MS) return;
+    const d = this.data;
+    if (now - this.looked < LOOK_MS) {
+      if (Math.hypot(wx - d[8], wz - d[9]) > 0.05) {
+        d[8] = wx; d[9] = wz;
+        this.device.queue.writeBuffer(this.buf, 32, d, 8, 2);
+      }
+      return;
+    }
     this.looked = now;
     const a = airAt(fp.x, fp.y, fp.z, fp.seed, this.air);
-    const d = this.data;
     d[0] = a.fallK; d[1] = a.dayK; d[2] = a.duskK; d[3] = a.ground;
     d[4] = a.fall; d[5] = a.day; d[6] = a.dusk; d[7] = 0;
-    d[8] = WIND[0]; d[9] = WIND[1]; d[10] = 0; d[11] = 0;
+    d[8] = wx; d[9] = wz; d[10] = 0; d[11] = 0;
     this.any = a.fall + a.day + a.dusk > 0;
     this.device.queue.writeBuffer(this.buf, 0, d);
   }
 
   /** Every mote of the three kinds (group 0 already set): one instanced draw. */
-  draw(pass: GPURenderPassEncoder): void {
+  draw(pass: GPURenderPassEncoder, fxGroup2?: GPUBindGroup | null): void {
     if (!this.pipe || !this.any) return;
     pass.setPipeline(this.pipe);
     pass.setBindGroup(1, this.bind);
+    if (fxGroup2) pass.setBindGroup(2, fxGroup2);
     pass.draw(4, 3 * MOTES_N);
   }
 

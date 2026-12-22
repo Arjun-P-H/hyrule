@@ -460,14 +460,20 @@ fn fsRock(i: RkOut) -> @location(0) vec4f {
     let mk = smoothstep(0.2, 0.5, c2.a * up * (0.5 + 0.9 * m.a) * (0.7 + 0.6 * cav));
     albedo = mix(albedo, c2.rgb * c2.rgb * 0.75 * m.t, mk);
   }
-  // and snow where it lies
-  albedo = mix(albedo, SNOW, c1.a * smoothstep(0.3, 0.78, n.y));
-  // light: the sun by the ground's visibility of it at the rock's place (the terrain's, the trees' shadows)
+  // and snow where it lies (baked snow line shifted by wxSnowDrop, plus live dusting during snowfall)
+  let dynSnow = select(0.0, clamp(wxSnow() * 0.72, 0.0, 0.8), !prop || i.attr.w > -1.5);
+  let snowCov = max(c1.a, dynSnow) * smoothstep(0.3, 0.78, n.y);
+  albedo = mix(albedo, SNOW, snowCov);
+  let rockWet = wxWetness() * (1.0 - snowCov * 0.9);
+  if (rockWet > 0.01) {
+    albedo *= 1.0 - rockWet * select(0.30, 0.20, prop && i.attr.w >= 0.125 && i.attr.w < 0.375);
+  }
+  // light: the sun by the ground's visibility of it at the rock's place (the terrain's, the trees' shadows, cloud shadows)
   let L = keyDir();
   let ndl = max(dot(n, L), 0.0);
   var sh = 0.0;
   if (ndl > 0.0) {
-    sh = sunAt(p.xz) * treeShadowAt(p) * skyShadowAt(p);
+    sh = sunAt(p.xz) * treeShadowAt(p) * skyShadowAt(p) * cloudShadowAt(p.xz + u.origin, L);
     if (sh > 0.0) { sh = min(sh, heroShadowAt(i.rel)); }
   }
   let kc = keyCol(p.y);
@@ -480,11 +486,22 @@ fn fsRock(i: RkOut) -> @location(0) vec4f {
     var ws = 0.0;
     let nl = dot(n, L);
     if (nl > 0.0) {
-      ws = sunAt(p.xz) * treeShadowAt(p) * skyShadowAt(p);
+      ws = sunAt(p.xz) * treeShadowAt(p) * skyShadowAt(p) * cloudShadowAt(p.xz + u.origin, L);
       if (ws > 0.0) { ws = min(ws, heroShadowAt(i.rel + n * 0.03)); }
     }
     let lit = smoothstep(0.0, 0.25, nl) * 0.7 + max(nl, 0.0) * 0.3;
     col = albedo * (kc * 0.85 * lit * ws + skyAmb(n, 0.38 + 0.3 * n.y) + bounceCol(vec3f(0.10, 0.085, 0.05)) * max(-n.y, 0.0));
+  } else if (rockWet > 0.02 && dist < 160.0) {
+    let wf = 1.0 - smoothstep(80.0, 160.0, dist);
+    let refl = reflect(rd, n);
+    let f1 = 1.0 - max(dot(-rd, n), 0.0);
+    let f2 = f1 * f1;
+    let fres = 0.02 + 0.98 * (f2 * f2 * f1);
+    col += skyReflect(refl) * (fres * rockWet * 0.26 * wf) + kc * (pow(max(dot(n, normalize(L - rd)), 0.0), 48.0) * rockWet * 0.32 * sh * wf);
+  }
+  let rFlash = wxFlash().x;
+  if (rFlash > 0.005) {
+    col += albedo * vec3f(0.45, 0.56, 0.88) * (rFlash * 0.32 * (0.4 + 0.6 * max(n.y, 0.0)));
   }
   col = surfaceFog(col + ember, dist, p.y, rd);
   return display(col);

@@ -27,6 +27,10 @@ import { SkyRealm } from './skyRealm';
 import { Structures } from './structures';
 import { Fauna } from './fauna';
 import { Motes } from './motes';
+import { ParticlesGpu } from './particles';
+import { WeatherFxGpu } from './weatherFx';
+import { HyruleFogAdapter } from './fog/hyruleAdapter';
+import { MAX_PARTICLES_DEFAULT } from './particles.wgsl';
 import { LanternMap, LightJoin } from './lanterns';
 import { PortalGpu, type PortalDraw } from './portals';
 import { PortalView, facesCamera } from './portalView';
@@ -37,7 +41,7 @@ import { billowsNear, puffChainsNear, type Puff, type PuffChain } from '../skywo
 import { hash01 } from '../terrainMath';
 import { DEFAULT_DAYS, MAX_REMOTE_HEROES, REMOTE_SLOTS, floatingOrigin, packFrame, type FrameParams, type TerrainRendererLike, type TerrainVariant } from './frame';
 import { boxInView, RING_BLOCK, ringBlockOrder, ringIndices, ringLayout } from './rings';
-import { SCENE_FORMAT, TemporalResolve } from './taa';
+import { TemporalResolve, sceneFormat } from './taa';
 import { Forest } from './forest';
 import { Rocks } from './rocks';
 import { COLOSSI_SPEC, HORSES_SPEC, SkinnedGpu } from './horses';
@@ -167,6 +171,13 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
   private lights = new LightJoin();
   // combat (variant.combat): the foes, what flies and flares
   private combat: CombatGpu | null = null;
+  // GPU compute particles (sparks, 6-way smoke, splashes, flames, embers)
+  private particles: ParticlesGpu | null = null;
+  private prevParticleSeed = NaN;
+  // Self-contained GPU weather FX (rain, snow/sand/ash flurries, raindrop splashes, lightning bolts)
+  private weatherFx: WeatherFxGpu | null = null;
+  // 4-Pass toroidal interactive ground fog (single-pass sim + half-res MRT + bilateral + 256 wisps)
+  private interactiveFog: HyruleFogAdapter | null = null;
   // the portals (with combat): rings, flames and their glow on the ground
   private portals: PortalGpu | null = null;
   // the live view through the nearest linked portal facing the camera (with TAA): its target, blocks and group 0s
@@ -252,6 +263,15 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
     if (islands) this.motes = new Motes(d);
     if (islands) this.lanterns = new LanternMap(d);
     if (v.combat) { this.combat = new CombatGpu(d); this.portals = new PortalGpu(d); }
+    const useParticles = (!!v.combat || islands) && (!!v.taa || (v.msaa ?? 1) === 1);
+    if (useParticles) {
+      const cap = Math.max(1024, Math.round(MAX_PARTICLES_DEFAULT * (v.particleScale ?? 1)));
+      this.particles = new ParticlesGpu(d, cap);
+      if (this.sky) {
+        this.weatherFx = new WeatherFxGpu(d);
+        if (v.world !== 'clouds') this.interactiveFog = new HyruleFogAdapter(d);
+      }
+    }
     const ruins = !!v.ruins;
     const puffs = !!v.puffs;
     const t0 = performance.now();
@@ -290,18 +310,27 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
     const layout = renderOnly.length ? d.createBindGroupLayout({ entries: [...shared, ...renderOnly] }) : computeLayout;
     const pl = d.createPipelineLayout({ bindGroupLayouts: [layout] });
     const f16 = d.features.has('shader-f16') && !v.shadeF32;
+    const linearHdr = !!v.taa;
+    const hdrFormat = linearHdr ? sceneFormat(d) : this.format;
     let code = rasterShader({ n: v.clip.n, levels: v.clip.levels, blend: v.blend, world: v.world, k: v.k, rings: this.rings, grass, islands, clip, ruins, puffs, diag: !!v.diag, f16,
-      forest: this.forest ? { spec: this.forest.spec, bounds: this.forest.models.bounds } : null, sky: cycle ? 'cycle' : 'classic', combat: !!v.combat, rocks: !!v.rocks, horses: !!v.horses, modelIsles: !!v.modelIsles });
+      forest: this.forest ? { spec: this.forest.spec, bounds: this.forest.models.bounds } : null, sky: cycle ? 'cycle' : 'classic', combat: !!v.combat, rocks: !!v.rocks, horses: !!v.horses, modelIsles: !!v.modelIsles,
+      particles: useParticles, linearHdr });
     if (v.privateTables) code = code.replace(/^const ([A-Za-z_0-9]+): array</gm, 'var<private> $1: array<');
     for (const k of v.stubAll ?? []) code = code.replace(`override ${k}: bool = false;`, `override ${k}: bool = true;`);
     const shaders = d.createShaderModule({ code });
-    const target = [{ format: v.taa ? SCENE_FORMAT : this.format }];
+    void shaders.getCompilationInfo().then((comp) => {
+      for (const m of comp.messages) {
+        if (m.type === 'error') console.error(`WGSL error line ${m.lineNum}:${m.linePos} ${m.message}`);
+      }
+    });
+    const target = [{ format: hdrFormat }];
     const depthState = (write: boolean, compare: GPUCompareFunction): GPUDepthStencilState => ({ format: 'depth32float', depthWriteEnabled: write, depthCompare: compare });
     const multisample: GPUMultisampleState = { count: v.taa ? 1 : v.msaa ?? 1 };
     if (v.taa) {
-      if (this.portals) this.pview = new PortalView(d, SCENE_FORMAT, meshBytes(this.rings), HERO_BYTES, REMOTE_SLOTS);
+      if (this.portals) this.pview = new PortalView(d, hdrFormat, meshBytes(this.rings), HERO_BYTES, REMOTE_SLOTS);
       this.taa = new TemporalResolve(d, this.format);
       this.taa.halfPrecision = !v.taaF32;
+      this.taa.linearHdr = linearHdr;
       // Sharpen what is upscaled; at 1:1 the resolved image is left soft (closest to supersampling).
       this.taa.sharpen = v.taaSharpen ?? ((v.renderScale ?? 1) < 0.99 ? 0.5 : 0.15);
       if (v.taaAlpha !== undefined) this.taa.alpha = v.taaAlpha;
@@ -326,7 +355,7 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
       layout: pl, vertex: { module: shaders, entryPoint: 'vsPuff' }, fragment: { module: shaders, entryPoint: 'fsPuff', targets: target },
       primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: depthState(true, 'greater'), multisample,
     }) : Promise.resolve(null);
-    const realmP = this.realm?.init(shaders, computeLayout, layout, target, depthState(true, 'greater'), multisample);
+    const realmP = this.realm?.init(shaders, computeLayout, layout, target, depthState(true, 'greater'), multisample, this.particles?.fxGroup2Layout ?? null);
     const ringJobLayout = v.diag ? d.createBindGroupLayout({
       entries: [
         { binding: 14, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
@@ -392,16 +421,38 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
     this.puffPipe = await puffPipeP;
     this.diagPipe = await diagPipeP;
     await skyReady;
+    if (this.taa && this.sky) this.taa.setSky(this.sky.lightBuffers(), this.sky.uniform);
     await groundReady;
     if (this.forest) await this.forest.init(shaders, computeLayout, layout, this.frameBuf, target, depthState(true, 'greater'), multisample);
-    await this.structures?.init(shaders, layout, target, depthState(true, 'greater'), multisample, this.forest?.shadowLayout);
+    await this.structures?.init(shaders, layout, target, depthState(true, 'greater'), multisample, this.forest?.shadowLayout, this.particles?.fxGroup2Layout ?? null);
     await this.fauna?.init(shaders, layout, target, depthState(true, 'greater'), multisample);
-    await this.motes?.init(shaders, layout, target, depthState(true, 'greater'), multisample);
+    await this.motes?.init(shaders, layout, target, depthState(true, 'greater'), multisample, this.particles?.fxGroup2Layout ?? null);
     await this.combat?.init(shaders, layout, target, depthState(true, 'greater'), multisample);
     await this.portals?.init(shaders, layout, target, depthState(true, 'greater'), multisample);
+    await this.particles?.init(shaders, computeLayout, layout, target, depthState(true, 'greater'));
+    if (this.weatherFx && this.particles) {
+      await this.weatherFx.init(layout, this.particles.fxGroup2Layout, target, depthState(true, 'greater'), {
+        clipLevels: v.clip.levels,
+        clipN: v.clip.n,
+        clipBlend: v.blend,
+        linearHdr,
+      });
+    }
+    if (this.interactiveFog && this.sky) {
+      await this.interactiveFog.init({
+        clipBuf: this.cache.clipBuf,
+        hView: this.cache.view,
+        hSampler: this.cache.sampler,
+        skyLights: this.sky.lightBuffers(),
+      }, target[0].format, depthState(true, 'greater').format, {
+        clipLevels: v.clip.levels,
+        clipN: v.clip.n,
+        clipBlend: v.blend,
+      });
+    }
     await this.rocks?.init(shaders, computeLayout, layout, target, depthState(true, 'greater'), multisample, this.forest?.shadowLayout ?? null);
     await Promise.all([this.horses, this.colossi].map((g) => g?.init(shaders, layout, target, depthState(true, 'greater'), multisample, this.forest?.shadowLayout ?? null)));
-    await this.modelIsles?.init(shaders, layout, target, depthState(true, 'greater'), multisample, !!this.forest);
+    await this.modelIsles?.init(shaders, layout, target, depthState(true, 'greater'), multisample, !!this.forest, this.particles?.fxGroup2Layout ?? null);
     if (ringJobLayout && waterLayout) {
       const k = v.k;
       this.blockOrder = ringBlockOrder(k).order;
@@ -612,7 +663,10 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
     } else if (this.size[0] !== W || this.size[1] !== Hh) {
       this.depth?.destroy();
       const sampleCount = v.msaa ?? 1;
-      this.depth = this.device.createTexture({ size: [W, Hh], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT, sampleCount });
+      const depthUsage = sampleCount > 1
+        ? GPUTextureUsage.RENDER_ATTACHMENT
+        : GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
+      this.depth = this.device.createTexture({ size: [W, Hh], format: 'depth32float', usage: depthUsage, sampleCount });
       this.depthView = this.depth.createView();
       this.msaaColor?.destroy();
       this.msaaColor = sampleCount > 1
@@ -672,14 +726,19 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
         gi[4 * (R + r) + 1] = fz - grass.n / 2;
       }
       const o = 8 * R;
+      const w = fp.weather ?? null;
       gf[o] = grass.blend; gf[o + 1] = grass.density; gf[o + 2] = fp.time; gf[o + 3] = Math.max(0, this.realm?.districts ?? 0) % 4096;
-      gf[o + 4] = 0.87; gf[o + 5] = 0.49; gf[o + 6] = 0.32; gf[o + 7] = 0.055; // wind: direction, strength, gust scale (1/m)
+      gf[o + 4] = w ? w.windX : 0.87;
+      gf[o + 5] = w ? w.windZ : 0.49;
+      gf[o + 6] = w ? w.windStrength : 0.32;
+      gf[o + 7] = w ? 0.055 + 0.035 * w.gust : 0.055; // wind: direction, strength, gust scale (1/m)
       this.device.queue.writeBuffer(this.grassBuf, 0, gf);
     }
 
+    const wx = fp.weather ?? null;
     if (this.ruinBoxBuf) this.uploadRuins(fp, ox, oz);
     if (this.puffBuf) this.uploadPuffs(fp, ox, oz);
-    if (this.sky) this.sky.setFrame(fp.days ?? DEFAULT_DAYS, fp.y, fp.time, biomeAir(fp.x, fp.y, fp.z, fp.seed, this.air));
+    if (this.sky) this.sky.setFrame(fp.days ?? DEFAULT_DAYS, fp.y, fp.time, biomeAir(fp.x, fp.y, fp.z, fp.seed, this.air, wx), wx);
     // bloom by the hour: lamps, windows and the Thread glow most by night
     if (this.taa) this.taa.bloomStrength = this.sky ? 0.06 + 0.5 * this.sky.rig.night + 0.15 * this.sky.rig.twilight : 0.06;
     // An Eyrie near the camera finished building: its trees keep off its streets and walls from now on.
@@ -708,10 +767,20 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
     }
     this.fauna?.setFrame(fp, ox, oz);
     this.motes?.setFrame(fp);
+    if (this.particles) {
+      if (Number.isFinite(this.prevParticleSeed) && this.prevParticleSeed !== fp.seed) this.particles.reset();
+      this.prevParticleSeed = fp.seed;
+      const wxX = wx ? wx.windX * wx.windStrength * 3.5 : undefined;
+      const wxZ = wx ? wx.windZ * wx.windStrength * 3.5 : undefined;
+      this.particles.setFrame(fp.time, ox, oz, fp.combat?.emits, fp.combat?.nEmits ?? 0, fp.seed, wxX, wxZ);
+    }
+    this.weatherFx?.setFrame(wx, ox, oz);
+    this.interactiveFog?.setFrame(fp, ox, oz, this.sky ? this.sky.sampled() : 0, this.sky ? this.sky.rig.key : CLASSIC_SUN, this.sky ? this.sky.rig.night : 0, this.sky ? this.sky.rig.twilight : 0);
     if (this.forest || this.sky || this.realm) {
       const which = (this.forest ? this.forest.sampled() : 0) + 2 * (this.sky ? this.sky.sampled() : 0) + 4 * (this.realm ? this.realm.sampled() : 0);
       [this.computeBind, this.bind] = [this.computeBinds[which], this.binds[which]];
       this.bindVersion = which;
+      if (this.taa && this.sky) this.taa.setSkySet(this.sky.sampled());
     }
   }
 
@@ -935,13 +1004,21 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
       cp.end();
     }
     if (this.portalOn) this.encodePortalView(enc);
+    if (this.particles && this.drawn('particles')) this.particles.encodeCompute(enc, this.computeBind);
+    if (this.interactiveFog && this.drawn('interactiveFog')) this.interactiveFog.encodeCompute(enc);
+    const colorView = this.taa ? this.taa.sceneView! : target;
     const pass = enc.beginRenderPass({
       colorAttachments: [this.taa
         ? { view: this.taa.sceneView!, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }
         : this.msaaView
           ? { view: this.msaaView, resolveTarget: target, loadOp: 'clear', storeOp: 'discard', clearValue: { r: 0, g: 0, b: 0, a: 1 } }
           : { view: target, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
-      depthStencilAttachment: { view: this.depthView, depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: this.taa ? 'store' : 'discard' },
+      depthStencilAttachment: {
+        view: this.depthView,
+        depthClearValue: 0,
+        depthLoadOp: 'clear',
+        depthStoreOp: (this.taa || (this.particles && this.drawn('particles')) || (this.weatherFx && this.drawn('weather')) || (this.interactiveFog && this.drawn('interactiveFog'))) ? 'store' : 'discard',
+      },
       ...(ts ? { timestampWrites: { querySet: ts.querySet, beginningOfPassWriteIndex: ts.begin, endOfPassWriteIndex: ts.end } } : stamped('render')),
     });
     pass.setBindGroup(0, this.bind);
@@ -996,22 +1073,53 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
         this.drawRings(pass);
       }
     }
-    if (this.drawn('realm')) {
-      this.realm?.drawWater(pass);
-      this.realm?.drawFalls(pass);
+    if (this.drawn('realm')) this.realm?.drawWater(pass);
+    if (this.drawn('modelIsles')) this.modelIsles?.drawWater(pass);
+
+    if (this.particles && !this.msaaView) {
+      // Split pass after opaque + water so FX pass gets read-only depth for soft-particle fading
+      // AND hardware early-Z testing with zero depth copy.
+      pass.end();
+      if (this.drawn('particles')) {
+        this.particles.encodeHalfRes(enc, this.bind, this.size[0], this.size[1], this.depthView);
+      }
+      if (this.drawn('interactiveFog')) {
+        this.interactiveFog?.encodeHalfRes(enc, this.size[0], this.size[1], this.depthView);
+      }
+      const fxPass = enc.beginRenderPass({
+        colorAttachments: [{ view: colorView, loadOp: 'load', storeOp: 'store' }],
+        depthStencilAttachment: { view: this.depthView, depthReadOnly: true },
+        ...stamped('render.fx'),
+      });
+      fxPass.setBindGroup(0, this.bind);
+      if (this.drawn('particles')) this.particles.drawComposite(fxPass);
+      if (this.drawn('interactiveFog')) {
+        this.interactiveFog?.draw(fxPass);
+        fxPass.setBindGroup(0, this.bind);
+      }
+      const fxG2 = this.particles.getFxGroup2Bind(this.depthView);
+      fxPass.setBindGroup(0, this.bind);
+      if (this.drawn('realm')) this.realm?.drawFalls(fxPass, fxG2);
+      if (this.drawn('modelIsles')) this.modelIsles?.drawFalls(fxPass, fxG2);
+      // the Eyries' light and air: the Gyre's Eye, forge smoke, the Thread
+      if (this.drawn('structures')) this.structures?.drawEffects(fxPass, fxG2);
+      // the portals' rings and the light they pool on the ground (none in view: nothing encoded)
+      if (this.drawn('portals')) this.portals?.draw(fxPass);
+      if (this.drawn('fauna')) this.motes?.draw(fxPass, fxG2);
+      if (this.drawn('weather')) this.weatherFx?.draw(fxPass, fxG2);
+      // combat's slash trails & legacy fallback sprites
+      if (this.drawn('combat')) this.combat?.drawSprites(fxPass);
+      if (this.drawn('particles')) this.particles.drawFullRes(fxPass, this.bind);
+      fxPass.end();
+    } else {
+      if (this.drawn('realm')) this.realm?.drawFalls(pass);
+      if (this.drawn('modelIsles')) this.modelIsles?.drawFalls(pass);
+      if (this.drawn('structures')) this.structures?.drawEffects(pass);
+      if (this.drawn('portals')) this.portals?.draw(pass);
+      if (this.drawn('fauna')) this.motes?.draw(pass);
+      if (this.drawn('combat')) this.combat?.drawSprites(pass);
+      pass.end();
     }
-    if (this.drawn('modelIsles')) {
-      this.modelIsles?.drawWater(pass);
-      this.modelIsles?.drawFalls(pass);
-    }
-    // the Eyries' light and air: the Gyre's Eye, forge smoke, the Thread
-    if (this.drawn('structures')) this.structures?.drawEffects(pass);
-    // the portals' rings and the light they pool on the ground (none in view: nothing encoded)
-    if (this.drawn('portals')) this.portals?.draw(pass);
-    if (this.drawn('fauna')) this.motes?.draw(pass);
-    // combat's sparks, smoke, trails and flames
-    if (this.drawn('combat')) this.combat?.drawSprites(pass);
-    pass.end();
     if (this.taa) {
       const c = this.cam;
       this.taa.setCamera(c.yaw, c.pitch, c.x, c.y, c.z, c.tanHalf);
@@ -1146,6 +1254,9 @@ export class RasterTerrainRenderer implements TerrainRendererLike {
     this.portals?.destroy();
     this.pview?.destroy();
     this.combat?.destroy();
+    this.particles?.destroy();
+    this.weatherFx?.destroy();
+    this.interactiveFog?.destroy();
     this.meshBuf?.destroy();
     this.fullIdx?.destroy();
     for (const b of this.holeIdx) b.destroy();

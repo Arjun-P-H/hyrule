@@ -56,7 +56,7 @@ import { elevation, surfaceAt } from '../terrainMath';
 import { Ragdoll, type Solids } from '../hero/ragdoll';
 import { FoeLimp } from './foeLimp';
 import { COMBO, MOVE, MOVES, THROW_HOLD, THROW_RELEASE } from './moves';
-import { ARMORS, ARMOR_MODEL, BOW, BOWS, FOOD, FOODS, ITEM_CODE, MODEL, SHIELD, SHIELDS, WEAPON, WEAPONS, type Carried } from './weapons';
+import { ARMORS, ARMOR_MODEL, BOW, BOWS, FOOD, FOODS, ITEM_CODE, MODEL, SHIELD, SHIELDS, WEAPON, WEAPONS, isConductiveGear, type Carried } from './weapons';
 import {
   FOE_KINDS, campsNear, createFoe, dazeFoe, foeHead, foeJoint, freezeFoe, harmFoe, sneakMultiplier, stepFoe, wakeFoe,
   type Camp, type Foe, type FoeWorld,
@@ -120,7 +120,23 @@ export type CombatEventType =
   | 'impact' // an object that struck the land, a tree, a wall or another (a: how fast it closed, m/s; m, n: what met; docs/PHYSICS.md, "Impacts")
   | 'slide' | 'roll' // an object going along the land this tick, each tick it goes (a: m/s; m: what it is made of, n: the ground; docs/PHYSICS.md, "Sliding and rolling")
   | 'quake'   // something colossal meeting the ground (colossus/colossi.ts; a: the dust's reach, m)
-  | 'ignite' | 'freeze' | 'shatter'; // the armor's powers: a foe set alight, frozen solid, its ice shattered
+  | 'ignite' | 'freeze' | 'shatter' | 'lightning'; // the armor's powers & thunderstorm strikes
+
+/** Plain weather state consumed by CombatWorld (structurally compatible with WeatherFrame). */
+export type WeatherGameplayInput = {
+  rain: number;
+  snow: number;
+  sand: number;
+  ash: number;
+  wetness: number;
+  windX: number;
+  windZ: number;
+  windStrength: number;
+  lightningProb: number;
+  visibilityMul: number;
+  hazards?: boolean;
+  bolt?: { active: boolean; seed: number; x: number; y: number; z: number; topY: number; age: number; flash: number; azX: number; azZ: number; dist: number; id: number };
+};
 
 /**
  * A big animal the hero's blows, arrows and throws strike (set each tick as `beasts`): a horse (horse/horses.ts) is
@@ -205,7 +221,19 @@ export class CombatWorld implements FoeWorld {
   /** The foes and what flies stand still (an overlay such as the multiplayer lobby is open); the hero does not. */
   paused = false;
   /** Rocks on the move as bodies of a physics engine (physics/session.ts), when one runs; else rocks/field.ts stepRock(). */
-  rockPhysics: { isPuppet?(b: RockBody): boolean; readonly bites?: readonly { x: number; z: number; quarters: number; knock: number }[]; frame(dt: number, x: number, y: number, z: number, hero?: { x: number; y: number; z: number; yaw: number }, foes?: Iterable<{ x: number; y: number; z: number; yaw: number }>, horses?: Iterable<{ x: number; y: number; z: number; yaw: number }>, players?: Iterable<{ x: number; y: number; z: number; yaw: number }>): void; readonly pushing?: boolean; stick?(b: RockBody): void; rewindAt?(ex: number, ey: number, ez: number, dx: number, dy: number, dz: number): boolean; gust?(hero: { x: number; y: number; z: number; yaw: number }): boolean; floatAt?(ex: number, ey: number, ez: number, dx: number, dy: number, dz: number): boolean; conjure?(hero: { x: number; y: number; z: number; yaw: number }): boolean; cart?(hero: { x: number; y: number; z: number; yaw: number }): boolean; haul?(hero: { x: number; y: number; z: number; yaw: number; riding?: boolean }): boolean; readonly hauling?: boolean; pull?(hero: { x: number; y: number; z: number; yaw: number }): boolean; letGo?(hero: { x: number; y: number; z: number; yaw: number }): boolean; rides?(b: RockBody): boolean; readonly solids?: Solids; limpSolids?(): Solids; cut?(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, fire?: boolean): boolean; ignite?(x: number, y: number, z: number, r: number): boolean; readonly alight?: Iterable<RockBody>; readonly clothFlames?: readonly number[]; readonly lanterns?: readonly RockBody[]; spoils?(b: RockBody): boolean; readonly passed?: RockBody | null; readonly broke?: RockBody | null; readonly impacts?: readonly { x: number; y: number; z: number; speed: number; water: boolean; m?: number; n?: number }[]; readonly rubs?: readonly { x: number; y: number; z: number; speed: number; roll: boolean; m: number; n: number }[]; readonly blows?: readonly { on: object; b: RockBody; x: number; z: number; speed: number }[]; boardBlows?: readonly { on: object; b: RockBody; x: number; y: number; z: number; speed: number }[]; portals?: readonly { a: { x: number; y: number; z: number; yaw: number }; b: { x: number; y: number; z: number; yaw: number } | null }[]; stepRock(b: RockBody, dt: number): 'water' | 'ground' | 'rest' | null } | null = null;
+  rockPhysics: { isPuppet?(b: RockBody): boolean; readonly bites?: readonly { x: number; z: number; quarters: number; knock: number }[]; frame(dt: number, x: number, y: number, z: number, hero?: { x: number; y: number; z: number; yaw: number }, foes?: Iterable<{ x: number; y: number; z: number; yaw: number }>, horses?: Iterable<{ x: number; y: number; z: number; yaw: number }>, players?: Iterable<{ x: number; y: number; z: number; yaw: number }>): void; readonly pushing?: boolean; stick?(b: RockBody): void; rewindAt?(ex: number, ey: number, ez: number, dx: number, dy: number, dz: number): boolean; gust?(hero: { x: number; y: number; z: number; yaw: number }): boolean; floatAt?(ex: number, ey: number, ez: number, dx: number, dy: number, dz: number): boolean; conjure?(hero: { x: number; y: number; z: number; yaw: number }): boolean; cart?(hero: { x: number; y: number; z: number; yaw: number }): boolean; haul?(hero: { x: number; y: number; z: number; yaw: number; riding?: boolean }): boolean; readonly hauling?: boolean; pull?(hero: { x: number; y: number; z: number; yaw: number }): boolean; letGo?(hero: { x: number; y: number; z: number; yaw: number }): boolean; rides?(b: RockBody): boolean; readonly solids?: Solids; limpSolids?(): Solids; cut?(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, fire?: boolean): boolean; ignite?(x: number, y: number, z: number, r: number): boolean; ironTargets?(x: number, z: number, range: number): { x: number; y: number; z: number }[]; readonly alight?: Iterable<RockBody>; readonly clothFlames?: readonly number[]; readonly lanterns?: readonly RockBody[]; spoils?(b: RockBody): boolean; readonly passed?: RockBody | null; readonly broke?: RockBody | null; readonly impacts?: readonly { x: number; y: number; z: number; speed: number; water: boolean; m?: number; n?: number }[]; readonly rubs?: readonly { x: number; y: number; z: number; speed: number; roll: boolean; m: number; n: number }[]; readonly blows?: readonly { on: object; b: RockBody; x: number; z: number; speed: number }[]; boardBlows?: readonly { on: object; b: RockBody; x: number; y: number; z: number; speed: number }[]; portals?: readonly { a: { x: number; y: number; z: number; yaw: number }; b: { x: number; y: number; z: number; yaw: number } | null }[]; stepRock(b: RockBody, dt: number): 'water' | 'ground' | 'rest' | null } | null = null;
+  /** Active weather state (null = clear default, zero behavioral change). */
+  private weather: WeatherGameplayInput | null = null;
+  /** 0..1 conductive-gear lightning telegraph charge (sparks + static crackle before strike at 1.0). */
+  lightningCharge = 0;
+  /** Whether campfires remain lit (false after sustained heavy rain/blizzard when hazards enabled). */
+  campfiresLit = true;
+  /** Foe sight scaling from weather (1.0 when clear/absent). */
+  visibilityMul = 1;
+  private rainSoak = 0;
+  private boltSeq = 1000;
+  /** Last gameplay-triggered conductive lightning bolt (consumed by engineCore to drive renderer bolt/thunder). */
+  readonly pendingBolt = { active: false, seed: 1, x: 0, y: 0, z: 0, topY: 180, age: 0, flash: 0, azX: 0, azZ: 1, dist: 0, id: -1 };
 
   // ---- the hero ----
   hearts: number = COMBAT.hearts;
@@ -389,6 +417,34 @@ export class CombatWorld implements FoeWorld {
     e.type = type; e.x = x; e.y = y; e.z = z; e.a = a; e.m = m; e.n = n;
   }
 
+  /** Update live weather affecting fire, visibility, locomotion, and conductive-gear lightning. */
+  setWeather(w: WeatherGameplayInput | null): void {
+    this.weather = w;
+    if (!w) {
+      this.visibilityMul = 1;
+      this.lightningCharge = 0;
+      this.rainSoak = 0;
+      this.campfiresLit = true;
+      this.pendingBolt.active = false;
+      return;
+    }
+    this.visibilityMul = w.visibilityMul;
+  }
+
+  /** Active rain/snow/wind snapshot (read by CombatScene). */
+  getWeather(): WeatherGameplayInput | null {
+    return this.weather;
+  }
+
+  /** True if any currently equipped weapon, shield, bow, or armor attracts lightning. */
+  hasConductiveGear(): boolean {
+    const c = this.carried();
+    const sh = this.shieldOn >= 0 ? this.shields[this.shieldOn] : null;
+    const bw = this.bowOn >= 0 ? this.bows[this.bowOn] : null;
+    const ar = this.armorOn >= 0 ? this.armors[this.armorOn] : null;
+    return isConductiveGear(c ? c.kind : -1, sh ? sh.kind : -1, bw ? bw.kind : -1, ar ? ar.kind : -1);
+  }
+
   /** The weapon in hand (null: none). */
   carried(): Carried | null {
     return this.equipped >= 0 && this.equipped < this.weapons.length ? this.weapons[this.equipped] : null;
@@ -442,6 +498,7 @@ export class CombatWorld implements FoeWorld {
       this.portals.plant(power === ARMOR_MODEL.shadowveil ? 'veil' : 'rift', s, this.time, this.seed);
     }
     this.stepHero(dt, dth, inp);
+    if (!this.paused) this.stepWeather(dtw);
     this.stepPortals(px, pz);
     this.stepRivals();
     this.stepCamps();
@@ -488,6 +545,7 @@ export class CombatWorld implements FoeWorld {
     // (hauling the cart: a walk, no sprint)
     if (this.rockPhysics?.hauling) { hi.speedScale = HAUL_PACE; hi.sprint = false; }
     hi.perks = perksOf(this.power());
+    hi.weather = this.weather;
 
     const free = s.move === 'ground' || s.move === 'air' || s.move === 'surf';
     const fresh = !s.exhausted && s.stamina > 0;
@@ -1185,9 +1243,15 @@ export class CombatWorld implements FoeWorld {
    */
   private empower(f: Foe, dmg: number, sneak: boolean, kindles = true): number {
     switch (this.power()) {
-      case ARMOR_MODEL.emberhide:
-        if (kindles) this.kindle(f, dmg * COMBAT.burnShare / COMBAT.burnTime, COMBAT.burnTime);
+      case ARMOR_MODEL.emberhide: {
+        if (!kindles) return dmg;
+        const w = this.weather;
+        const rain = w && w.hazards !== false ? w.rain : 0;
+        if (rain > 0.75) return dmg;
+        const damp = rain > 0.4 ? 0.5 : 1;
+        this.kindle(f, (dmg * COMBAT.burnShare / COMBAT.burnTime) * damp, COMBAT.burnTime * damp);
         return dmg;
+      }
       case ARMOR_MODEL.frostscale:
         if (f.frozen <= 0) return dmg;
         f.frozen = 0;
@@ -1208,10 +1272,73 @@ export class CombatWorld implements FoeWorld {
     f.burn = Math.max(f.burn, time);
   }
 
+  /** Weather hazards: extinguish campfires/burning foes under heavy rain/blizzard and drive conductive lightning attraction. */
+  private stepWeather(dt: number): void {
+    const pb = this.pendingBolt;
+    if (pb.active) {
+      pb.age += dt;
+      if (pb.age >= 0.55) { pb.active = false; pb.flash = 0; }
+      else {
+        const leader = Math.max(0, 1 - pb.age / 0.08);
+        const ret = pb.age > 0.09 && pb.age < 0.24 ? Math.max(0, 1 - (pb.age - 0.09) / 0.15) * 0.72 : 0;
+        const tail = Math.exp(-pb.age * 7) * 0.35;
+        pb.flash = Math.min(1, Math.max(leader, ret, tail));
+      }
+    }
+    const w = this.weather;
+    if (!w || w.hazards === false) {
+      this.lightningCharge = Math.max(0, this.lightningCharge - dt * 1.5);
+      this.rainSoak = Math.max(0, this.rainSoak - dt * 0.6);
+      if (this.rainSoak < 0.3) this.campfiresLit = true;
+      return;
+    }
+    const blizzard = w.snow > 0.5 && w.windStrength > 0.5 ? w.snow : 0;
+    const wet = Math.max(w.rain, blizzard * 0.85);
+    if (wet > 0.35) {
+      this.rainSoak = Math.min(3, this.rainSoak + dt * wet);
+      if (this.rainSoak > 0.8) this.campfiresLit = false;
+    } else {
+      this.rainSoak = Math.max(0, this.rainSoak - dt * 0.4);
+      if (this.rainSoak < 0.3) this.campfiresLit = true;
+    }
+    // Conductive-gear lightning attraction telegraph (~1.7 s) and strike.
+    const conductive = this.hasConductiveGear();
+    if (w.lightningProb > 0.15 && conductive && this.act !== 'dead' && !this.portals.void) {
+      this.lightningCharge = Math.min(1, this.lightningCharge + dt / 1.7);
+      if (this.lightningCharge >= 1) {
+        this.lightningCharge = 0;
+        const s = this.hero;
+        const stormMail = this.power() === ARMOR_MODEL.storm;
+        const dmgQ = stormMail ? 4 : 8;
+        if (stormMail) this.charge = 1; // Stormcharge synergy!
+        pb.active = true;
+        pb.id = ++this.boltSeq;
+        pb.seed = (this.seed ^ Math.imul(pb.id, 2654435761)) >>> 0;
+        pb.x = s.x; pb.y = s.y; pb.z = s.z; pb.topY = s.y + 180;
+        pb.age = 0; pb.flash = 1; pb.azX = 0; pb.azZ = 1; pb.dist = 0;
+        this.emit('lightning', s.x, s.y + 1.0, s.z, stormMail ? 1.5 : 1);
+        this.hurt(dmgQ, s.x, s.z, 4);
+        // Shock foes standing close to the strike point.
+        for (const f of this.foes) {
+          if (!f.live || f.mind === 'dead') continue;
+          if (Math.hypot(f.body.x - s.x, f.body.z - s.z) < 3.5) {
+            harmFoe(f, 20, s.x, s.z, 5, true);
+          }
+        }
+      }
+    } else {
+      this.lightningCharge = Math.max(0, this.lightningCharge - dt * 1.1);
+    }
+  }
+
   /** A burning foe a tick: the fire eats at it (it may die of it) and leaps, with what it has left, to a foe beside it. */
   private stepFire(f: Foe, dt: number): void {
-    f.burn = Math.max(0, f.burn - dt);
-    if (f.mind === 'dead') { f.burn = 0; return; }
+    const w = this.weather;
+    const hazards = !w || w.hazards !== false;
+    const rain = w && hazards ? w.rain : 0;
+    const snow = w && hazards && w.snow > 0.5 && w.windStrength > 0.5 ? w.snow : 0;
+    f.burn = Math.max(0, f.burn - dt * (1 + rain * 3.5 + snow * 2));
+    if (f.mind === 'dead' || f.burn <= 0) { f.burn = 0; return; }
     const d = f.burnRate * dt;
     if (f.hp > d) f.hp -= d;
     else {
@@ -1220,6 +1347,7 @@ export class CombatWorld implements FoeWorld {
       this.emit('down', V3[0], V3[1], V3[2], f.kind);
       return;
     }
+    if (rain > 0.45) return;
     for (const g of this.foes) {
       if (g === f || !g.live || g.mind === 'dead' || g.burn > 0) continue;
       if (Math.hypot(g.body.x - f.body.x, g.body.z - f.body.z) < COMBAT.burnSpread) this.kindle(g, f.burnRate, f.burn);
@@ -1791,7 +1919,7 @@ export class CombatWorld implements FoeWorld {
       for (const B of this.beasts) if (!B.meets && B.hp > 0) this.steeds.push(B);
       // (what burns sets alight the crates it reaches, docs/PHYSICS.md "Breakable crates": a camp's fire while it is lit,
       // as the scene draws it, and a foe alight)
-      if (ph.ignite) {
+      if (ph.ignite && this.campfiresLit) {
         for (const c of this.awakeCamps(this.lit)) ph.ignite(c.x, c.y + 0.3, c.z, 0.45);
         for (const f of this.foes) if (f.live && f.burn > 0) ph.ignite(f.body.x, f.body.y + 0.9, f.body.z, 0.5);
       }
@@ -2535,6 +2663,10 @@ export class CombatWorld implements FoeWorld {
     this.lock = -1;
     this.lockRival = null;
     this.swordAway = -1;
+    this.lightningCharge = 0;
+    this.rainSoak = 0;
+    this.campfiresLit = true;
+    this.pendingBolt.active = false;
     this.portals.leave();
     this.portals.pairs.length = 0;
     if (!this.weapons.some((w) => w.kind === WEAPON.hades)) this.takeWeapon(WEAPON.hades, Infinity);

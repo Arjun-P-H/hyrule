@@ -127,7 +127,7 @@ export class ModelIsles {
   }
 
   /** `forest`: the raster shader has the forest (its leaf sprays light the ivy; without it the ivy is not drawn). */
-  async init(module: GPUShaderModule, renderLayout: GPUBindGroupLayout, target: GPUColorTargetState[], depth: GPUDepthStencilState, multisample: GPUMultisampleState, forest: boolean): Promise<void> {
+  async init(module: GPUShaderModule, renderLayout: GPUBindGroupLayout, target: GPUColorTargetState[], depth: GPUDepthStencilState, multisample: GPUMultisampleState, forest: boolean, fxGroup2Layout?: GPUBindGroupLayout | null): Promise<void> {
     const d = this.device;
     const V = GPUShaderStage.VERTEX, F = GPUShaderStage.FRAGMENT;
     const texEntries: GPUBindGroupLayoutEntry[] = [
@@ -168,8 +168,8 @@ export class ModelIsles {
       // (the models' faces are not all wound outward: drawn both sides)
       primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil, multisample,
     });
-    const strip = (vs: string, fs: string): GPURenderPipelineDescriptor => ({
-      layout: d.createPipelineLayout({ bindGroupLayouts: [renderLayout, fallLayout] }),
+    const strip = (vs: string, fs: string, useG2 = false): GPURenderPipelineDescriptor => ({
+      layout: d.createPipelineLayout({ bindGroupLayouts: useG2 && fxGroup2Layout ? [renderLayout, fallLayout, fxGroup2Layout] : [renderLayout, fallLayout] }),
       vertex: { module, entryPoint: vs }, fragment: { module, entryPoint: fs, targets: [blended] },
       primitive: { topology: 'triangle-strip', cullMode: 'none' }, depthStencil: { ...depth, depthWriteEnabled: false }, multisample,
     });
@@ -179,7 +179,7 @@ export class ModelIsles {
       forest ? d.createRenderPipelineAsync(desc(this.layout, 'vsModelIsle', 'fsModelLeaf')) : Promise.resolve(null),
       d.createRenderPipelineAsync(desc(this.layout, 'vsModelIsle', 'fsModelWater', [blended])),
       d.createRenderPipelineAsync(strip('vsFall', 'fsFall')),
-      d.createRenderPipelineAsync(strip('vsMist', 'fsMist')),
+      d.createRenderPipelineAsync(strip('vsMist', 'fsMist', true)),
     ]);
     this.pipes = { solid, prop, leaf, water, fall, mist };
     // (in the background: the land draws meanwhile)
@@ -409,11 +409,12 @@ export class ModelIsles {
   }
 
   /** The isles' waterfalls and their mist, last (group 0 already set). */
-  drawFalls(pass: GPURenderPassEncoder): void {
+  drawFalls(pass: GPURenderPassEncoder, fxGroup2?: GPUBindGroup | null): void {
     if (!this.fallCount) return;
     pass.setBindGroup(1, this.fallBind);
     pass.setPipeline(this.pipes.fall);
     pass.draw(2 * (FALL_SEGMENTS + 1), this.fallCount);
+    if (fxGroup2) pass.setBindGroup(2, fxGroup2);
     pass.setPipeline(this.pipes.mist);
     pass.draw(4, this.fallCount * MIST_PER_FALL);
   }

@@ -39,12 +39,74 @@ const RUB_BY = { iron: [1.7, 3], stone: [1.25, 1.2], cloth: [0.6, 0.8] } as Reco
 /** Voices for what goes along the land (each a looped noise kept up while its thing goes): the nearest this many are heard. */
 const RUB_VOICES = 4;
 type RubVoice = { f: BiquadFilterNode; f2: BiquadFilterNode; g: GainNode; pan: StereoPannerNode; x: number; z: number; at: number };
+type WeatherNodes = {
+  rainBodyF: BiquadFilterNode;
+  rainHissF: BiquadFilterNode;
+  rainBodyG: GainNode;
+  rainHissG: GainNode;
+  windF: BiquadFilterNode;
+  windLfo1: OscillatorNode;
+  windLfo2: OscillatorNode;
+  windBodyG: GainNode;
+  windHissF: BiquadFilterNode;
+  windHissG: GainNode;
+  crackleF: BiquadFilterNode;
+  crackleG: GainNode;
+};
+
+/** Bake a seamless 2-second Paul Kellet 7-state pink-noise AudioBuffer (zero audio files). */
+function makePinkNoise(ctx: AudioContext): AudioBuffer {
+  const sr = ctx.sampleRate;
+  const n = sr * 2;
+  const buf = ctx.createBuffer(1, n, sr);
+  const d = buf.getChannelData(0);
+  // Warm up 0.25 s so filter states start steady, then generate n + crossfade samples.
+  const fade = Math.max(256, Math.floor(sr * 0.1));
+  const raw = new Float32Array(n + fade);
+  let s = 54321;
+  let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+  const total = Math.floor(sr * 0.25) + raw.length;
+  const warm = Math.floor(sr * 0.25);
+  let peak = 1e-4;
+  for (let i = 0; i < total; i++) {
+    s = (s * 16807) % 2147483647;
+    const white = (s / 1073741823.5) - 1;
+    b0 = 0.99886 * b0 + white * 0.0555179;
+    b1 = 0.99332 * b1 + white * 0.0750759;
+    b2 = 0.96900 * b2 + white * 0.1538520;
+    b3 = 0.86650 * b3 + white * 0.3104856;
+    b4 = 0.55000 * b4 + white * 0.5329522;
+    b5 = -0.7616 * b5 - white * 0.0168980;
+    const pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
+    b6 = white * 0.115926;
+    if (i >= warm) {
+      const k = i - warm;
+      raw[k] = pink;
+      const a = Math.abs(pink);
+      if (a > peak) peak = a;
+    }
+  }
+  // Equal-power crossfade tail into head for a click-free loop seam.
+  const norm = 0.88 / peak;
+  for (let i = 0; i < n; i++) {
+    if (i < fade) {
+      const u = i / fade;
+      d[i] = (raw[i] * Math.sin(u * Math.PI * 0.5) + raw[n + i] * Math.cos(u * Math.PI * 0.5)) * norm;
+    } else {
+      d[i] = raw[i] * norm;
+    }
+  }
+  return buf;
+}
 
 export class CombatSfx {
   private ctx: Ctx | null = null;
   private out: GainNode | null = null;
   private noise: AudioBuffer | null = null;
+  private pink: AudioBuffer | null = null;
   private rubs: RubVoice[] = [];
+  private wx: WeatherNodes | null = null;
+  private tickClock = 0;
   muted = false;
   volume = 0.5;
 
@@ -67,6 +129,7 @@ export class CombatSfx {
         const d = this.noise.getChannelData(0);
         let s = 12345;
         for (let i = 0; i < n; i++) { s = (s * 16807) % 2147483647; d[i] = (s / 1073741823.5) - 1; }
+        this.pink = makePinkNoise(this.ctx);
       }
       if (this.ctx.state === 'suspended') void this.ctx.resume();
     } catch { /* no audio */ }
@@ -75,7 +138,168 @@ export class CombatSfx {
   dispose(): void {
     void this.ctx?.close().catch(() => {});
     this.ctx = null;
+    this.pink = null;
     this.rubs = [];
+    this.wx = null;
+  }
+
+  /** Lazily construct persistent weather ambient noise loops (reusing the rub() loop pattern). */
+  private ensureWeather(): WeatherNodes | null {
+    const c = this.ctx;
+    if (!c || !this.out || !this.pink || !this.noise) return null;
+    if (this.wx) return this.wx;
+    const t = c.currentTime;
+    const pinkSrc = (offset: number) => {
+      const s = c.createBufferSource();
+      s.buffer = this.pink!;
+      s.loop = true;
+      s.start(t, offset);
+      return s;
+    };
+    // Rain: warm pink lowpass body + bandpass droplet hiss.
+    const rainBodyF = c.createBiquadFilter();
+    rainBodyF.type = 'lowpass'; rainBodyF.frequency.value = 1100; rainBodyF.Q.value = 0.6;
+    const rainBodyG = c.createGain(); rainBodyG.gain.value = 0;
+    pinkSrc(0).connect(rainBodyF).connect(rainBodyG).connect(this.out);
+
+    const rainHissF = c.createBiquadFilter();
+    rainHissF.type = 'bandpass'; rainHissF.frequency.value = 3200; rainHissF.Q.value = 1.0;
+    const rainHissG = c.createGain(); rainHissG.gain.value = 0;
+    pinkSrc(0.73).connect(rainHissF).connect(rainHissG).connect(this.out);
+
+    // Wind / blizzard / sandstorm: resonant bandpass howl swept by dual LFOs + high-shelf hiss.
+    const windF = c.createBiquadFilter();
+    windF.type = 'bandpass'; windF.frequency.value = 300; windF.Q.value = 3.5;
+    const windLfo1 = c.createOscillator(), windLfo2 = c.createOscillator();
+    const lfo1G = c.createGain(), lfo2G = c.createGain();
+    windLfo1.type = 'sine'; windLfo1.frequency.value = 0.13; lfo1G.gain.value = 95;
+    windLfo2.type = 'sine'; windLfo2.frequency.value = 0.29; lfo2G.gain.value = 52;
+    windLfo1.connect(lfo1G).connect(windF.frequency);
+    windLfo2.connect(lfo2G).connect(windF.frequency);
+    windLfo1.start(t); windLfo2.start(t);
+    const windBodyG = c.createGain(); windBodyG.gain.value = 0;
+    pinkSrc(1.19).connect(windF).connect(windBodyG).connect(this.out);
+
+    const windHissF = c.createBiquadFilter();
+    windHissF.type = 'highshelf'; windHissF.frequency.value = 2400; windHissF.gain.value = 2;
+    const windHissG = c.createGain(); windHissG.gain.value = 0;
+    pinkSrc(1.61).connect(windHissF).connect(windHissG).connect(this.out);
+
+    // Static crackle telegraph (lightning charge ramp on conductive gear).
+    const crackleF = c.createBiquadFilter();
+    crackleF.type = 'highpass'; crackleF.frequency.value = 3800;
+    const crackleG = c.createGain(); crackleG.gain.value = 0;
+    const crackleS = this.src();
+    crackleS.start(t, 0.31);
+    crackleS.connect(crackleF).connect(crackleG).connect(this.out);
+
+    this.wx = { rainBodyF, rainHissF, rainBodyG, rainHissG, windF, windLfo1, windLfo2, windBodyG, windHissF, windHissG, crackleF, crackleG };
+    return this.wx;
+  }
+
+  /**
+   * Modulate continuous procedural weather audio beds (rain, wind/blizzard/sandstorm, lightning static crackle).
+   * Safe to call every frame; smooths parameter changes via AudioParam.setTargetAtTime.
+   */
+  setWeather(rain: number, snow: number, sand: number, windStrength: number, lightningCharge = 0, dt = 0.016): void {
+    const c = this.ctx;
+    if (!c || !this.out || c.state !== 'running') return;
+    const r = Math.min(1, Math.max(0, rain));
+    const sn = Math.min(1, Math.max(0, snow));
+    const sd = Math.min(1, Math.max(0, sand));
+    const ws = Math.min(2, Math.max(0, windStrength));
+    const lc = Math.min(1, Math.max(0, lightningCharge));
+    const quiet = this.muted || (r + sn + sd + lc < 0.01 && ws < 0.05);
+    if (quiet && !this.wx) return;
+    const wx = this.ensureWeather();
+    if (!wx) return;
+    const t = c.currentTime;
+    if (quiet) {
+      wx.rainBodyG.gain.setTargetAtTime(0, t, 0.25);
+      wx.rainHissG.gain.setTargetAtTime(0, t, 0.2);
+      wx.windBodyG.gain.setTargetAtTime(0, t, 0.3);
+      wx.windHissG.gain.setTargetAtTime(0, t, 0.25);
+      wx.crackleG.gain.setTargetAtTime(0, t, 0.08);
+      return;
+    }
+    // Rain bed: body + droplet hiss + occasional rare high-Q ticks.
+    wx.rainBodyF.frequency.setTargetAtTime(850 + 900 * r, t, 0.15);
+    wx.rainBodyG.gain.setTargetAtTime(r * 0.26, t, 0.18);
+    wx.rainHissF.frequency.setTargetAtTime(2600 + 1800 * r, t, 0.15);
+    wx.rainHissG.gain.setTargetAtTime(r * 0.14, t, 0.15);
+    // Wind/blizzard/sandstorm howl + high-shelf hiss.
+    const rough = Math.max(sn, sd);
+    const windAud = Math.max(0, (ws - 0.18) * 0.85) + rough * 0.55;
+    wx.windF.Q.setTargetAtTime(3.0 + Math.min(3.0, ws * 1.4 + sn * 1.2), t, 0.25);
+    wx.windBodyG.gain.setTargetAtTime(Math.min(0.32, windAud * 0.19), t, 0.22);
+    wx.windHissF.gain.setTargetAtTime(2 + 6 * rough, t, 0.2);
+    wx.windHissG.gain.setTargetAtTime(Math.min(0.2, rough * (0.09 + 0.1 * Math.min(1.5, ws))), t, 0.22);
+    // Lightning static crackle telegraph.
+    wx.crackleG.gain.setTargetAtTime(lc * lc * 0.18, t, 0.05);
+
+    this.tickClock += Math.max(0, dt);
+    if (this.tickClock > 0.06) {
+      this.tickClock = 0;
+      if (r > 0.15 && Math.random() < r * 0.35) {
+        const f = c.createBiquadFilter(), g = c.createGain(), s = this.src();
+        f.type = 'bandpass'; f.frequency.value = 3400 + Math.random() * 2800; f.Q.value = 7;
+        g.gain.setValueAtTime(0.035 * r, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.035);
+        s.connect(f).connect(g).connect(this.out);
+        s.start(t, Math.random()); s.stop(t + 0.045);
+      }
+      if (lc > 0.25 && Math.random() < lc * 0.55) {
+        const f = c.createBiquadFilter(), g = c.createGain(), s = this.src();
+        f.type = 'highpass'; f.frequency.value = 4200 + Math.random() * 2000;
+        g.gain.setValueAtTime(0.06 * lc, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.02);
+        s.connect(f).connect(g).connect(this.out);
+        s.start(t, Math.random()); s.stop(t + 0.03);
+      }
+    }
+  }
+
+  /**
+   * Procedural thunder delayed by speed of sound (`distM / 343` s): clipped crack burst + low-passed pink-noise
+   * sweep from 250 Hz down to 30 Hz over 3–5 s with secondary echoes.
+   */
+  triggerThunder(distM: number, pan = 0): void {
+    const c = this.ctx;
+    if (!c || !this.out || this.muted || c.state !== 'running') return;
+    const d = Math.max(0, distM);
+    const delay = Math.min(8, d / 343);
+    const atten = Math.max(0.14, Math.min(1, 1 / (1 + d / 650)));
+    const close = Math.max(0, Math.min(1, 1 - d / 800));
+    const t0 = c.currentTime + 0.005 + delay;
+    const bus = c.createStereoPanner();
+    bus.pan.value = Math.max(-0.85, Math.min(0.85, pan));
+    const master = c.createGain();
+    master.gain.value = atten;
+    master.connect(bus).connect(this.out);
+
+    // 1. Initial sharp crack (brighter & harder when close).
+    this.burst(master, t0, 0.09 + 0.1 * (1 - close), 'highpass', 1200 + 1600 * close, 0.3 + 0.55 * close);
+    this.thump(master, t0, 95, 0.45 + 0.4 * close);
+
+    // 2. Main low-passed pink-noise rolling sweep: 250 Hz -> 30 Hz over 3.2..5.0 s.
+    const dur = 3.2 + Math.min(1.8, d / 1200);
+    const buf = this.pink ?? this.noise!;
+    const rumble = (at: number, length: number, fStart: number, fEnd: number, peak: number) => {
+      const s = c.createBufferSource();
+      s.buffer = buf; s.loop = true;
+      const f = c.createBiquadFilter();
+      f.type = 'lowpass'; f.Q.value = 0.85;
+      f.frequency.setValueAtTime(fStart, at);
+      f.frequency.exponentialRampToValueAtTime(fEnd, at + length);
+      const g = c.createGain();
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.exponentialRampToValueAtTime(peak, at + 0.09);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + length);
+      s.connect(f).connect(g).connect(master);
+      s.start(at, Math.random()); s.stop(at + length + 0.05);
+    };
+    rumble(t0, dur, 250, 30, 0.85);
+    // 3. Delayed secondary crack/rumble echoes.
+    rumble(t0 + 0.55, dur * 0.72, 165, 28, 0.45);
+    if (d > 250) rumble(t0 + 1.25, dur * 0.6, 120, 26, 0.3);
   }
 
   /** Play the sound of event e for a listener at (x, y, z) facing yaw. */
@@ -134,6 +358,7 @@ export class CombatSfx {
       case 'ignite': this.whoosh(g, t, 0.4, 300, 1400, 0.3); this.burst(g, t, 0.3, 'bandpass', 700, 0.25); break;
       case 'freeze': this.burst(g, t, 0.25, 'highpass', 4000, 0.25); this.clank(g, t, [1760, 2349, 3136], 0.5, 0.12); break;
       case 'shatter': this.burst(g, t, 0.18, 'highpass', 2500, 0.55); this.clank(g, t, [2093, 2637, 3322, 4186], 0.35, 0.2); this.thump(g, t, 140, 0.4); break;
+      case 'lightning': this.triggerThunder(Math.min(1800, d), pan); break;
       case 'surf': this.burst(g, t, 0.25, 'lowpass', 900, 0.25); break;
       case 'charged': this.tone(g, t, 'sine', 1320, 2640, 0.35, 0.16); break;
       case 'swap': case 'empty': this.burst(g, t, 0.03, 'bandpass', e.type === 'swap' ? 2400 : 600, 0.25); break;

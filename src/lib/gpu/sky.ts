@@ -16,6 +16,7 @@
  */
 
 import type { BiomeAir } from '../sky/air';
+import type { WeatherFrame } from '../weather';
 import { computeLightRig, createLightRig, KEY_ALTS, KEY_TOP, MOON_E, SUN_E, moonLightShare, type LightRig } from '../sky/lightRig';
 import { MS_LUT, SKY_BYTES, SKY_LIGHT_BYTES, SKY_LUT_WGSL, TRANS_LUT, VIEW_LUT } from './sky.wgsl';
 import { stamped } from './profile';
@@ -143,33 +144,61 @@ export class SkyCycle {
 
   /**
    * The light at `days` (game days since day 0, 00:00) for a camera at altitude camY (m); `time` (s)
-   * moves the stars' twinkle; `air` is the lands' air round the camera (sky/air.ts: haze, mist, tint).
+   * moves the stars' twinkle; `air` is the lands' air round the camera (sky/air.ts: haze, mist, tint);
+   * `weather` packs live weather controls (wx0..wx4, cloudDriftX/Z) without triggering LUT rebuilds.
    */
-  setFrame(days: number, camY: number, time: number, air?: BiomeAir): void {
+  setFrame(days: number, camY: number, time: number, air?: BiomeAir, weather?: WeatherFrame | null): void {
     const r = computeLightRig(days, camY, this.rig);
+    const w = weather ?? null;
+    const cloudShift = w ? r.cloudShift - w.cloudCover * 0.42 : r.cloudShift;
+    const cloudLight = w ? Math.max(0.18, r.cloudLight * (1 - 0.52 * w.cloudDark)) : r.cloudLight;
+    const starVis = w ? r.stars * Math.max(0, 1 - w.cloudCover * 0.92) : r.stars;
+    const mwVis = w ? r.milkyWay * Math.max(0, 1 - w.cloudCover * 0.92) : r.milkyWay;
+    const discAtten = w ? w.sunAtten : 1;
+    // biomeAir(..., weather) is the single source of truth for weather haze/mist/tint when `air` is passed;
+    // only apply weather haze/mist/tint directly here if caller omitted `air`.
+    const hazeMul = !air && w ? 1 + (1 - w.visibilityMul) * 2.2 + w.cloudCover * 0.35 + w.sand * 1.4 + w.ash * 1.1 : 1;
+    const mistSrc = Math.max(r.mist, AIR_MIST * (air ? air.mist : 0), !air && w ? w.mist * 0.85 + w.sand * 0.35 + w.ash * 0.25 : 0);
+    const tr = air ? air.tint[0] : (w ? w.skyTintR : 1);
+    const tg = air ? air.tint[1] : (w ? w.skyTintG : 1);
+    const tb = air ? air.tint[2] : (w ? w.skyTintB : 1);
     const D = this.data;
     put(D, 0, r.sun, r.sunTheta);
     put(D, 4, r.moon, r.moonTheta);
     put(D, 8, r.key, r.keyTheta);
     put(D, 12, SUN_E, Math.max(camY, 0) * 0.001 + 0.002, SKY_GAIN);
     put(D, 16, MOON_E, r.moonIllum, SKY_GAIN * MOON_SKY * moonLightShare(r.moonIllum));
-    put(D, 20, r.sunDisc, SUN_RADIUS);
-    put(D, 24, r.moonDisc, MOON_RADIUS);
-    put(D, 28, r.starRows[0], r.stars);
+    put(D, 20, r.sunDisc, SUN_RADIUS, discAtten);
+    put(D, 24, r.moonDisc, MOON_RADIUS, discAtten);
+    put(D, 28, r.starRows[0], starVis);
     put(D, 32, r.starRows[1], time);
     put(D, 36, r.starRows[2], r.night);
     // (the haze's tint in the spare lanes: grade.w blue, keyAz.zw red and green)
-    D[40] = EXPOSURE_BIAS; D[41] = r.saturation; D[42] = r.night; D[43] = air ? air.tint[2] : 1;
-    D[44] = r.haze * (air ? air.haze : 1); D[45] = Math.max(r.mist, AIR_MIST * (air ? air.mist : 0)) * MIST_DENSITY; D[46] = MIST_HEIGHT; D[47] = camY;
-    D[48] = r.cloudShift; D[49] = r.cloudLight; D[50] = r.milkyWay; D[51] = r.twilight;
+    D[40] = EXPOSURE_BIAS; D[41] = r.saturation; D[42] = r.night; D[43] = tb;
+    D[44] = r.haze * (air ? air.haze : 1) * hazeMul; D[45] = mistSrc * MIST_DENSITY; D[46] = MIST_HEIGHT; D[47] = camY;
+    D[48] = cloudShift; D[49] = cloudLight; D[50] = mwVis; D[51] = r.twilight;
     const kl = Math.hypot(r.key[0], r.key[2]) || 1;
-    D[52] = r.key[0] / kl; D[53] = r.key[2] / kl; D[54] = air ? air.tint[0] : 1; D[55] = air ? air.tint[1] : 1;
-    // the key light at the camera's altitude, as keyCol() interpolates it
+    D[52] = r.key[0] / kl; D[53] = r.key[2] / kl; D[54] = tr; D[55] = tg;
+    // the key light at the camera's altitude, as keyCol() interpolates it (w holds cloudDriftX, outside LUT_TOLERANCE)
     const kf = Math.sqrt(Math.min(Math.max(camY / KEY_TOP, 0), 1)) * (KEY_ALTS - 1);
     const ki = Math.min(Math.floor(kf), KEY_ALTS - 2), kt = kf - ki;
     for (let c = 0; c < 3; c++) D[56 + c] = r.keyCols[ki * 4 + c] * (1 - kt) + r.keyCols[(ki + 1) * 4 + c] * kt;
-    D[59] = 0;
+    D[59] = w ? w.cloudDriftX : time * 6.0;
     D.set(r.keyCols, 60);
+    // keyCols[0].w holds cloudDriftZ (outside LUT_TOLERANCE)
+    D[63] = w ? w.cloudDriftZ : time * 2.0;
+    // Weather vec4s (wx0..wx4, bytes 368..447, all outside LUT_TOLERANCE — never trigger sky LUT rebuilds)
+    if (w) {
+      D[92] = w.cloudCover; D[93] = w.cloudDark; D[94] = w.mist; D[95] = w.wetness;
+      D[96] = w.rain; D[97] = w.snow; D[98] = w.sand; D[99] = w.ash;
+      D[100] = w.windX; D[101] = w.windZ; D[102] = w.windStrength; D[103] = w.snowDrop;
+      D[104] = w.flashIntensity; D[105] = w.flashAzX; D[106] = w.flashAzZ; D[107] = w.aurora;
+      D[108] = w.sunAtten; D[109] = w.frostRim; D[110] = w.lensDrops; D[111] = w.dustWash;
+    } else {
+      D.fill(0, 92, 112);
+      D[100] = 0.87; D[101] = 0.49; D[102] = 0.32;
+      D[108] = 1;
+    }
     // A set made last frame is sampled from now on; make another only if the sky has moved.
     if (this.making >= 0) this.sampleSet = this.making;
     this.making = -1;
@@ -193,6 +222,11 @@ export class SkyCycle {
   /** The set this frame's passes sample (pick the group-0 bind group made with it). */
   sampled(): number {
     return this.sampleSet;
+  }
+
+  /** Double-buffered SkyLight buffers (read by TAA fsPresent for live GPU-adapted exposure). */
+  lightBuffers(): readonly [GPUBuffer, GPUBuffer] {
+    return [this.lights[0], this.lights[1]];
   }
 
   /** The sky-view LUT and the probe of it, into the set not sampled, when this frame makes one (the first fills both). */

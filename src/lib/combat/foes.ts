@@ -199,6 +199,8 @@ export interface FoeWorld {
   readonly heroSprinting: boolean;
   /** × the range foes see and hear the hero at (Nightstalker: COMBAT.stalk; else 1). */
   readonly heroStalk: number;
+  /** × visibility multiplier from weather (fog/rain/blizzard; 1 when clear/absent). */
+  readonly visibilityMul?: number;
   /** Foes swinging at the hero now (FOE.attackers at once; a foe starting its swing counts itself in). */
   attackers: number;
   /** The foe's blow lands now: the world resolves a guard, a parry, a dodge or a hit. */
@@ -329,8 +331,10 @@ export function stepFoe(f: Foe, w: FoeWorld, dt: number): void {
 
   // Senses: seen in the cone (not as far when the hero sneaks), heard close by (farther if it sprints).
   if (f.mind !== 'dead' && f.mind !== 'down') {
-    const sight = (w.heroSneaking ? FOE.sightSneak : FOE.sight) * w.heroStalk;
-    const hear = (w.heroSprinting ? FOE.hearing * 2 : w.heroSneaking ? FOE.hearing * 0.4 : FOE.hearing) * w.heroStalk;
+    const vis = w.visibilityMul ?? 1;
+    const hearVis = vis < 1 ? 0.65 + 0.35 * vis : 1;
+    const sight = (w.heroSneaking ? FOE.sightSneak : FOE.sight) * w.heroStalk * vis;
+    const hear = (w.heroSprinting ? FOE.hearing * 2 : w.heroSneaking ? FOE.hearing * 0.4 : FOE.hearing) * w.heroStalk * hearVis;
     const dy = Math.abs(h.y - s.y);
     const senses = w.heroAlive && dy < 25 && (dist < hear || (dist < sight && ahead > Math.cos(FOE.cone)));
     if (senses) {

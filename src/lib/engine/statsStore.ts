@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { World } from '@/lib/world';
 import type { HeroAction } from '@/lib/hero/locomotion';
 import type { SkyMode } from '@/lib/gpu/engineGpu';
+import type { WeatherId, WeatherOverride } from '@/lib/weather';
 
 /**
  * §30 HUD telemetry channel between the engine's rAF loop and React.
@@ -42,6 +43,15 @@ export type EngineStats = {
   land: string;
   /** The world the hero is in (world.ts): the land, or the cloud world. */
   world: World;
+  /** Weather telemetry (≤ 5 Hz); optional so lightweight test snapshots stay minimal. */
+  weather?: WeatherId;
+  weatherLabel?: string;
+  weatherIntensity?: number;
+  weatherOverride?: WeatherOverride;
+  weatherHazards?: boolean;
+  windStrength?: number;
+  lightningCharge?: number;
+  forecast?: readonly [WeatherId, WeatherId, WeatherId, WeatherId];
 };
 
 export type StatsStore = {
@@ -103,6 +113,45 @@ export function useSkyState(store: StatsStore): SkyState | null {
   if (!key) return null;
   const [sky, wanted, minutes, paused, dayMinutes] = key.split('|');
   return { sky: sky === 'none' ? null : (sky as SkyMode), wanted: wanted as SkyMode, minutes: Number(minutes), paused: paused === '1', dayMinutes: Number(dayMinutes) };
+}
+
+type WeatherState = {
+  weather: WeatherId;
+  weatherLabel: string;
+  weatherIntensity: number;
+  weatherOverride: WeatherOverride;
+  weatherHazards: boolean;
+  windStrength: number;
+  lightningCharge: number;
+  forecast: [WeatherId, WeatherId, WeatherId, WeatherId];
+};
+
+const DEFAULT_FORECAST = 'clear,clear,clear,clear';
+
+/** Weather snapshot as a stable primitive key (updates only when shown weather fields change, ≤ 5 Hz). */
+function selectWeather(store: StatsStore): string | null {
+  const s = store.get();
+  if (!s || !s.weather) return null;
+  const fc = s.forecast ? `${s.forecast[0]},${s.forecast[1]},${s.forecast[2]},${s.forecast[3]}` : DEFAULT_FORECAST;
+  return `${s.weather}|${Math.round((s.weatherIntensity ?? 0) * 100)}|${s.weatherOverride ?? 'auto'}|${s.weatherHazards === false ? 0 : 1}|${Math.round((s.windStrength ?? 0) * 100)}|${Math.round((s.lightningCharge ?? 0) * 100)}|${fc}|${s.weatherLabel ?? s.weather}`;
+}
+
+/** Current weather and 4-slot forecast (re-renders at most at the 5 Hz telemetry rate). */
+export function useWeatherState(store: StatsStore): WeatherState | null {
+  const key = useSyncExternalStore(store.subscribe, () => selectWeather(store), serverSnapshot);
+  if (!key) return null;
+  const [weather, intensityPct, override, hazards, windPct, chargePct, fc, ...labelParts] = key.split('|');
+  const slots = fc.split(',') as [WeatherId, WeatherId, WeatherId, WeatherId];
+  return {
+    weather: weather as WeatherId,
+    weatherLabel: labelParts.join('|'),
+    weatherIntensity: Number(intensityPct) / 100,
+    weatherOverride: override as WeatherOverride,
+    weatherHazards: hazards === '1',
+    windStrength: Number(windPct) / 100,
+    lightningCharge: Number(chargePct) / 100,
+    forecast: [slots[0] ?? 'clear', slots[1] ?? 'clear', slots[2] ?? 'clear', slots[3] ?? 'clear'],
+  };
 }
 
 /** Stamina in whole percent while in third person, else null (a primitive slice). */

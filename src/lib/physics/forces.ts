@@ -19,6 +19,30 @@ const FLOAT = { seconds: 8, rise: 1, spring: 12, damp: 6, drag: 2 };
  * shortcut: copied from the grass's wind (rasterRenderer.ts, "wind: direction, strength, gust scale"), keep the two alike; share one constant if either changes.
  */
 export const WIND = { x: 0.87, z: 0.49, strength: 0.32, gust: 0.055 } as const;
+type WeatherWind = { x: number; z: number; strength: number; gust: number };
+const ACTIVE_WIND: WeatherWind = { x: WIND.x, z: WIND.z, strength: WIND.strength, gust: WIND.gust };
+
+/** Override the live wind over the land (used by weather; pass WIND defaults to reset). */
+export function setWeatherWind(x: number, z: number, strength: number, gust: number = WIND.gust): void {
+  const l = Math.hypot(x, z);
+  ACTIVE_WIND.x = l > 1e-6 ? x / l : WIND.x;
+  ACTIVE_WIND.z = l > 1e-6 ? z / l : WIND.z;
+  ACTIVE_WIND.strength = Math.max(0, strength);
+  ACTIVE_WIND.gust = Math.max(0, gust);
+}
+
+/** Reset the live wind back to the default static WIND vector. */
+export function resetWeatherWind(): void {
+  ACTIVE_WIND.x = WIND.x;
+  ACTIVE_WIND.z = WIND.z;
+  ACTIVE_WIND.strength = WIND.strength;
+  ACTIVE_WIND.gust = WIND.gust;
+}
+
+/** The live wind vector (mutated in-place by setWeatherWind). */
+export function activeWind(): Readonly<WeatherWind> {
+  return ACTIVE_WIND;
+}
 const S = new Float64Array(13);
 
 export class Forces {

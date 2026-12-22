@@ -12,16 +12,17 @@
  */
 
 import { CAMERA } from '../constants';
+import { SKY_BYTES } from './sky.wgsl';
 import { TAA_BYTES, taaWGSL } from './taa.wgsl';
 import { stamped } from './profile';
 
 /**
- * The scene's colour as the main pass renders it: display-ready values (tone-mapped, gamma-encoded:
- * 0 … 1, a saturation boost's few per cent over at most), at 10 bits a channel, a quarter of the
- * output's 8-bit step — half the bytes of a 16-bit float target to store and resolve. The history
- * accumulates in 16-bit floats (a tenth of a sample a frame needs the finer steps).
+ * Linear HDR scene colour format: 32-bit rg11b10ufloat when renderable (same bandwidth as
+ * rgb10a2unorm, real floating-point headroom for linear sparks/fire/bloom), else rgba16float.
  */
-export const SCENE_FORMAT: GPUTextureFormat = 'rgb10a2unorm';
+export function sceneFormat(device: GPUDevice): GPUTextureFormat {
+  return device.features.has('rg11b10ufloat-renderable') ? 'rg11b10ufloat' : 'rgba16float';
+}
 const HISTORY_FORMAT: GPUTextureFormat = 'rgba16float';
 /** The bloom's mips (the first at half the internal size) and their format. */
 const BLOOM_MIPS = 5;
@@ -60,8 +61,14 @@ export class TemporalResolve {
   private depth: GPUTexture | null = null;
   private hist: GPUTexture[] = [];
   private histViews: GPUTextureView[] = [];
-  private resolveBind: GPUBindGroup[] = [];
-  private presentBind: GPUBindGroup[] = [];
+  private resolveBind: GPUBindGroup[][] = []; // [hist][skySet]
+  private presentBind: GPUBindGroup[][] = [];
+  private skyLightBufs: readonly [GPUBuffer, GPUBuffer] | null = null;
+  private skyUniformBuf: GPUBuffer | null = null;
+  private dummyGradeBuf: GPUBuffer | null = null;
+  private skySet = 0;
+  private isCycleSky = false;
+  private format: GPUTextureFormat = 'rgba16float';
   private frame = 0;
   private cur = 0;
   private valid = false;
@@ -78,6 +85,8 @@ export class TemporalResolve {
   bloomStrength = 0.06;
   /** Colour arithmetic in f16 when the device has shader-f16 (set before init). */
   halfPrecision = true;
+  /** Scene renders in linear HDR and fsPresent applies ACES tone-map + gamma (set before init). */
+  linearHdr = true;
 
   constructor(device: GPUDevice, outFormat: GPUTextureFormat) {
     this.device = device;
@@ -86,6 +95,7 @@ export class TemporalResolve {
 
   async init(): Promise<void> {
     const d = this.device;
+    this.format = sceneFormat(d);
     const F = GPUShaderStage.FRAGMENT;
     this.layout = d.createBindGroupLayout({
       entries: [
@@ -95,13 +105,15 @@ export class TemporalResolve {
         { binding: 3, visibility: F, texture: { sampleType: 'float' } },
         { binding: 4, visibility: F, sampler: { type: 'filtering' } },
         { binding: 5, visibility: F, texture: { sampleType: 'float' } },
+        { binding: 7, visibility: F, buffer: { type: 'uniform' } },
+        { binding: 8, visibility: F, buffer: { type: 'uniform' } },
       ],
     });
     this.bloomLayout = d.createBindGroupLayout({
       entries: [{ binding: 4, visibility: F, sampler: { type: 'filtering' } }, { binding: 6, visibility: F, texture: { sampleType: 'float' } }],
     });
     // Half-precision colour arithmetic where the device has it (bench: halfPrecision = false keeps f32).
-    const shader = d.createShaderModule({ code: taaWGSL(this.halfPrecision && d.features.has('shader-f16')) });
+    const shader = d.createShaderModule({ code: taaWGSL(this.halfPrecision && d.features.has('shader-f16'), this.linearHdr) });
     const pl = d.createPipelineLayout({ bindGroupLayouts: [this.layout] });
     const bl = d.createPipelineLayout({ bindGroupLayouts: [this.bloomLayout] });
     const bloomPipe = (fs: string, add: boolean) => d.createRenderPipelineAsync({
@@ -127,6 +139,54 @@ export class TemporalResolve {
     ]);
     this.sampler = d.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
     this.ubuf = d.createBuffer({ size: TAA_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    // Fallback grade uniform for classic sky (SKY_BYTES = 448 B covers skyLightG and full skyG including wx0..wx4)
+    const fallback = new Float32Array(SKY_BYTES / 4);
+    fallback[36] = 1.05; // skyLightG[9].x
+    fallback[41] = 1.07; // skyG[10].y
+    fallback[100] = 0.87; fallback[101] = 0.49; fallback[102] = 0.32; // wx2 default wind
+    fallback[108] = 1.0; // wx4.x sunAtten = 1.0
+    this.dummyGradeBuf = d.createBuffer({ size: SKY_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    d.queue.writeBuffer(this.dummyGradeBuf, 0, fallback);
+  }
+
+  /** Bind the day–night sky's live GPU-adapted exposure & grading buffers (called after sky.init()). */
+  setSky(lightBufs: readonly [GPUBuffer, GPUBuffer], skyUniform: GPUBuffer): void {
+    this.skyLightBufs = lightBufs;
+    this.skyUniformBuf = skyUniform;
+    this.isCycleSky = true;
+    if (this.sceneView && this.histViews.length === 2) {
+      this.rebuildBinds();
+    }
+  }
+
+  /** Select which double-buffered SkyLight set matches the current main pass (0 or 1). */
+  setSkySet(which: number): void {
+    this.skySet = which & 1;
+  }
+
+  private rebuildBinds(): void {
+    const d = this.device;
+    const dummy = this.dummyGradeBuf!;
+    const lights: readonly [GPUBuffer, GPUBuffer] = this.skyLightBufs ?? [dummy, dummy];
+    const skyU = this.skyUniformBuf ?? dummy;
+    const bind = (hist: GPUTextureView, skyIdx: number) => d.createBindGroup({
+      layout: this.layout,
+      entries: [
+        { binding: 0, resource: { buffer: this.ubuf } },
+        { binding: 1, resource: this.sceneView! },
+        { binding: 2, resource: this.depthView! },
+        { binding: 3, resource: hist },
+        { binding: 4, resource: this.sampler },
+        { binding: 5, resource: this.bloomViews[0] },
+        { binding: 7, resource: { buffer: lights[skyIdx] } },
+        { binding: 8, resource: { buffer: skyU } },
+      ],
+    });
+    const from = (v: GPUTextureView) => d.createBindGroup({ layout: this.bloomLayout, entries: [{ binding: 4, resource: this.sampler }, { binding: 6, resource: v }] });
+    this.bloomFrom = this.bloomViews.map((v) => from(v));
+    this.bloomFromHist = this.histViews.map((v) => from(v));
+    this.resolveBind = this.histViews.map((v) => [bind(v, 0), bind(v, 1)]);
+    this.presentBind = this.histViews.map((v) => [bind(v, 0), bind(v, 1)]);
   }
 
   /** Allocate the targets for this internal and output size (no-op when unchanged). */
@@ -139,29 +199,13 @@ export class TemporalResolve {
     const bw = Math.max(1, w >> 1), bh = Math.max(1, h >> 1);
     this.bloom = d.createTexture({ size: [bw, bh], format: BLOOM_FORMAT, usage: RT, mipLevelCount: BLOOM_MIPS });
     this.bloomViews = Array.from({ length: BLOOM_MIPS }, (_, k) => this.bloom!.createView({ baseMipLevel: k, mipLevelCount: 1 }));
-    this.scene = d.createTexture({ size: [w, h], format: SCENE_FORMAT, usage: RT });
+    this.scene = d.createTexture({ size: [w, h], format: this.format, usage: RT });
     this.depth = d.createTexture({ size: [w, h], format: 'depth32float', usage: RT });
     this.hist = [0, 1].map(() => d.createTexture({ size: [w, h], format: HISTORY_FORMAT, usage: RT }));
     this.sceneView = this.scene.createView();
     this.depthView = this.depth.createView();
     this.histViews = this.hist.map((t) => t.createView());
-    // resolveBind[i] reads history i and is drawn into history 1 − i; presentBind[i] shows history i.
-    const bind = (hist: GPUTextureView) => d.createBindGroup({
-      layout: this.layout,
-      entries: [
-        { binding: 0, resource: { buffer: this.ubuf } },
-        { binding: 1, resource: this.sceneView! },
-        { binding: 2, resource: this.depthView! },
-        { binding: 3, resource: hist },
-        { binding: 4, resource: this.sampler },
-        { binding: 5, resource: this.bloomViews[0] },
-      ],
-    });
-    const from = (v: GPUTextureView) => d.createBindGroup({ layout: this.bloomLayout, entries: [{ binding: 4, resource: this.sampler }, { binding: 6, resource: v }] });
-    this.bloomFrom = this.bloomViews.map((v) => from(v));
-    this.bloomFromHist = this.histViews.map((v) => from(v));
-    this.resolveBind = this.histViews.map((v) => bind(v));
-    this.presentBind = this.histViews.map((v) => bind(v));
+    this.rebuildBinds();
     this.valid = false;
   }
 
@@ -197,6 +241,7 @@ export class TemporalResolve {
     f[32] = this.jit[0]; f[33] = this.jit[1]; f[34] = this.sharpen; f[35] = this.bloomStrength;
     f[36] = w; f[37] = h; f[38] = 1 / w; f[39] = 1 / h;
     f[40] = ow; f[41] = oh; f[42] = 1 / ow; f[43] = 1 / oh;
+    f[44] = this.linearHdr ? 1 : 0; f[45] = this.isCycleSky ? 1 : 0; f[46] = 1.05; f[47] = 1.07;
     this.device.queue.writeBuffer(this.ubuf, 0, this.data);
     this.prev = { x, y, z, basis };
   }
@@ -204,9 +249,10 @@ export class TemporalResolve {
   /** Resolve the scene into the history, then present it (scaled, sharpened) into `out`. */
   encode(enc: GPUCommandEncoder, out: GPUTextureView): void {
     const src = this.cur, dst = 1 - this.cur;
+    const sky = this.skySet & 1;
     const rp = enc.beginRenderPass({ colorAttachments: [{ view: this.histViews[dst], loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }], ...stamped('taa.resolve') });
     rp.setPipeline(this.resolvePipe);
-    rp.setBindGroup(0, this.resolveBind[src]);
+    rp.setBindGroup(0, this.resolveBind[src][sky]);
     rp.draw(3);
     rp.end();
     // the bloom: the resolved image's bright part at half size, down the chain, and back up it
@@ -224,7 +270,7 @@ export class TemporalResolve {
     }
     const pp = enc.beginRenderPass({ colorAttachments: [{ view: out, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }], ...stamped('taa.present') });
     pp.setPipeline(this.presentPipe);
-    pp.setBindGroup(0, this.presentBind[dst]);
+    pp.setBindGroup(0, this.presentBind[dst][sky]);
     pp.draw(3);
     pp.end();
     this.cur = dst;
@@ -235,5 +281,6 @@ export class TemporalResolve {
   destroy(): void {
     for (const t of [this.scene, this.depth, ...this.hist, this.bloom]) t?.destroy();
     this.ubuf?.destroy();
+    this.dummyGradeBuf?.destroy();
   }
 }

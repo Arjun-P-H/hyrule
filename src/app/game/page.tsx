@@ -31,6 +31,7 @@ import { useSeedState } from '@/lib/engine/useSeedState';
 import { useKeybinds } from '@/lib/engine/keybindStore';
 import { keyHint, keyNote, lookKeys, moveKeys, type ActionId, type Bindings } from '@/lib/engine/keybinds';
 import type { SkyMode } from '@/lib/gpu/engineGpu';
+import type { WeatherOverride } from '@/lib/weather';
 import type { SpawnAt } from '@/lib/engine/engineCore';
 import { clockText5, dayPhase } from '@/lib/sky/clock';
 import { NetSession, useNetView } from '@/lib/net/session';
@@ -171,6 +172,16 @@ function urlParam(name: string): string | null {
 function urlSky(): SkyMode {
   return urlParam('sky') === 'classic' ? 'classic' : 'cycle';
 }
+const WEATHER_PARAM_MAP: Record<string, WeatherOverride> = {
+  auto: 'auto', clear: 'clear', partlycloudy: 'partlyCloudy', overcast: 'overcast', mist: 'mist',
+  heathaze: 'heatHaze', sunshower: 'sunshower', drizzle: 'drizzle', rain: 'rain', storm: 'storm',
+  snow: 'snow', blizzard: 'blizzard', sandstorm: 'sandstorm', ashfall: 'ashfall',
+};
+function urlWeather(): WeatherOverride {
+  const raw = urlParam('weather');
+  if (!raw) return 'auto';
+  return WEATHER_PARAM_MAP[raw.trim().toLowerCase().replace(/[-_\s]/g, '')] ?? 'auto';
+}
 // ?spawn=sky starts the hero up on the nearest sky archipelago's hub.
 function urlSpawn(): SpawnAt {
   return urlParam('spawn') === 'sky' ? 'sky' : 'land';
@@ -260,6 +271,8 @@ export default function GamePage() {
   const [sensitivity, setSensitivity] = useState<number>(CAMERA.sensitivity);
   const [speedMultiplier, setSpeedMultiplier] = useState<number>(1);
   const [sky, setSky] = useState<SkyMode>(urlSky);
+  const [weatherOverride, setWeatherOverride] = useState<WeatherOverride>(urlWeather);
+  const [weatherHazards, setWeatherHazards] = useState<boolean>(true);
   const [clockStart] = useState(() => ({ hour: urlHour(), dayMinutes: 24 }));
   const [spawnAt] = useState(urlSpawn);
   const [foes] = useState(urlFoes);
@@ -303,6 +316,8 @@ export default function GamePage() {
     initialMode: 'hero',
     renderer: 'auto',
     sky,
+    weatherOverride,
+    weatherHazards,
     clockStart,
     spawnAt,
     inputBlocked: phase !== 'play',
@@ -593,7 +608,10 @@ export default function GamePage() {
             toggleView={toggleView}
             showHud={showHud}
             setShowHud={setShowHud}
-            skyControls={{ statsStore, api, sky, setSky, setHour, setTimePaused, setDayMinutes, travel }}
+            skyControls={{
+              statsStore, api, sky, setSky, setHour, setTimePaused, setDayMinutes,
+              weatherOverride, setWeatherOverride, weatherHazards, setWeatherHazards, travel,
+            }}
             bindings={bindings}
             setBindings={setBindings}
           />

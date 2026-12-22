@@ -71,16 +71,17 @@ import type { ClockState, NetLink } from '@/lib/net/link';
 import { RemoteHeroes, SEND_INTERVAL, encodeSnapshot, worldCode, type RemoteHero } from '@/lib/net/remoteHeroes';
 import { ambientTemp, createNoiseMeter, heroNoise, landingLoudness, noisePulse, stepNoise, walkNoise } from '@/lib/map/gauges';
 import { MAP_PEERS, type MapHudState } from '@/lib/map/mapHud';
-import { CombatWorld, createCombatInput, type CombatEvent, type Pickup } from '@/lib/combat/world';
+import { createWeatherFrame, weatherAt, weatherLabel, type WeatherFrame, type WeatherOverride } from '@/lib/weather';
+import { CombatWorld, createCombatInput, type CombatEvent, type Pickup, type WeatherGameplayInput } from '@/lib/combat/world';
 import { rivalJoint } from '@/lib/combat/pvp';
 import { CombatScene } from '@/lib/combat/scene';
 import { CombatSfx } from '@/lib/combat/sfx';
-import { FOE_KINDS, foeJoint } from '@/lib/combat/foes';
+import { FOE_KINDS, foeJoint, type Camp } from '@/lib/combat/foes';
 import { ARMORS, BOWS, SHIELDS, WEAPONS, itemName } from '@/lib/combat/weapons';
 import type { CombatHudState, CombatHudStore } from '@/lib/combat/hud';
 import { readPouch, type PouchCommand, type PouchStore } from '@/lib/combat/pouch';
 import type { CombatFrame } from '@/lib/gpu/frame';
-import type { PhysicsSession } from '@/lib/physics/session';
+import type { PhysicsSession, WeatherPhysicsInput } from '@/lib/physics/session';
 import { portalFade, type PortalDraw } from '@/lib/gpu/portals';
 import { surfaceY, type Portal } from '@/lib/combat/portals';
 import { J } from '@/lib/hero/rig';
@@ -126,6 +127,10 @@ export type EngineInputs = {
   onPointerLockChange: Ref<((locked: boolean) => void) | undefined>;
   /** The sky wanted (drawn by the WebGPU view; the WebGL2 view has only the classic sky). */
   sky: Ref<SkyMode>;
+  /** Weather override: 'auto' (default) or a forced WeatherId preset. */
+  weatherOverride?: Ref<WeatherOverride>;
+  /** Whether gameplay weather hazards (wet climbing slip, rain dousing fires, lightning) are enabled. */
+  weatherHazards?: Ref<boolean>;
   /** The keys do nothing while this is true (the multiplayer lobby is open). */
   inputBlocked?: Ref<boolean>;
   /** The hero's character (src/lib/hero/characters.ts): its dress, and its place in the spawn line-up. */
@@ -209,6 +214,18 @@ type DrawState = {
   renderScale: number;
   /** Game days since day 0, 00:00 (the sky's clock). */
   days: number;
+  /** Live weather frame for the land (null in the cloud world; ignored by WebGL2). */
+  weather: WeatherFrame | null;
+  /** Optional interactive ground-fog interactors (max 32 × 8 floats) & dynamic point lights (max 4 × 8 floats). */
+  fog: {
+    interactors: Float32Array;
+    nInteractors: number;
+    lights: Float32Array;
+    nLights: number;
+    focusX: number;
+    focusZ: number;
+    focusY: number;
+  } | null;
   /** Pack the hero for this camera (rig.ts HERO_UNIFORM) and return the buffer. */
   packHero: () => Float32Array;
   /** Pack the other players' heroes for this camera (multiplayer; none without). */
@@ -557,6 +574,7 @@ function createGpuView(canvas: HTMLCanvasElement, gpu: GpuBackend): View {
   const fp: FrameParams = {
     x: 0, y: 0, z: 0, yaw: 0, pitch: 0, width: 2, height: 2, tanHalf: 1,
     seed: 0, marchSteps: 0, shadowSteps: 0, time: 0, hero: null, renderScale: 1, days: 0, combat: null,
+    weather: null, fog: null,
   };
   let lastFov = -1;
   return {
@@ -579,6 +597,8 @@ function createGpuView(canvas: HTMLCanvasElement, gpu: GpuBackend): View {
       fp.seed = ds.seed; fp.marchSteps = ds.marchSteps; fp.shadowSteps = ds.shadowSteps;
       fp.time = ds.time;
       fp.days = ds.days;
+      fp.weather = ds.weather;
+      fp.fog = ds.fog;
       fp.renderScale = ds.renderScale;
       fp.hero = ds.thirdPerson ? ds.packHero() : null;
       fp.remotes = ds.packRemotes();
@@ -623,6 +643,8 @@ export function startEngine(
   const hudStepRef = inputs.onHudStep;
   const onPointerLockChangeRef = inputs.onPointerLockChange;
   const skyRef = inputs.sky;
+  const weatherOverrideRef = inputs.weatherOverride;
+  const weatherHazardsRef = inputs.weatherHazards;
   const charRef = inputs.character;
   const netRef = inputs.net;
   const menuRef = inputs.menuOpen;
@@ -772,6 +794,7 @@ export function startEngine(
       for (let k = 0; k < n; k++) out.push(portalPool[k]);
     };
     const combatScene = new CombatScene();
+    combatScene.useGpuEmits = Boolean(gpu);
     const sfx = new CombatSfx();
     const combatIn = createCombatInput();
     // Horses: the herds round the hero and the hero's own, ridden from the combat world's hero (WebGPU draws them).
@@ -791,6 +814,34 @@ export function startEngine(
     combat.onBeast = (b, dmg, x, z) => (b.meets ? colossi.hurt(b as Colossus, dmg) : horses.hurt(b as Horse, dmg, x, z));
     const hud = inputs.combatHud ?? null;
     const noise = createNoiseMeter(); // (the sound meter: map/gauges.ts)
+    const wxOut = createWeatherFrame();
+    const wxPhys: WeatherPhysicsInput = {
+      rain: 0, snow: 0, sand: 0, ash: 0, blizzard: 0, snowDrop: 0, wetness: 0,
+      windX: 0.87, windZ: 0.49, windStrength: 0.32, hazards: true,
+    };
+    const wxGame: WeatherGameplayInput = {
+      rain: 0, snow: 0, sand: 0, ash: 0, wetness: 0,
+      windX: 0.87, windZ: 0.49, windStrength: 0.32, lightningProb: 0, visibilityMul: 1,
+      hazards: true, bolt: wxOut.bolt,
+    };
+    let cloudDriftX = 0, cloudDriftZ = 0;
+    let lastAmbientBoltId = -1;
+    // Zero-alloc scratch buffers for Hybrid 2.5D interactive ground fog (max 32 interactors, 4 dynamic point lights).
+    const fogInteractors = new Float32Array(32 * 8);
+    const fogLights = new Float32Array(4 * 8);
+    const fogCamps: Camp[] = [];
+    const fogState = {
+      interactors: fogInteractors,
+      nInteractors: 0,
+      lights: fogLights,
+      nLights: 0,
+      focusX: 0,
+      focusZ: 0,
+      focusY: 0,
+    };
+    let fogPrevGrounded = true;
+    let fogImpactUntil = 0;
+    let fogImpactPush = 0;
     let mouseAttack = false, mouseGuard = false;
     let shake = 0;                                      // the view's shake (m), dying away
     const alertUntil = new Float64Array(16);            // per foe slot: until when its "!" shows
@@ -1342,14 +1393,14 @@ export function startEngine(
       time: 0, fov: 0, seed: 0, marchSteps: 0, shadowSteps: 0,
       yaw: 0, pitch: 0, basis: new Float32Array(9), basisDirty: true,
       x: 0, y: 0, z: 0, lx: 0, lz: 0, ox: 0, oz: 0,
-      thirdPerson: false, renderScale: 1, days: clock.days, voidMode: 0, voidFloor: 0, portals: [],
+      thirdPerson: false, renderScale: 1, days: clock.days, weather: null, fog: null, voidMode: 0, voidFloor: 0, portals: [],
       packHero: () => {
         packHeroUniforms(rig, cam.hero, ds.x, ds.y, ds.z, heroBuf, characterOf(charRef?.current ?? 0).dress);
         return heroBuf;
       },
       packRemotes: () => (netRef?.current ? remotes.pack(ds.x, ds.y, ds.z, MAX_REMOTE_HEROES) : NO_REMOTES),
       packTravellers: () => (gpu && world === 'land' && (inputs.travellers?.current ?? true) ? travellers.pack(ds.x, ds.y, ds.z) : null),
-      packCombat: () => (gpu ? combatScene.pack(combat, ds.x, ds.y, ds.z) : null),
+      packCombat: () => (gpu ? combatScene.pack(combat, ds.x, ds.y, ds.z, ds.ox, ds.oz) : null),
       packRocks: () => packRocks(ds.x, ds.z, rockFrame, ds.time),
       packHorses: () => (gpu && world === 'land' ? horses.pack(ds.x, ds.y, ds.z, horseFrame) : null),
       packColossi: () => (gpu && world === 'land' ? colossi.pack(ds.x, ds.y, ds.z, colossusFrame) : null),
@@ -1422,10 +1473,19 @@ export function startEngine(
       statsAt = now;
       const land = landName(x, z, seedNow());
       if (mapHud) {
-        const t = ambientTemp(x, y, z, seedNow(), hourOf(clock.days));
+        const t = ambientTemp(x, y, z, seedNow(), hourOf(clock.days), world === 'land' ? wxOut : null);
         // (eased, so crossing from one land to the next is not a jump)
         mapHud.temp = Math.abs(t - mapHud.temp) > 12 || !mapHud.live ? t : mapHud.temp + (t - mapHud.temp) * 0.4;
         mapHud.land = land;
+        mapHud.weather = wxOut.id;
+        mapHud.weatherIntensity = wxOut.intensity;
+        mapHud.windDir = Math.atan2(wxOut.windX, wxOut.windZ);
+        mapHud.windStrength = wxOut.windStrength;
+        mapHud.lightningCharge = world === 'land' ? wxOut.lightningCharge : 0;
+        mapHud.forecast[0] = wxOut.forecast[0];
+        mapHud.forecast[1] = wxOut.forecast[1];
+        mapHud.forecast[2] = wxOut.forecast[2];
+        mapHud.forecast[3] = wxOut.forecast[3];
       }
       statsStore.set({
         fps: Math.round(fpsEma),
@@ -1446,6 +1506,14 @@ export function startEngine(
         dayMinutes: clock.dayMinutes,
         land,
         world,
+        weather: wxOut.id,
+        weatherLabel: weatherLabel(wxOut.id),
+        weatherIntensity: wxOut.intensity,
+        weatherOverride: weatherOverrideRef?.current ?? 'auto',
+        weatherHazards: weatherHazardsRef?.current ?? true,
+        windStrength: wxOut.windStrength,
+        lightningCharge: world === 'land' ? wxOut.lightningCharge : 0,
+        forecast: [wxOut.forecast[0], wxOut.forecast[1], wxOut.forecast[2], wxOut.forecast[3]],
       });
     };
 
@@ -1473,7 +1541,8 @@ export function startEngine(
       } else if (cam.mode === 'walk') {
         loud = walkNoise(Math.hypot(cam.player.vx, cam.player.vz), (keyMask & HELD.sprint) !== 0);
       }
-      m.noise = stepNoise(noise, dt, silent ? 0 : loud);
+      const mask = world === 'land' ? Math.min(0.7, wxOut.rain * 0.35 + wxOut.windStrength * 0.2) : 0;
+      m.noise = stepNoise(noise, dt, silent ? 0 : loud, mask);
       const net = netRef?.current;
       let n = 0;
       if (net && net.inWorld()) {
@@ -1540,6 +1609,9 @@ export function startEngine(
       // as it always has; in a shared world the page respawns everyone)
       if (seedRef.current !== seedSeen) {
         seedSeen = seedRef.current;
+        cloudDriftX = 0;
+        cloudDriftZ = 0;
+        lastAmbientBoltId = -1;
         if (world === 'clouds') doRespawn();
       }
       const s = seedNow();
@@ -1580,6 +1652,56 @@ export function startEngine(
 
       const net = netRef?.current;
       if (net) netIn(net, now, dt);
+
+      // Deterministic weather evaluation once per frame (zero alloc), before gameplay/physics/audio/draw.
+      const wxPos = cam.mode === 'hero' ? cam.hero : cam.mode === 'walk' ? cam.player : cam.fly;
+      const wxOverride = weatherOverrideRef?.current ?? 'auto';
+      const wxHazards = weatherHazardsRef?.current ?? true;
+      weatherAt(s, clock.days, wxPos.x, wxPos.z, wxPos.y, wxOut, wxOverride);
+      if (!frozen) {
+        const windSpeed = 4 + 28 * wxOut.windStrength;
+        cloudDriftX = (((cloudDriftX + wxOut.windX * windSpeed * dt) % 4096) + 4096) % 4096;
+        cloudDriftZ = (((cloudDriftZ + wxOut.windZ * windSpeed * dt) % 4096) + 4096) % 4096;
+      }
+      wxOut.cloudDriftX = cloudDriftX;
+      wxOut.cloudDriftZ = cloudDriftZ;
+      const ambientBoltActive = wxOut.bolt.active;
+      const ambientBoltId = wxOut.bolt.id;
+      const ambientBoltDist = wxOut.bolt.dist;
+      const ambientBoltX = wxOut.bolt.x;
+      const ambientBoltZ = wxOut.bolt.z;
+      if (world === 'land') {
+        wxPhys.rain = wxOut.rain;
+        wxPhys.snow = wxOut.snow;
+        wxPhys.sand = wxOut.sand;
+        wxPhys.ash = wxOut.ash;
+        wxPhys.blizzard = wxOut.id === 'blizzard' ? wxOut.intensity : wxOut.snow > 0.45 && wxOut.windStrength > 0.7 ? wxOut.snow : 0;
+        wxPhys.snowDrop = wxOut.snowDrop;
+        wxPhys.wetness = wxOut.wetness;
+        wxPhys.windX = wxOut.windX;
+        wxPhys.windZ = wxOut.windZ;
+        wxPhys.windStrength = wxOut.windStrength;
+        wxPhys.hazards = wxHazards;
+        physics?.setWeather(wxPhys);
+
+        wxGame.rain = wxOut.rain;
+        wxGame.snow = wxOut.snow;
+        wxGame.sand = wxOut.sand;
+        wxGame.ash = wxOut.ash;
+        wxGame.wetness = wxOut.wetness;
+        wxGame.windX = wxOut.windX;
+        wxGame.windZ = wxOut.windZ;
+        wxGame.windStrength = wxOut.windStrength;
+        wxGame.lightningProb = wxOut.lightningProb;
+        wxGame.visibilityMul = wxOut.visibilityMul;
+        wxGame.hazards = wxHazards;
+        wxGame.bolt = wxOut.bolt;
+        combat.setWeather(wxGame);
+      } else {
+        wxOut.lightningCharge = 0;
+        physics?.setWeather(null);
+        combat.setWeather(null);
+      }
 
       let px: number, py: number, pz: number, grounded = false;
 
@@ -1697,6 +1819,22 @@ export function startEngine(
           }
           combat.beasts = world === 'land' ? beasts : NO_BEASTS;
           combat.step(dt, ci);
+          if (world === 'land') {
+            if (combat.lightningCharge > wxOut.lightningCharge) wxOut.lightningCharge = combat.lightningCharge;
+            if (combat.pendingBolt.active) {
+              const pb = combat.pendingBolt;
+              wxOut.bolt.active = true;
+              wxOut.bolt.seed = pb.seed;
+              wxOut.bolt.x = pb.x; wxOut.bolt.y = pb.y; wxOut.bolt.z = pb.z; wxOut.bolt.topY = pb.topY;
+              wxOut.bolt.age = pb.age; wxOut.bolt.flash = pb.flash;
+              wxOut.bolt.azX = pb.azX; wxOut.bolt.azZ = pb.azZ; wxOut.bolt.dist = pb.dist; wxOut.bolt.id = pb.id;
+              if (pb.flash > wxOut.flashIntensity) {
+                wxOut.flashIntensity = pb.flash;
+                wxOut.flashAzX = pb.azX;
+                wxOut.flashAzZ = pb.azZ;
+              }
+            }
+          }
           // (slain horses going, in a drift of motes)
           for (const H of horses.vanished) combat.effect('vanish', H.x, H.y + 1.1, H.z, H.yaw);
           if (horses.riding) {
@@ -1845,6 +1983,21 @@ export function startEngine(
 
       if (net) netOut(net, now);
       if (mapHud) feedMap(mapHud, dt, px, py, pz, blocked);
+      // Weather audio ambience & delayed thunder on new ambient storm bolts (gameplay strikes route via CombatEvent 'lightning').
+      if (world === 'land') {
+        if (!frozen) sfx.setWeather(wxOut.rain, wxOut.snow, Math.max(wxOut.sand, wxOut.ash * 0.6), wxOut.windStrength, wxOut.lightningCharge, dt);
+        if (ambientBoltActive && ambientBoltId !== lastAmbientBoltId) {
+          lastAmbientBoltId = ambientBoltId;
+          if (!combat.pendingBolt.active) {
+            const dx = ambientBoltX - px, dz = ambientBoltZ - pz;
+            const d = Math.hypot(dx, dz);
+            const pan = d > 0.5 ? Math.max(-0.8, Math.min(0.8, (dx * Math.cos(lastYaw) - dz * Math.sin(lastYaw)) / d)) : 0;
+            sfx.triggerThunder(Math.min(1800, ambientBoltDist), pan);
+          }
+        }
+      } else {
+        sfx.setWeather(0, 0, 0, 0, 0, dt);
+      }
 
       if (view.busy()) {
         drsStep(auto, drsCfg, false, now, t0); // a refresh the GPU was too far behind to take (§28, drs.ts)
@@ -1868,6 +2021,150 @@ export function startEngine(
       ds.thirdPerson = cam.mode === 'hero';
       ds.renderScale = p.resScale * auto.scale;
       ds.days = clock.days;
+      ds.weather = world === 'land' ? wxOut : null;
+      if (world === 'land' && gpu) {
+        const focusX = cam.mode === 'hero' ? cam.hero.x : px;
+        const focusZ = cam.mode === 'hero' ? cam.hero.z : pz;
+        const focusY = cam.mode === 'hero' ? cam.hero.y : py;
+        fogState.focusX = focusX;
+        fogState.focusZ = focusZ;
+        fogState.focusY = focusY;
+        let ni = 0;
+        const pushInteractor = (wx: number, wz: number, vx: number, vz: number, r: number, push: number, kind: number) => {
+          if (ni >= 32) return;
+          const o = ni * 8;
+          fogInteractors[o] = wx - ox;
+          fogInteractors[o + 1] = wz - oz;
+          fogInteractors[o + 2] = vx;
+          fogInteractors[o + 3] = vz;
+          fogInteractors[o + 4] = r;
+          fogInteractors[o + 5] = push;
+          fogInteractors[o + 6] = kind;
+          fogInteractors[o + 7] = 0;
+          ni++;
+        };
+        const hNowGrounded = cam.hero.move === 'ground' || cam.hero.move === 'surf';
+        if (cam.mode === 'hero') {
+          if (!fogPrevGrounded && hNowGrounded) {
+            fogImpactUntil = ds.time + 0.22;
+            fogImpactPush = Math.min(7.5, Math.max(3.4, Math.abs(cam.hero.vy) * 0.85 + 2.8));
+          } else if (fogPrevGrounded && !hNowGrounded && cam.hero.vy > 1.8) {
+            fogImpactUntil = ds.time + 0.16;
+            fogImpactPush = 3.8;
+          }
+          fogPrevGrounded = hNowGrounded;
+          const isSwing = combat.act === 'swing' || combat.act === 'flurry';
+          const isDodge = combat.act === 'dodge';
+          const isImpact = ds.time < fogImpactUntil;
+          const hSpd = Math.hypot(cam.hero.vx, cam.hero.vz);
+          const sprintK = Math.min(1, Math.max(0, (hSpd - 2.2) / 5.0));
+          const hKind = isImpact ? 2 : isSwing ? 1 : 0;
+          const hR = isImpact ? 2.25 : isSwing ? 1.65 : isDodge ? 1.35 : 0.92 + 0.36 * sprintK;
+          const hPush = isImpact ? fogImpactPush : isSwing ? 5.8 : isDodge ? 5.2 : 2.1 + 2.4 * sprintK;
+          pushInteractor(cam.hero.x, cam.hero.z, cam.hero.vx, cam.hero.vz, hR, hPush, hKind);
+          if (isSwing) {
+            // Sweeping 2-point crescent blade gust cutting through the mist in front of Verdant.
+            const sweep = Math.sin(ds.time * 18.0) * 1.05;
+            const a0 = cam.hero.yaw + sweep;
+            const a1 = cam.hero.yaw + sweep * 0.45 - 0.35;
+            pushInteractor(
+              cam.hero.x + Math.sin(a0) * 2.0,
+              cam.hero.z + Math.cos(a0) * 2.0,
+              Math.sin(a0) * 8.2 + Math.cos(a0) * 3.8,
+              Math.cos(a0) * 8.2 - Math.sin(a0) * 3.8,
+              1.45,
+              6.4,
+              1,
+            );
+            pushInteractor(
+              cam.hero.x + Math.sin(a1) * 1.35,
+              cam.hero.z + Math.cos(a1) * 1.35,
+              Math.sin(a1) * 6.5,
+              Math.cos(a1) * 6.5,
+              1.25,
+              5.0,
+              1,
+            );
+          } else if (hSpd > 2.2) {
+            // Twin trailing eddy shoulders behind boots for crisp Karman curling wakes.
+            const inv = 1 / hSpd;
+            const fx = cam.hero.vx * inv, fz = cam.hero.vz * inv;
+            const rx = -fz, rz = fx;
+            const sideAmt = 0.58 + 0.25 * sprintK;
+            pushInteractor(cam.hero.x - fx * 0.65 + rx * sideAmt, cam.hero.z - fz * 0.65 + rz * sideAmt, rx * 2.6 + fx * 1.2, rz * 2.6 + fz * 1.2, 0.72, 2.2 + 1.4 * sprintK, 0);
+            pushInteractor(cam.hero.x - fx * 0.65 - rx * sideAmt, cam.hero.z - fz * 0.65 - rz * sideAmt, -rx * 2.6 + fx * 1.2, -rz * 2.6 + fz * 1.2, 0.72, 2.2 + 1.4 * sprintK, 0);
+          }
+        }
+        for (const h of horses.list) {
+          if (ni >= 32) break;
+          const dx = h.x - focusX, dz = h.z - focusZ;
+          if (dx * dx + dz * dz > 28 * 28) continue;
+          pushInteractor(h.x, h.z, Math.sin(h.yaw) * h.speed, Math.cos(h.yaw) * h.speed, 1.55, 2.8 + Math.min(3.5, Math.abs(h.speed) * 0.45), 0);
+        }
+        for (const C of colossi.list) {
+          if (ni >= 32) break;
+          const dx = C.x - focusX, dz = C.z - focusZ;
+          if (dx * dx + dz * dz > 40 * 40) continue;
+          pushInteractor(C.x, C.z, 0, 0, 4.2, 5.2, 2);
+        }
+        for (const f of combat.foes) {
+          if (!f.live || ni >= 32) continue;
+          const dx = f.body.x - focusX, dz = f.body.z - focusZ;
+          if (dx * dx + dz * dz > 28 * 28) continue;
+          const sc = FOE_KINDS[f.kind]?.scale ?? 1;
+          pushInteractor(f.body.x, f.body.z, f.body.vx, f.body.vz, 1.0 * sc, f.move >= 0 ? 5.2 : 2.6, f.move >= 0 ? 1 : 0);
+        }
+        for (const r of combat.rivals) {
+          if (ni >= 32) continue;
+          const dx = r.body.x - focusX, dz = r.body.z - focusZ;
+          if (dx * dx + dz * dz > 28 * 28) continue;
+          pushInteractor(r.body.x, r.body.z, r.body.vx, r.body.vz, 1.05, 3.0, 0);
+        }
+        fogState.nInteractors = ni;
+
+        // Pack up to 4 dynamic point lights (lightning bolt foot, campfires, lanterns).
+        let nl = 0;
+        const pushLight = (wx: number, wy: number, wz: number, rad: number, cr: number, cg: number, cb: number, inten: number) => {
+          if (nl >= 4) return;
+          const o = nl * 8;
+          fogLights[o] = wx - ox;
+          fogLights[o + 1] = wy;
+          fogLights[o + 2] = wz - oz;
+          fogLights[o + 3] = rad;
+          fogLights[o + 4] = cr;
+          fogLights[o + 5] = cg;
+          fogLights[o + 6] = cb;
+          fogLights[o + 7] = inten;
+          nl++;
+        };
+        if (wxOut.bolt.active && wxOut.bolt.flash > 0.04) {
+          pushLight(wxOut.bolt.x, wxOut.bolt.y + 4.0, wxOut.bolt.z, 46, 0.65, 0.82, 1.35, 5.5 * wxOut.bolt.flash);
+        }
+        if (combat.campfiresLit) {
+          fogCamps.length = 0;
+          combat.awakeCamps(fogCamps);
+          const flicker = 0.88 + 0.14 * Math.sin(ds.time * 9.3) + 0.08 * Math.sin(ds.time * 21.7);
+          for (const c of fogCamps) {
+            if (nl >= 4) break;
+            const dx = c.x - focusX, dz = c.z - focusZ;
+            if (dx * dx + dz * dz > 95 * 95) continue;
+            pushLight(c.x, c.y + 0.9, c.z, 18, 1.45, 0.62, 0.18, 2.6 * flicker);
+          }
+        }
+        if (nl < 4 && physics) {
+          const lp = physics.lanternLights();
+          for (let k = 0; k < lp.n && nl < 4; k++) {
+            const bx = lp.pts[k * 4], by = lp.pts[k * 4 + 1], bz = lp.pts[k * 4 + 2], bStr = lp.pts[k * 4 + 3];
+            const dx = bx - focusX, dz = bz - focusZ;
+            if (dx * dx + dz * dz > 80 * 80) continue;
+            pushLight(bx, by, bz, 13, 1.35, 0.82, 0.34, 1.9 * bStr);
+          }
+        }
+        fogState.nLights = nl;
+        ds.fog = fogState;
+      } else {
+        ds.fog = null;
+      }
       const pv = combat.portals.void;
       ds.voidMode = pv ? (pv.kind === 'veil' ? 1 : 2) : forcedVoid;
       ds.voidFloor = pv ? pv.floorY : cam.hero.y;

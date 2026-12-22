@@ -501,7 +501,7 @@ const FROST = BIOMES.map((b) => LOOK[b].frost);
  * The snow line (m) at the last elevation / surfaceAt call: where the air is CLIMATE.snowT, lowered by
  * the regions' frost (the WGSL twin bakes the same into the ground's mat layer).
  */
-function lastSnowLine(): number {
+export function lastSnowLine(): number {
   let frost = 0;
   for (let k = 0; k < NB; k++) frost += _w[k] * FROST[k];
   return (_T0 - CLIMATE.snowT - frost) / CLIMATE.lambdaAlt;

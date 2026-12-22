@@ -4,7 +4,7 @@ import React, { useEffect, useEffectEvent, useState, useSyncExternalStore } from
 import { ChevronLeft, Dices, Keyboard, Pause, Play, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { useSkyState, type RenderApi, type StatsStore } from '@/lib/engine/statsStore';
+import { useSkyState, useWeatherState, type RenderApi, type StatsStore } from '@/lib/engine/statsStore';
 import {
   ACTIONS,
   DEFAULT_BINDINGS,
@@ -24,8 +24,26 @@ import {
   type Bindings,
 } from '@/lib/engine/keybinds';
 import type { SkyMode } from '@/lib/gpu/engineGpu';
+import type { WeatherOverride } from '@/lib/weather';
 import { ISLAND_HEIGHTS, setIslandHeights } from '@/lib/skyworld/heights';
 import { DAY_MINUTES, clockText, dayPhase } from '@/lib/sky/clock';
+
+const WEATHER_PRESETS: ReadonlyArray<{ id: WeatherOverride; label: string }> = [
+  { id: 'auto', label: 'Auto' },
+  { id: 'clear', label: 'Clear' },
+  { id: 'partlyCloudy', label: 'Partly Cloudy' },
+  { id: 'overcast', label: 'Overcast' },
+  { id: 'mist', label: 'Mist' },
+  { id: 'heatHaze', label: 'Heat Haze' },
+  { id: 'sunshower', label: 'Sunshower' },
+  { id: 'drizzle', label: 'Drizzle' },
+  { id: 'rain', label: 'Rain' },
+  { id: 'storm', label: 'Storm' },
+  { id: 'snow', label: 'Snow' },
+  { id: 'blizzard', label: 'Blizzard' },
+  { id: 'sandstorm', label: 'Sandstorm' },
+  { id: 'ashfall', label: 'Ashfall' },
+];
 
 export type SkyControls = {
   statsStore: StatsStore;
@@ -35,6 +53,10 @@ export type SkyControls = {
   setHour: (hour: number) => void;
   setTimePaused: (paused: boolean) => void;
   setDayMinutes: (minutes: number) => void;
+  weatherOverride: WeatherOverride;
+  setWeatherOverride: (w: WeatherOverride) => void;
+  weatherHazards: boolean;
+  setWeatherHazards: (on: boolean) => void;
   /** Go to the other world, as through the portal (for inspection). */
   travel: () => void;
 };
@@ -70,8 +92,13 @@ const choice = (active: boolean) =>
   }`;
 
 /** The sky: day–night or classic, and the clock (the hour, stopped or running, the length of a day). */
-function SkySection({ statsStore, api, sky, setSky, setHour, setTimePaused, setDayMinutes, travel, fastTimeKey }: SkyControls & { fastTimeKey: string }) {
+function SkySection({
+  statsStore, api, sky, setSky, setHour, setTimePaused, setDayMinutes,
+  weatherOverride, setWeatherOverride, weatherHazards, setWeatherHazards,
+  travel, fastTimeKey,
+}: SkyControls & { fastTimeKey: string }) {
   const state = useSkyState(statsStore);
+  const wx = useWeatherState(statsStore);
   const world = useSyncExternalStore(statsStore.subscribe, () => statsStore.get()?.world ?? null, () => null);
   // While the slider is dragged it shows the drag, not the clock (which reports five times a second).
   const [drag, setDrag] = useState<number | null>(null);
@@ -157,6 +184,39 @@ function SkySection({ statsStore, api, sky, setSky, setHour, setTimePaused, setD
           {fastTimeKey && <span className="text-stone-500 text-[10px]">Hold {fastTimeKey} to run time fast (an hour a second).</span>}
         </>
       )}
+      <div className="flex flex-col gap-1.5 pt-1 border-t border-stone-800/80">
+        <div className="flex items-center justify-between">
+          <span className="text-stone-400 text-[11px]">Weather</span>
+          {wx && <span className="text-stone-300 text-[10px]">{wx.weatherLabel}</span>}
+        </div>
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Weather preset">
+          {WEATHER_PRESETS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setWeatherOverride(opt.id)}
+              aria-pressed={weatherOverride === opt.id}
+              className={choice(weatherOverride === opt.id)}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        <label className="flex items-center justify-between gap-2 pt-0.5 cursor-pointer">
+          <span className="text-stone-400 text-[11px]">Weather hazards</span>
+          <input
+            type="checkbox"
+            checked={weatherHazards}
+            onChange={(e) => setWeatherHazards(e.target.checked)}
+            className="size-3.5 accent-emerald-500 cursor-pointer"
+          />
+        </label>
+        <span className="text-stone-500 text-[10px]">
+          {weatherHazards
+            ? 'Wet climbing slips, rain douses fires, storms strike metal gear.'
+            : 'Hazards off: weather stays visual and atmospheric only.'}
+        </span>
+      </div>
     </div>
   );
 }

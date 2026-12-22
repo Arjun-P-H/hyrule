@@ -95,6 +95,20 @@ export type HeroState = {
 export type MovePerks = { spend: number; climb: number; glideDrain: number; glideTurn: number; swimSpeed: number; swimCost: number };
 export const NO_PERKS: MovePerks = { spend: 1, climb: 1, glideDrain: 1, glideTurn: 1, swimSpeed: 1, swimCost: 1 };
 
+/** Plain weather state for locomotion (wet climb slip, glide wind drift/updrafts, wet/snow surf drag). */
+type HeroWeather = {
+  wetness: number;
+  rain: number;
+  snow: number;
+  windX: number;
+  windZ: number;
+  windStrength: number;
+  hazards?: boolean;
+};
+
+/** Per-hero wet-climb slip accumulator (WeakMap keeps HeroState shape unchanged). */
+const wetClimbT = new WeakMap<HeroState, number>();
+
 export type HeroInput = {
   forward: number; strafe: number;  // −1..1, camera-relative
   sprint: boolean;
@@ -111,6 +125,8 @@ export type HeroInput = {
   walk?: boolean;
   /** The worn armor's movement perks; absent: none. */
   perks?: MovePerks;
+  /** Optional weather effects (wet climb slip, wind glide drift/updraft, wet/snow surf friction). */
+  weather?: HeroWeather | null;
   /**
    * Inside a portal void (combat/portals.ts): y set (Shadowveil), a flat floor at that height, nothing else
    * (no climbing, trees, water or land); y null (the Abyssal rift), the real land with no trees, rocks or
@@ -907,6 +923,23 @@ function climbSurface(
       around = side * T.wrapSpeed;
     }
     spend += (along !== 0 || around !== 0 ? HERO.staminaClimb : HERO.staminaHang) * dt;
+    // Wet-surface climb slip (BotW style) when weather hazards are enabled.
+    const w = input.weather;
+    if (w && w.hazards !== false && (w.rain > 0.25 || w.wetness > 0.65) && along > 0.05 && s.surge <= 0) {
+      const wetLevel = Math.min(1, Math.max(w.rain, w.wetness));
+      const period = Math.max(0.95, 2.1 - 0.85 * wetLevel);
+      const tWet = (wetClimbT.get(s) ?? 0) + dt;
+      if (tWet >= period) {
+        wetClimbT.set(s, 0);
+        s.grip = T.latchTime;
+        s.slip = Math.min(0.95, 0.35 + 0.55 * w.wetness + 0.3 * w.rain);
+        s.sliding = true;
+      } else {
+        wetClimbT.set(s, tWet);
+      }
+    } else if (!w || (w.rain <= 0.25 && w.wetness <= 0.65)) {
+      wetClimbT.delete(s);
+    }
   }
   // The body gathers itself into a move and settles out of it: the speed eases toward the stick's (a grab's
   // slip and a climb jump's surge keep their own curves, and the speed carries on from them).
@@ -1272,7 +1305,10 @@ function moveHero(s: HeroState, input: HeroInput, dt: number, seed: number): voi
       s.vz -= s.gz * gs * dt;
       let v = Math.sqrt(s.vx * s.vx + s.vz * s.vz);
       if (v > 1e-6) {
-        const slow = (COMBAT.surfFriction * PLAYER.gravity / Math.sqrt(1 + m2) + COMBAT.surfDrag * v * v) * dt;
+        const w = input.weather;
+        const slick = w ? Math.min(1, Math.max(w.wetness, w.snow)) : 0;
+        const fric = COMBAT.surfFriction * (1 - 0.55 * slick);
+        const slow = (fric * PLAYER.gravity / Math.sqrt(1 + m2) + COMBAT.surfDrag * v * v) * dt;
         const k = Math.max(0, v - slow) / v;
         s.vx *= k; s.vz *= k;
         v *= k;
@@ -1320,12 +1356,17 @@ function moveHero(s: HeroState, input: HeroInput, dt: number, seed: number): voi
     case 'glide': {
       spend += HERO.staminaGlide * pk.glideDrain * dt;
       if (jumpPressed || !fresh) s.move = 'air'; // fold the glider (also when the wheel runs dry)
-      const tx = mag > 0 ? wx * HERO.glideSpeed * mag : Math.sin(s.yaw) * HERO.glideDrift;
-      const tz = mag > 0 ? wz * HERO.glideSpeed * mag : Math.cos(s.yaw) * HERO.glideDrift;
+      const w = input.weather;
+      const wl = w ? Math.hypot(w.windX, w.windZ) : 0;
+      const wDrift = w && wl > 1e-6 ? Math.min(3.5, Math.max(0, w.windStrength) * 3.0) : 0;
+      const tx = (mag > 0 ? wx * HERO.glideSpeed * mag : Math.sin(s.yaw) * HERO.glideDrift) + (wl > 1e-6 ? (w!.windX / wl) * wDrift : 0);
+      const tz = (mag > 0 ? wz * HERO.glideSpeed * mag : Math.cos(s.yaw) * HERO.glideDrift) + (wl > 1e-6 ? (w!.windZ / wl) * wDrift : 0);
       const k = approach(HERO.glideAccel, dt);
       s.vx += (tx - s.vx) * k;
       s.vz += (tz - s.vz) * k;
-      s.vy += (-HERO.glideSink - s.vy) * approach(3.0, dt);
+      // Gentle storm/volcanic updraft when wind blows hard.
+      const updraft = w && w.windStrength > 0.72 ? Math.min(3.4, (w.windStrength - 0.72) * 8.0) : 0;
+      s.vy += (-HERO.glideSink + updraft - s.vy) * approach(3.0, dt);
       if (mag > 0) turnToward(s, Math.atan2(wx, wz), HERO.turnRate * 0.35 * pk.glideTurn, dt);
       s.x += s.vx * dt;
       s.y += s.vy * dt;

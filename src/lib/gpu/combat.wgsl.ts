@@ -409,6 +409,7 @@ fn cbAdded(col: vec3f, rel: vec3f) -> vec3f {
   let rd = rel / dist;
   let p = u.camPos + rel;
   let seen = surfaceFog(col, dist, p.y, rd) - surfaceFog(vec3f(0.0), dist, p.y, rd);
+  if (STUB_DISPLAY || LINEAR_HDR) { return max(seen, vec3f(0.0)); }
   return max(display(seen).rgb - display(vec3f(0.0)).rgb, vec3f(0.0));
 }
 

@@ -28,11 +28,12 @@ import { GROUND_DETAIL_WGSL } from './groundDetail.wgsl';
 import { GROUND_COVER_WGSL } from './groundCover.wgsl';
 import { grassWGSL, type GrassSpec } from './grass.wgsl';
 import { skyRealmWGSL } from './skyRealm.wgsl';
-import { WATERFALLS_WGSL } from './waterfalls.wgsl';
+import { waterfallsWGSL } from './waterfalls.wgsl';
 import { structuresWGSL } from './structures.wgsl';
 import { effectsWGSL } from './effects.wgsl';
 import { faunaWGSL } from './fauna.wgsl';
 import { motesWGSL } from './motes.wgsl';
+import { particlesWGSL } from './particles.wgsl';
 import { lanternsWGSL } from './lanterns';
 import { RUINS_WGSL, RUIN_SITES_WGSL } from './ruins.wgsl';
 import { PUFFS_WGSL } from './puffs.wgsl';
@@ -431,7 +432,7 @@ fn shadeSurface(terrain: bool, p: vec3f, rd: vec3f, tS: f32, eWater: f32) -> vec
 }
 
 fn display(col: vec3f) -> vec4f {
-  if (STUB_DISPLAY) { return vec4f(col, 1.0); }
+  if (STUB_DISPLAY || LINEAR_HDR) { return vec4f(col, 1.0); }
   return vec4f(vec3f(pow(max(hv3(outputTransform(col)), hv3(0.0)), hv3(1.0 / 2.2))), 1.0);
 }
 
@@ -445,6 +446,7 @@ fn cameraRay(fc: vec2f) -> vec3f {
 }
 
 fn underwater(rd: vec3f) -> vec4f {
+  if (LINEAR_HDR) { return vec4f(underwaterCol() * (0.6 + 0.4 * max(rd.y, 0.0)), 1.0); }
   return vec4f(pow(underwaterCol() * (0.6 + 0.4 * max(rd.y, 0.0)), vec3f(1.0 / 2.2)), 1.0);
 }
 `;
@@ -476,6 +478,7 @@ ${worldWGSL(opts.world ?? 'land')}
 ${FRAME_WGSL}
 ${heightSourceWGSL(opts)}
 ${CLASSIC_LIGHT_WGSL}
+const LINEAR_HDR: bool = false;
 ${SHADE_WGSL}
 ${classicDomeWGSL('shadeSky')}
 ${NO_HERO_WGSL}
@@ -722,6 +725,10 @@ type RasterOptions = CachedOptions & {
   horses?: boolean;
   /** The land's model isles (modelIsles.wgsl.ts). */
   modelIsles?: boolean;
+  /** GPU compute particles (particles.wgsl.ts). */
+  particles?: boolean;
+  /** Render linear HDR into rg11b10ufloat/rgba16float; TAA fsPresent applies tone-map & gamma. */
+  linearHdr?: boolean;
 };
 
 /**
@@ -884,6 +891,7 @@ ${HALF_WGSL(!!opts.f16)}
 ${worldWGSL(opts.world ?? 'land')}
 ${FRAME_WGSL}
 ${heightSourceWGSL({ height: 'cached', ...opts, sun: cycle ? 'path' : 'classic' })}
+const LINEAR_HDR: bool = ${!!opts.linearHdr};
 ${SHADE_WGSL}
 ${HERO_WGSL}
 fn sunVisibility(p: vec3f, so: vec3f) -> f32 { return sunAt(p.xz) * treeShadowAt(p) * skyShadowAt(p); }
@@ -894,11 +902,12 @@ ${opts.grass ? grassWGSL(opts.grass, islands) : NO_TINT_WGSL}
 ${opts.forest ? forestWGSL(opts.forest.spec, opts.forest.bounds, islands, !!opts.modelIsles && !islands) : 'fn treeShadowAt(p: vec3f) -> f32 { return 1.0; }'}
 ${opts.ruins ? RUIN_SITES_WGSL + RUINS_WGSL : 'fn inRuinSite(xz: vec2f) -> bool { return false; }'}
 ${opts.puffs ? PUFFS_WGSL : ''}
-${islands ? skyRealmWGSL(!!opts.clip) + WATERFALLS_WGSL + structuresWGSL(!!opts.forest) + effectsWGSL() + faunaWGSL() + motesWGSL() + lanternsWGSL() : 'fn skyShadowAt(p: vec3f) -> f32 { return 1.0; }\nfn lanternLight(p: vec3f) -> vec3f { return vec3f(0.0); }'}
+${opts.particles ? particlesWGSL() : ''}
+${islands ? skyRealmWGSL(!!opts.clip) + waterfallsWGSL(!!opts.particles) + structuresWGSL(!!opts.forest) + effectsWGSL(!!opts.particles) + faunaWGSL() + motesWGSL(!!opts.particles) + lanternsWGSL() : 'fn skyShadowAt(p: vec3f) -> f32 { return 1.0; }\nfn lanternLight(p: vec3f) -> vec3f { return vec3f(0.0); }'}
 ${opts.combat ? combatWGSL() + portalsWGSL() : ''}
 ${opts.rocks ? rocksWGSL(!!opts.forest && opts.forest.spec.shadowRes > 0) : ''}
 ${opts.horses ? horsesWGSL(!!opts.forest && opts.forest.spec.shadowRes > 0) + colossusWGSL(!!opts.forest && opts.forest.spec.shadowRes > 0) : ''}
-${opts.modelIsles ? modelIslesWGSL({ forest: !!opts.forest, falls: !islands }) + (islands ? '' : WATERFALLS_WGSL) : ''}
+${opts.modelIsles ? modelIslesWGSL({ forest: !!opts.forest, falls: !islands }) + (islands ? '' : waterfallsWGSL(!!opts.particles)) : ''}
 
 struct Mesh {
   cam: vec4f,                        // camera rel. the reference lattice point: x, y (height), z; spacing0
@@ -1025,13 +1034,36 @@ const SAND: vec3f = vec3f(0.6, 0.5, 0.34);
 const SNOW: vec3f = vec3f(${SNOW_ALBEDO.map(f).join(', ')});
 const LAVA_GLOW: vec3f = vec3f(5.0, 1.15, 0.14);
 
-// Snow cover at p: above the biome's snow line (mat.x), broken into drifts, none on cliffs.
+// Snow cover at p: above the biome's snow line (mat.x lowered live by wxSnowDrop), broken into drifts, none on cliffs.
 fn snowAt(gc: GroundCache, p: vec3f, slope: f32) -> f32 {
-  let snowAlt = gc.mat.x;
+  let snowAlt = gc.mat.x - wxSnowDrop();
   if (p.y < snowAlt - 40.0) { return 0.0; }
   let g = p.xz + u.origin;
   let drift = vnoise(g.x / 23.0, g.y / 23.0, 4451) * 18.0 + vnoise(g.x / 7.0, g.y / 7.0, 4452) * 5.0;
   return smoothstep(snowAlt - 15.0, snowAlt + 15.0, p.y + drift) * (1.0 - smoothstep(0.85, 1.35, slope));
+}
+
+// Procedural multi-ring raindrop ripples on puddles & water: returns normal tilt slope (hx, hz).
+fn wxRainRipple(g: vec2f, t: f32, amt: f32) -> vec2f {
+  if (amt < 0.01) { return vec2f(0.0); }
+  var slope = vec2f(0.0);
+  for (var layer = 0; layer < 2; layer++) {
+    let scale = select(1.15, 2.05, layer == 1);
+    let p = g * scale + select(vec2f(0.0), vec2f(4.7, -2.9), layer == 1);
+    let ip = vec2i(floor(p));
+    let fp = fract(p);
+    let h = hash3(ip.x, ip.y, 4493 + layer * 131);
+    let jx = f32(h & 255u) / 255.0;
+    let jz = f32((h >> 8u) & 255u) / 255.0;
+    let ph = fract(t * (1.35 + 0.45 * f32((h >> 16u) & 255u) / 255.0) + f32((h >> 24u) & 255u) / 255.0);
+    let c = vec2f(0.22 + 0.56 * jx, 0.22 + 0.56 * jz);
+    let d = fp - c;
+    let dist = length(d);
+    let r = ph * 0.46;
+    let ring = sin((dist - r) * 52.0) * exp(-abs(dist - r) * 20.0) * (1.0 - ph) * (1.0 - ph) * smoothstep(0.48, 0.08, dist);
+    slope += select(vec2f(0.0), (d / max(dist, 1e-4)) * ring, dist > 1e-3);
+  }
+  return slope * (0.28 * amt);
 }
 
 // Sand on the sea's low, gentle shores, and by inland water where little grows (an oasis, a tundra
@@ -1105,7 +1137,7 @@ fn snowRelief(n: vec3f, p: vec3f, dp: f32, amt: f32) -> vec3f {
   if (kD <= 0.0) { return n; }
   let kS = amt * (1.0 - smoothstep(0.3, 0.8, dp));
   let g = p.xz + u.origin;
-  let wd = vec2f(0.8, 0.6);
+  let wd = wxWindDir();
   let a = dot(g, wd);
   let b = dot(g, vec2f(-wd.y, wd.x));
   // h(a, b) = 1.1·N(a/12, b/26) + 0.16·N(a/2.5, b/7): its slopes along and across the wind
@@ -1148,6 +1180,8 @@ fn shadeGround(p: vec3f, rd: vec3f, tS: f32, gc: GroundCache, ddx: vec3f, ddy: v
   var albedo = vec3f(0.1, 0.16, 0.05);
   var glow = vec3f(0.0);
   var cav = 1.0;
+  var snowMask = 0.0;
+  var rockShare = 0.0;
   if (CLOUD_WORLD) {
     // cloud: white, a faint mottle; deep in the creases and down the steep flanks grey-blue, the domes'
     // tops bright (no ground texture)
@@ -1170,6 +1204,8 @@ fn shadeGround(p: vec3f, rd: vec3f, tS: f32, gc: GroundCache, ddx: vec3f, ddy: v
     }
     let look = groundLook(gc, p, slope, wg);
     albedo = look.albedo;
+    snowMask = look.snow;
+    rockShare = look.w.z;
     if (dk > 0.0) {
       let d = groundDetail(gc, p, n, slope, look.w, turf, ddx, ddy, dk, tS);
       let mossCol = gc.bioB.rgb * gc.bioB.rgb * 0.75;
@@ -1186,6 +1222,30 @@ fn shadeGround(p: vec3f, rd: vec3f, tS: f32, gc: GroundCache, ddx: vec3f, ddy: v
     glow = look.glow;
     if (look.snow > 0.01 && !STUB_GRAD) { n = snowRelief(n, p, tS * u.footprint, look.snow); }
   }
+  // Live weather surface wetness: porosity darkening, depression puddles, +Y normal flatten & rain ripples.
+  let wxWetRaw = clamp(wxWetness() + wxRain() * 0.32, 0.0, 1.0);
+  var wxWet = 0.0;
+  var puddle = 0.0;
+  let gWorld = p.xz + u.origin;
+  if (!CLOUD_WORLD && !STUB_BIOME && wxWetRaw > 0.01 && gc.mat.y >= 0.0) {
+    wxWet = wxWetRaw * (1.0 - snowMask * 0.9);
+    // Porous soil/sand darkens more strongly than denser rock.
+    let porosity = mix(0.42, 0.25, rockShare);
+    albedo *= 1.0 - wxWet * porosity;
+    if (tS < 180.0 && wxWet > 0.15) {
+      let pn = 0.5 + 0.5 * vnoise(gWorld.x * 0.21, gWorld.y * 0.21, 4481);
+      let flat = smoothstep(0.955, 0.992, n.y);
+      let low = clamp((1.0 - cav) * 1.4 + pn * 0.65 - 0.35, 0.0, 1.0);
+      puddle = flat * smoothstep(0.32, 0.72, low) * smoothstep(0.15, 0.68, wxWet) * (1.0 - smoothstep(70.0, 180.0, tS));
+      if (puddle > 0.005) {
+        albedo *= 1.0 - 0.22 * puddle;
+        var pnrm = normalize(mix(n, vec3f(0.0, 1.0, 0.0), puddle * 0.92));
+        let rip = wxRainRipple(gWorld, u.time, wxRain() * puddle * (1.0 - smoothstep(18.0, 68.0, tS)));
+        pnrm = normalize(pnrm - vec3f(rip.x, 0.0, rip.y));
+        n = pnrm;
+      }
+    }
+  }
   let L = keyDir();
   // (cloud wraps the light round its billows)
   let ndl = select(max(dot(n, L), 0.0), clamp((dot(n, L) + 0.05) / 1.05, 0.0, 1.0), CLOUD_WORLD);
@@ -1196,7 +1256,7 @@ fn shadeGround(p: vec3f, rd: vec3f, tS: f32, gc: GroundCache, ddx: vec3f, ddy: v
   if (STUB_SHADOW) {
     sh = 1.0;
   } else if (ndl > 0.0 || (canopyFar && L.y > CANOPY_WRAP)) {
-    sh = sunFrom(gc.sun) * treeShadowAt(p) * skyShadowAt(p);
+    sh = sunFrom(gc.sun) * treeShadowAt(p) * skyShadowAt(p) * cloudShadowAt(gWorld, L);
     if (sh > 0.0) { sh = min(sh, heroShadowAt(p - u.camPos)); }
   }
   let kc = keyCol(p.y);
@@ -1204,6 +1264,25 @@ fn shadeGround(p: vec3f, rd: vec3f, tS: f32, gc: GroundCache, ddx: vec3f, ddy: v
   // (cloud: less fill, so its shaded flanks stay shaded under the exposure)
   let ambTerm = albedo * skyAmb(n, 0.22 + 0.28 * max(n.y, 0.0)) * heroAOAt(p - u.camPos) * cav * select(1.0, 0.55, CLOUD_WORLD);
   var col = sunTerm + ambTerm + glow;
+  // Wet sheen + puddle Fresnel sky reflection + sun/moon GGX-like tight glint.
+  if (wxWet > 0.02 && tS < 220.0) {
+    let wetFade = 1.0 - smoothstep(100.0, 220.0, tS);
+    let refl = reflect(rd, n);
+    let f1 = 1.0 - max(dot(-rd, n), 0.0);
+    let f2 = f1 * f1;
+    let fres = 0.02 + 0.98 * (f2 * f2 * f1);
+    let specStr = max(wxWet * 0.22, puddle * 0.92) * wetFade;
+    col += skyReflect(refl) * (fres * specStr);
+    let hVec = normalize(L - rd);
+    let ndh = max(dot(n, hVec), 0.0);
+    let roughExp = mix(24.0, 260.0, puddle);
+    let glint = pow(ndh, roughExp) * mix(0.18, 1.35, puddle) * wxWet * sh * wetFade;
+    col += kc * glint;
+  }
+  let flash = wxFlash();
+  if (flash.x > 0.005) {
+    col += albedo * vec3f(0.45, 0.56, 0.88) * (flash.x * 0.34 * (0.4 + 0.6 * max(n.y, 0.0)));
+  }
   // (the ruin cages' and the Eyries' lanterns by night, on the land: lanterns.ts)
   if (!CLOUD_WORLD) { col += albedo * lanternLight(p); }
   // The far forest over the ground (once the ground is lit, so little else is held meanwhile): its
@@ -1478,12 +1557,14 @@ fn fsWater(i: TOut) -> @location(0) vec4f {
   if (od > FOG_OPAQUE) { return display(surfaceFogOd(vec3f(0.0), tS, wy, rd, od)); }
   let g = p.xz + u.origin;
   let depthV = max(wy - heightAt(p.xz, vec2f(0.0), 0.0), 0.0);
-  // Ripples: calmer at the shore, faded out with distance (no sub-pixel noise; none past 300 m,
-  // where the water's normal is its plane's and its noise is not evaluated).
-  let strength = mix(0.03, 0.14, smoothstep(0.0, 1.5, depthV)) * (1.0 - smoothstep(40.0, 300.0, tS)) * (1.0 - fall);
+  // Ripples: calmer at the shore, rougher in high wind, faded out with distance (no sub-pixel noise; none past 300 m).
+  let windRough = 1.0 + 0.85 * clamp(wxWindStrength() / 0.8, 0.0, 1.5);
+  let strength = mix(0.03, 0.14, smoothstep(0.0, 1.5, depthV)) * windRough * (1.0 - smoothstep(40.0, 300.0, tS)) * (1.0 - fall);
   let flow = flowAt(p.xz);
   let speed = length(flow);
-  let lava = clamp(-matAt(p.xz).y, 0.0, 1.0);
+  let matV = matAt(p.xz);
+  let lava = clamp(-matV.y, 0.0, 1.0);
+  let ice = smoothstep(ICE_ABOVE - 10.0, ICE_ABOVE + 10.0, wy - (matV.x - wxSnowDrop())) * (1.0 - fall) * (1.0 - lava);
   var n = vec3f(0.0, 1.0, 0.0);
   var rapids = 0.0;
   if (strength > 0.0 && lava < 0.5) {
@@ -1496,8 +1577,12 @@ fn fsWater(i: TOut) -> @location(0) vec4f {
     } else {
       n = waterNormal(g, u.time, strength);
     }
+    if (wxRain() > 0.01 && ice < 0.99 && tS < 90.0) {
+      let rip = wxRainRipple(g, u.time, wxRain() * (1.0 - ice) * (1.0 - smoothstep(18.0, 90.0, tS)));
+      n = normalize(n - vec3f(rip.x, 0.0, rip.y));
+    }
   }
-  let sh = sunVisibility(p, vec3f(0.0, 0.15, 0.0));
+  let sh = sunVisibility(p, vec3f(0.0, 0.15, 0.0)) * cloudShadowAt(g, keyDir());
   // Light through the water column under this point, per channel (red dies first): clear over a
   // shallow bed, blue-green over a deep one (a third of the light reaches a bed 8 m down).
   let path = depthV / max(-rd.y, 0.06);
@@ -1519,8 +1604,14 @@ fn fsWater(i: TOut) -> @location(0) vec4f {
     foam = clamp(max(bands * 0.85, edge) * (0.6 + 0.4 * fnz), 0.0, 1.0);
   }
   let foamCol = vec3f(0.85, 0.88, 0.9) * (kc * 0.32 * (0.35 + 0.65 * sh) + skyAmb(up, 0.55));
-  // Premultiplied: sky reflection and in-scatter over the transmitted bed.
+  // Premultiplied: sky reflection and in-scatter over the transmitted bed (+ subtle lightning flash sheen).
+  let flashW = wxFlash();
   var col = skyReflect(refl) * F + body * (vec3f(1.0) - T) * (1.0 - F) + kc * glint * sh;
+  if (flashW.x > 0.005) {
+    let fDir = normalize(vec3f(flashW.y, 0.42, flashW.z));
+    let fSpec = pow(max(dot(refl, fDir), 0.0), 48.0) * 1.4 + 0.25;
+    col += vec3f(0.55, 0.72, 1.0) * (flashW.x * fSpec * (0.25 + 0.75 * F));
+  }
   var alpha = 1.0 - (1.0 - F) * Tl;
   foam = max(foam, rapids * (1.0 - smoothstep(60.0, 220.0, tS)));
   col = mix(col, foamCol, foam);
@@ -1540,9 +1631,7 @@ fn fsWater(i: TOut) -> @location(0) vec4f {
     col = mix(col, lavaCol, lava);
     alpha = mix(alpha, 1.0, lava);
   }
-  // Ice where the water is frozen (high above the snow line: tundra lakes, the cold sea, high tarns):
-  // pale, cracked, dusted with snow, opaque, lit as ground.
-  let ice = smoothstep(ICE_ABOVE - 10.0, ICE_ABOVE + 10.0, wy - matAt(p.xz).x) * (1.0 - fall) * (1.0 - lava);
+  // Ice where the water is frozen (high above the snow line, shifted live by wxSnowDrop).
   if (ice > 0.01) {
     let cr = smoothstep(0.93, 0.985, 1.0 - abs(vnoise(g.x / 9.0, g.y / 9.0, 961))) + 0.6 * smoothstep(0.95, 0.99, 1.0 - abs(vnoise(g.x / 3.1, g.y / 3.1, 962)));
     let dust = smoothstep(0.45, 0.85, 0.5 + 0.5 * vnoise(g.x / 23.0, g.y / 23.0, 963));

@@ -16,16 +16,17 @@ export type WeaponKind = {
   readonly durability: number; // blows before it breaks (Infinity: never)
   readonly pace: number;       // swing speed × (heavier clubs swing slower)
   readonly info: string;       // the pouch's description
+  readonly conductive?: boolean; // metallic gear attracts lightning during thunderstorms
 };
 
 /** Indices into WEAPONS. */
 export const WEAPON = { hades: 0, club: 1, spiked: 2, bone: 3 } as const;
 
 export const WEAPONS: readonly WeaponKind[] = [
-  { name: 'Hades', model: MODEL.sword, damage: 12, durability: Infinity, pace: 1, info: 'The blade that seals the darkness. It never wears out.' },
-  { name: 'Bramblewood Cudgel', model: MODEL.club, damage: 7, durability: 14, pace: 0.92, info: 'A crude club of wood. It swings fast and breaks soon.' },
-  { name: 'Thornspike Mace', model: MODEL.spiked, damage: 11, durability: 18, pace: 0.9, info: 'A club studded with spikes. It bites harder than plain wood.' },
-  { name: 'Boneshatter Maul', model: MODEL.bone, damage: 17, durability: 22, pace: 0.86, info: 'A heavy club of bone. The hardest hitting of the clubs, and the slowest.' },
+  { name: 'Hades', model: MODEL.sword, damage: 12, durability: Infinity, pace: 1, conductive: true, info: 'The blade that seals the darkness. It never wears out.' },
+  { name: 'Bramblewood Cudgel', model: MODEL.club, damage: 7, durability: 14, pace: 0.92, conductive: false, info: 'A crude club of wood. It swings fast and breaks soon.' },
+  { name: 'Thornspike Mace', model: MODEL.spiked, damage: 11, durability: 18, pace: 0.9, conductive: true, info: 'A club studded with spikes. It bites harder than plain wood.' },
+  { name: 'Boneshatter Maul', model: MODEL.bone, damage: 17, durability: 22, pace: 0.86, conductive: false, info: 'A heavy club of bone. The hardest hitting of the clubs, and the slowest.' },
 ];
 
 /** One weapon carried: its kind and the blows it has left. */
@@ -53,6 +54,7 @@ type ShieldKind = {
   readonly durability: number; // blows it guards before it breaks (Infinity: never)
   readonly push: number;       // × the push a guarded blow gives the hero (lower holds firmer)
   readonly info: string;
+  readonly conductive?: boolean;
 };
 
 type BowKind = {
@@ -61,6 +63,7 @@ type BowKind = {
   readonly damage: number;     // × an arrow's damage
   readonly durability: number; // arrows it looses before it breaks (Infinity: never)
   readonly info: string;
+  readonly conductive?: boolean;
 };
 
 /** The armor models the hero shaders draw on the body (dress.w in the hero uniform; 0: none worn). */
@@ -72,6 +75,7 @@ type ArmorKind = {
   readonly power: string;      // that power's name (the HUD and the pouch)
   readonly durability: number; // Infinity: armor never wears (it turns no blows; its power is what it gives)
   readonly info: string;       // {power}: the armor power's key, filled in by the pouch (InventoryScreen)
+  readonly conductive?: boolean;
 };
 
 type FoodKind = {
@@ -87,32 +91,42 @@ export const ARMOR = { emberhide: 0, frostscale: 1, duskplate: 2, aether: 3, sto
 export const FOOD = { apple: 0, shroom: 1, meat: 2, prime: 3 } as const;
 
 export const SHIELDS: readonly ShieldKind[] = [
-  { name: 'Sunward Bulwark', model: SHIELD_MODEL.sunward, durability: Infinity, push: 0.7, info: 'The hero\'s own shield. It never wears out and holds firm against a blow.' },
-  { name: 'Oakwarden Shield', model: SHIELD_MODEL.wooden, durability: 16, push: 1, info: 'Planks bound with iron. Light, but it splinters after a few blows.' },
-  { name: 'Wayfarer\'s Rondel', model: SHIELD_MODEL.wayfarer, durability: 24, push: 0.85, info: 'A round shield made for a long road. Sturdy enough.' },
-  { name: 'Stewpot Lid', model: SHIELD_MODEL.lid, durability: 10, push: 1.4, info: 'Anything will do in a pinch. It dents fast, and a blow shoves you back.' },
-  { name: 'Bonehide Targe', model: SHIELD_MODEL.bonehide, durability: 14, push: 1.15, info: 'A raider\'s shield of bone and hide.' },
+  { name: 'Sunward Bulwark', model: SHIELD_MODEL.sunward, durability: Infinity, push: 0.7, conductive: false, info: 'The hero\'s own shield. It never wears out and holds firm against a blow.' },
+  { name: 'Oakwarden Shield', model: SHIELD_MODEL.wooden, durability: 16, push: 1, conductive: true, info: 'Planks bound with iron. Light, but it splinters after a few blows.' },
+  { name: 'Wayfarer\'s Rondel', model: SHIELD_MODEL.wayfarer, durability: 24, push: 0.85, conductive: false, info: 'A round shield made for a long road. Sturdy enough.' },
+  { name: 'Stewpot Lid', model: SHIELD_MODEL.lid, durability: 10, push: 1.4, conductive: true, info: 'Anything will do in a pinch. It dents fast, and a blow shoves you back.' },
+  { name: 'Bonehide Targe', model: SHIELD_MODEL.bonehide, durability: 14, push: 1.15, conductive: false, info: 'A raider\'s shield of bone and hide.' },
 ];
 
 export const BOWS: readonly BowKind[] = [
-  { name: 'Larkwood Bow', model: BOW_MODEL.larkwood, damage: 1, durability: Infinity, info: 'The hero\'s own bow. It never wears out.' },
-  { name: 'Crookwood Bow', model: BOW_MODEL.crookwood, damage: 0.7, durability: 18, info: 'A raider\'s bow. Weak, and soon spent.' },
-  { name: 'Ironridge Warbow', model: BOW_MODEL.ironridge, damage: 1.4, durability: 30, info: 'A soldier\'s bow. It shoots harder, and wears out.' },
+  { name: 'Larkwood Bow', model: BOW_MODEL.larkwood, damage: 1, durability: Infinity, conductive: false, info: 'The hero\'s own bow. It never wears out.' },
+  { name: 'Crookwood Bow', model: BOW_MODEL.crookwood, damage: 0.7, durability: 18, conductive: false, info: 'A raider\'s bow. Weak, and soon spent.' },
+  { name: 'Ironridge Warbow', model: BOW_MODEL.ironridge, damage: 1.4, durability: 30, conductive: true, info: 'A soldier\'s bow. It shoots harder, and wears out.' },
 ];
 
 export const ARMORS: readonly ArmorKind[] = [
-  { name: 'Emberhide Jerkin', model: ARMOR_MODEL.emberhide, power: 'Kindling', durability: Infinity, info: 'Horned hide and smouldering fur. Your blades and arrows set foes alight: they burn on, and the fire leaps to any foe beside them.' },
-  { name: 'Frostscale Hauberk', model: ARMOR_MODEL.frostscale, power: 'Frostbite', durability: Infinity, info: 'Cold steel and rime-blue scale. A foe whose blow reaches you or your shield freezes solid, and your next hit shatters it for triple damage.' },
-  { name: 'Duskplate Cuirass', model: ARMOR_MODEL.duskplate, power: 'Nightstalker', durability: Infinity, info: 'Black plate trimmed in gold. Foes see and hear you from a third as far, even at a sprint, and a sneakstrike fells any raider in one blow.' },
-  { name: 'Aether Core Plate', model: ARMOR_MODEL.aether, power: 'Boundless', durability: Infinity, info: 'White and gold plate round a glowing core. Your stamina runs half as deep again, and climbing costs you less of it.' },
-  { name: 'Stormcaller Mail', model: ARMOR_MODEL.storm, power: 'Stormcharge', durability: Infinity, info: 'Slate mail with crackling blue trim. Your charged attacks charge faster and hit harder.' },
-  { name: 'Terra Titan Plate', model: ARMOR_MODEL.terra, power: '', durability: Infinity, info: 'Heavy stone-brown plate trimmed in moss. It is for looks alone, and lends no power.' },
-  { name: 'Tide Strider Scale', model: ARMOR_MODEL.tide, power: 'Tideborn', durability: Infinity, info: 'Sea-green scale with wave trim. You swim faster, and swimming costs you less stamina.' },
-  { name: 'Skysoarer Mantle', model: ARMOR_MODEL.sky, power: 'Windrider', durability: Infinity, info: 'A pale sky-cloth mantle and a plain circlet. Gliding drains less stamina, and you steer the glide more tightly.' },
-  { name: 'Shadowveil Garb', model: ARMOR_MODEL.shadowveil, power: 'Veilwalk', durability: Infinity, info: 'Violet-black hooded leather with a pink-violet glow. Press {power} to plant a portal, then a second to link the pair and step between them.' },
-  { name: 'Radiant Saint Vestment', model: ARMOR_MODEL.radiant, power: 'Dawnmend', durability: Infinity, info: 'Ivory and gold robe-plate under a glowing circlet. Out of combat, your hearts start mending after under four seconds, about a heart every three seconds.' },
-  { name: 'Abyssal Vanguard Plate', model: ARMOR_MODEL.abyssal, power: 'Abyss Rift', durability: Infinity, info: 'Deep navy plate with teal glow seams. Press {power} to open an abyss rift and step into the illusion void within, vanishing from foes and from other players\' view.' },
+  { name: 'Emberhide Jerkin', model: ARMOR_MODEL.emberhide, power: 'Kindling', durability: Infinity, conductive: false, info: 'Horned hide and smouldering fur. Your blades and arrows set foes alight: they burn on, and the fire leaps to any foe beside them.' },
+  { name: 'Frostscale Hauberk', model: ARMOR_MODEL.frostscale, power: 'Frostbite', durability: Infinity, conductive: true, info: 'Cold steel and rime-blue scale. A foe whose blow reaches you or your shield freezes solid, and your next hit shatters it for triple damage.' },
+  { name: 'Duskplate Cuirass', model: ARMOR_MODEL.duskplate, power: 'Nightstalker', durability: Infinity, conductive: true, info: 'Black plate trimmed in gold. Foes see and hear you from a third as far, even at a sprint, and a sneakstrike fells any raider in one blow.' },
+  { name: 'Aether Core Plate', model: ARMOR_MODEL.aether, power: 'Boundless', durability: Infinity, conductive: true, info: 'White and gold plate round a glowing core. Your stamina runs half as deep again, and climbing costs you less of it.' },
+  { name: 'Stormcaller Mail', model: ARMOR_MODEL.storm, power: 'Stormcharge', durability: Infinity, conductive: true, info: 'Slate mail with crackling blue trim. Your charged attacks charge faster and hit harder.' },
+  { name: 'Terra Titan Plate', model: ARMOR_MODEL.terra, power: '', durability: Infinity, conductive: true, info: 'Heavy stone-brown plate trimmed in moss. It is for looks alone, and lends no power.' },
+  { name: 'Tide Strider Scale', model: ARMOR_MODEL.tide, power: 'Tideborn', durability: Infinity, conductive: false, info: 'Sea-green scale with wave trim. You swim faster, and swimming costs you less stamina.' },
+  { name: 'Skysoarer Mantle', model: ARMOR_MODEL.sky, power: 'Windrider', durability: Infinity, conductive: false, info: 'A pale sky-cloth mantle and a plain circlet. Gliding drains less stamina, and you steer the glide more tightly.' },
+  { name: 'Shadowveil Garb', model: ARMOR_MODEL.shadowveil, power: 'Veilwalk', durability: Infinity, conductive: false, info: 'Violet-black hooded leather with a pink-violet glow. Press {power} to plant a portal, then a second to link the pair and step between them.' },
+  { name: 'Radiant Saint Vestment', model: ARMOR_MODEL.radiant, power: 'Dawnmend', durability: Infinity, conductive: false, info: 'Ivory and gold robe-plate under a glowing circlet. Out of combat, your hearts start mending after under four seconds, about a heart every three seconds.' },
+  { name: 'Abyssal Vanguard Plate', model: ARMOR_MODEL.abyssal, power: 'Abyss Rift', durability: Infinity, conductive: true, info: 'Deep navy plate with teal glow seams. Press {power} to open an abyss rift and step into the illusion void within, vanishing from foes and from other players\' view.' },
 ];
+
+/** True if any equipped weapon, shield, bow, or armor piece conducts lightning (-1 means empty). */
+export function isConductiveGear(weaponKind: number, shieldKind: number, bowKind: number, armorKind: number): boolean {
+  return Boolean(
+    (weaponKind >= 0 && WEAPONS[weaponKind]?.conductive)
+    || (shieldKind >= 0 && SHIELDS[shieldKind]?.conductive)
+    || (bowKind >= 0 && BOWS[bowKind]?.conductive)
+    || (armorKind >= 0 && ARMORS[armorKind]?.conductive),
+  );
+}
 
 export const FOODS: readonly FoodKind[] = [
   { name: 'Apple', heal: 2, info: 'Crisp and sweet, fresh off the branch.' },

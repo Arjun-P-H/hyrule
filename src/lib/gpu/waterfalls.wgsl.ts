@@ -25,7 +25,7 @@ export const FALL_SEGMENTS = 48;
 /** Mist billows per fall. */
 export const MIST_PER_FALL = 6;
 
-export const WATERFALLS_WGSL = /* wgsl */ `
+export function waterfallsWGSL(useParticles = false): string { return /* wgsl */ `
 const FALL_SEGS: u32 = ${FALL_SEGMENTS}u;
 const FALL_G: f32 = 22.0;
 const FALL_WIND: vec2f = vec2f(0.87, 0.49);
@@ -135,17 +135,30 @@ fn vsMist(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> M
 
 @fragment
 fn fsMist(i: MOut) -> @location(0) vec4f {
-  let dist = length(i.rel);
+  let dist = max(length(i.rel), 1e-3);
   let rd = i.rel / dist;
-  let r = length(i.q);
   let t = u.time;
   let fm = f32(i.km.y);
-  let n = 0.5 + 0.5 * vnoise(i.q.x * 2.2 + t * 0.12 + fm * 3.1, i.q.y * 2.2 - t * 0.2, 1211 + i32(i.km.x));
-  let alpha = clamp((1.0 - smoothstep(0.2, 1.0, r + 0.3 * n)) * 0.3 * (1.0 - fm / ${MIST_PER_FALL + 1}.0), 0.0, 1.0) * rlReachFade(i.rel);
-  if (alpha < 0.003) { discard; }
   let p = u.camPos + i.rel;
   let L = keyDir();
-  var col = vec3f(0.9, 0.93, 0.96) * (keyCol(p.y) * 0.3 * (0.5 + 0.5 * skyShadowAt(p)) + skyAmb(vec3f(0.0, 1.0, 0.0), 0.7));
+  let sunVis = 0.45 + 0.55 * skyShadowAt(p);
+  var alpha: f32;
+  var col: vec3f;
+  ${useParticles ? `
+  let right = normalize(cross(vec3f(0.0, 1.0, 0.0), -rd) + vec3f(1e-4, 0.0, 0.0));
+  let upv = cross(-rd, right);
+  let s6 = fxSampleSixWay(i.q, t * 0.07 + fm * 0.19 + f32(i.km.x) * 0.13, i.rel, right, upv);
+  let soft = fxSoftFade(i.pos, max(dot(i.rel, u.basis[2]), 0.05), 3.2);
+  alpha = clamp(s6.w * 0.36 * (1.0 - fm / ${MIST_PER_FALL + 1}.0) * soft, 0.0, 1.0) * rlReachFade(i.rel);
+  if (alpha < 0.003) { discard; }
+  col = vec3f(0.92, 0.95, 0.98) * (keyCol(p.y) * (0.25 + 0.65 * s6.x) * sunVis + skyAmb(vec3f(0.0, 1.0, 0.0), 0.78) + s6.y * keyCol(p.y) * 0.4 * sunVis);
+  ` : `
+  let r = length(i.q);
+  let n = 0.5 + 0.5 * vnoise(i.q.x * 2.2 + t * 0.12 + fm * 3.1, i.q.y * 2.2 - t * 0.2, 1211 + i32(i.km.x));
+  alpha = clamp((1.0 - smoothstep(0.2, 1.0, r + 0.3 * n)) * 0.3 * (1.0 - fm / ${MIST_PER_FALL + 1}.0), 0.0, 1.0) * rlReachFade(i.rel);
+  if (alpha < 0.003) { discard; }
+  col = vec3f(0.9, 0.93, 0.96) * (keyCol(p.y) * 0.3 * sunVis + skyAmb(vec3f(0.0, 1.0, 0.0), 0.7));
+  `}
   // A rainbow 42° from the point opposite the sun (red outside, violet in).
   let a = acos(clamp(dot(rd, -L), -1.0, 1.0)) * 57.29578;
   let band = (a - 40.6) / 1.8;
@@ -157,4 +170,4 @@ fn fsMist(i: MOut) -> @location(0) vec4f {
   let shown = display(surfaceFog(col, dist, p.y, rd));
   return vec4f(shown.rgb * alpha, alpha);
 }
-`;
+`;}

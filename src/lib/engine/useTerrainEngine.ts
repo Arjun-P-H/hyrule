@@ -8,6 +8,7 @@ import { createMapHud } from '@/lib/map/mapHud';
 import type { ClockStart, EngineHandle, SpawnAt } from './engineCore';
 import type { SkyMode } from '@/lib/gpu/engineGpu';
 import type { NetLink } from '@/lib/net/link';
+import type { WeatherOverride } from '@/lib/weather';
 import { DEFAULT_KEYMAP, type Keymap } from './keybinds';
 import { DEFAULT_SEED, CAMERA, type PresetId } from '@/lib/constants';
 
@@ -61,6 +62,10 @@ export type TerrainEngineOptions = {
   renderer?: RendererChoice;
   /** The sky: the day–night cycle (default) or the classic fixed sky (WebGPU; WebGL2 draws the classic sky). */
   sky?: SkyMode;
+  /** Weather override: 'auto' (default, region- and time-driven) or a fixed WeatherId. */
+  weatherOverride?: WeatherOverride;
+  /** Whether gameplay weather hazards (climb slip, rain dousing fires, lightning) are enabled (default true). */
+  weatherHazards?: boolean;
   /** Where the day starts (read at start). */
   clockStart?: ClockStart;
   /** Where the hero starts: on the land (default) or up on the nearest sky archipelago (read at start). */
@@ -102,6 +107,8 @@ export function useTerrainEngine({
   initialMode = 'fly',
   renderer = 'webgl2',
   sky = 'cycle',
+  weatherOverride = 'auto',
+  weatherHazards = true,
   clockStart,
   spawnAt,
   inputBlocked = false,
@@ -134,6 +141,8 @@ export function useTerrainEngine({
   const hudStepRef = useRef(onHudStep);
   const onPointerLockChangeRef = useRef(onPointerLockChange);
   const skyRef = useRef(sky);
+  const weatherOverrideRef = useRef(weatherOverride);
+  const weatherHazardsRef = useRef(weatherHazards);
   const clockStartRef = useRef(clockStart);
   const spawnAtRef = useRef(spawnAt);
   const inputBlockedRef = useRef(inputBlocked);
@@ -158,6 +167,8 @@ export function useTerrainEngine({
   hudStepRef.current = onHudStep;
   onPointerLockChangeRef.current = onPointerLockChange;
   skyRef.current = sky;
+  weatherOverrideRef.current = weatherOverride;
+  weatherHazardsRef.current = weatherHazards;
   inputBlockedRef.current = inputBlocked;
   characterRef.current = character;
   netRef.current = net;
@@ -195,6 +206,8 @@ export function useTerrainEngine({
           onHudStep: hudStepRef,
           onPointerLockChange: onPointerLockChangeRef,
           sky: skyRef,
+          weatherOverride: weatherOverrideRef,
+          weatherHazards: weatherHazardsRef,
           inputBlocked: inputBlockedRef,
           character: characterRef,
           net: netRef,

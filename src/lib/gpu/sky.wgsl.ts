@@ -37,8 +37,8 @@ import { wgslF32 as f } from './worldgen.wgsl';
 
 const v3 = (a: readonly number[]) => `vec3f(${a.map(f).join(', ')})`;
 
-/** Sky uniform: 15 vec4, then the key light colour at KEY_ALTS altitudes. */
-export const SKY_BYTES = 16 * (15 + KEY_ALTS);
+/** Sky uniform: 15 vec4, key light colour at KEY_ALTS altitudes, then 5 weather vec4 (wx0..wx4). */
+export const SKY_BYTES = 16 * (20 + KEY_ALTS);
 /** What the probe pass writes (and the render passes read as a uniform): 10 vec4. */
 export const SKY_LIGHT_BYTES = 16 * 10;
 export const TRANS_LUT: [number, number] = [256, 64];
@@ -77,8 +77,13 @@ struct SkyU {
   fog: vec4f,       // haze (× the classic density), mist density (1/m), mist scale height (m), camera altitude (m)
   clouds: vec4f,    // coverage threshold shift, light (dim at night), Milky Way visibility, twilight (0–1)
   keyAz: vec4f,     // the key light's azimuth: its horizontal direction x, z (unit); the haze's tint (red, green)
-  camKey: vec4f,    // the key light's colour at the camera's altitude (the haze's forward glow)
-  keyCols: array<vec4f, ${KEY_ALTS}>, // key light colour at altitudes (k / ${KEY_ALTS - 1})² · ${KEY_TOP} m
+  camKey: vec4f,    // the key light's colour at the camera's altitude; w: accumulated cloudDriftX (m)
+  keyCols: array<vec4f, ${KEY_ALTS}>, // key light colour at altitudes (k / ${KEY_ALTS - 1})² · ${KEY_TOP} m; [0].w: cloudDriftZ (m)
+  wx0: vec4f,       // cloudCover, cloudDark, mist, wetness
+  wx1: vec4f,       // rain, snow, sand, ash
+  wx2: vec4f,       // windX, windZ, windStrength, snowDrop
+  wx3: vec4f,       // flashIntensity, flashAzX, flashAzZ, aurora
+  wx4: vec4f,       // sunAtten, frostRim, lensDrops, dustWash
 };
 struct SkyLight {
   ambUp: vec4f,     // sky fill on up-facing ground (rgb, shading units); w: its luminance
@@ -436,6 +441,22 @@ fn lampLevel() -> f32 { return 0.0; }
 const UNDERWATER: vec3f = vec3f(0.012, 0.055, 0.075);
 fn underwaterCol() -> vec3f { return UNDERWATER; }
 const CURVATURE: f32 = 0.0;
+// Weather API stubs (classic fixed sky stays clear and calm).
+fn wxCloudCover() -> f32 { return 0.0; }
+fn wxCloudDark() -> f32 { return 0.0; }
+fn wxMist() -> f32 { return 0.0; }
+fn wxWetness() -> f32 { return 0.0; }
+fn wxRain() -> f32 { return 0.0; }
+fn wxSnow() -> f32 { return 0.0; }
+fn wxSand() -> f32 { return 0.0; }
+fn wxAsh() -> f32 { return 0.0; }
+fn wxWindDir() -> vec2f { return vec2f(0.8, 0.6); }
+fn wxWindStrength() -> f32 { return 0.32; }
+fn wxSnowDrop() -> f32 { return 0.0; }
+fn wxFlash() -> vec3f { return vec3f(0.0); }
+fn wxAurora() -> f32 { return 0.0; }
+fn wxSunAtten() -> f32 { return 1.0; }
+fn cloudShadowAt(worldXZ: vec2f, sunDir: vec3f) -> f32 { return 1.0; }
 `;
 
 
@@ -463,8 +484,23 @@ fn keyDir() -> vec3f { return sky.key.xyz; }
 fn keyCol(y: f32) -> vec3f {
   let kf = sqrt(clamp(y / KEY_TOP_S, 0.0, 1.0)) * ${f(KEY_ALTS - 1)};
   let k = min(u32(kf), ${KEY_ALTS - 2}u);
-  return mix(sky.keyCols[k].rgb, sky.keyCols[k + 1u].rgb, kf - f32(k));
+  return mix(sky.keyCols[k].rgb, sky.keyCols[k + 1u].rgb, kf - f32(k)) * sky.wx4.x;
 }
+// Weather API (packed in SkyU.wx0..wx4, updated live every frame without LUT rebuilds).
+fn wxCloudCover() -> f32 { return sky.wx0.x; }
+fn wxCloudDark() -> f32 { return sky.wx0.y; }
+fn wxMist() -> f32 { return sky.wx0.z; }
+fn wxWetness() -> f32 { return sky.wx0.w; }
+fn wxRain() -> f32 { return sky.wx1.x; }
+fn wxSnow() -> f32 { return sky.wx1.y; }
+fn wxSand() -> f32 { return sky.wx1.z; }
+fn wxAsh() -> f32 { return sky.wx1.w; }
+fn wxWindDir() -> vec2f { return sky.wx2.xy; }
+fn wxWindStrength() -> f32 { return sky.wx2.z; }
+fn wxSnowDrop() -> f32 { return sky.wx2.w; }
+fn wxFlash() -> vec3f { return sky.wx3.xyz; }
+fn wxAurora() -> f32 { return sky.wx3.w; }
+fn wxSunAtten() -> f32 { return sky.wx4.x; }
 // Sky fill: the hue of the part of the sky a surface faces (toward the key
 // light's azimuth or away, the zenith, the ground below), at the level of the
 // sky's light on open ground; the shader's own weight w shapes it by normal.
@@ -513,33 +549,73 @@ fn fogInscatter(rd: vec3f) -> vec3f {
   // (tinted by the lands' air round the camera: sky/air.ts)
   var haze = air * hf(sqrt(skyLight.grade.w)) * hv3(vec3f(sky.keyAz.z, sky.keyAz.w, sky.grade.w));
   if (up > 0.0) { haze = mix(haze, hv3(skyLut(vec3f(rd.x, max(rd.y, 0.0), rd.z))), hf(up)); }
-  return softClip(vec3f(haze + hv3(sky.camKey.rgb) * (hg * hf(FOG_MIE))), skyLight.grade.x);
+  var flashHaze = hv3(0.0);
+  if (sky.wx3.x > 0.005) {
+    let rh = dot(rd.xz, sky.wx3.yz) * inverseSqrt(max(dot(rd.xz, rd.xz), 1e-6));
+    let azW = hf(0.35 + 0.65 * clamp(0.5 + 0.5 * rh, 0.0, 1.0));
+    flashHaze = hv3(0.45, 0.58, 0.88) * hf(sky.wx3.x * 0.32) * azW;
+  }
+  return softClip(vec3f(haze + hv3(sky.camKey.rgb) * (hg * hf(FOG_MIE * sky.wx4.x)) + flashHaze), skyLight.grade.x);
 }
 
-// The cloud deck (CLOUD_PLANE) at chunk-local xz, seen from tc metres: its coverage and thickness.
+// Dual-layer procedural cloud deck (CLOUD_PLANE) at chunk-local xz, seen from tc metres: coverage and thickness.
 fn cloudDeck(xz: vec2f, tc: f32) -> vec2f {
-  let cp = xz + u.origin + vec2f(u.time * 6.0, u.time * 2.0);
+  let drift = vec2f(sky.camKey.w, sky.keyCols[0].w);
+  let cp = xz + u.origin + drift;
   let dpc = max(tc * u.footprint, 0.02);
-  let c = fbmN(cp.x * F_CLOUD, cp.y * F_CLOUD, u.seed + 501, CLOUD_OCT, 2.0, 0.5, dpc, F_CLOUD, ASUM_CLOUD);
-  return vec2f(smoothstep(0.42 + sky.clouds.x, 0.78 + sky.clouds.x, 0.5 + 0.5 * c), smoothstep(0.2, 0.9, c));
+  let c0 = fbmN(cp.x * F_CLOUD, cp.y * F_CLOUD, u.seed + 501, CLOUD_OCT, 2.0, 0.5, dpc, F_CLOUD, ASUM_CLOUD);
+  // Secondary broad storm-front / high stratus layer moving slightly slower for parallax depth.
+  let cp2 = xz + u.origin + drift * 0.68 + vec2f(413.0, -271.0);
+  let c1 = vnoise(cp2.x * F_CLOUD * 0.42, cp2.y * F_CLOUD * 0.42, u.seed + 521);
+  let frontCov = smoothstep(-0.35, 0.85, 0.5 + 0.5 * c1 + sky.wx0.x * 0.9 - 0.35);
+  let fairCov = smoothstep(0.42 + sky.clouds.x, 0.78 + sky.clouds.x, 0.5 + 0.5 * c0);
+  let cov = clamp(mix(fairCov, max(fairCov, frontCov), clamp(sky.wx0.x * 1.15, 0.0, 1.0)), 0.0, 1.0);
+  let thick = clamp(smoothstep(0.18, 0.9, c0) * 0.65 + (0.5 + 0.5 * c1) * (0.25 + 0.45 * sky.wx0.y), 0.0, 1.0);
+  return vec2f(cov, thick);
+}
+
+// Analytical cloud shadow on the world (zero texture fetch, cheap 2-tap weather-map match).
+fn cloudShadowAt(worldXZ: vec2f, sunDir: vec3f) -> f32 {
+  if (sunDir.y < 0.05) { return 1.0; }
+  let projDist = min((CLOUD_PLANE - 100.0) / max(sunDir.y, 0.18), 4200.0);
+  let cp = worldXZ + sunDir.xz * projDist + vec2f(sky.camKey.w, sky.keyCols[0].w);
+  let c0 = vnoise(cp.x * F_CLOUD * 0.85, cp.y * F_CLOUD * 0.85, u.seed + 501);
+  let c1 = vnoise((cp.x + 413.0) * F_CLOUD * 0.38, (cp.y - 271.0) * F_CLOUD * 0.38, u.seed + 521);
+  let covBase = smoothstep(0.38 + sky.clouds.x, 0.78 + sky.clouds.x, 0.5 + 0.5 * c0);
+  let frontCov = smoothstep(-0.25, 0.8, 0.5 + 0.5 * c1 + sky.wx0.x * 0.85 - 0.3);
+  let cov = clamp(mix(covBase, max(covBase, frontCov), clamp(sky.wx0.x, 0.0, 1.0)), 0.0, 1.0);
+  let dark = mix(0.62, 0.36, clamp(sky.wx0.x + 0.35 * sky.wx0.y, 0.0, 1.0));
+  return mix(1.0, dark, cov);
 }
 
 // Its colour seen along rd, lit by the key light at its height (so it keeps the sunset's glow after
-// the land loses it): from below silver toward the light and lit from beneath when it is low; from
-// above (a sky island's view), its sunlit tops.
+// the land loses it): anvil storm darkening, HG silver-lining scatter, and under-cloud lightning glow.
 fn cloudColour(rd: vec3f, thick: f32, above: bool) -> vec3f {
   let kd = keyDir();
   let lc = keyCol(CLOUD_PLANE) * sky.clouds.y;
-  let mu = max(dot(rd, kd), 0.0);
-  let amb = (skyLight.ambUp.rgb * (0.62 + 0.32 * (1.0 - thick)) + skyLight.hor.rgb * 0.25) * sky.clouds.y;
-  if (above) {
-    let tops = lc * (0.12 + 0.55 * max(kd.y, 0.0) + 0.25 * pow(mu, 4.0)) * (0.8 + 0.3 * thick);
-    return softClip(amb * 1.1 + tops, skyLight.grade.x);
+  let mu = dot(rd, kd);
+  let muP = max(mu, 0.0);
+  let storm = clamp(sky.wx0.y, 0.0, 1.0);
+  let stormBase = vec3f(0.14, 0.17, 0.23) * max(skyLight.ambUp.w * 2.2, 0.04);
+  var amb = (skyLight.ambUp.rgb * (0.62 + 0.32 * (1.0 - thick)) + skyLight.hor.rgb * 0.25) * sky.clouds.y;
+  amb = mix(amb, mix(amb * 0.42, stormBase, 0.55) * (0.45 + 0.55 * (1.0 - thick)), storm * 0.85);
+  var flashCol = vec3f(0.0);
+  if (sky.wx3.x > 0.005) {
+    let rh = dot(rd.xz, sky.wx3.yz) * inverseSqrt(max(dot(rd.xz, rd.xz), 1e-6));
+    let azW = 0.28 + 0.72 * pow(clamp(0.5 + 0.5 * rh, 0.0, 1.0), 2.0);
+    flashCol = vec3f(0.68, 0.82, 1.25) * (sky.wx3.x * azW * (0.4 + 0.65 * (1.0 - thick)));
   }
-  let silver = pow(mu, 6.0) * (1.4 - thick) * 0.9;
-  let under = smoothstep(0.1, -0.04, kd.y);
+  if (above) {
+    let tops = lc * (0.12 + 0.55 * max(kd.y, 0.0) + 0.25 * pow(muP, 4.0)) * (0.8 + 0.3 * thick);
+    return softClip(amb * 1.1 + tops + flashCol * 0.35, skyLight.grade.x);
+  }
+  // Henyey-Greenstein forward scatter silver lining along thin cloud edges.
+  let g = 0.76;
+  let hg = (1.0 - g * g) / (4.0 * PI_S * pow(max(1.0 + g * g - 2.0 * g * mu, 1e-3), 1.5));
+  let silver = min(hg * 0.32, 1.6) * (1.25 - thick * 0.85) * (1.0 - 0.65 * storm);
+  let under = smoothstep(0.1, -0.04, kd.y) * (1.0 - 0.7 * storm);
   let lit = lc * (0.2 + 0.2 * max(kd.y, 0.0) + silver + under * (0.6 - 0.25 * thick));
-  return softClip(amb + lit * (1.0 - 0.45 * thick), skyLight.grade.x);
+  return softClip(amb + lit * (1.0 - 0.48 * thick) + flashCol, skyLight.grade.x);
 }
 
 // The cloud deck between the camera and a surface at height h, t along rd: up through it at a sky
@@ -727,31 +803,50 @@ fn shadeSky(ro: vec3f, rd: vec3f) -> vec3f {
   let night = sky.star2.w;
   // What is drawn in display terms (airglow, stars, the moon) is scaled by 1 / exposure.
   let inv = skyLight.grade.y;
+  // Compute cloud deck early so stars/aurora/sun/moon attenuate cleanly behind clouds.
+  var cl = vec2f(0.0);
+  var cloudCov = 0.0;
+  if (rd.y > 0.02 && ro.y < CLOUD_PLANE) {
+    let tc = (CLOUD_PLANE - ro.y) / rd.y;
+    cl = cloudDeck(ro.xz + rd.xz * tc, tc);
+    cloudCov = cl.x * exp(-tc * 6.0e-5) * smoothstep(0.02, 0.12, rd.y);
+  }
+  let skyClear = 1.0 - cloudCov * 0.95;
   // airglow and starlight: the night sky is never black
-  col += (vec3f(0.012, 0.018, 0.04) + vec3f(0.01, 0.024, 0.014) * exp(-max(rd.y, 0.0) * 9.0)) * (night * inv);
+  col += (vec3f(0.012, 0.018, 0.04) + vec3f(0.01, 0.024, 0.014) * exp(-max(rd.y, 0.0) * 9.0)) * (night * inv * (1.0 - 0.55 * sky.wx0.y));
+  // Subtle night aurora curtains in cold/sacred clear skies (wx3.w).
+  if (sky.wx3.w > 0.005 && night > 0.05 && rd.y > 0.04 && skyClear > 0.05) {
+    let pA = rd.xz / max(rd.y, 0.14);
+    let wave = vnoise(pA.x * 0.7 + u.time * 0.035, pA.y * 0.35 - u.time * 0.02, 3911);
+    let rib = 0.5 + 0.5 * vnoise(pA.x * 2.2 - wave * 1.4, pA.y * 0.55 + u.time * 0.06, 3917);
+    let curtain = smoothstep(0.28, 0.85, wave * 0.5 + 0.5) * pow(rib, 2.2);
+    let elev = smoothstep(0.04, 0.22, rd.y) * smoothstep(0.95, 0.32, rd.y);
+    let hGrad = clamp((rd.y - 0.12) * 2.4, 0.0, 1.0);
+    let aCol = mix(vec3f(0.08, 0.88, 0.45), vec3f(0.45, 0.22, 0.85), hGrad);
+    col += aCol * (curtain * elev * sky.wx3.w * night * skyClear * 0.55) * inv;
+  }
   let m = moonColor(rd);
   if (sky.star0.w > 0.001 && rd.y > -0.01) {
-    // stars dim in a bright sky (round the moon) and in the thick air low down, and hide behind the moon
-    let vis = sky.star0.w * exp(-dot(col * skyLight.grade.x, LUMA) * 7.0) * smoothstep(-0.01, 0.2, rd.y) * (1.0 - m.a);
+    // stars dim in a bright sky (round the moon) and in the thick air low down, and hide behind the moon/clouds
+    let vis = sky.star0.w * skyClear * exp(-dot(col * skyLight.grade.x, LUMA) * 7.0) * smoothstep(-0.01, 0.2, rd.y) * (1.0 - m.a);
     if (vis > 0.002) { col += (starField(rd, vis) + vec3f(0.85, 0.9, 1.0) * meteor(rd, sky.star1.w) * vis) * inv; }
   }
-  // the sun: a limb-darkened disc and a tight corona (the air's glow round it is in the LUT)
+  // the sun: a limb-darkened disc and a tight corona (attenuated behind clouds & overcast)
   let cs = dot(rd, sky.sun.xyz);
   if (cs > 0.99) {
+    let discVis = (1.0 - cloudCov * 0.94) * mix(0.18, 1.0, sky.wx4.x);
     let ang = acos(min(cs, 1.0));
     let rs = sky.sunDisc.w;
     let x = min(ang / rs, 1.0);
     let disc = 1.0 - smoothstep(1.0 - 1.5 * u.footprint / rs, 1.0, ang / rs);
-    col += sky.sunDisc.rgb * (disc * (1.0 - 0.45 * (1.0 - sqrt(1.0 - x * x))) + 0.02 * exp(-max(ang - rs, 0.0) / 0.01));
+    col += sky.sunDisc.rgb * discVis * (disc * (1.0 - 0.45 * (1.0 - sqrt(1.0 - x * x))) + 0.02 * exp(-max(ang - rs, 0.0) / 0.01));
   }
   // the moon over the sky behind it, and a soft corona over the air's own scattering of its light
-  col += (m.rgb * m.a + sky.moonDisc.rgb * 0.05 * exp(-acos(clamp(dot(rd, sky.moon.xyz), -1.0, 1.0)) / 0.05) * sky.moonE.w * night) * inv;
+  let moonVis = (1.0 - cloudCov * 0.9) * mix(0.25, 1.0, sky.wx4.x);
+  col += (m.rgb * m.a * moonVis + sky.moonDisc.rgb * 0.05 * moonVis * exp(-acos(clamp(dot(rd, sky.moon.xyz), -1.0, 1.0)) / 0.05) * sky.moonE.w * night) * inv;
   // clouds (cloudDeck, cloudColour): seen from below, against the sky
-  if (rd.y > 0.02 && ro.y < CLOUD_PLANE) {
-    let tc = (CLOUD_PLANE - ro.y) / rd.y;
-    let cl = cloudDeck(ro.xz + rd.xz * tc, tc);
-    let fade = exp(-tc * 6.0e-5) * smoothstep(0.02, 0.12, rd.y);
-    col = mix(col, cloudColour(rd, cl.y, false), cl.x * fade);
+  if (cloudCov > 0.001) {
+    col = mix(col, cloudColour(rd, cl.y, false), cloudCov);
   }
   return col;
 }

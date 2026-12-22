@@ -294,9 +294,11 @@ export class SkyRealm {
     return this.sampleIdx;
   }
 
+  private emptyBind: GPUBindGroup | null = null;
   async init(
     module: GPUShaderModule, computeLayout: GPUBindGroupLayout, layout: GPUBindGroupLayout,
     target: GPUColorTargetState[], depth: GPUDepthStencilState, multisample: GPUMultisampleState,
+    fxGroup2Layout?: GPUBindGroupLayout | null,
   ): Promise<void> {
     const d = this.device;
     const pl = d.createPipelineLayout({ bindGroupLayouts: [layout] });
@@ -355,7 +357,19 @@ export class SkyRealm {
       d.createRenderPipelineAsync(blend('vsLake', 'fsLake', 'triangle-list', true)),
       d.createRenderPipelineAsync(blend('vsStream', 'fsStream', 'triangle-strip', false)),
       d.createRenderPipelineAsync(blend('vsFall', 'fsFall', 'triangle-strip', false)),
-      d.createRenderPipelineAsync(blend('vsMist', 'fsMist', 'triangle-strip', false)),
+      d.createRenderPipelineAsync((() => {
+        if (!fxGroup2Layout) return blend('vsMist', 'fsMist', 'triangle-strip', false);
+        const empty = d.createBindGroupLayout({ entries: [] });
+        this.emptyBind = d.createBindGroup({ layout: empty, entries: [] });
+        return {
+          layout: d.createPipelineLayout({ bindGroupLayouts: [layout, empty, fxGroup2Layout] }),
+          vertex: { module, entryPoint: 'vsMist' },
+          fragment: { module, entryPoint: 'fsMist', targets: [blended] },
+          primitive: { topology: 'triangle-strip', cullMode: 'none' },
+          depthStencil: noWrite,
+          multisample,
+        };
+      })()),
       d.createRenderPipelineAsync(shadowDesc('vsRealmShadow')),
       d.createRenderPipelineAsync(shadowDesc('vsArchShadow')),
     ]);
@@ -698,10 +712,14 @@ export class SkyRealm {
   }
 
   /** The falls and their mist (blended, last). */
-  drawFalls(pass: GPURenderPassEncoder): void {
+  drawFalls(pass: GPURenderPassEncoder, fxGroup2?: GPUBindGroup | null): void {
     if (!this.fallCount) return;
     pass.setPipeline(this.pipes.fall);
     pass.draw(2 * (FALL_SEGMENTS + 1), this.fallCount);
+    if (fxGroup2 && this.emptyBind) {
+      pass.setBindGroup(1, this.emptyBind);
+      pass.setBindGroup(2, fxGroup2);
+    }
     pass.setPipeline(this.pipes.mist);
     pass.draw(4, this.fallCount * MIST_PER_FALL);
   }

@@ -14,6 +14,7 @@ import type { HorseFrame } from '../horse/horses';
 import type { ColossusFrame } from '../colossus/colossi';
 import { MAX_TRAVELLER_SLOTS } from '../hero/travellers';
 import type { PortalDraw } from './portals';
+import type { WeatherFrame } from '../weather';
 
 /** Parts of the sky realm (skyRealm.ts) a bench may leave out (all drawn by default) to measure what each costs. */
 export type RealmSpec = {
@@ -74,6 +75,18 @@ export type FrameParams = {
   voidFloor?: number;
   /** The portals standing (combat/portals.ts), world metres; drawn by renderers built with `combat`. */
   portals?: readonly PortalDraw[];
+  /** Region-dependent weather snapshot (weather.ts); null/absent renders clear classic weather. */
+  weather?: WeatherFrame | null;
+  /** Optional interactive ground-fog interactors (max 32 × 8 floats, chunk-local) & point lights (max 4 × 8 floats). */
+  fog?: {
+    interactors: Float32Array;
+    nInteractors: number;
+    lights: Float32Array;
+    nLights: number;
+    focusX: number;
+    focusZ: number;
+    focusY: number;
+  } | null;
 };
 
 /**
@@ -86,6 +99,8 @@ export type CombatFrame = {
   shadows: Float32Array; nShadows: number;
   parts: Float32Array; nParts: number;
   sprites: Float32Array; nSprites: number;
+  /** Optional GPU compute particle emit commands (80 B each, particles.wgsl.ts). */
+  emits?: Float32Array; nEmits?: number;
 };
 
 /** Game time a frame without a clock is drawn at: day 0, 15:30. */
@@ -147,7 +162,9 @@ export type TerrainVariant =
       /** Bench only: STUB_* constants switched on for every pipeline (their defaults rewritten), to measure them. */
       stubAll?: Array<'STUB_DISPLAY' | 'STUB_FOGALL' | 'NO_BLADE_CACHE'>;
       /** Bench only: draws left out of the main pass, to measure them. */
-      skip?: Array<'terrain' | 'water' | 'sky' | 'hero' | 'forest' | 'grass' | 'rocks' | 'realm' | 'ruins' | 'structures' | 'modelIsles' | 'fauna' | 'combat' | 'puffs' | 'horses' | 'portals'>;
+      skip?: Array<'terrain' | 'water' | 'sky' | 'hero' | 'forest' | 'grass' | 'rocks' | 'realm' | 'ruins' | 'structures' | 'modelIsles' | 'fauna' | 'combat' | 'puffs' | 'horses' | 'portals' | 'particles' | 'weather' | 'interactiveFog'>;
+      /** Optional capacity scale for GPU compute particles (e.g. 0.25 Low, 0.5 Medium, 1 High). */
+      particleScale?: number;
       /** Bench only: parts of the terrain's shading left out (terrain.wgsl.ts STUB_* constants), to measure them. */
       stub?: Partial<Record<'STUB_BIOME' | 'STUB_GRAD' | 'STUB_SHADOW' | 'STUB_FOG' | 'STUB_SHADE' | 'STUB_DETAIL' | 'DETAIL_LEVEL' | 'PER_PIXEL_GROUND' | 'CACHED_GRAD' | 'CANOPY_MODE', number>>;
     } & CacheOptions);

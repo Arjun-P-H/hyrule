@@ -276,7 +276,7 @@ export class Forest {
   }
 
   /** `toLight`: direction toward the light that casts the trees' shadows (default: the classic sun). */
-  setFrame(fp: FrameParams, toLight: ArrayLike<number> = CLASSIC_SUN): void {
+  setFrame(fp: FrameParams, toLight: ArrayLike<number> = CLASSIC_SUN, wind?: readonly [number, number, number]): void {
     const tx = Math.floor(fp.x / TILE), tz = Math.floor(fp.z / TILE);
     this.at[0] = fp.x; this.at[1] = fp.y; this.at[2] = fp.z;
     const jobs = this.window.update(tx, tz, fp.seed);
@@ -320,7 +320,15 @@ export class Forest {
     f.set(sr, 32);
     f.set(su, 36);
     f.set(sf, 40);
-    f[24] = 0.87; f[25] = 0.49; f[26] = 0.4; f[27] = fp.time;
+    const w = fp.weather;
+    if (wind) {
+      f[24] = wind[0]; f[25] = wind[1]; f[26] = wind[2];
+    } else if (w) {
+      f[24] = w.windX; f[25] = w.windZ; f[26] = Math.max(0.18, 0.4 * (0.45 + 1.8 * w.windStrength));
+    } else {
+      f[24] = 0.87; f[25] = 0.49; f[26] = 0.4;
+    }
+    f[27] = fp.time;
     this.device.queue.writeBuffer(this.ubuf, 0, this.data);
     this.device.queue.writeBuffer(this.args, 0, this.argsTemplate);
     this.frame++;
@@ -330,7 +338,11 @@ export class Forest {
    * Placement for the tiles that entered the window, culling into the buckets, then the shadow map —
    * with `casters` drawing other things into it (the Eyries' structures), group 0 set for them.
    */
-  encode(enc: GPUCommandEncoder, group0: GPUBindGroup, casters?: (pass: GPURenderPassEncoder) => void): void {
+  encode(enc: GPUCommandEncoder, group0: GPUBindGroup, casters?: (pass: GPURenderPassEncoder) => void, wind?: readonly [number, number, number]): void {
+    if (wind) {
+      this.f32[24] = wind[0]; this.f32[25] = wind[1]; this.f32[26] = wind[2];
+      this.device.queue.writeBuffer(this.ubuf, 96, this.f32, 24, 3);
+    }
     const cp = enc.beginComputePass(stamped('forest.cull'));
     cp.setBindGroup(0, group0);
     if (this.jobCount) {
